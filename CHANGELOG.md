@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- `url` updated to 2.5.9 (RUSTSEC-2026-0592, stack overflow in `Url::origin()` on nested `blob:` URLs).
+- `cargo audit` ignores RUSTSEC-2026-0600 (`.cargo/audit.toml`): it affects only the `openssl-tls` connector of
+  `kube-client`, which Veyron does not compile in.
+
 ### Added
 
 - `scripts/macos-server.sh`: run `veyron api-serve` on a Mac as a launchd LaunchAgent (`dev.zyvor.veyron`; `install`, `uninstall`,
