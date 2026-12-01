@@ -23,6 +23,8 @@ All notable changes to this project are documented here. The format follows
 - A fresh clone builds again: `src/lib.rs` declared the `secrets` module, but its files were not in the repository.
   The `.gitignore` rule `secrets/`, meant for trial signing keys, had matched them; it now covers only the top-level
   `secrets/` directory.
+- `IPAllocation::new` gives every allocation its own ID. Two allocations created within the same microsecond shared
+  one, so adding the second replaced the first in `IPAMManager`.
 
 ## [0.6.0] - 2026-11-19
 
