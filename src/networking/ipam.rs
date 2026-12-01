@@ -5,6 +5,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Tells apart allocations created within the same microsecond.
+static ALLOCATION_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// IP allocation status
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,7 +109,12 @@ pub struct IPAllocation {
 impl IPAllocation {
     pub fn new(pool_id: impl Into<String>, ip_address: IpAddr, owner: impl Into<String>) -> Self {
         let pool_id_str = pool_id.into();
-        let id = format!("alloc-{}-{}", pool_id_str, Utc::now().timestamp_micros());
+        let id = format!(
+            "alloc-{}-{}-{}",
+            pool_id_str,
+            Utc::now().timestamp_micros(),
+            ALLOCATION_SEQ.fetch_add(1, Ordering::Relaxed)
+        );
 
         Self {
             id,
@@ -664,6 +673,24 @@ mod tests {
 
         let pool1_allocs = manager.allocations_by_pool("pool-1");
         assert_eq!(pool1_allocs.len(), 2);
+    }
+
+    #[test]
+    fn test_allocation_ids_are_unique() {
+        let mut manager = IPAMManager::new();
+
+        // Created back to back, so many share a timestamp.
+        let allocations: Vec<_> = (0..1000u32)
+            .map(|n| {
+                let ip = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n));
+                IPAllocation::new("pool-1", ip, "vm-1")
+            })
+            .collect();
+        for allocation in allocations {
+            manager.add_allocation(allocation).unwrap();
+        }
+
+        assert_eq!(manager.allocation_count(), 1000);
     }
 
     #[test]
