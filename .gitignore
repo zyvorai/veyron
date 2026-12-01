@@ -48,8 +48,8 @@ trial-keys/
 *.pkcs8*
 trial.token
 
-# Trial signing private keys (never ship)
-secrets/
+# Trial signing private keys (never ship). Root only, so a source folder named secrets is never hidden.
+/secrets/
 dist/
 
 # Local run artifacts and agent scratch files
