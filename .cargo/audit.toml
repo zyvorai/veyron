@@ -1,0 +1,12 @@
+# Read by `cargo audit`. Every ignored advisory needs the reason it does not
+# apply and the condition under which the entry must be removed.
+
+[advisories]
+ignore = [
+    # kube-client: the `openssl-tls` connector also trusts OpenSSL's default CA
+    # store. Veyron builds kube with `rustls-tls` only, so that connector is not
+    # compiled in and OpenSSL is not in the dependency tree. The fix is in kube
+    # 4.2.1 / 5.2.0. Remove this entry when upgrading, and do not enable
+    # `openssl-tls` while it is here.
+    "RUSTSEC-2026-0600",
+]
