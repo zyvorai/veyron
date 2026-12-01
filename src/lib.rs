@@ -71,7 +71,6 @@ pub mod multitenancy;
 pub mod networking;
 pub mod observability;
 pub mod profiles;
-pub mod secrets;
 pub mod security;
 pub mod servicemesh;
 pub mod snapshots;
