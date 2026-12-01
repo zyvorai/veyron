@@ -19,6 +19,17 @@ All notable changes to this project are documented here. The format follows
   `127.0.0.1:5151` over plain HTTP, with `--tls-cert`/`--tls-key`/`--host`/`--port`. `scripts/test-macos-server.sh` checks it offline.
 - `docs/macos-server.md`: running Veyron, Kairon and FluxVM together on one Apple Silicon Mac. The full chain has not been run end to end yet.
 
+### Removed
+
+- The `veyron::secrets` library module and the `zeroize` dependency that only it used. Nothing else in Veyron used the
+  module. This breaks code that imported it from the library.
+
+### Fixed
+
+- A fresh clone builds again: `src/lib.rs` declared the `secrets` module, but its files were not in the repository.
+  The `.gitignore` rule `secrets/`, meant for trial signing keys, had matched them; it now covers only the top-level
+  `secrets/` directory.
+
 ## [0.6.0] - 2026-11-19
 
 ### Added
