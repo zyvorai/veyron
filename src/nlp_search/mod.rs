@@ -230,7 +230,7 @@ fn parse_resource_threshold(query: &str, resource: &str) -> Option<ComparisonFil
 
 fn parse_namespace(query: &str) -> Option<String> {
     static RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?:in|namespace|ns)\s+(\S+)").unwrap());
+        LazyLock::new(|| Regex::new(r"\b(?:in|namespace|ns)\s+(\S+)").unwrap());
     RE.captures(query)
         .and_then(|caps| caps.get(1))
         .map(|m| m.as_str().to_string())
@@ -238,7 +238,7 @@ fn parse_namespace(query: &str) -> Option<String> {
 
 fn parse_node(query: &str) -> Option<String> {
     static RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?:on|node)\s+([\w\-\.]+)").unwrap());
+        LazyLock::new(|| Regex::new(r"\b(?:on|node)\s+(?:node\s+)?([\w\-\.]+)").unwrap());
     RE.captures(query)
         .and_then(|caps| caps.get(1))
         .map(|m| m.as_str().to_string())
