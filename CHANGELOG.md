@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `IPAMManager::release_allocation`: releases an allocation and decrements its pool's allocated count (releasing through
+  `IPAllocation::release` alone left the pool count stale).
 - `scripts/macos-server.sh`: run `veyron api-serve` on a Mac as a launchd LaunchAgent (`dev.zyvor.veyron`; `install`, `uninstall`,
   `status`, `render`). The API key stays in a mode-0600 env file that the agent sources; it is never written into the plist. Defaults to
   `127.0.0.1:5151` over plain HTTP, with `--tls-cert`/`--tls-key`/`--host`/`--port`. `scripts/test-macos-server.sh` checks it offline.
