@@ -5,7 +5,7 @@
 [Client overview (PDF)](docs/Veyron-Client-Overview.pdf)
 
 [![CI](https://github.com/zyvorai/veyron/actions/workflows/ci.yml/badge.svg)](https://github.com/zyvorai/veyron/actions/workflows/ci.yml)
-[![License: Zyvor Production 1.0](https://img.shields.io/badge/License-Zyvor_Production_1.0-1d1d1f.svg)](LICENSE)
+[![License: Zyvor Production 2.0](https://img.shields.io/badge/License-Zyvor_Production_2.0-1d1d1f.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-one_binary-dea584?logo=rust)](Cargo.toml)
 [![Engine: Kairon](https://img.shields.io/badge/Engine-Kairon-0071e3)](https://github.com/zyvorai/kairon)
 [![Website](https://img.shields.io/badge/Website-zyvorai.github.io%2Fveyron-2997ff)](https://zyvorai.github.io/veyron/)
@@ -137,24 +137,25 @@ An operator that asks first: it reads your cluster with your permissions, invest
 
 On a Kubernetes cluster whose VM hosts run [Kairon](https://github.com/zyvorai/kairon) (a Kairon release with `v1beta1` CRDs; see [docs/deploy.md](docs/deploy.md#kairon-settings)).
 
-**Release binaries (v0.6.0).** One binary per platform (`veyron-linux-amd64`, `-linux-arm64`, `-darwin-amd64`, `-darwin-arm64`; Linux builds are
-dynamically linked against glibc) with the console embedded, plus `SHA256SUMS`, a keyless cosign bundle for it (`SHA256SUMS.cosign.bundle`) and an
-SPDX SBOM (`veyron.spdx.json`). The macOS binaries are not Developer ID signed or notarized (`darwin-arm64` is ad-hoc signed, `darwin-amd64` is
-unsigned; a browser download may need `xattr -d com.apple.quarantine`). Verify the checksum, and the cosign signature if you have `cosign`, before
-running ([details](docs/deploy.md#release-binaries)):
+**Build from source.** Veyron `0.6.0` is the version in `Cargo.toml`. As of 2026-12-02 the repository has no tags and no GitHub releases, so the
+release-binary download URLs return 404; the `Release` workflow (`.github/workflows/release.yml`) builds the four binaries and an SBOM when a `v*` tag is pushed.
+Until a release is published again, build the binary yourself. The build needs Rust 1.85 or newer, Node 22 for the console it embeds, and a checkout of
+[GuestKit](https://github.com/zyvorai/zyvor-guestkit) at `./guestkit` (a path dependency in `Cargo.toml`). CI builds against the commit pinned as
+`GUESTKIT_REF` in `.github/workflows/ci.yml`; GuestKit `main` (v1.3.1, which includes the image-audit telecom scope) also builds:
 
 ```bash
-V=v0.6.0; A=linux-amd64        # or linux-arm64, darwin-amd64, darwin-arm64
-curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/veyron-$A
-curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS
-grep " veyron-$A\$" SHA256SUMS | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)   # must print: veyron-$A: OK
-install -m 0755 veyron-$A /usr/local/bin/veyron && veyron --version
+git clone https://github.com/zyvorai/veyron.git && cd veyron
+git clone https://github.com/zyvorai/zyvor-guestkit guestkit
+(cd guestkit && git checkout 7736c26de254e81576503ff1d71530206716b4ae)   # GUESTKIT_REF in .github/workflows/ci.yml
+(cd frontend && npm ci && npm run build)                                 # the binary embeds frontend/dist
+RUST_MIN_STACK=8388608 cargo build --release --bin veyron               # target/release/veyron
+target/release/veyron --version                                          # veyron 0.6.0
 ```
 
-To also check who signed `SHA256SUMS`, download `SHA256SUMS.cosign.bundle` and see [docs/deploy.md](docs/deploy.md#release-binaries).
+If a release is published later, verify `SHA256SUMS` (and its cosign bundle) before running anything; see [docs/deploy.md](docs/deploy.md#release-binaries).
 
 The binary reads your kubeconfig (`KUBECONFIG`, `--namespace`/`VEYRON_NAMESPACE`). To run the API and console from it
-on a workstation or VM (the same server the in-cluster Deployment runs, `veyron api-serve`):
+on a workstation or VM (the same server the in-cluster Deployment runs, `veyron api-serve`; use `veyron` as `target/release/veyron`):
 
 ```bash
 export VEYRON_API_KEY="$(openssl rand -hex 24)"          # required, or every request answers 503
@@ -163,13 +164,16 @@ veyron api-serve --host 127.0.0.1 --port 5151 --tls --tls-cert tls.crt --tls-key
 # console: https://127.0.0.1:5151/console   (omit --tls only behind a TLS-terminating proxy)
 ```
 
-**In the cluster.** The container image `ghcr.io/zyvorai/veyron:0.4.1` (also tagged `latest`) is published and cosign-signed, but the `veyron` GHCR
-package is **private**, so pulling it needs `docker login ghcr.io` with a token that has `read:packages` (and, in Kubernetes, an `imagePullSecret`; set
-`imagePullSecrets` in the Helm values). `0.4.0` was never published as an image. The Helm chart's default tag is still `latest`, and `latest` now points at
-0.4.1 (the older 2026-10-04 pre-Kairon images are the `0.3.x` tags). To deploy without a registry, build from source (this builds the image on the node):
+**In the cluster.** The container images `ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0` and `:0.6.0` (also tagged `latest`, currently 0.6.0) are published and cosign-signed
+(checked 2026-12-02 in the GHCR package's version list), but the `veyron` GHCR package is **private**, so pulling needs `docker login ghcr.io` with a token that
+has `read:packages` (and, in Kubernetes, an `imagePullSecret`; set `imagePullSecrets` in the Helm values). `0.4.0` was never published as an image. The Helm
+chart's default tag is `latest`; pin `image.tag` for reproducible installs (the older 2026-10-04 pre-Kairon images are the `0.3.x` tags). To deploy without a
+registry, build from source (this builds the image on the node). The script copies GuestKit from a sibling `../guestkit` checkout (or `GUESTKIT_SRC`) into the build
+context and stops if it is missing:
 
 ```bash
-git clone https://github.com/zyvorai/veyron.git && cd veyron
+git clone https://github.com/zyvorai/veyron.git && git clone https://github.com/zyvorai/zyvor-guestkit guestkit   # GuestKit as a sibling of veyron/
+(cd guestkit && git checkout 7736c26de254e81576503ff1d71530206716b4ae) && cd veyron
 ./scripts/deploy-remote.sh <node-host> <ssh-user>     # build on the node, deploy to veyron-system
 ```
 
@@ -205,7 +209,7 @@ Helm, plain manifests, the production checklist and the standalone client tarbal
 | Kairon engine | Default. KubeVirt is a legacy, explicit opt-in (`VEYRON_VM_BACKEND=kubevirt`) that is still in the tree but not where new work goes |
 | VM import (h2kvm → Kairon) | Stable (verified live, 2026-10-07) |
 | Multi-node live migration on Kairon | API done; hardware matrix needs a second node |
-| Release artifacts (v0.4.1) | Four binaries, `SHA256SUMS` (cosign-signed) and an SBOM on GitHub; macOS binaries not Developer ID signed; container image on a private GHCR package, see [docs/deploy.md](docs/deploy.md#container-image) |
+| Release artifacts | No GitHub release or tag is published right now (the `Release` workflow builds four binaries, `SHA256SUMS` with a cosign bundle and an SBOM on a `v*` tag); macOS binaries would not be Developer ID signed; container images `0.4.1`, `0.5.0`, `0.6.0` on a private GHCR package, see [docs/deploy.md](docs/deploy.md#container-image) |
 
 ---
 
@@ -231,7 +235,7 @@ Helm, plain manifests, the production checklist and the standalone client tarbal
 ## Develop
 
 ```bash
-# needs a checkout of zyvorai/zyvor-guestkit at ./guestkit (the commit pinned as GUESTKIT_REF in .github/workflows/ci.yml)
+# needs a checkout of zyvorai/zyvor-guestkit at ./guestkit (git checkout the commit pinned as GUESTKIT_REF in .github/workflows/ci.yml)
 # and a built console (the binary embeds frontend/dist):
 (cd frontend && npm ci && npm run build)
 make ci                                 # fmt check, clippy, script lint, tests (RUST_MIN_STACK is set for you)
