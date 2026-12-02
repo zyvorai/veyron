@@ -445,3 +445,79 @@ pub async fn assemble_rdp_access(
         nodes: node_ips,
     })
 }
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    #[test]
+    fn suggest_starts_at_rdp_range_start() {
+        assert_eq!(
+            suggest_rdp_node_port(&HashSet::new()),
+            Some(RDP_NODEPORT_RANGE_START)
+        );
+    }
+
+    #[test]
+    fn suggest_skips_used_ports() {
+        let used: HashSet<i32> = [30_100, 30_101, 30_103].into_iter().collect();
+        assert_eq!(suggest_rdp_node_port(&used), Some(30_102));
+    }
+
+    #[test]
+    fn suggest_falls_back_to_full_nodeport_range_when_rdp_range_is_full() {
+        let used: HashSet<i32> = (RDP_NODEPORT_RANGE_START..=RDP_NODEPORT_RANGE_END).collect();
+        assert_eq!(suggest_rdp_node_port(&used), Some(30_000));
+    }
+
+    #[test]
+    fn suggest_returns_none_when_every_nodeport_is_used() {
+        let used: HashSet<i32> = (30_000..=32_767).collect();
+        assert_eq!(suggest_rdp_node_port(&used), None);
+    }
+
+    #[test]
+    fn validate_node_port_bounds() {
+        assert!(validate_node_port(30_000).is_ok());
+        assert!(validate_node_port(32_767).is_ok());
+        for bad in [29_999, 32_768, 0, -1, i32::MIN, i32::MAX, 3389] {
+            let err = validate_node_port(bad).unwrap_err().to_string();
+            assert!(err.contains("30000") && err.contains("32767"), "{err}");
+            assert!(err.contains(&bad.to_string()), "{err}");
+        }
+    }
+
+    #[test]
+    fn node_port_from_service_handles_missing_pieces() {
+        assert_eq!(rdp_node_port_from_service(&Service::default()), None);
+
+        let svc = Service {
+            spec: Some(ServiceSpec::default()),
+            ..Default::default()
+        };
+        assert_eq!(rdp_node_port_from_service(&svc), None);
+
+        let mut svc = svc;
+        svc.spec = Some(ServiceSpec {
+            ports: Some(vec![
+                ServicePort {
+                    port: 1,
+                    ..Default::default()
+                },
+                ServicePort {
+                    port: 3389,
+                    node_port: Some(30_150),
+                    ..Default::default()
+                },
+                ServicePort {
+                    port: 2,
+                    node_port: Some(30_151),
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        });
+        // First port that actually carries a node port wins.
+        assert_eq!(rdp_node_port_from_service(&svc), Some(30_150));
+    }
+}
