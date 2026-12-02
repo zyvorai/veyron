@@ -49,8 +49,8 @@ We welcome feature suggestions! Please create an issue with:
    cargo fmt --all -- --check
    cargo clippy --all-targets -- -D warnings
    ```
-   The build needs a checkout of `zyvorai/zyvor-guestkit` at `./guestkit` (the commit pinned as `GUESTKIT_REF` in
-   `.github/workflows/ci.yml`). CI also runs the console's `npm run lint` and `npm test`, the Go operator's `go vet` and
+   The build needs a checkout of `zyvorai/zyvor-guestkit` at `./guestkit`, checked out at the commit pinned as `GUESTKIT_REF` in
+   `.github/workflows/ci.yml` (GuestKit `main` also builds, but CI tests the pin). CI also runs the console's `npm run lint` and `npm test`, the Go operator's `go vet` and
    `go test` (`operator/`), `cargo audit`, and a Kind + KubeVirt integration job on `main`.
 
 5. **Commit your changes**

@@ -3,12 +3,16 @@
 # Deploy
 
 Ways to run Veyron: the release binaries, a remote deploy script, Helm, or plain manifests, plus a standalone
-client tarball. The container image `ghcr.io/zyvorai/veyron:0.4.1` (and `:latest`) is published and cosign-signed, but
+client tarball. The container images `ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0`, `:0.6.0` (and `:latest`, currently 0.6.0) are published and cosign-signed, but
 the GHCR package is **private**, so pulls need `docker login ghcr.io` ([details](#container-image)).
 
 ## Release binaries
 
-Each GitHub release (v0.6.0 is the latest) carries `veyron-linux-amd64`, `veyron-linux-arm64`,
+> **No release is published right now.** On 2026-12-02 the repository has no tags and no GitHub releases (`gh api repos/zyvorai/veyron/releases` returns `[]`), and
+> `https://github.com/zyvorai/veyron/releases/download/v0.6.0/SHA256SUMS` returns 404, so the download commands below do not work yet. Build from source
+> (README, [Quickstart](../README.md#quickstart)) until a release is published.
+
+When published, each GitHub release carries `veyron-linux-amd64`, `veyron-linux-arm64`,
 `veyron-darwin-amd64`, `veyron-darwin-arm64`, `SHA256SUMS`, `SHA256SUMS.cosign.bundle` and an SPDX SBOM
 (`veyron.spdx.json`). The console is embedded. Linux builds link glibc dynamically.
 
@@ -104,6 +108,10 @@ v0.6.0; they do not manage Kairon Machines.
 
 ## 1. Remote deploy script (fastest)
 
+**Prerequisite:** a checkout of [zyvor-guestkit](https://github.com/zyvorai/zyvor-guestkit) as a sibling directory `../guestkit` (or point `GUESTKIT_SRC` at it).
+`scripts/prepare-guestkit-docker.sh` copies it into `./guestkit` for the image build, and the script stops with "guestkit/Cargo.toml missing" if it is not there.
+Use the commit pinned as `GUESTKIT_REF` in `.github/workflows/ci.yml`; `VEYRON_SKIP_GUESTKIT_PREP=1` skips the copy when `./guestkit` is already populated.
+
 Syncs the source to a cluster node over SSH, builds the images there (layer cache on by default), imports them
 into the node runtime (k3s, containerd, microk8s, minikube), and applies [`deploy/k8s.yaml`](../deploy/k8s.yaml) in
 `veyron-system`. It wraps `scripts/deploy-all-remote.sh`, which also builds and deploys the legacy Go operator
@@ -188,7 +196,7 @@ cluster; Veyron never switches to it on its own.
 
 ## 2. Helm
 
-> **Image caveat.** `ghcr.io/zyvorai/veyron:0.4.1` and `:latest` are published (`0.4.0` was not), but the `veyron` GHCR
+> **Image caveat.** `ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0`, `:0.6.0` and `:latest` are published (`0.4.0` was not), but the `veyron` GHCR
 > package is **private**: the cluster needs credentials to pull it (see [Container image](#container-image)). The chart's
 > `image.tag` defaults to `latest`, which now means 0.6.0 and moves with each release; pin `--set image.tag=0.6.0` for
 > reproducible installs. Without pull credentials, or to use your own registry, set `image.repository` / `image.tag`
@@ -253,7 +261,7 @@ for HTTPS, 30150 for the redirect), and loads these Secrets if present: `veyron-
 
 ## Container image
 
-`ghcr.io/zyvorai/veyron:0.4.1` and `:latest` are published (`0.4.0` was never published as an image). The `Release`
+`ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0`, `:0.6.0` and `:latest` are published (`0.4.0` was never published as an image; checked against the GHCR version list on 2026-12-02). The `Release`
 workflow (`.github/workflows/release.yml`) builds the image in its `docker` job with an SBOM and provenance attestation,
 pushes `:<version>` and `:latest`, and signs the digest with keyless cosign. The v0.4.1 image was pushed by re-running
 that job after the first attempt failed at the GHCR push (the `veyron` package did not yet grant this repository write

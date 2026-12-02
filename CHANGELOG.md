@@ -19,6 +19,14 @@ All notable changes to this project are documented here. The format follows
   `127.0.0.1:5151` over plain HTTP, with `--tls-cert`/`--tls-key`/`--host`/`--port`. `scripts/test-macos-server.sh` checks it offline.
 - `docs/macos-server.md`: running Veyron, Kairon and FluxVM together on one Apple Silicon Mac. The full chain has not been run end to end yet.
 
+### Documentation
+
+- README, deploy, getting-started, architecture and CONTRIBUTING checked against the code on `main`. Fixed: the licence badge said
+  Production 1.0 (the licence is 2.0); the GHCR images `0.5.0` and `0.6.0` are published, not only `0.4.1`; the README and
+  `docs/deploy.md` told readers to download v0.6.0 release binaries although the repository has no tags or releases; the GuestKit
+  prerequisite (`./guestkit` at `GUESTKIT_REF`, or `../guestkit` for the remote deploy script) is now stated where the build is
+  described; the CLI scope note said v0.4.1 instead of v0.6.0.
+
 ### Removed
 
 - The `veyron::secrets` library module and the `zeroize` dependency that only it used. Nothing else in Veyron used the

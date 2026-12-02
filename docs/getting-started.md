@@ -38,10 +38,10 @@ The remote script syncs the source to a node, builds the images there and applie
 ```
 
 Or use the Helm chart in [`charts/veyron`](../charts/veyron) (see [deploy.md](deploy.md)). Mind the image
-caveat there: `ghcr.io/zyvorai/veyron:0.4.1` (and `latest`) is published, but the GHCR package is private, so the cluster
+caveat there: `ghcr.io/zyvorai/veyron:0.6.0` (and `latest`) is published, but the GHCR package is private, so the cluster
 needs pull credentials (`imagePullSecrets`; see [Container image](deploy.md#container-image)), or build from source with the
-script above. The release binaries ([deploy.md](deploy.md#release-binaries), checksum-verified and cosign-signed checksums)
-run the API and console outside the cluster.
+script above. A binary built from source (see the README Quickstart) runs the API and console outside the cluster; no
+GitHub release binaries are published at the moment ([deploy.md](deploy.md#release-binaries)).
 
 For the browser console, guest commands and VM-state snapshots, Veyron talks to each node's
 kairon-node relay. Give it the address template and token in an optional Secret. Keep `{node_ip}`
