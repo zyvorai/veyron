@@ -296,6 +296,27 @@ impl IPAMManager {
         self.allocations.get(id)
     }
 
+    /// Release an allocation and return its IP to the pool.
+    ///
+    /// Returns `Ok(true)` if the allocation was active and is now released,
+    /// `Ok(false)` if it was already released, and an error if the ID is unknown.
+    /// The allocation record is kept so history stays queryable.
+    pub fn release_allocation(&mut self, id: &str) -> anyhow::Result<bool> {
+        let allocation = self
+            .allocations
+            .get_mut(id)
+            .ok_or_else(|| anyhow::anyhow!("allocation {} not found", id))?;
+        if allocation.status == AllocationStatus::Available {
+            return Ok(false);
+        }
+        allocation.release();
+        let pool_id = allocation.pool_id.clone();
+        if let Some(pool) = self.pools.get_mut(&pool_id) {
+            pool.allocated_count = pool.allocated_count.saturating_sub(1);
+        }
+        Ok(true)
+    }
+
     pub fn allocation_count(&self) -> usize {
         self.allocations.len()
     }
@@ -824,5 +845,42 @@ mod tests {
     fn test_allocation_status_equality() {
         assert_eq!(AllocationStatus::Allocated, AllocationStatus::Allocated);
         assert_ne!(AllocationStatus::Allocated, AllocationStatus::Available);
+    }
+
+    #[test]
+    fn test_manager_release_allocation() {
+        let mut manager = IPAMManager::new();
+        let pool = IPPool::new(
+            "pool-1",
+            "10.0.1.0/24",
+            IpAddr::V4(Ipv4Addr::new(10, 0, 1, 10)),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 1, 20)),
+            11,
+        );
+        let pool_id = manager.add_pool(pool);
+        let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 1, 10));
+        let id = manager
+            .add_allocation(IPAllocation::new(&pool_id, ip, "vm-1"))
+            .unwrap();
+        assert_eq!(manager.total_allocated(), 1);
+
+        assert!(manager.release_allocation(&id).unwrap());
+        assert_eq!(manager.total_allocated(), 0);
+        assert!(!manager.get_allocation(&id).unwrap().is_active());
+        // Second release is a no-op and must not underflow the pool count.
+        assert!(!manager.release_allocation(&id).unwrap());
+        assert_eq!(manager.total_allocated(), 0);
+
+        // The released IP can be handed out again.
+        manager
+            .add_allocation(IPAllocation::new(&pool_id, ip, "vm-2"))
+            .unwrap();
+        assert_eq!(manager.total_allocated(), 1);
+    }
+
+    #[test]
+    fn test_manager_release_unknown_allocation() {
+        let mut manager = IPAMManager::new();
+        assert!(manager.release_allocation("nope").is_err());
     }
 }
