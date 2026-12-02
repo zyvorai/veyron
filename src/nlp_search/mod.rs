@@ -266,3 +266,143 @@ impl std::fmt::Display for Operator {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_and_unrelated_queries_yield_no_filters() {
+        assert!(SearchQuery::parse("").is_empty());
+        assert!(SearchQuery::parse("   ").is_empty());
+        assert!(SearchQuery::parse("hello world").is_empty());
+        assert_eq!(SearchQuery::parse("hello world").describe(), "");
+    }
+
+    #[test]
+    fn status_keywords_map_to_filters_case_insensitively() {
+        assert_eq!(
+            SearchQuery::parse("RUNNING vms").describe(),
+            "status=Running"
+        );
+        assert_eq!(
+            SearchQuery::parse("stopped vms").describe(),
+            "status=Stopped"
+        );
+        assert_eq!(
+            SearchQuery::parse("shut down vms").describe(),
+            "status=Stopped"
+        );
+        assert_eq!(SearchQuery::parse("failed vms").describe(), "status=Failed");
+        assert_eq!(
+            SearchQuery::parse("vms in error").describe(),
+            "status=Failed, namespace=error"
+        );
+    }
+
+    #[test]
+    fn running_takes_precedence_over_other_status_words() {
+        assert_eq!(
+            SearchQuery::parse("running or stopped or failed").describe(),
+            "status=Running"
+        );
+    }
+
+    #[test]
+    fn cpu_threshold_operators() {
+        let q = SearchQuery::parse("vms using more than 80% cpu");
+        assert_eq!(q.describe(), "cpu GreaterThan 80%");
+        let q = SearchQuery::parse("cpu usage > 90");
+        assert_eq!(q.describe(), "cpu GreaterThan 90%");
+        let q = SearchQuery::parse("cpu below 10");
+        assert_eq!(q.describe(), "cpu LessThan 10%");
+        let q = SearchQuery::parse("under 5% cpu");
+        assert_eq!(q.describe(), "cpu LessThan 5%");
+    }
+
+    #[test]
+    fn memory_threshold_is_independent_of_cpu() {
+        let q = SearchQuery::parse("memory over 70 cpu under 20");
+        assert_eq!(q.describe(), "cpu LessThan 20%, memory GreaterThan 70%");
+    }
+
+    #[test]
+    fn threshold_without_number_is_ignored() {
+        assert!(SearchQuery::parse("cpu more than lots").is_empty());
+        assert!(SearchQuery::parse("cpu").is_empty());
+    }
+
+    #[test]
+    fn os_filter_picks_first_known_os_only() {
+        assert_eq!(SearchQuery::parse("ubuntu vms").describe(), "os=ubuntu");
+        // "ubuntu" is listed before "debian": only one OS filter is emitted.
+        assert_eq!(
+            SearchQuery::parse("debian and ubuntu").describe(),
+            "os=ubuntu"
+        );
+        assert!(SearchQuery::parse("freebsd vms").is_empty());
+    }
+
+    #[test]
+    fn namespace_and_node_extraction() {
+        let q = SearchQuery::parse("ubuntu vms in production namespace");
+        assert_eq!(q.describe(), "os=ubuntu, namespace=production");
+        let q = SearchQuery::parse("vms on node worker-1.example");
+        assert_eq!(q.describe(), "node=worker-1.example");
+        let q = SearchQuery::parse("ns team-a");
+        assert_eq!(q.describe(), "namespace=team-a");
+    }
+
+    #[test]
+    fn sort_fields() {
+        for (q, want) in [
+            ("sort by cpu", "sort=Cpu"),
+            ("vms by memory", "sort=Memory"),
+            ("sort by name", "sort=Name"),
+            ("list by age", "sort=Age"),
+        ] {
+            assert_eq!(SearchQuery::parse(q).describe(), want, "query {q:?}");
+        }
+    }
+
+    #[test]
+    fn limit_parsing_including_overflow() {
+        assert_eq!(SearchQuery::parse("top 5").limit, Some(5));
+        assert_eq!(SearchQuery::parse("first 12 vms").limit, Some(12));
+        assert_eq!(SearchQuery::parse("limit 3").limit, Some(3));
+        assert_eq!(SearchQuery::parse("top").limit, None);
+        // Larger than usize: must not panic, just be ignored.
+        assert_eq!(
+            SearchQuery::parse("top 99999999999999999999999999").limit,
+            None
+        );
+    }
+
+    #[test]
+    fn describe_combines_everything_in_a_stable_order() {
+        let q = SearchQuery::parse("running ubuntu vms in prod cpu over 80 sort by cpu top 3");
+        assert_eq!(
+            q.describe(),
+            "status=Running, cpu GreaterThan 80%, os=ubuntu, namespace=prod, sort=Cpu, limit=3"
+        );
+        assert!(!q.is_empty());
+    }
+
+    #[test]
+    fn very_long_and_non_ascii_input_does_not_panic() {
+        let long = "cpu over 1 ".repeat(20_000);
+        let _ = SearchQuery::parse(&long);
+        let _ = SearchQuery::parse("ünïcödé 虚拟机 cpu > 50 🚀");
+    }
+
+    #[test]
+    fn operator_and_status_display() {
+        assert_eq!(Operator::GreaterThan.to_string(), ">");
+        assert_eq!(Operator::LessThan.to_string(), "<");
+        assert_eq!(Operator::Equal.to_string(), "=");
+        assert_eq!(Operator::GreaterOrEqual.to_string(), ">=");
+        assert_eq!(Operator::LessOrEqual.to_string(), "<=");
+        assert_eq!(StatusFilter::Any.to_string(), "Any");
+        assert_eq!(StatusFilter::Failed.to_string(), "Failed");
+    }
+}

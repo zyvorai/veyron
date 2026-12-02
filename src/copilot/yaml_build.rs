@@ -333,3 +333,76 @@ fn parse_k8s_memory(s: &str) -> f64 {
         0.0
     }
 }
+
+#[cfg(test)]
+mod parse_tests {
+    use super::*;
+
+    #[test]
+    fn empty_query_gives_defaults() {
+        let r = parse_spec_from_query("");
+        assert_eq!(r.name.as_deref(), Some("copilot-vm"));
+        assert!(r.template.is_none() && r.cpus.is_none());
+        assert!(r.memory.is_none() && r.disk_size.is_none());
+        assert!(r.namespace.is_none() && r.storage_class.is_none());
+    }
+
+    #[test]
+    fn template_selection_is_case_insensitive_and_ordered() {
+        let t = |q: &str| parse_spec_from_query(q).template;
+        assert_eq!(t("Windows 11 desktop").as_deref(), Some("windows-11"));
+        assert_eq!(t("windows-11").as_deref(), Some("windows-11"));
+        assert_eq!(t("Windows Server 2022").as_deref(), Some("windows-2022"));
+        assert_eq!(t("windows server 2019").as_deref(), Some("windows-2019"));
+        assert_eq!(t("a windows box").as_deref(), Some("windows-2025"));
+        assert_eq!(t("ubuntu 26 vm").as_deref(), Some("ubuntu-26.04"));
+        assert_eq!(t("ubuntu 22 vm").as_deref(), Some("ubuntu-22.04"));
+        assert_eq!(t("plain ubuntu").as_deref(), Some("ubuntu-24.04"));
+        assert_eq!(t("postgres host").as_deref(), Some("ubuntu-24.04"));
+        assert_eq!(t("something else"), None);
+    }
+
+    #[test]
+    fn cpu_count_is_read_after_the_keyword() {
+        assert_eq!(parse_spec_from_query("cpu 4").cpus, Some(4));
+        assert_eq!(parse_spec_from_query("vm with cores: 8").cpus, Some(8));
+        assert_eq!(parse_spec_from_query("cpu").cpus, None);
+        assert_eq!(parse_spec_from_query("cpu many").cpus, None);
+    }
+
+    #[test]
+    fn cpu_number_overflow_is_ignored_not_a_panic() {
+        assert_eq!(parse_spec_from_query("cpu 99999999999999999999").cpus, None);
+    }
+
+    #[test]
+    fn memory_extraction() {
+        assert_eq!(extract_memory("32gb ram").as_deref(), Some("32Gi"));
+        assert_eq!(extract_memory("16 gb").as_deref(), Some("16Gi"));
+        assert_eq!(extract_memory("8gb").as_deref(), Some("8Gi"));
+        assert_eq!(extract_memory("12gb").as_deref(), Some("12Gi"));
+        assert_eq!(extract_memory("6gi").as_deref(), Some("6gi"));
+        assert_eq!(extract_memory("lots of ram"), None);
+    }
+
+    #[test]
+    fn disk_extraction() {
+        assert_eq!(extract_disk_gb("500gb disk").as_deref(), Some("500Gi"));
+        assert_eq!(extract_disk_gb("250 gb").as_deref(), Some("250Gi"));
+        assert_eq!(extract_disk_gb("40gb").as_deref(), Some("40Gi"));
+        assert_eq!(extract_disk_gb("41gb"), None);
+    }
+
+    #[test]
+    fn memory_unit_parsers() {
+        assert_eq!(parse_gi("8Gi"), 8.0);
+        assert_eq!(parse_gi(" 4gb "), 4.0);
+        assert_eq!(parse_gi("junkGi"), 0.0);
+        assert_eq!(parse_gi("512Mi"), 0.0);
+        assert_eq!(parse_k8s_memory("1024Mi"), 1.0);
+        assert_eq!(parse_k8s_memory("2097152Ki"), 2.0);
+        assert_eq!(parse_k8s_memory("3Gi"), 3.0);
+        assert_eq!(parse_k8s_memory("3G"), 0.0);
+        assert_eq!(parse_k8s_memory(""), 0.0);
+    }
+}
