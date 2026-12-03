@@ -146,7 +146,7 @@ Until a release is published again, build the binary yourself. The build needs R
 ```bash
 git clone https://github.com/zyvorai/veyron.git && cd veyron
 git clone https://github.com/zyvorai/zyvor-guestkit guestkit
-(cd guestkit && git checkout 7736c26de254e81576503ff1d71530206716b4ae)   # GUESTKIT_REF in .github/workflows/ci.yml
+(cd guestkit && git fetch origin 7736c26de254e81576503ff1d71530206716b4ae && git checkout 7736c26de254e81576503ff1d71530206716b4ae)   # GUESTKIT_REF in .github/workflows/ci.yml
 (cd frontend && npm ci && npm run build)                                 # the binary embeds frontend/dist
 RUST_MIN_STACK=8388608 cargo build --release --bin veyron               # target/release/veyron
 target/release/veyron --version                                          # veyron 0.6.0
@@ -173,7 +173,7 @@ context and stops if it is missing:
 
 ```bash
 git clone https://github.com/zyvorai/veyron.git && git clone https://github.com/zyvorai/zyvor-guestkit guestkit   # GuestKit as a sibling of veyron/
-(cd guestkit && git checkout 7736c26de254e81576503ff1d71530206716b4ae) && cd veyron
+(cd guestkit && git fetch origin 7736c26de254e81576503ff1d71530206716b4ae && git checkout 7736c26de254e81576503ff1d71530206716b4ae) && cd veyron
 ./scripts/deploy-remote.sh <node-host> <ssh-user>     # build on the node, deploy to veyron-system
 ```
 
@@ -235,7 +235,7 @@ Helm, plain manifests, the production checklist and the standalone client tarbal
 ## Develop
 
 ```bash
-# needs a checkout of zyvorai/zyvor-guestkit at ./guestkit (git checkout the commit pinned as GUESTKIT_REF in .github/workflows/ci.yml)
+# needs a checkout of zyvorai/zyvor-guestkit at ./guestkit (git fetch origin and git checkout the commit pinned as GUESTKIT_REF in .github/workflows/ci.yml; a plain clone does not include it)
 # and a built console (the binary embeds frontend/dist):
 (cd frontend && npm ci && npm run build)
 make ci                                 # fmt check, clippy, script lint, tests (RUST_MIN_STACK is set for you)

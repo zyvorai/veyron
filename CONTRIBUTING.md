@@ -368,9 +368,11 @@ RUST_LOG=debug cargo run -- command
    `CHANGELOG.md` entries from `[Unreleased]` under the new version. Merge that through a pull request.
 2. Tag the merge commit and push the tag: `git tag -a v0.4.2 -m "Veyron 0.4.2" && git push origin v0.4.2`. Pushing a `v*`
    tag starts `.github/workflows/release.yml`.
-3. The workflow builds the console, runs lint and tests, then runs two jobs in parallel after the tests:
-   `build` produces the four binaries (`veyron-{linux,darwin}-{amd64,arm64}`), and `docker` builds and pushes
-   `ghcr.io/zyvorai/veyron:<version>` and `:latest` with an SBOM and provenance, then signs the digest with keyless cosign.
+3. The workflow checks that the tag matches `Cargo.toml` and `charts/veyron/Chart.yaml` (`version`, `appVersion`), builds
+   the console, runs lint and tests, and stops if any of that fails. `build` then produces the four binaries
+   (`veyron-{linux,darwin}-{amd64,arm64}`); after it, `docker` builds and pushes `ghcr.io/zyvorai/veyron:<version>` (and
+   `:latest`, except for a tag with a hyphen such as `v1.2.3-rc.1`, which also becomes a GitHub pre-release) with an SBOM
+   and provenance, then signs the digest with keyless cosign.
    The `release` job needs only `build` (since PR #59): it writes `SHA256SUMS`, an SPDX SBOM and a cosign bundle for
    `SHA256SUMS`, and creates the GitHub Release with the binaries and those files. The macOS binaries are not signed or notarized.
 4. **If the image push fails** (`permission_denied: write_package`), the GitHub Release is still created, because `release`

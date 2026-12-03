@@ -263,7 +263,7 @@ for HTTPS, 30150 for the redirect), and loads these Secrets if present: `veyron-
 
 `ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0`, `:0.6.0` and `:latest` are published (`0.4.0` was never published as an image; checked against the GHCR version list on 2026-12-02). The `Release`
 workflow (`.github/workflows/release.yml`) builds the image in its `docker` job with an SBOM and provenance attestation,
-pushes `:<version>` and `:latest`, and signs the digest with keyless cosign. The v0.4.1 image was pushed by re-running
+pushes `:<version>` and `:latest` (not `:latest` for a pre-release tag with a hyphen), and signs the digest with keyless cosign. The v0.4.1 image was pushed by re-running
 that job after the first attempt failed at the GHCR push (the `veyron` package did not yet grant this repository write
 access). The `0.3.x` tags on GHCR are images from 2026-10-04, before the Kairon rewrite.
 
@@ -296,7 +296,7 @@ the workflow and pushes to a registry you choose:
 ./scripts/deploy-remote.sh <host> <user>          # builds docker.io/library/veyron:<version> on the node
 
 # or, anywhere with Docker (GUESTKIT_REF is pinned in .github/workflows/ci.yml)
-git clone https://github.com/zyvorai/zyvor-guestkit guestkit && git -C guestkit checkout <GUESTKIT_REF>
+git clone https://github.com/zyvorai/zyvor-guestkit guestkit && git -C guestkit fetch origin <GUESTKIT_REF> && git -C guestkit checkout <GUESTKIT_REF>
 docker build -t registry.example.com/veyron:0.6.0 . && docker push registry.example.com/veyron:0.6.0
 ```
 

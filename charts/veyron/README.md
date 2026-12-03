@@ -92,10 +92,14 @@ optional environment on the same container.
 
 `charts/veyron-operator` is a separate chart for the Go operator that manages KubeVirt `VirtualMachine`s through the
 `veyron.io` CRDs. It is not used with the Kairon engine (the default) and is only relevant with `VEYRON_VM_BACKEND=kubevirt`.
-The release workflow builds no operator image; `scripts/deploy-all-remote.sh` builds `veyron-operator:latest` on the node.
+The release workflow builds no operator image, so the chart's default (`ghcr.io/zyvorai/veyron-operator` at the chart's
+`appVersion`) is not something a release provides: build the image from `operator/` and point the chart at it.
+`scripts/deploy-all-remote.sh` builds `veyron-operator:latest` on the node.
 
 ```bash
-helm install veyron-operator ./charts/veyron-operator -n veyron-system
+docker build -t registry.example.com/veyron-operator:0.3.0 operator/ && docker push registry.example.com/veyron-operator:0.3.0
+helm install veyron-operator ./charts/veyron-operator -n veyron-system \
+  --set image.repository=registry.example.com/veyron-operator --set image.tag=0.3.0
 ```
 
 CRDs remain under **`veyron.io`**; only Kubernetes object names use the Veyron brand.
