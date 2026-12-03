@@ -7,7 +7,7 @@
 [![CI](https://github.com/zyvorai/veyron/actions/workflows/ci.yml/badge.svg)](https://github.com/zyvorai/veyron/actions/workflows/ci.yml)
 [![License: Zyvor Production 2.0](https://img.shields.io/badge/License-Zyvor_Production_2.0-1d1d1f.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-one_binary-dea584?logo=rust)](Cargo.toml)
-[![Engine: Kairon](https://img.shields.io/badge/Engine-Kairon-0071e3)](https://github.com/zyvorai/kairon)
+[![Engine: Kairon](https://img.shields.io/badge/Engine-Kairon-0071e3)](https://github.com/zyvorai/zyvor-kairon)
 [![Website](https://img.shields.io/badge/Website-zyvorai.github.io%2Fveyron-2997ff)](https://zyvorai.github.io/veyron/)
 
 [![Book a demo](https://img.shields.io/badge/Book_a_demo-0071e3?style=for-the-badge)](https://zyvor.dev/schedule?utm_source=github&utm_medium=veyron&utm_campaign=readme_hero)
@@ -18,7 +18,7 @@
 
 ### Real VMs. No pods pretending.
 
-**Veyron is the command center for virtual machines on Kubernetes.** A browser console, an HTTPS API and a CLI in one Rust binary. Underneath, [Kairon](https://github.com/zyvorai/kairon) and [FluxVM](https://github.com/zyvorai/fluxvm) run every VM straight on KVM: no `virt-launcher` pod, no libvirt, no operator zoo.
+**Veyron is the command center for virtual machines on Kubernetes.** A browser console, an HTTPS API and a CLI in one Rust binary. Underneath, [Kairon](https://github.com/zyvorai/zyvor-kairon) and [FluxVM](https://github.com/zyvorai/zyvor-fluxvm) run every VM straight on KVM: no `virt-launcher` pod, no libvirt, no operator zoo.
 
 **0 pods per VM** · **7.4x faster to SSH than KubeVirt** · **4 hypervisors** · **Day-2 ops built in** · **SSO, RBAC and a SOC**
 
@@ -40,7 +40,7 @@ KubeVirt turns every VM into a Pod. That means a scheduler round-trip, an image 
 
 ![Kairon vs KubeVirt benchmark: 14x lighter idle control plane, 2.9x faster to SSH for one VM, 7.4x for five, 10 of 10 vs 0 of 10 at ten](docs/assets/readme-benchmark.jpg)
 
-Same node, same Ubuntu 24.04 image, same 1 vCPU / 512 MiB guest, same readiness probe (the guest's SSH banner), one script driving both, run back to back on 2026-10-04 against **KubeVirt v1.9.0**. Method, raw JSON and caveats: [Kairon benchmark](https://github.com/zyvorai/kairon/blob/main/docs/benchmarks/kairon-vs-kubevirt.md).
+Same node, same Ubuntu 24.04 image, same 1 vCPU / 512 MiB guest, same readiness probe (the guest's SSH banner), one script driving both, run back to back on 2026-10-04 against **KubeVirt v1.9.0**. Method, raw JSON and caveats: [Kairon benchmark](https://github.com/zyvorai/zyvor-kairon/blob/main/docs/benchmarks/kairon-vs-kubevirt.md).
 
 To be fair about it: **per-VM memory is the same** (both run the same QEMU), and the N=10 run was on a shared lab host, so read it as "the pod-per-VM path breaks first under pressure", not as KubeVirt's density ceiling. The win is the control plane and the start path, and that is exactly the part you wait on.
 
@@ -112,7 +112,7 @@ A frosted top nav with mega-menus, a ⌘K palette for everything, a live fleet m
 | You need ISOs and golden images without CDI | **An image catalog on Kairon:** upload ISOs and disk images from the console or API, publish versioned `MachineImage`s, install Windows or Linux from an ISO, and keep root disks on a PVC. |
 | Everyone shares one admin password | **Admin, write and read-only roles**, multiple keys, local accounts and OIDC SSO with Keycloak, Okta, Auth0 or Azure AD. |
 | Security finds exposed VMs after the fact | **A built-in SOC:** detections for public RDP and SSH, policy gaps and drift, export to Elastic, Splunk, Sentinel and QRadar. |
-| You're leaving VMware, Hyper-V or Azure | **VM import:** [h2kvm](https://github.com/zyvorai/h2kvm) fixes each guest offline and `--deploy-kairon` boots it as a Kairon `Machine` through `POST /api/v1/imports`. No KubeVirt, no CDI. Or use the console's import form. |
+| You're leaving VMware, Hyper-V or Azure | **VM import:** [h2kvm](https://github.com/zyvorai/zyvor-h2kvm) fixes each guest offline and `--deploy-kairon` boots it as a Kairon `Machine` through `POST /api/v1/imports`. No KubeVirt, no CDI. Or use the console's import form. |
 | You want AI help without giving a bot the keys | **Veyron AI:** an MCP server, incident investigations and forecasts, where every change is a proposal a human approves. |
 
 ![Capabilities at a glance: Run, Protect, Observe, Secure, Veyron AI](docs/assets/readme-capabilities.jpg)
@@ -135,9 +135,19 @@ An operator that asks first: it reads your cluster with your permissions, invest
 
 ## Quickstart
 
-On a Kubernetes cluster whose VM hosts run [Kairon](https://github.com/zyvorai/kairon) (a Kairon release with `v1beta1` CRDs; see [docs/deploy.md](docs/deploy.md#kairon-settings)).
+Today there is nothing of Veyron to download anonymously: no GitHub release, and the container image is private. You build it from source.
 
-**Build from source.** Veyron `0.6.0` is the version in `Cargo.toml`. As of 2026-12-02 the repository has no tags and no GitHub releases, so the
+### Prerequisites
+
+- A Kubernetes cluster (k3s works well) whose VM hosts are Linux with `/dev/kvm`.
+- [FluxVM](https://github.com/zyvorai/zyvor-fluxvm) on each VM host. It has no Linux release today, so it is also built from source ([FluxVM quickstart](https://github.com/zyvorai/zyvor-fluxvm#quickstart)).
+- [Kairon](https://github.com/zyvorai/zyvor-kairon) in the cluster, serving `v1beta1` CRDs (the public Helm chart `oci://ghcr.io/zyvorai/charts/kairon` `0.10.6` does), plus an image cache on every VM host that UID 65532 can write. Commands: [Getting started, step 1](docs/getting-started.md#1-install-kairon); settings: [docs/deploy.md](docs/deploy.md#kairon-settings).
+- To build: `git`, a C toolchain, `pkg-config` and OpenSSL headers (Debian/Ubuntu: `sudo apt-get install -y git curl build-essential pkg-config libssl-dev`). A local binary also needs Rust 1.85 or newer from [rustup](https://rustup.rs) and Node 22 (Ubuntu 24.04's own `nodejs` package is older).
+- For the in-cluster route: `kubectl`, SSH and `rsync` access to one node with `sudo`, and **about 12 GB of RAM plus swap on that node. The image build takes about an hour on 4 vCPUs**; a 6 GB node without swap ran out of memory.
+
+### Option 1: build the binary
+
+Veyron `0.6.0` is the version in `Cargo.toml`. As of 2026-12-02 the repository has no tags and no GitHub releases, so the
 release-binary download URLs return 404; the `Release` workflow (`.github/workflows/release.yml`) builds the four binaries and an SBOM when a `v*` tag is pushed.
 Until a release is published again, build the binary yourself. The build needs Rust 1.85 or newer, Node 22 for the console it embeds, and a checkout of
 [GuestKit](https://github.com/zyvorai/zyvor-guestkit) at `./guestkit` (a path dependency in `Cargo.toml`). CI builds against the commit pinned as
@@ -155,16 +165,19 @@ target/release/veyron --version                                          # veyro
 If a release is published later, verify `SHA256SUMS` (and its cosign bundle) before running anything; see [docs/deploy.md](docs/deploy.md#release-binaries).
 
 The binary reads your kubeconfig (`KUBECONFIG`, `--namespace`/`VEYRON_NAMESPACE`). To run the API and console from it
-on a workstation or VM (the same server the in-cluster Deployment runs, `veyron api-serve`; use `veyron` as `target/release/veyron`):
+on a workstation or VM (the same server the in-cluster Deployment runs, `veyron api-serve`):
 
 ```bash
 export VEYRON_API_KEY="$(openssl rand -hex 24)"          # required, or every request answers 503
 export VEYRON_JWT_SECRET="$(openssl rand -hex 32)" VEYRON_JWT_ISSUER=veyron   # needed for console sign-in
-veyron api-serve --host 127.0.0.1 --port 5151 --tls --tls-cert tls.crt --tls-key tls.key
-# console: https://127.0.0.1:5151/console   (omit --tls only behind a TLS-terminating proxy)
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -keyout tls.key -out tls.crt   # self-signed, for a first try
+target/release/veyron api-serve --host 127.0.0.1 --port 5151 --tls --tls-cert tls.crt --tls-key tls.key
+# console: https://127.0.0.1:5151/console   user admin, password = $VEYRON_API_KEY (omit --tls only behind a TLS-terminating proxy)
 ```
 
-**In the cluster.** The container images `ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0` and `:0.6.0` (also tagged `latest`, currently 0.6.0) are published and cosign-signed
+### Option 2: run it in the cluster
+
+The container images `ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0` and `:0.6.0` (also tagged `latest`, currently 0.6.0) are published and cosign-signed
 (checked 2026-12-02 in the GHCR package's version list), but the `veyron` GHCR package is **private**, so pulling needs `docker login ghcr.io` with a token that
 has `read:packages` (and, in Kubernetes, an `imagePullSecret`; set `imagePullSecrets` in the Helm values). `0.4.0` was never published as an image. The Helm
 chart's default tag is `latest`; pin `image.tag` for reproducible installs (the older 2026-10-04 pre-Kairon images are the `0.3.x` tags). To deploy without a
@@ -185,10 +198,32 @@ curl -sk -H "X-API-Key: ${VEYRON_API_KEY:-Admin@321}" -H 'Content-Type: applicat
   -d '{"name":"demo","template":"ubuntu-24.04","cpus":2,"memory":"4Gi"}'
 ```
 
+First success is the new `demo` VM reaching `Running` in the console. If it stops in `Error`, check the image cache and its ownership.
+
 > **CLI scope in v0.6.0.** The VM commands of the CLI (`veyron create`, `list`, `start`, `snapshot-*`, `tui`, and so on) talk to
 > the Kubernetes API directly and create, list and change **KubeVirt `VirtualMachine`s**; they do not go through the Kairon
 > backend. To manage Kairon `Machine`s use the console, the API, or the MCP bridge (`veyron mcp`). `veyron api-serve` is what
 > serves the console and API, and honours Kairon.
+
+### Uninstall
+
+Delete the VMs you created through Veyron first; they are Kairon `Machine`s and are not removed with Veyron. For an install made by `deploy-remote.sh`:
+
+```bash
+kubectl delete namespace veyron-system          # also deletes the image-store PVC and its uploads
+kubectl delete clusterrole veyron veyron-operator
+kubectl delete clusterrolebinding veyron veyron-operator
+kubectl get crd -o name | grep '\.veyron\.io$' | xargs -r kubectl delete
+```
+
+The script also leaves the built images and a source copy in `~/.deployment/veyron` on the node, the credentials file `~/.config/veyron/hosts/<host>.env` on the machine that ran it, and, on Cilium clusters, the egress policies from `deploy/k8s/bootstrap/`. For a Helm install use `helm uninstall veyron -n veyron-system` (the image-store PVC is kept). For a local binary, stop it and delete the checkout. Kairon and FluxVM stay installed.
+
+### Limits
+
+- No release binaries, no public container image.
+- The CLI's VM commands manage KubeVirt VMs only (see above); use the console, API or MCP bridge for Kairon.
+- Consoles, guest exec, logs and VM-state snapshots need the kairon-node relay Secret ([Getting started](docs/getting-started.md#2-deploy-veyron)).
+- Multi-node live migration has not been run on a hardware matrix; see [Maturity](#maturity).
 
 Helm, plain manifests, the production checklist and the standalone client tarball are covered in [docs/deploy.md](docs/deploy.md). The first VM, end to end: [docs/getting-started.md](docs/getting-started.md).
 
@@ -251,12 +286,12 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately 
 | Product | Role next to Veyron |
 |---|---|
 | **Veyron** | The console, API and CLI for VMs on Kubernetes |
-| **[Kairon](https://github.com/zyvorai/kairon)** | The VM engine: `Machine`s on FluxVM and KVM, without KubeVirt |
-| **[h2kvm](https://github.com/zyvorai/h2kvm)** | Offline guest repair and conversion from vSphere, ESXi, Azure and disk files, landing on Kairon via Veyron |
-| **[FluxVM](https://github.com/zyvorai/fluxvm)** | The VMM layer under Kairon: QEMU, Cloud Hypervisor, Firecracker and its own hypervisor behind one REST API |
+| **[Kairon](https://github.com/zyvorai/zyvor-kairon)** | The VM engine: `Machine`s on FluxVM and KVM, without KubeVirt |
+| **[h2kvm](https://github.com/zyvorai/zyvor-h2kvm)** | Offline guest repair and conversion from vSphere, ESXi, Azure and disk files, landing on Kairon via Veyron |
+| **[FluxVM](https://github.com/zyvorai/zyvor-fluxvm)** | The VMM layer under Kairon: QEMU, Cloud Hypervisor, Firecracker and its own hypervisor behind one REST API |
 | **[Kryton](https://github.com/zyvorai/zyvor-kryton)** | Machine API for lab and edge Windows/Linux hosts (dockur, libvirt), plus checksum-pinned golden images |
 | **[Atlas](https://github.com/zyvorai/zyvor-atlas)** | Storage control plane: Ceph snapshots, clones and S3 backups for VM disks |
-| **[Netra](https://github.com/zyvorai/netra)** | eBPF network observability: flows, drops, VM lockdown |
+| **[Netra](https://github.com/zyvorai/zyvor-netra)** | eBPF network observability: flows, drops, VM lockdown |
 | **[Paqtra](https://github.com/zyvorai/zyvor-paqtra)** | Cilium flow history, explained drops, policy posture |
 | **[GuestKit](https://github.com/zyvorai/zyvor-guestkit)** | In-guest agent: evidence, diagnosis and repair |
 
