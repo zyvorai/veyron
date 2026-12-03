@@ -42,7 +42,7 @@ echo "KubeVirt node preflight → $(hostname)"
 printf '%s\n' "────────────────────────────────────────────────"
 
 # 1) Hardware virtualization extensions (Intel VT-x / AMD-V).
-VIRT_CORES="$(grep -c -E '(vmx|svm)' /proc/cpuinfo 2>/dev/null || echo 0)"
+VIRT_CORES="$(grep -c -E '^flags[[:space:]]*:.*[[:space:]](vmx|svm)([[:space:]]|$)' /proc/cpuinfo 2>/dev/null || true)"
 if [[ "${VIRT_CORES}" -gt 0 ]]; then
   ok "Hardware virtualization: ${VIRT_CORES} core(s) with vmx/svm"
 else

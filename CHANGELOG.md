@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Install: `deploy-all-remote.sh` warns when the node has little memory for the image build, the node preflight no longer
+  counts each Intel core twice, and getting started says the Kairon image cache directory must be owned by UID 65532.
+
 ### Security
 
 - `url` updated to 2.5.9 (RUSTSEC-2026-0592, stack overflow in `Url::origin()` on nested `blob:` URLs).

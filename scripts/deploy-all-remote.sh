@@ -192,6 +192,14 @@ fi
 deploy_phase_start "🔧 Ensuring remote build prerequisites"
 deploy_ssh "${REMOTE}" bash -s <<'REMOTE_PREREQS'
 set -euo pipefail
+# The Rust link step is memory hungry: on a node with 6 GB and no swap the kernel kills rustc
+# and the build fails with only "could not compile", so say so before the long part starts.
+if [ -r /proc/meminfo ]; then
+  _mem_mib="$(awk '/^(MemTotal|SwapTotal):/{s+=$2} END{print int(s/1024)}' /proc/meminfo)"
+  if [ "${_mem_mib}" -lt 10000 ]; then
+    echo "  [prereq] warning: ${_mem_mib} MiB of RAM plus swap on this node. The image build ran out of memory at 6 GB and passed with 12 GB; if it fails with 'could not compile', add memory or temporary swap and run again." >&2
+  fi
+fi
 if command -v apt-get >/dev/null 2>&1; then
   sudo apt-get update -qq 2>/dev/null || true
   sudo apt-get install -y -qq build-essential pkg-config libssl-dev curl wget git ca-certificates 2>/dev/null || true
