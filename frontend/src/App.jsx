@@ -909,7 +909,7 @@ export default function App() {
       <main className="stage" data-tone={tone} data-page={page}>
         <Suspense fallback={<div className="empty"><div><b>Loading…</b></div></div>}>
         {page === 'mission' ? (
-          <Mission data={data} go={go} onCreate={openCreate} onConsole={openConsole} healthOk={healthOk} podSummary={podSummary} />
+          <Mission data={data} go={go} onCreate={openCreate} onConsole={openConsole} healthOk={healthOk} podSummary={podSummary} loaded={loaded('vms') && loaded('hosts')} loadError={errors.vms || errors.hosts} />
         ) : page === 'enterprise' ? (
           <EnterprisePage user={user} />
         ) : page === 'settings' ? (
@@ -941,6 +941,8 @@ export default function App() {
         ) : page === 'console' ? (
           <ConsoleHub
             vms={data.vms.rows}
+            loaded={loaded('vms')}
+            loadError={errors.vms}
             onCreate={() => {
               setPage('vms');
               openCreate();
@@ -1003,7 +1005,7 @@ export default function App() {
                 <div className="res-metrics">
                   {metrics.map(([n, label, warn]) => (
                     <div key={label} data-warn={(warn && n > 0) || undefined}>
-                      <b>{n.toLocaleString()}</b>
+                      <b>{loaded(page) ? n.toLocaleString() : '—'}</b>
                       <span>{label}</span>
                     </div>
                   ))}

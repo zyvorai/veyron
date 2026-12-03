@@ -24,7 +24,7 @@ function listJoin(items) {
   return xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 }
 
-export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary }) {
+export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, loaded = true, loadError }) {
   const vms = data.vms?.rows || [];
   const hosts = data.hosts?.rows || [];
   const run = vms.filter((v) => v.status === 'Running').length;
@@ -59,8 +59,12 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary })
   const series = useSeries({ run, cpu: cpuAvg ?? 0, mem: memGiB, alerts: alertCount });
 
   const needs = attnRows.length;
+  // Until machines and hosts have loaded once, nothing is known about the cluster.
+  const unknown = !loaded;
   const headline = !healthOk
     ? 'Can’t reach the cluster reliably.'
+    : unknown
+      ? loadError ? 'Can’t read the cluster.' : 'Checking your cluster…'
     : hot.length
       ? `${hot.length === 1 ? 'A host is' : `${hot.length} hosts are`} under pressure.`
       : needs
@@ -95,9 +99,15 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary })
           <p className="story-eyebrow">Private cloud command center</p>
           <h1>{headline}</h1>
           <p className="story-lede">
-            {run} of {vms.length} machine{vms.length === 1 ? '' : 's'} running on {hosts.length} host
-            {hosts.length === 1 ? '' : 's'}.{' '}
-            {healthOk ? 'Live from your cluster.' : 'The API is degraded; figures may be stale.'}
+            {unknown ? (
+              loadError || 'Fetching machines and hosts.'
+            ) : (
+              <>
+                {run} of {vms.length} machine{vms.length === 1 ? '' : 's'} running on {hosts.length} host
+                {hosts.length === 1 ? '' : 's'}.{' '}
+                {!healthOk ? 'The API is degraded; figures may be stale.' : loadError ? `Last refresh failed: ${loadError}` : 'Live from your cluster.'}
+              </>
+            )}
           </p>
           <div className="story-cta">
             <button className="pill" onClick={() => { go('vms'); onCreate?.(); }}>
@@ -253,7 +263,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary })
   );
 }
 
-export function ConsoleHub({ vms, onOpen, onCreate }) {
+export function ConsoleHub({ vms, onOpen, onCreate, loaded = true, loadError }) {
   const live = (vms || []).filter((v) => v.status === 'Running');
   return (
     <div className="hub-page story">
@@ -264,7 +274,15 @@ export function ConsoleHub({ vms, onOpen, onCreate }) {
           <p>Open a live screen on any running guest, right in the browser.</p>
         </Reveal>
       </section>
-      {live.length === 0 ? (
+      {live.length === 0 && !loaded ? (
+        <div className="empty" style={{ minHeight: 320 }} role={loadError ? 'alert' : 'status'}>
+          <div>
+            <EmptyArt tone="violet" />
+            <b>{loadError ? 'Couldn’t load machines' : 'Loading…'}</b>
+            <p className="lede">{loadError || 'Fetching live data from your cluster.'}</p>
+          </div>
+        </div>
+      ) : live.length === 0 ? (
         <div className="empty" style={{ minHeight: 320 }}>
           <div>
             <EmptyArt tone="violet" />

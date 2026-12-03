@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Console on phones: the menu button was outside the viewport below 430px, so no page could be navigated to; the page
+  toolbar's New button was cut off.
+- Console after a failed load: Mission Control no longer says "Your private cloud is ready" or "Live from your cluster",
+  the console hub no longer says "No running guests", summary figures show a dash instead of 0 / Off / Out of sync, and
+  DR, Gryvia, Netra, Paqtra, Monitoring, Proposals and Workflow center no longer report "Not configured" or load forever.
 - Install: `deploy-all-remote.sh` warns when the node has little memory for the image build, the node preflight no longer
   counts each Intel core twice, and getting started says the Kairon image cache directory must be owned by UID 65532.
 

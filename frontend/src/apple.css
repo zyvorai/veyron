@@ -437,6 +437,21 @@
   .res-metrics { flex-wrap: wrap; }
 }
 
+/* Phones: the actions must fit, or the menu button ends up outside the viewport. */
+@media (max-width: 480px) {
+  .gn-inner { gap: 2px; padding-left: 12px; padding-right: 8px; }
+  .gn-brand { margin-right: auto; }
+  .gn-actions { gap: 2px; }
+  .gn-search { margin-right: 0; }
+  .vy .gn-new { width: 30px; padding: 0; margin: 0 2px; justify-content: center; gap: 0; font-size: 0; }
+  .localnav-inner { height: auto; min-height: 52px; flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
+  .localnav-title { min-width: 0; font-size: 18px; }
+  .localnav .tsearch { order: 1; width: 100%; flex: 1 0 100%; }
+}
+@media (max-width: 359px) {
+  .gn-actions .gn-theme { display: none; } /* still under Account > Appearance */
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vy *, .vy *::before, .vy *::after { animation: none !important; transition-duration: 0.01ms !important; }
   .reveal { opacity: 1; transform: none; }

@@ -24,10 +24,14 @@ export function MonitoringPage() {
     setBusy(true);
     setErr('');
     try {
+      const failed = (e) => {
+        setErr(e.message || String(e));
+        return null;
+      };
       const [h, v, c] = await Promise.all([
-        api.capacityHeadroom().catch((e) => ({ error: e.message })),
-        api.platformVersions().catch(() => null),
-        api.platformCapabilities().catch(() => null),
+        api.capacityHeadroom().catch(failed),
+        api.platformVersions().catch(failed),
+        api.platformCapabilities().catch(failed),
       ]);
       setHeadroom(h);
       setVersions(v);
@@ -100,7 +104,7 @@ export function MonitoringPage() {
               })
             ) : (
               <button type="button" disabled>
-                <b>Loading…</b>
+                <b>{busy || !err ? 'Loading…' : 'Versions unavailable'}</b>
               </button>
             )}
           </div>
@@ -236,7 +240,7 @@ export function DrPage({ showToast }) {
       <section className="apple-band-paper">
         <div className="apple-chapter">
           <div className="kicker">Status</div>
-          <h2>{configured ? 'Velero reachable' : 'Not configured'}</h2>
+          <h2>{!status ? 'Checking…' : status.error ? 'Status unavailable' : configured ? 'Velero reachable' : 'Not configured'}</h2>
           <p className="mono" style={{ marginTop: 8, color: 'var(--ink-2)' }}>
             {status?.namespace || status?.message || status?.error || 'VEYRON / Velero integration'}
           </p>
@@ -299,6 +303,7 @@ const fmtCount = (n) => (typeof n === 'number' ? n.toLocaleString() : '—');
 
 function connectionHeadline(status) {
   if (!status) return 'Checking…';
+  if (status.unknown) return 'Status unavailable';
   if (status.api_authorized) return 'Connected';
   if (status.reachable) return 'Unauthorized';
   return status.configured ? 'Unreachable' : 'Not installed';
@@ -329,7 +334,7 @@ export function NetraPage() {
       }
     } catch (e) {
       setErr(e.message || String(e));
-      setStatus({ configured: false, reachable: false });
+      setStatus({ configured: false, reachable: false, unknown: true });
     } finally {
       setBusy(false);
     }
@@ -528,7 +533,7 @@ export function PaqtraPage() {
       }
     } catch (e) {
       setErr(e.message || String(e));
-      setStatus({ configured: false, reachable: false });
+      setStatus({ configured: false, reachable: false, unknown: true });
     } finally {
       setBusy(false);
     }
@@ -742,7 +747,7 @@ export function GryviaPage() {
       }
     } catch (e) {
       setErr(e.message || String(e));
-      setStatus({ configured: false, reachable: false });
+      setStatus({ configured: false, reachable: false, unknown: true });
     } finally {
       setBusy(false);
     }
