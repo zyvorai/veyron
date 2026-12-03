@@ -30,8 +30,9 @@ export function useSources(sources) {
   }, [reload]);
   const get = (k) => state[k]?.v;
   const err = (k) => state[k]?.err;
-  const loaded = (k) => k in state;
-  return { get, err, loaded, busy, reload };
+  const loaded = (k) => k in state && !('err' in state[k]);
+  const pending = (k) => (err(k) ? '—' : '…');
+  return { get, err, loaded, pending, busy, reload };
 }
 
 export function Shell({ kicker, title, lede, busy, onRefresh, children }) {
@@ -232,11 +233,11 @@ export function CostsPage({ user, showToast }) {
     >
       <Specs
         items={[
-          ['This month', s.loaded('summary') ? money(summary.total_cost, cur) : '…'],
-          ['Projected', s.loaded('forecast') ? money(forecast.projected_monthly, cur) : '…'],
+          ['This month', s.loaded('summary') ? money(summary.total_cost, cur) : s.pending('summary')],
+          ['Projected', s.loaded('forecast') ? money(forecast.projected_monthly, cur) : s.pending('forecast')],
           ['Trend', forecast.trend ? titleCase(forecast.trend) : '—'],
-          ['Machines priced', s.loaded('costs') ? vmRows.length : '…'],
-          ['Budgets', s.loaded('budgets') ? budgetRows.length : '…'],
+          ['Machines priced', s.loaded('costs') ? vmRows.length : s.pending('costs')],
+          ['Budgets', s.loaded('budgets') ? budgetRows.length : s.pending('budgets')],
         ]}
       />
       <Band kicker="Breakdown" title="Where it goes">
@@ -342,9 +343,9 @@ export function SloPage() {
     >
       <Specs
         items={[
-          ['Objectives', s.loaded('objectives') ? objectives.length : '…'],
-          ['Breached', s.loaded('objectives') ? breached : '…', breached > 0],
-          ['Worst 1h burn', s.loaded('burn') ? `${Math.round(worst * 10) / 10}×` : '…', worst > 1],
+          ['Objectives', s.loaded('objectives') ? objectives.length : s.pending('objectives')],
+          ['Breached', s.loaded('objectives') ? breached : s.pending('objectives'), breached > 0],
+          ['Worst 1h burn', s.loaded('burn') ? `${Math.round(worst * 10) / 10}×` : s.pending('burn'), worst > 1],
         ]}
       />
       <Band wide kicker="Targets" title="Objectives">
@@ -433,10 +434,10 @@ export function LogsPage() {
     <Shell kicker="Operations" title="Logs" lede="Search what your guests' launcher pods are logging." busy={s.busy || busy} onRefresh={() => { s.reload(); query(); }}>
       <Specs
         items={[
-          ['Errors (1h)', overview.error_count ?? '…', overview.error_count > 0],
-          ['Warnings (1h)', overview.warn_count ?? '…'],
-          ['Info (1h)', overview.info_count ?? '…'],
-          ['Lines (1h)', overview.total_1h ?? '…'],
+          ['Errors (1h)', overview.error_count ?? s.pending('overview'), overview.error_count > 0],
+          ['Warnings (1h)', overview.warn_count ?? s.pending('overview')],
+          ['Info (1h)', overview.info_count ?? s.pending('overview')],
+          ['Lines (1h)', overview.total_1h ?? s.pending('overview')],
         ]}
       />
       <Band wide kicker="Search" title="Log lines">
@@ -501,9 +502,9 @@ export function CompliancePage() {
     >
       <Specs
         items={[
-          ['Average score', avg == null ? '…' : `${avg}%`, avg != null && avg < 70],
-          ['Frameworks', s.loaded('status') ? frameworks.length : '…'],
-          ['Failing controls', s.loaded('status') ? frameworks.reduce((a, f) => a + (f.failing_controls || 0), 0) : '…', true],
+          ['Average score', avg == null ? s.pending('status') : `${avg}%`, avg != null && avg < 70],
+          ['Frameworks', s.loaded('status') ? frameworks.length : s.pending('status')],
+          ['Failing controls', s.loaded('status') ? frameworks.reduce((a, f) => a + (f.failing_controls || 0), 0) : s.pending('status'), true],
         ]}
       />
       <Band wide kicker="Frameworks" title="Scores">
@@ -594,10 +595,10 @@ export function HuntingPage({ user, showToast }) {
     >
       <Specs
         items={[
-          ['Internet-facing', surface.total_internet_facing ?? '…', surface.total_internet_facing > 0],
-          ['Average risk', surface.average_risk_score ?? '…'],
-          ['SIEM backends', s.loaded('exporters') ? `${exporters.filter((e) => e.configured).length} / ${exporters.length}` : '…'],
-          ['Playbooks', s.loaded('playbooks') ? (s.get('playbooks') || []).length : '…'],
+          ['Internet-facing', surface.total_internet_facing ?? s.pending('surface'), surface.total_internet_facing > 0],
+          ['Average risk', surface.average_risk_score ?? s.pending('surface')],
+          ['SIEM backends', s.loaded('exporters') ? `${exporters.filter((e) => e.configured).length} / ${exporters.length}` : s.pending('exporters')],
+          ['Playbooks', s.loaded('playbooks') ? (s.get('playbooks') || []).length : s.pending('playbooks')],
         ]}
       />
       <Band kicker="SIEM" title="Export">
@@ -622,7 +623,9 @@ export function HuntingPage({ user, showToast }) {
         <Note>Set VEYRON_ELASTIC_*, VEYRON_SPLUNK_*, VEYRON_SENTINEL_* or VEYRON_QRADAR_* on the deployment to push detections.</Note>
       </Band>
       <Band kicker="Hunts" title="Run a hunt">
-        {!s.loaded('exporters') ? (
+        {s.err('exporters') ? (
+          <div className="ops-err">{s.err('exporters')}</div>
+        ) : !s.loaded('exporters') ? (
           <Note>Checking SIEM backends…</Note>
         ) : huntable.length ? (
           <form className="insight-form" onSubmit={runHunt}>
@@ -825,9 +828,9 @@ export function UsersPage({ user, showToast }) {
     >
       <Specs
         items={[
-          ['Console users', admin ? (s.loaded('users') ? userRows.length : '…') : 'Admin only'],
-          ['Kubernetes roles', s.loaded('roles') ? (s.get('roles') || []).length : '…'],
-          ['Role bindings', s.loaded('bindings') ? (s.get('bindings') || []).length : '…'],
+          ['Console users', admin ? (s.loaded('users') ? userRows.length : s.pending('users')) : 'Admin only'],
+          ['Kubernetes roles', s.loaded('roles') ? (s.get('roles') || []).length : s.pending('roles')],
+          ['Role bindings', s.loaded('bindings') ? (s.get('bindings') || []).length : s.pending('bindings')],
         ]}
       />
       <Band wide kicker="Console" title="Users">
@@ -931,11 +934,11 @@ export function GitopsPage({ user, showToast }) {
     >
       <Specs
         items={[
-          ['GitOps', g.sync_status ? titleCase(g.sync_status) : '…'],
-          ['Drift', s.loaded('gitops') ? yesNo(g.drift_detected) : '…', !!g.drift_detected],
-          ['Catalog', s.loaded('catalog') ? (c.in_sync ? 'In sync' : 'Out of sync') : '…', s.loaded('catalog') && !c.in_sync],
-          ['Templates', s.loaded('catalog') ? `${c.cluster_templates ?? 0} / ${c.embedded_templates ?? 0}` : '…'],
-          ['Profiles', s.loaded('catalog') ? `${c.cluster_profiles ?? 0} / ${c.embedded_profiles ?? 0}` : '…'],
+          ['GitOps', g.sync_status ? titleCase(g.sync_status) : s.pending('gitops')],
+          ['Drift', s.loaded('gitops') ? yesNo(g.drift_detected) : s.pending('gitops'), !!g.drift_detected],
+          ['Catalog', s.loaded('catalog') ? (c.in_sync ? 'In sync' : 'Out of sync') : s.pending('catalog'), s.loaded('catalog') && !c.in_sync],
+          ['Templates', s.loaded('catalog') ? `${c.cluster_templates ?? 0} / ${c.embedded_templates ?? 0}` : s.pending('catalog')],
+          ['Profiles', s.loaded('catalog') ? `${c.cluster_profiles ?? 0} / ${c.embedded_profiles ?? 0}` : s.pending('catalog')],
         ]}
       />
       <Band
@@ -962,7 +965,7 @@ export function GitopsPage({ user, showToast }) {
           ].map(([k, v]) => (
             <button type="button" key={k} disabled>
               <b>{k}</b>
-              <span className="why mono">{v || 'Not configured'}</span>
+              <span className="why mono">{v || (s.loaded('gitops') ? 'Not configured' : s.pending('gitops'))}</span>
             </button>
           ))}
         </div>
@@ -1013,8 +1016,8 @@ export function ClustersPage() {
     <Shell kicker="Platform" title="Clusters" lede="Kubeconfig contexts this API can switch between." busy={s.busy} onRefresh={s.reload}>
       <Specs
         items={[
-          ['Active context', d.current_context || (s.loaded('clusters') ? 'In-cluster' : '…')],
-          ['Contexts', s.loaded('clusters') ? list.length : '…'],
+          ['Active context', d.current_context || (s.loaded('clusters') ? 'In-cluster' : s.pending('clusters'))],
+          ['Contexts', s.loaded('clusters') ? list.length : s.pending('clusters')],
         ]}
       />
       <Band wide kicker="Contexts" title="Known clusters">
@@ -1066,9 +1069,9 @@ export function StorageHealthPage() {
     >
       <Specs
         items={[
-          ['Pools', s.loaded('pools') ? pools.length : '…'],
-          ['Volumes', s.loaded('usage') ? usage.length : '…'],
-          [allocatedOnly ? 'Fully allocated' : '90% or fuller', s.loaded('usage') ? full : '…', !allocatedOnly && full > 0],
+          ['Pools', s.loaded('pools') ? pools.length : s.pending('pools')],
+          ['Volumes', s.loaded('usage') ? usage.length : s.pending('usage')],
+          [allocatedOnly ? 'Fully allocated' : '90% or fuller', s.loaded('usage') ? full : s.pending('usage'), !allocatedOnly && full > 0],
         ]}
       />
       <Band wide kicker="Pools" title="Storage classes">
@@ -1141,11 +1144,11 @@ export function CiliumPage() {
     <Shell kicker="Network" title="Cilium" lede="The eBPF dataplane: agent health, network policies and recent flows." busy={s.busy} onRefresh={s.reload}>
       <Specs
         items={[
-          ['Agents healthy', s.loaded('status') ? `${st.healthy_agents ?? 0} / ${st.agent_count ?? 0}` : '…', st.healthy_agents < st.agent_count],
-          ['Hubble', s.loaded('status') ? (st.hubble_enabled ? 'On' : 'Off') : '…'],
-          ['Encryption', s.loaded('status') ? (st.encryption_enabled ? 'On' : 'Off') : '…'],
-          ['Cluster mesh', s.loaded('status') ? (st.cluster_mesh_enabled ? 'On' : 'Off') : '…'],
-          ['Denied flows', flows.denied ?? '…', flows.denied > 0],
+          ['Agents healthy', s.loaded('status') ? `${st.healthy_agents ?? 0} / ${st.agent_count ?? 0}` : s.pending('status'), st.healthy_agents < st.agent_count],
+          ['Hubble', s.loaded('status') ? (st.hubble_enabled ? 'On' : 'Off') : s.pending('status')],
+          ['Encryption', s.loaded('status') ? (st.encryption_enabled ? 'On' : 'Off') : s.pending('status')],
+          ['Cluster mesh', s.loaded('status') ? (st.cluster_mesh_enabled ? 'On' : 'Off') : s.pending('status')],
+          ['Denied flows', flows.denied ?? s.pending('flows'), flows.denied > 0],
         ]}
       />
       <Band wide kicker="Policies" title="Cilium network policies">

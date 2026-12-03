@@ -355,7 +355,7 @@ export function ProposalsPage({ user }) {
           </div>
           {err && <div className="ops-err">{err}</div>}
           {items == null ? (
-            <Note>Loading…</Note>
+            !err && <Note>Loading…</Note>
           ) : items.length === 0 ? (
             <Note>
               {filter === 'pending'
@@ -466,7 +466,7 @@ export function InvestigationsPage({ user, showToast }) {
     >
       <Specs
         items={[
-          ['Investigations', s.loaded('items') ? items.length : '…'],
+          ['Investigations', s.loaded('items') ? items.length : s.pending('items')],
           ['Last 24 h', items.filter((i) => Date.now() - Date.parse(i.created_at) < 86_400_000).length],
           ['Critical', items.filter((i) => i.severity === 'critical').length, true],
           ['With AI analysis', items.filter((i) => i.mode === 'llm').length],
@@ -621,7 +621,7 @@ export function SandboxesPage({ user, showToast }) {
       <Specs
         items={[
           ['Backend', data.backend ? BACKEND_LABEL[data.backend] || titleCase(data.backend) : '…'],
-          ['Live', s.loaded('data') ? items.length : '…'],
+          ['Live', s.loaded('data') ? items.length : s.pending('data')],
           ['Warm pool', pool.target != null ? `${pool.ready ?? 0} of ${pool.target} ready` : '—'],
           ['Typical start', data.typical_start || '—'],
         ]}
@@ -869,7 +869,7 @@ export function ModelsPage({ user, showToast }) {
     >
       <Specs
         items={[
-          ['Models', s.loaded('models') ? models.length : '…'],
+          ['Models', s.loaded('models') ? models.length : s.pending('models')],
           ['Ready', models.filter((m) => m.status === 'ready').length],
           ['Veyron AI uses', llm.ref ? llm.ref.name : llm.source === 'env' ? llm.model || 'External endpoint' : 'Nothing yet'],
         ]}

@@ -147,7 +147,7 @@ export function GlobalNav({
           </button>
           <button
             type="button"
-            className="gn-icon"
+            className="gn-icon gn-theme"
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
           >
