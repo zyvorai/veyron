@@ -48,6 +48,8 @@ pub async fn copilot_chat(
             allowed: req.can_propose,
             #[cfg(feature = "web")]
             plans: &mut plans,
+            #[cfg(not(feature = "web"))]
+            _p: std::marker::PhantomData,
         };
         match run_agent_loop(client, scope, query, history, &mut tool_trace, &mut sink).await {
             Some(r) => r,

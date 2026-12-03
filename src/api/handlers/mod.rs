@@ -106,7 +106,9 @@ pub mod tenants;
 pub mod topology;
 pub mod traces;
 pub mod velero;
+#[cfg(feature = "kairon")]
 pub mod vm_fork;
+#[cfg(feature = "kairon")]
 pub mod vm_media;
 pub mod vmis;
 pub mod webhooks;

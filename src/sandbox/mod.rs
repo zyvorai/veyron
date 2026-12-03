@@ -360,7 +360,7 @@ pub async fn op_create(
         if !valid_template_name(t) {
             return Err(OpError(422, format!("invalid template name '{t}'")));
         }
-        if backend() != Backend::Kairon {
+        if !is_kairon_backend() {
             return Err(OpError(
                 422,
                 "sandbox templates need the Kairon backend".into(),
@@ -433,9 +433,11 @@ pub async fn op_exec(
     Ok(result?)
 }
 
-#[cfg(feature = "kairon")]
 fn is_kairon_backend() -> bool {
-    matches!(backend(), Backend::Kairon)
+    #[cfg(feature = "kairon")]
+    return matches!(backend(), Backend::Kairon);
+    #[cfg(not(feature = "kairon"))]
+    false
 }
 
 /// Agent Lab operations need the Kairon backend (fork, VM-state checkpoints).
