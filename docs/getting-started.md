@@ -12,6 +12,8 @@ From an empty Kubernetes cluster to a running VM in the Veyron console.
   disks and imported VMs download into it; without it they stop in `Error`.
 - `kubectl` and `helm` on your workstation, and SSH access to one cluster node for the remote
   deploy script.
+- For the remote deploy script, which compiles the images on the node: about 12 GB of RAM plus swap
+  and about an hour on 4 vCPUs. A 6 GB node without swap ran out of memory in the Rust build.
 
 Check a host before you start:
 
@@ -20,6 +22,15 @@ Check a host before you start:
 ```
 
 ## 1. Install Kairon
+
+First create the image cache on each VM host. `kairon-node` runs as UID 65532 and Kubernetes `fsGroup`
+does not apply to hostPath volumes, so it must own the directory:
+
+```bash
+sudo install -d -o 65532 -g 65532 /var/lib/fluxvm/images/cache      # on each VM host
+```
+
+Then install:
 
 ```bash
 kubectl label node <vm-host> kairon.zyvor.dev/capable=true
