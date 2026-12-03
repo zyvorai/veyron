@@ -20,8 +20,26 @@ permissions:
   id-token: write
 
 jobs:
+  version:
+    name: Tag matches versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # `veyron --version`, the image tag docs pin and the chart's appVersion all have to name this tag.
+      - name: Cargo.toml and charts/veyron/Chart.yaml carry the tag's version
+        run: |
+          set -euo pipefail
+          v="${GITHUB_REF_NAME#v}"
+          have="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          [ "$have" = "$v" ] || { echo "Cargo.toml version $have does not match tag ${GITHUB_REF_NAME}" >&2; exit 1; }
+          for k in version appVersion; do
+            have="$(sed -n "s/^${k}: *\"\{0,1\}\([^\"]*\)\"\{0,1\} *\$/\1/p" charts/veyron/Chart.yaml)"
+            [ "$have" = "$v" ] || { echo "charts/veyron/Chart.yaml $k $have does not match tag ${GITHUB_REF_NAME}" >&2; exit 1; }
+          done
+
   frontend:
     name: Console build
+    needs: [version]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,11 +85,12 @@ jobs:
     strategy:
       matrix:
         include:
+          # Pinned: the Linux binaries link the runner's glibc, so a moving ubuntu-latest would raise the floor silently.
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-24.04
             artifact: veyron-linux-amd64
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-24.04
             artifact: veyron-linux-arm64
           - target: x86_64-apple-darwin
             os: macos-latest
@@ -118,7 +137,8 @@ jobs:
 
   docker:
     name: Docker Image
-    needs: [test]
+    # After the four binaries, so a tag that cannot produce them does not leave an image behind.
+    needs: [build]
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.push.outputs.digest }}
@@ -156,9 +176,10 @@ jobs:
           build-args: VIRTCTL_VERSION=${{ steps.version.outputs.kubevirt }}
           sbom: true
           provenance: mode=max
+          # A pre-release tag (v1.2.3-rc.1) never moves `latest`.
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+            ${{ !contains(github.ref_name, '-') && format('{0}/{1}:latest', env.REGISTRY, env.IMAGE_NAME) || '' }}
 
       - name: Explain a GHCR permission failure
         if: ${{ failure() && steps.push.outcome == 'failure' }}
@@ -208,6 +229,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
           files: |
             artifacts/veyron-linux-amd64
             artifacts/veyron-linux-arm64
