@@ -1397,6 +1397,24 @@ pub(super) async fn vm_security_handler(
         s.kube_client.clone()
     };
 
+    #[cfg(feature = "kairon")]
+    if vm_backend::is_kairon() {
+        return match vm_backend::machine_security(&client, &ns, &name).await {
+            Ok(report) => {
+                let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/security");
+                ok_json(&ApiResponse::success(&report, &ctx.request_id))
+            }
+            Err(e) => {
+                let msg = sanitize_error(&e);
+                if msg.contains("NotFound") || msg.contains("not found") {
+                    err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name))
+                } else {
+                    err_json(500, "INTERNAL_ERROR", &msg)
+                }
+            }
+        };
+    }
+
     match client.get_vm(&ns, &name).await {
         Ok(vm) => {
             let domain = &vm.spec.template.spec.domain;
