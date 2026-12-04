@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Kairon backend: a VM's Security tab no longer fails with "Resource not found" (it reports Secure Boot and TPM from the
+  Machine), the VM list says `veyron_managed: false` instead of omitting it, and the PVC data-disk routes answer
+  `501 KUBEVIRT_ONLY` instead of 404.
 - Console on phones: the menu button was outside the viewport below 430px, so no page could be navigated to; the page
   toolbar's New button was cut off.
 - Console after a failed load: Mission Control no longer says "Your private cloud is ready" or "Live from your cluster",

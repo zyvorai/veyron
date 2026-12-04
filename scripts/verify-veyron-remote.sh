@@ -448,7 +448,7 @@ if [[ -n "${first_vm}" ]]; then
     check_http_200 "GET /api/v1/vms/:ns/:name/migrations (${vm_name})" "${vm_base}/migrations"
     check_json_grep "GET /api/v1/vms/:ns/:name/guest-filesystem (${vm_name})" "${vm_base}/guest-filesystem" '"available"'
     check_json_grep "GET /api/v1/vms/:ns/:name/storage/data-disk/defaults (${vm_name})" \
-        "${vm_base}/storage/data-disk/defaults" '"default_size_gi"'
+        "${vm_base}/storage/data-disk/defaults" '"default_size_gi"|KUBEVIRT_ONLY'
 else
     echo "  ○ per-VM console checks — skipped, no VMs currently exist"
 fi

@@ -94,6 +94,16 @@ pub enum VmBackend {
     Kairon(KubeClient),
 }
 
+/// Security posture of a Kairon Machine, in the shape of `/vms/:ns/:name/security`.
+#[cfg(feature = "kairon")]
+pub async fn machine_security(
+    client: &KubeClient,
+    ns: &str,
+    name: &str,
+) -> Result<serde_json::Value> {
+    kairon::security(client, ns, name).await
+}
+
 /// VMs as KubeVirt `VirtualMachine` objects for handlers that only need
 /// metadata and `status.ready`/`printableStatus` (SLO, forecasting, namespaces…).
 /// Under Kairon they are synthesized from Machines; the spec is a stub.
@@ -436,7 +446,8 @@ mod kairon {
             disk: m.image_ref().unwrap_or_else(|| "N/A".to_string()),
             ip: m.guest_ip().unwrap_or_default(),
             node: m.node().unwrap_or_default().to_string(),
-            veyron_managed: None,
+            // The Veyron operator and its drift detection are KubeVirt-only.
+            veyron_managed: Some(false),
             drift_detected: None,
             drift_message: None,
             guest_agent_connected: None,
@@ -459,6 +470,48 @@ mod kairon {
         let mut v = serde_json::to_value(&m)?;
         v["info"] = serde_json::to_value(machine_info(&m))?;
         Ok(v)
+    }
+
+    /// Only what a Machine can express is checked; RNG devices, eviction
+    /// strategy and resource limits are KubeVirt settings.
+    pub(super) fn security_report(m: &Machine) -> serde_json::Value {
+        let spec = m.spec.security.clone().unwrap_or_default();
+        let mut score = 100u32;
+        let mut checks = Vec::new();
+        for (name, pass, on, off, cost) in [
+            (
+                "Secure Boot",
+                spec.secure_boot,
+                "UEFI Secure Boot enabled",
+                "Secure Boot not configured",
+                15,
+            ),
+            (
+                "TPM 2.0",
+                spec.tpm,
+                "TPM device attached",
+                "No TPM device",
+                10,
+            ),
+        ] {
+            checks.push(serde_json::json!({
+                "name": name,
+                "pass": pass,
+                "detail": if pass { on } else { off },
+            }));
+            if !pass {
+                score = score.saturating_sub(cost);
+            }
+        }
+        serde_json::json!({ "score": score, "checks": checks })
+    }
+
+    pub(super) async fn security(
+        c: &KubeClient,
+        ns: &str,
+        name: &str,
+    ) -> Result<serde_json::Value> {
+        Ok(security_report(&api(c, Some(ns)).get(name).await?))
     }
 
     pub(super) async fn create(c: &KubeClient, config: &VMConfig) -> Result<()> {
@@ -723,6 +776,22 @@ mod kairon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "kairon")]
+    #[test]
+    fn machine_security_and_management_fields() {
+        use crate::kairon::{Machine, MachineSpec, SecuritySpec};
+        let mut m = Machine::new("web", MachineSpec::default());
+        let bare = kairon::security_report(&m);
+        assert_eq!(bare["score"], 75);
+        assert_eq!(bare["checks"].as_array().map(Vec::len), Some(2));
+        m.spec.security = Some(SecuritySpec {
+            secure_boot: true,
+            tpm: true,
+        });
+        assert_eq!(kairon::security_report(&m)["score"], 100);
+        assert_eq!(kairon::machine_info(&m).veyron_managed, Some(false));
+    }
 
     #[cfg(feature = "kairon")]
     #[test]
