@@ -3,7 +3,7 @@ import XCTest
 
 final class ServerAddressTests: XCTestCase {
     func testNormalizesWhatPeopleType() {
-        XCTAssertEqual(ServerAddress.normalize("80.79.5.173:30151")?.absoluteString, "https://80.79.5.173:30151")
+        XCTAssertEqual(ServerAddress.normalize("192.0.2.10:30151")?.absoluteString, "https://192.0.2.10:30151")
         XCTAssertEqual(ServerAddress.normalize("  veyron.example.com  ")?.absoluteString, "https://veyron.example.com")
         XCTAssertEqual(ServerAddress.normalize("https://veyron.example.com/console#/vms")?.absoluteString, "https://veyron.example.com")
         XCTAssertEqual(ServerAddress.normalize("HTTPS://Host.Example:5151/api?x=1")?.absoluteString, "https://Host.Example:5151")

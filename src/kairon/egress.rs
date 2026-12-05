@@ -1018,7 +1018,7 @@ mod tests {
     fn ep() -> PlatformEndpoints {
         PlatformEndpoints::from_env(&env_of(&[
             ("POD_IP", "10.0.128.254"),
-            ("VEYRON_API_NODE_HOST", "175.110.122.71"),
+            ("VEYRON_API_NODE_HOST", "192.0.2.30"),
             ("VEYRON_API_CLUSTER_IP", "10.43.147.184"),
         ]))
     }
@@ -1052,7 +1052,7 @@ mod tests {
             "91.189.91.82",
             "172.32.0.1",
             "172.15.255.255",
-            "175.110.122.71",
+            "192.0.2.30",
             "100.63.255.255",
             "100.128.0.1",
             "223.255.255.255",
@@ -1183,7 +1183,7 @@ mod tests {
 
     #[test]
     fn every_preset_is_valid_for_both_private_and_public_node_addresses() {
-        for node in ["175.110.122.71", "192.168.1.10"] {
+        for node in ["192.0.2.30", "192.168.1.10"] {
             let ep = PlatformEndpoints::from_env(&|k| match k {
                 "VEYRON_API_NODE_HOST" => Some(node.to_string()),
                 "VEYRON_API_CLUSTER_IP" => Some("10.43.147.184".into()),
@@ -1214,7 +1214,7 @@ mod tests {
             assert!(
                 explain(
                     &p,
-                    "175.110.122.71".parse().unwrap(),
+                    "192.0.2.30".parse().unwrap(),
                     EgressProto::Tcp,
                     30151
                 )

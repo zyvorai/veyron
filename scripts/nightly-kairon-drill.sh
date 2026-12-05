@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Nightly integration drill for the Kairon/FluxVM routes: runs the VM daily-ops E2E against a
 # test host and exits non-zero on any failure. Schedule it from cron or CI, e.g.
-#   17 2 * * *  VEYRON_API_KEY=... /path/to/scripts/nightly-kairon-drill.sh 175.110.122.71
+#   17 2 * * *  VEYRON_API_KEY=... /path/to/scripts/nightly-kairon-drill.sh 192.0.2.30
 # Set VEYRON_DRILL_WEBHOOK to a URL to receive the summary line as {"text": "..."} on failure.
 set -uo pipefail
 HOST="${1:?usage: $0 HOST [NODEPORT]}"
