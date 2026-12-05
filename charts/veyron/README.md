@@ -4,8 +4,9 @@
 > create a docker-registry Secret and pass it with `--set 'imagePullSecrets[0].name=<secret>'`, or use your own registry
 > (`--set image.repository=...`); see [docs/deploy.md](../../docs/deploy.md#container-image). `image.tag` defaults to
 > `latest`, which moves with each release; pin it (`--set image.tag=0.6.0`) for reproducible installs.
-> Without overrides the chart installs the lab credentials `admin` / `Admin@321` and API key `Admin@321`: always set
-> `auth.apiKey` and `auth.adminPassword`.
+> There is no default password: a first install generates a random console password and API key unless you set
+> `auth.adminPassword` / `auth.apiKey`. Read the password of the `admin` user with
+> `kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.admin-password}' | base64 -d; echo`.
 
 Installs the Veyron API and console (HTTPS, `/console`, `/api/v1` and the `/api/v1/veyron` alias):
 
@@ -40,8 +41,9 @@ the monitoring chart).
 | `api.host`, `api.port` | `0.0.0.0`, `5151` | Passed to `veyron api-serve` |
 | `api.namespace` | `default` | Sets `VEYRON_NAMESPACE`: where the `veyron-users` Secret and the SOC and settings ConfigMaps live (not the release namespace) |
 | `tls.enabled`, `tls.autoGenerate`, `tls.existingSecret` | `true`, `true`, `""` | Auto-generated certificates are self-signed (init container, new on every pod start). Use `existingSecret` (`tls.crt`, `tls.key`) for a real one |
-| `auth.apiKey` | lab default `Admin@321` | Primary key, role `admin` (`VEYRON_API_KEY`). Kept from an existing Secret on upgrade |
-| `auth.adminUser`, `auth.adminPassword` | `admin`, `Admin@321` | Console bootstrap account. `auth.bootstrapAdminSync` (`"1"`) resets its password from the Secret on every start |
+| `auth.apiKey` | random | Primary key, role `admin` (`VEYRON_API_KEY`). Kept from an existing Secret on upgrade |
+| `auth.adminUser`, `auth.adminPassword` | `admin`, random | Console bootstrap account. `auth.bootstrapAdminSync` (`"1"`) resets its password from the Secret on every start |
+| `auth.labDefaultCredentials` | `false` | Labs only: a first install uses the well-known `Admin@321` for an empty `apiKey` / `adminPassword` |
 | `auth.jwtSecret`, `auth.jwtIssuer` | random 64 characters, `veyron` | Session-token signing. The random secret is kept across upgrades |
 | `auth.additionalKeys` | `""` | `VEYRON_API_KEYS`: `name:key:role,...` ([docs/api.md](../../docs/api.md#keys)) |
 | `auth.secretName` | `veyron-api-key` | |

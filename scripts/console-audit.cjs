@@ -10,7 +10,11 @@ const path = require('path');
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 
 const [host, port, width, only] = process.argv.slice(2);
-const apiKey = process.env.VEYRON_API_KEY || 'Admin@321';
+const apiKey = process.env.VEYRON_API_KEY;
+if (!apiKey) {
+  console.error('set VEYRON_API_KEY');
+  process.exit(2);
+}
 const base = `https://${host}:${port}/console`;
 const settleMs = Number(process.env.VEYRON_AUDIT_SETTLE_MS || 2500);
 

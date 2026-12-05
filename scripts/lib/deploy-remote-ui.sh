@@ -143,7 +143,7 @@ deploy_complete() {
     local remote="$3"
     local node_port="$4"
     local http_redirect_port="$5"
-    local api_key="$6"
+    # $6 is the API key: never printed, the commands below read it
     local script_dir="$7"
     local k8s_cmd="$8"
     local namespace="${9:-veyron-system}"
@@ -165,12 +165,13 @@ deploy_complete() {
     pkg_box_end
 
     pkg_box_begin "Credentials & ops"
-    pkg_box_line "Console login: admin / ${api_key}" "${PKG_C_YELLOW}"
+    pkg_box_line "Console login: user admin, password: see 'Read password' below" "${PKG_C_YELLOW}"
     pkg_box_line "Total time: $(deploy_format_duration "${total}")" "${PKG_C_DIM}"
     pkg_box_line "Container listens on :5151 · use NodePort ${node_port} externally" "${PKG_C_DIM}"
     pkg_box_end
 
     pkg_next_steps \
+        "Read password: ssh ${remote} \"${k8s_cmd} -n ${namespace} get secret veyron-api-key -o jsonpath='{.data.admin-password}' | base64 -d; echo\"" \
         "Smoke test: ${script_dir}/verify-veyron-remote.sh ${host} ${node_port}" \
         "Re-deploy:  ${script_dir}/deploy-remote.sh ${host} ${user}" \
         "API logs:   ssh ${remote} \"${k8s_cmd} -n ${namespace} logs -l app.kubernetes.io/component=api -f\"" \

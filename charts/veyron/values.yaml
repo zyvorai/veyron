@@ -35,12 +35,15 @@ tls:
   existingSecret: ""
 
 auth:
-  # Empty = lab default Admin@321 on first install (same as Netra), preserved across
-  # upgrades. Set a random value for production.
+  # Empty = a random value on the first install, kept in the Secret across upgrades.
+  # helm template and Argo CD cannot read that Secret: set apiKey and adminPassword there.
   apiKey: ""
   adminUser: "admin"
-  # Console login password. Empty = lab default Admin@321.
+  # Console login password. Empty = random on the first install (see apiKey).
   adminPassword: ""
+  # Labs only: give a first install the well-known "Admin@321" for any of the two left
+  # empty. Anyone who can reach the console can guess it.
+  labDefaultCredentials: false
   # Empty = auto-generated (random, 64 chars) on first install, preserved across upgrades.
   # A hardcoded default here would be a full auth-bypass vector (anyone who reads this
   # file could forge a valid token) — unlike apiKey/adminPassword, never set a fixed
@@ -144,7 +147,8 @@ integrations:
   argocdUrl: ""
   argocdToken: ""
   # Netra: auto-detected from the netra Service in netra-system; set netraUrl only when it
-  # runs elsewhere. netraApiKey defaults to Netra's lab default (Admin@321).
+  # runs elsewhere. With netraApiKey empty, Veyron reads the key of an in-cluster Netra
+  # from its netra-system/netra-auth Secret.
   netraUrl: ""
   netraExternalUrl: ""
   netraApiKey: ""

@@ -10,6 +10,7 @@ import {
 import { Status } from './status.jsx';
 import { api, loginErrorMessage } from './api.js';
 import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
+import { PasswordHelp } from './PasswordHelp.jsx';
 import { LogsPanel } from './LogsPanel.jsx';
 
 const VncConsole = lazy(() => import('./VncConsole.jsx').then((m) => ({ default: m.VncConsole })));
@@ -1161,7 +1162,7 @@ export function Login({ onSubmit, error }) {
           )}
         </div>
         <LoginError message={shown} />
-        <p className="siw-help">Forgot your password? Ask your Veyron administrator.</p>
+        <PasswordHelp />
       </form>
     </PremiumLoginShell>
   );
