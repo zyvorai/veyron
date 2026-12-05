@@ -101,13 +101,13 @@ in `netra-system` and talks to `https://netra.netra-system.svc:30870`.
 | Variable | Default | Purpose |
 |---|---|---|
 | `VEYRON_NETRA_URL` | auto-detected | Netra controller URL when it runs outside `netra-system` |
-| `VEYRON_NETRA_API_KEY` | `Admin@321` | Netra's `NETRA_API_KEY`, sent as `Authorization: Bearer` |
+| `VEYRON_NETRA_API_KEY` | from `netra-system/netra-auth` | Netra's `NETRA_API_KEY`, sent as `Authorization: Bearer` |
 | `VEYRON_NETRA_EXTERNAL_URL` | NodePort, set by bootstrap | Browser link for **Open Netra** |
 | `VEYRON_NETRA_TLS_VERIFY` | off | `1` verifies Netra's certificate (it is self-signed by default) |
 
-The key default matches Netra's own lab default, so a fresh Netra install works without setup. If
-you rotate `NETRA_API_KEY`, set `VEYRON_NETRA_API_KEY` to the same value; otherwise the status shows
-"Unauthorized".
+Netra has no default key. For a Netra that Veyron discovers in the cluster, it reads `api-key` from the
+`netra-system/netra-auth` Secret. With `VEYRON_NETRA_URL` set, or a differently named Secret, set `VEYRON_NETRA_API_KEY`;
+otherwise the status says that Netra rejected the request.
 
 | Route | Netra endpoint |
 |---|---|

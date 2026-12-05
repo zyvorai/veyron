@@ -127,7 +127,8 @@ image to a registry yourself.
 ```
 
 Credentials: the script reuses `VEYRON_API_KEY` / `VEYRON_BOOTSTRAP_ADMIN_PASSWORD` / `VEYRON_JWT_SECRET` from your
-environment, else the values in the existing `veyron-api-key` Secret, else the lab defaults (JWT secret: always random).
+environment, else the values in the existing `veyron-api-key` Secret, else random values (`VEYRON_LAB_DEFAULTS=1` opts in
+to the well-known lab value).
 It then deletes and recreates that Secret and **saves the result in plain text to
 `~/.config/veyron/hosts/<host>.env` on the machine that ran the script** (mode 600; the test scripts read it).
 Rotate by exporting new values and redeploying.
@@ -214,9 +215,9 @@ Key values in [`charts/veyron/values.yaml`](../charts/veyron/values.yaml) (full 
 `auth.*` (API key, admin user and password, extra keys, JWT), `oidc.*` or `oidc.existingSecret`,
 `rateLimit.perMinute`, `imageStore.*`, `networkPolicy.enabled`, `rbac.create`, `ai.*`.
 
-Without overrides the chart installs the lab defaults: console login `admin` / `Admin@321` and API
-key `Admin@321` (see [getting-started.md](getting-started.md#default-credentials)). **Always set
-your own `auth.apiKey` and `auth.adminPassword` in production.** The chart defaults are public. An existing
+Without overrides a first install generates a random console password (user `admin`) and API key; read them as in
+[getting-started.md](getting-started.md#default-credentials). `helm template` and Argo CD cannot read the stored Secret,
+so set `auth.apiKey` and `auth.adminPassword` there. An existing
 `veyron-api-key` Secret keeps its values across upgrades unless you set new ones.
 
 Things the chart does not do for you:
@@ -312,7 +313,7 @@ ClusterRole for dashboards.
 
 ## Production checklist
 
-- [ ] Replace the default API key and admin password (`Admin@321`); use `VEYRON_API_KEYS` for role-scoped keys. Give
+- [ ] Replace the well-known `Admin@321` if this install has it (older installs and the lab opt-in); use `VEYRON_API_KEYS` for role-scoped keys. Give
       automation the least role it needs: since 0.4.1 only `admin` approves a `VeyronAction` or edits a `VeyronPolicy`.
 - [ ] Put a real certificate in `tls.existingSecret`, and set `VEYRON_PUBLIC_HOST` so the HTTP redirect never
       echoes a client-supplied `Host`.

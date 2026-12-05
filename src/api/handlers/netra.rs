@@ -24,8 +24,9 @@ use crate::api::http_server::web::SharedState;
 pub const NETRA_NAMESPACE: &str = "netra-system";
 pub const NETRA_SERVICE: &str = "netra";
 pub const NETRA_PORT: u16 = 30870;
-/// Netra's lab default bearer (`../netra/docs/dashboard-login.md`).
-pub const NETRA_DEFAULT_API_KEY: &str = "Admin@321";
+/// Netra's install Secret and the key holding its API bearer (the Netra Helm chart).
+pub const NETRA_SECRET: &str = "netra-auth";
+const NETRA_SECRET_KEY: &str = "api-key";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetraStatusResponse {
@@ -96,9 +97,29 @@ pub fn netra_external_url() -> Option<String> {
     crate::api::integrations::env_var("VEYRON_NETRA_EXTERNAL_URL")
 }
 
-pub fn netra_api_key() -> String {
-    crate::api::integrations::env_var("VEYRON_NETRA_API_KEY")
-        .unwrap_or_else(|| NETRA_DEFAULT_API_KEY.to_string())
+fn key_from_secret(
+    data: &std::collections::BTreeMap<String, k8s_openapi::ByteString>,
+) -> Option<String> {
+    data.get(NETRA_SECRET_KEY)
+        .and_then(|v| String::from_utf8(v.0.clone()).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// `VEYRON_NETRA_API_KEY`, else the in-cluster Netra's own Secret. Netra has no default key.
+/// The Secret is never sent to a `VEYRON_NETRA_URL` target.
+#[cfg(feature = "web")]
+async fn netra_api_key(kube: &crate::kube::KubeClient) -> Option<String> {
+    if let Some(key) = crate::api::integrations::env_var("VEYRON_NETRA_API_KEY") {
+        return Some(key);
+    }
+    if netra_env_url().is_some() {
+        return None;
+    }
+    use k8s_openapi::api::core::v1::Secret;
+    let secrets: kube::Api<Secret> = kube::Api::namespaced(kube.client(), NETRA_NAMESPACE);
+    let secret = secrets.get_opt(NETRA_SECRET).await.ok()??;
+    key_from_secret(&secret.data.unwrap_or_default())
 }
 
 fn tls_verify() -> bool {
@@ -137,6 +158,7 @@ pub async fn netra_base_url(kube: &crate::kube::KubeClient) -> Option<(String, &
 #[cfg(feature = "web")]
 async fn netra_get(
     base: &str,
+    api_key: Option<&str>,
     path: &str,
     query: &[(&str, String)],
 ) -> Result<reqwest::Response, String> {
@@ -144,8 +166,10 @@ async fn netra_get(
     let client = http_client().ok_or("HTTP client unavailable")?;
     let mut req = client
         .get(format!("{}{}", base.trim_end_matches('/'), path))
-        .bearer_auth(netra_api_key())
         .header("Accept", "application/json");
+    if let Some(key) = api_key {
+        req = req.bearer_auth(key);
+    }
     if !query.is_empty() {
         req = req.query(query);
     }
@@ -161,7 +185,7 @@ const STATUS_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 #[cfg(feature = "web")]
 pub async fn probe_healthz(base: &str) -> bool {
     matches!(
-        tokio::time::timeout(STATUS_PROBE_TIMEOUT, netra_get(base, "/healthz", &[])).await,
+        tokio::time::timeout(STATUS_PROBE_TIMEOUT, netra_get(base, None, "/healthz", &[])).await,
         Ok(Ok(r)) if r.status().is_success()
     )
 }
@@ -177,7 +201,8 @@ async fn proxy_netra_json(
         StatusCode::SERVICE_UNAVAILABLE,
         "Netra not found — install it in netra-system or set VEYRON_NETRA_URL".to_string(),
     ))?;
-    let resp = netra_get(&base, path, query)
+    let api_key = netra_api_key(&kube).await;
+    let resp = netra_get(&base, api_key.as_deref(), path, query)
         .await
         .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
     if !resp.status().is_success() {
@@ -274,10 +299,11 @@ async fn get_netra_status(State(state): State<SharedState>) -> Json<NetraStatusR
         .map(|u| u.replacen("http://", "https://", 1));
     }
 
+    let api_key = netra_api_key(&kube).await;
     let (healthy, status) = tokio::join!(probe_healthz(&base), async {
         tokio::time::timeout(
             STATUS_PROBE_TIMEOUT,
-            netra_get(&base, "/api/v1/status", &[]),
+            netra_get(&base, api_key.as_deref(), "/api/v1/status", &[]),
         )
         .await
         .unwrap_or_else(|_| Err("Netra /api/v1/status timed out".to_string()))
@@ -296,7 +322,7 @@ async fn get_netra_status(State(state): State<SharedState>) -> Json<NetraStatusR
         }
         Ok(r) if r.status() == reqwest::StatusCode::UNAUTHORIZED => {
             out.message = Some(
-                "Netra rejected the API key — set VEYRON_NETRA_API_KEY to Netra's NETRA_API_KEY"
+                "Netra rejected the request — set VEYRON_NETRA_API_KEY to Netra's NETRA_API_KEY, or let Veyron read an in-cluster Netra's netra-auth Secret"
                     .to_string(),
             );
         }
@@ -369,6 +395,19 @@ mod tests {
         assert_eq!(out.stale_agents, Some(1));
         assert_eq!(out.mode.as_deref(), Some("observe"));
         assert_eq!(out.flows_per_second, Some(186.5));
+    }
+
+    #[test]
+    fn netra_secret_key_is_read_and_blank_ignored() {
+        let data = |v: &str| {
+            std::collections::BTreeMap::from([(
+                "api-key".to_string(),
+                k8s_openapi::ByteString(v.as_bytes().to_vec()),
+            )])
+        };
+        assert_eq!(key_from_secret(&data("k1\n")).as_deref(), Some("k1"));
+        assert!(key_from_secret(&data("  ")).is_none());
+        assert!(key_from_secret(&Default::default()).is_none());
     }
 
     #[test]

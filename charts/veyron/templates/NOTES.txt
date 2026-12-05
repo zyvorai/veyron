@@ -1,7 +1,15 @@
 Veyron is installed in namespace {{ .Release.Namespace }}.
 
-Console login defaults to {{ .Values.auth.adminUser }} / Admin@321 and the API key to Admin@321
-unless auth.adminPassword / auth.apiKey were set. Change both for production.
+Console sign-in: user {{ .Values.auth.adminUser | default "admin" }}. The password and the API key are random on a first
+install unless you set auth.adminPassword / auth.apiKey; an upgrade keeps the existing Secret.
+{{- if .Values.auth.labDefaultCredentials }}
+
+WARNING: auth.labDefaultCredentials=true gives a first install the well-known lab value for both.
+Use it in labs only.
+{{- end }}
+
+Password:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "veyron.apiKeySecretName" . }} -o jsonpath='{.data.admin-password}' | base64 -d; echo
 
 API key:
   kubectl -n {{ .Release.Namespace }} get secret {{ include "veyron.apiKeySecretName" . }} -o jsonpath='{.data.api-key}' | base64 -d; echo

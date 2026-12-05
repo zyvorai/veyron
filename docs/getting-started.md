@@ -77,31 +77,48 @@ Open `https://<node-ip>:30151/console`. The certificate is self-signed on first 
 
 ### Default credentials
 
-| Field    | Value       |
-|----------|-------------|
-| Username | `admin`     |
-| Password | `Admin@321` |
-| API key  | `Admin@321` |
+| Field    | Value |
+|----------|-------|
+| Username | `admin` |
+| Password | random on a first install |
+| API key  | random on a first install |
 
-These are lab defaults, the same pair as [Netra](https://github.com/zyvorai/netra). The deploy
-scripts and the Helm chart use them unless you override them:
+Read them with the default namespace and Secret name (use yours if you changed them):
+
+```bash
+# console password
+kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.admin-password}' | base64 -d; echo
+# API key
+kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.api-key}' | base64 -d; echo
+```
+
+The sign-in page shows the first command under **Don't have a password?**. The deploy scripts also save both to
+`~/.config/veyron/hosts/<host>.env` on the machine that ran them. A packaged binary install writes them to the product
+env file.
+
+The deploy scripts and the Helm chart generate them unless you set your own:
 
 - **Console password:** `VEYRON_BOOTSTRAP_ADMIN_PASSWORD` (Helm: `auth.adminPassword`), stored as
   `admin-password` in the `veyron-api-key` Secret.
 - **API key:** `VEYRON_API_KEY` (Helm: `auth.apiKey`), stored as `api-key` in the same Secret.
+- **Lab opt-in:** `VEYRON_LAB_DEFAULTS=1` (deploy scripts), `auth.labDefaultCredentials=true` (Helm) or
+  `PKG_LAB_DEFAULTS=1` (packaged install) use the well-known `Admin@321` for a first install. Anyone who can reach the
+  console can guess it.
+- **Existing installs keep their values.** One that already uses `Admin@321` still does until you change it.
+- `helm template` and Argo CD cannot read the stored Secret, so set `auth.apiKey` and `auth.adminPassword` there.
 - A redeploy keeps whatever the existing Secret holds, so a rotated key survives upgrades.
 - The JWT signing secret (`VEYRON_JWT_SECRET`) is random. Console sign-in needs `VEYRON_JWT_SECRET` and
   `VEYRON_JWT_ISSUER`: without them `POST /api/v1/auth/login` answers `503 AUTH_NOT_CONFIGURED`.
-- If `VEYRON_BOOTSTRAP_ADMIN_PASSWORD` is unset, the bootstrap `admin` password is the value of `VEYRON_API_KEY`
-  (and `Admin@321` when neither is set). The account is only created when it does not exist yet; set
-  `VEYRON_BOOTSTRAP_ADMIN_SYNC=1` to overwrite its password from the environment on every start (only when one of those
-  two variables is set; the `Admin@321` fallback is never synced), `VEYRON_BOOTSTRAP_ADMIN_USER` to name the account
-  something other than `admin`, or `VEYRON_BOOTSTRAP_ADMIN=0` to skip the bootstrap. The Helm chart sets sync to `1`.
+- If `VEYRON_BOOTSTRAP_ADMIN_PASSWORD` is unset, the bootstrap `admin` password is the value of `VEYRON_API_KEY`; with
+  neither set no account is created. The account is only created when it does not exist yet; set
+  `VEYRON_BOOTSTRAP_ADMIN_SYNC=1` to overwrite its password from the environment on every start,
+  `VEYRON_BOOTSTRAP_ADMIN_USER` to name the account something other than `admin`, or `VEYRON_BOOTSTRAP_ADMIN=0` to skip
+  the bootstrap. The Helm chart sets sync to `1`.
 
 The login screen shows the host you are connecting to ("Connecting to `<host>`"), so you can check
 you are on the right cluster before signing in.
 
-Change the defaults before anyone else can reach the console. Production setups add
+Production setups add
 role-scoped keys and SSO ([api.md](api.md), [sso.md](sso.md)). Local accounts and their roles are managed under
 **Security → Users & roles** (admin only); deleting an account or resetting its password also ends its signed-in sessions.
 
@@ -121,7 +138,7 @@ creating the VM. See [windows.md](windows.md#installing-from-an-iso-on-kairon) a
 The same through the API:
 
 ```bash
-export VEYRON_API_KEY=Admin@321   # or your own key
+export VEYRON_API_KEY="$(kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.api-key}' | base64 -d)"
 curl -sk -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \
   -X POST https://<node-ip>:30151/api/v1/vms \
   -d '{"name":"demo","namespace":"default","template":"ubuntu-24.04","cpus":2,"memory":"4Gi"}'

@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **No fixed default password or API key any more (behaviour change).** A first install by the Helm chart, the deploy
+  scripts or a packaged install now generates a random console password and a random API key. Existing Secrets and env
+  files keep their values, so an install that uses `Admin@321` still does until you change it. The well-known value is an
+  explicit opt-in for labs: `auth.labDefaultCredentials=true` (Helm), `VEYRON_LAB_DEFAULTS=1` (deploy scripts),
+  `PKG_LAB_DEFAULTS=1` (packaged install). `helm template` and Argo CD cannot read the stored Secret: set `auth.apiKey`
+  and `auth.adminPassword` there. Test scripts need `VEYRON_API_KEY` or the saved host file.
+- `veyron api-serve` creates no bootstrap console account when neither `VEYRON_BOOTSTRAP_ADMIN_PASSWORD` nor
+  `VEYRON_API_KEY` is set.
+- Netra: Veyron no longer assumes a Netra key. Without `VEYRON_NETRA_API_KEY` it reads the in-cluster
+  `netra-system/netra-auth` Secret; with `VEYRON_NETRA_URL` set, set the key too.
+- The sign-in page has **Don't have a password?** with the command that reads the generated password, and the deploy
+  scripts print that command instead of the password.
+
 ### Fixed
 
 - Kairon backend: a VM's Security tab no longer fails with "Resource not found" (it reports Secure Boot and TPM from the

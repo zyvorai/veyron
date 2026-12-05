@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Customer install: web/API login admin / Admin@321 (PKG_AUTH_SECRET overrides; change for production).
+# Customer install: web/API login user admin with a random password/API key, written to the product env
+# file. PKG_AUTH_SECRET overrides; PKG_LAB_DEFAULTS=1 opts in to the well-known lab value (labs only).
 # Existing non-placeholder values in each product env file are kept.
 # Sourced from package-ui.sh (bundled as .package-lib/package-auth-bootstrap.sh).
 set -euo pipefail
 
 pkg_auth_secret() {
     if [[ -z "${PKG_AUTH_SECRET:-}" ]]; then
-        PKG_AUTH_SECRET="Admin@321"
+        if [[ "${PKG_LAB_DEFAULTS:-}" == "1" ]]; then
+            PKG_AUTH_SECRET="Admin@321"
+        else
+            PKG_AUTH_SECRET=$(openssl rand -hex 16 2>/dev/null || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+        fi
         export PKG_AUTH_SECRET
     fi
     printf '%s' "${PKG_AUTH_SECRET}"
@@ -151,5 +156,5 @@ pkg_env_bootstrap_auth_for_file() {
             ;;
     esac
 
-    pkg_ok "Web login: username admin · password/API key in ${env_file} (new installs: ${secret})"
+    pkg_ok "Web login: username admin · password/API key are in ${env_file} (read: grep -E 'PASSWORD|API_KEY' ${env_file})"
 }

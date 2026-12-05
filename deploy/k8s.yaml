@@ -9,8 +9,10 @@
 #     --from-literal=jwt-issuer=veyron \
 #     --from-literal=admin-password="$KEY"
 #
-# Dashboard login: admin / admin-password. Deploy scripts default to admin / Admin@321 and
-# API key Admin@321 unless VEYRON_BOOTSTRAP_ADMIN_PASSWORD / VEYRON_API_KEY are set.
+# Dashboard login: admin / the admin-password value above. There is no default password; the deploy
+# scripts generate random values unless VEYRON_BOOTSTRAP_ADMIN_PASSWORD / VEYRON_API_KEY are set.
+# Read it with:
+#   kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.admin-password}' | base64 -d; echo
 # Or use: ./scripts/deploy-k8s.sh deploy (creates the secret automatically)
 #
 # Legacy: veyron-system / veyron-api still work on existing clusters until migrated.

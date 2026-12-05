@@ -22,8 +22,6 @@ use std::collections::BTreeMap;
 
 pub const USERS_SECRET_NAME: &str = "veyron-users";
 const USERS_SECRET_KEY: &str = "users.json";
-/// Lab default console password for the bootstrap admin (matches Netra's admin / Admin@321).
-pub const DEFAULT_ADMIN_PASSWORD: &str = "Admin@321";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserAccount {
@@ -251,8 +249,8 @@ impl KubeClient {
 /// Controlled by env (all optional):
 /// - `VEYRON_BOOTSTRAP_ADMIN` — set to `0`/`false` to skip (default: on)
 /// - `VEYRON_BOOTSTRAP_ADMIN_USER` — default `admin`
-/// - `VEYRON_BOOTSTRAP_ADMIN_PASSWORD` — default `VEYRON_API_KEY`, else a random password
-///   logged once at `warn` (there is no fixed fallback)
+/// - `VEYRON_BOOTSTRAP_ADMIN_PASSWORD` — default `VEYRON_API_KEY`; with neither set no
+///   account is created (there is no built-in password)
 /// - `VEYRON_BOOTSTRAP_ADMIN_SYNC` — set to `1` to reset password when user exists
 ///
 /// Requires `VEYRON_JWT_SECRET` + `VEYRON_JWT_ISSUER` (login mints a JWT).
@@ -276,12 +274,16 @@ pub async fn bootstrap_dashboard_admin(client: &KubeClient, namespace: &str) {
 
     let username =
         std::env::var("VEYRON_BOOTSTRAP_ADMIN_USER").unwrap_or_else(|_| "admin".to_string());
-    let configured = std::env::var("VEYRON_BOOTSTRAP_ADMIN_PASSWORD")
+    let Some(password) = std::env::var("VEYRON_BOOTSTRAP_ADMIN_PASSWORD")
         .or_else(|_| std::env::var("VEYRON_API_KEY"))
         .ok()
-        .filter(|p| !p.trim().is_empty());
-    let defaulted = configured.is_none();
-    let password = configured.unwrap_or_else(|| DEFAULT_ADMIN_PASSWORD.to_string());
+        .filter(|p| !p.trim().is_empty())
+    else {
+        log::warn!(
+            "dashboard login bootstrap skipped: set VEYRON_BOOTSTRAP_ADMIN_PASSWORD (there is no built-in password)"
+        );
+        return;
+    };
     let sync = std::env::var("VEYRON_BOOTSTRAP_ADMIN_SYNC")
         .ok()
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
@@ -292,15 +294,12 @@ pub async fn bootstrap_dashboard_admin(client: &KubeClient, namespace: &str) {
             .create_user(namespace, &username, &password, "admin", "Administrator")
             .await
         {
-            Ok(()) if defaulted => log::warn!(
-                "bootstrapped dashboard login user '{username}' with the default password — set VEYRON_BOOTSTRAP_ADMIN_PASSWORD for production"
-            ),
             Ok(()) => log::info!(
                 "bootstrapped dashboard login user '{username}' (password from VEYRON_BOOTSTRAP_ADMIN_PASSWORD / VEYRON_API_KEY)"
             ),
             Err(e) => log::error!("dashboard login bootstrap failed creating '{username}': {e}"),
         },
-        Ok(Some(_)) if sync && !defaulted => match client
+        Ok(Some(_)) if sync => match client
             .set_user_password(namespace, &username, &password)
             .await
         {

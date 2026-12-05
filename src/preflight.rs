@@ -10,7 +10,7 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-/// The lab default shipped by the deploy scripts and the bootstrap admin (`Admin@321`).
+/// The well-known lab value: the old default, now an explicit opt-in.
 const DEFAULT_SECRET: &str = "Admin@321";
 const MIN_KEY_LEN: usize = 16;
 const MIN_JWT_SECRET_LEN: usize = 32;
