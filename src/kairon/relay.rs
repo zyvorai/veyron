@@ -642,11 +642,11 @@ mod tests {
     fn fixed_template_is_not_per_node() {
         assert!(template_is_per_node(DEFAULT_RELAY_URL));
         assert!(template_is_per_node("https://{node}.relay.local:9443"));
-        assert!(!template_is_per_node("https://80.79.5.173:8092"));
+        assert!(!template_is_per_node("https://192.0.2.10:8092"));
         // A fixed URL expands to the same target for every node.
         assert_eq!(
-            expand_template("https://80.79.5.173:8092", "n1", "10.0.0.1"),
-            expand_template("https://80.79.5.173:8092", "n2", "10.0.0.2"),
+            expand_template("https://192.0.2.10:8092", "n1", "10.0.0.1"),
+            expand_template("https://192.0.2.10:8092", "n2", "10.0.0.2"),
         );
     }
 

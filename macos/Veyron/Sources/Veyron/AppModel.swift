@@ -40,7 +40,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func connect(_ raw: String) -> String? {
         guard let origin = ServerAddress.normalize(raw) else {
-            return "Enter a host such as 80.79.5.173:30151 or veyron.example.com. HTTPS is required except for localhost."
+            return "Enter a host such as 192.0.2.10:30151 or veyron.example.com. HTTPS is required except for localhost."
         }
         server = origin
         loadError = nil

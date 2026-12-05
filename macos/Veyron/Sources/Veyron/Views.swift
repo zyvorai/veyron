@@ -54,7 +54,7 @@ struct ConnectView: View {
                 Text("Enter the address of your Veyron server.")
                     .foregroundStyle(.secondary)
             }
-            TextField("80.79.5.173:30151", text: $address)
+            TextField("192.0.2.10:30151", text: $address)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 15, design: .monospaced))
                 .frame(width: 320)

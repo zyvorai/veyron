@@ -139,6 +139,15 @@ Today there is nothing of Veyron to download anonymously: no GitHub release, and
 
 ### Prerequisites
 
+**Install the dependencies in one step** (Debian or Ubuntu; uses `sudo`):
+
+```bash
+git clone https://github.com/zyvorai/veyron.git && cd veyron
+./scripts/install-deps.sh
+```
+
+It installs the C toolchain, `pkg-config`, OpenSSL headers, `rsync`, SSH, Rust, Node 22, Helm and kubectl; tools that are already new enough are left alone, and downloads are checked against their published SHA-256. It does not create a Kubernetes cluster or install FluxVM or Kairon, and GuestKit is still cloned as shown below. Installing more than one Zyvor product? See [Install the whole stack](https://github.com/zyvorai/zyvor-kairon/blob/main/docs/guides/install-the-stack.md).
+
 - A Kubernetes cluster (k3s works well) whose VM hosts are Linux with `/dev/kvm`.
 - [FluxVM](https://github.com/zyvorai/zyvor-fluxvm) on each VM host. It has no Linux release today, so it is also built from source ([FluxVM quickstart](https://github.com/zyvorai/zyvor-fluxvm#quickstart)).
 - [Kairon](https://github.com/zyvorai/zyvor-kairon) in the cluster, serving `v1beta1` CRDs (the public Helm chart `oci://ghcr.io/zyvorai/charts/kairon` `0.10.6` does), plus an image cache on every VM host that UID 65532 can write. Commands: [Getting started, step 1](docs/getting-started.md#1-install-kairon); settings: [docs/deploy.md](docs/deploy.md#kairon-settings).

@@ -2,7 +2,7 @@ import Foundation
 
 /// Turns whatever the user typed into the Veyron server they mean.
 public enum ServerAddress {
-    /// `80.79.5.173:30151`, `https://veyron.example.com/console`, `localhost:5151` ...
+    /// `192.0.2.10:30151`, `https://veyron.example.com/console`, `localhost:5151` ...
     /// Returns the origin (scheme, host, port) or nil when it cannot be a Veyron server.
     /// HTTPS is required except for loopback, so credentials never cross a network in clear.
     public static func normalize(_ raw: String) -> URL? {
