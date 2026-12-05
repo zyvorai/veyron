@@ -1212,13 +1212,7 @@ mod tests {
                 "{id}"
             );
             assert!(
-                explain(
-                    &p,
-                    "192.0.2.30".parse().unwrap(),
-                    EgressProto::Tcp,
-                    30151
-                )
-                .allowed,
+                explain(&p, "192.0.2.30".parse().unwrap(), EgressProto::Tcp, 30151).allowed,
                 "{id}"
             );
         }
