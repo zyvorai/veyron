@@ -731,6 +731,7 @@ export const NAV = [
     tone: 'emerald',
     items: [
       ['enterprise', 'Workflow center', 'Readiness assessments and durable VM power requests.'],
+      ['health', 'Health', 'Is everything working? Plain-English checks with one-click fixes.'],
       ['costs', 'Costs', 'Monthly estimate, forecast and budgets.'],
       ['recommendations', null, 'Right-sizing and savings ideas.'],
       ['slo', 'SLOs', 'Availability targets and error-budget burn.'],
@@ -795,7 +796,7 @@ export function pageBlurb(id) {
 
 /** Dashboards served by insights.jsx rather than the resource table. */
 export const INSIGHT_PAGES = [
-  'costs', 'slo', 'logs', 'compliance', 'hunting', 'users', 'gitops', 'clusters', 'storagehealth', 'cilium',
+  'costs', 'slo', 'logs', 'compliance', 'hunting', 'users', 'gitops', 'clusters', 'storagehealth', 'cilium', 'health',
 ];
 
 /** Veyron AI pages, served by aipages.jsx. */
@@ -828,6 +829,7 @@ export const CHAPTER_ICONS = {
   clusters: Globe,
   storagehealth: HeartPulse,
   cilium: Shuffle,
+  health: HeartPulse,
   ai: Sparkles,
   proposals: ClipboardList,
   investigations: SearchCheck,

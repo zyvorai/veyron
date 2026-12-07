@@ -121,6 +121,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path.contains("/restore") {
         return ApiRole::Admin;
     }
+    // One-click health fixes change cluster objects (and restart Veyron itself).
+    if path.starts_with("/api/v1/health/fix/") {
+        return ApiRole::Admin;
+    }
     // Fleet objects (HA, balancing, autoscaling, recovery, templates, networks) steer the whole cluster.
     if path.starts_with("/api/v1/kairon/fleet/") {
         return ApiRole::Admin;
@@ -397,6 +401,20 @@ mod tests {
             min_role_for_route(&Method::POST, "/api/v1/vms/ns/vm/input"),
             ApiRole::Admin
         );
+    }
+
+    #[test]
+    fn health_fixes_need_admin_but_the_checks_are_read_only() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            assert_eq!(
+                min_role_for_route(&Method::POST, &format!("{prefix}/health/fix/link-console")),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                min_role_for_route(&Method::GET, &format!("{prefix}/health/checks")),
+                ApiRole::ReadOnly
+            );
+        }
     }
 
     #[test]

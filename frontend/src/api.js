@@ -1698,3 +1698,9 @@ export const setupApi = {
   backupTest: (token, body) => setupPost('backup/test', body, token),
   complete: (token) => setupPost('complete', {}, token),
 };
+
+/** Plain-English health checks and audited one-click fixes. */
+export const healthApi = {
+  checks: () => request('/api/v1/health/checks'),
+  fix: (id) => request(`/api/v1/health/fix/${encodeURIComponent(id)}`, { method: 'POST', body: '{}' }),
+};

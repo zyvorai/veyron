@@ -158,6 +158,11 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets"]
     verbs: ["get", "list", "watch"]
+  # Health "Fix it": remove only the unused veyron-operator Deployment (when KubeVirt is absent)
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["veyron-operator"]
+    verbs: ["delete"]
   # Autoscaling
   - apiGroups: ["autoscaling"]
     resources: ["horizontalpodautoscalers"]
