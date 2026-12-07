@@ -19,6 +19,8 @@ pub mod advisor;
 pub mod defaults;
 pub mod egress;
 pub mod resize;
+pub mod maintenance;
+pub mod rebalance;
 pub use converter::{machine_from_config, parse_cloud_config, resolve_container_disk_image};
 pub use types::*;
 

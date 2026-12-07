@@ -166,6 +166,12 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     {
         return ApiRole::Admin;
     }
+    // Evacuating a node and applying migration advice move many VMs at once.
+    if (path.starts_with("/api/v1/nodes/") && path.contains("/maintenance"))
+        || path == "/api/v1/kairon/advice/migrations/apply"
+    {
+        return ApiRole::Admin;
+    }
     // Destructive orphan-volume reclaim (DELETE deletes PVCs).
     if path == "/api/v1/storage/orphans" {
         return ApiRole::Admin;
@@ -238,6 +244,27 @@ mod tests {
             assert_eq!(min_role_for_route(&Method::GET, p), ApiRole::Write, "{p}");
         }
     }
+    #[test]
+    fn maintenance_and_rebalance_apply_are_admin_but_reading_them_is_not() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            for p in [
+                "/nodes/n1/maintenance",
+                "/nodes/n1/maintenance/exit",
+                "/kairon/advice/migrations/apply",
+            ] {
+                assert_eq!(
+                    min_role_for_route(&Method::POST, &format!("{prefix}{p}")),
+                    ApiRole::Admin,
+                    "{prefix}{p}"
+                );
+            }
+        }
+        assert_eq!(
+            min_role_for_route(&Method::GET, "/api/v1/nodes/n1/maintenance"),
+            ApiRole::ReadOnly
+        );
+    }
+
     #[test]
     fn enterprise_assessments_are_readonly_but_power_is_write() {
         for prefix in ["/api/v1", "/api/v1/veyron"] {

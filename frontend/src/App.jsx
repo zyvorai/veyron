@@ -20,6 +20,7 @@ const NetraPage = chapter('NetraPage');
 const GryviaPage = chapter('GryviaPage');
 const PaqtraPage = chapter('PaqtraPage');
 const NetworkAccessPage = lazy(() => import('./NetworkAccess.jsx').then((m) => ({ default: m.NetworkAccessPage })));
+const MaintenancePage = lazy(() => import('./Maintenance.jsx').then((m) => ({ default: m.MaintenancePage })));
 const insight = (name) => lazy(() => import('./insights.jsx').then((m) => ({ default: m[name] })));
 const INSIGHTS = {
   costs: insight('CostsPage'),
@@ -929,6 +930,8 @@ export default function App() {
           <PaqtraPage />
         ) : page === 'netaccess' ? (
           <NetworkAccessPage />
+        ) : page === 'maintenance' ? (
+          <MaintenancePage user={user} showToast={showToast} />
         ) : page === 'gryvia' ? (
           <GryviaPage />
         ) : AI_PAGE_COMPONENTS[page] ? (

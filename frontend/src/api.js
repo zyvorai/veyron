@@ -1028,6 +1028,11 @@ export const api = {
   vmRuntimeEvents: async (ns, name, { event = '', limit = 100 } = {}) =>
     unwrap(await request(`${vmPath(ns, name)}/runtime-events?limit=${limit}${event ? `&event=${encodeURIComponent(event)}` : ''}`)),
   // Network access (per-VM egress policy), Kairon backend.
+  maintenancePlan: async (node, allowCold = false) => unwrap(await request(`/api/v1/nodes/${encodeURIComponent(node)}/maintenance/plan?allow_cold=${allowCold ? 'true' : 'false'}`, { timeout: 30000 })),
+  maintenanceStatus: async (node) => unwrap(await request(`/api/v1/nodes/${encodeURIComponent(node)}/maintenance`)),
+  maintenanceStart: async (node, body) => unwrap(await request(`/api/v1/nodes/${encodeURIComponent(node)}/maintenance`, { method: 'POST', body: JSON.stringify(body || {}) })),
+  maintenanceExit: async (node) => unwrap(await request(`/api/v1/nodes/${encodeURIComponent(node)}/maintenance/exit`, { method: 'POST' })),
+  rebalance: async (body) => unwrap(await request('/api/v1/kairon/advice/migrations/apply', { method: 'POST', body: JSON.stringify(body || {}), timeout: 90000 })),
   egressPresets: async (template = '') =>
     unwrap(await request(`/api/v1/egress/presets${template ? `?template=${encodeURIComponent(template)}` : ''}`)),
   egressOverview: async ({ live = false } = {}) => unwrap(await request(`/api/v1/egress/overview?live=${live ? 'true' : 'false'}`, { timeout: live ? 60000 : undefined })),

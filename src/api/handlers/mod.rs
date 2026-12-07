@@ -68,6 +68,8 @@ pub mod kryton;
 pub mod logs;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod machine_images;
+#[cfg(all(feature = "web", feature = "kairon"))]
+pub mod maintenance;
 pub mod metrics;
 pub mod migration_policies;
 pub mod migrations;
@@ -244,6 +246,7 @@ pub fn all_routes(
         .merge(relay_ops::router(state.clone()))
         .merge(kairon_ext::router(state.clone()))
         .merge(vm_resize::router(state.clone()))
+        .merge(maintenance::router(state.clone()))
         .merge(containers::router(state.clone()))
         .merge(vm_media::router(state.clone()))
         .merge(vm_fork::router(state.clone()))
