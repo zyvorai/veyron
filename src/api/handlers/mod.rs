@@ -68,6 +68,7 @@ pub mod kryton;
 pub mod logs;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod machine_images;
+pub mod machine_yaml;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod maintenance;
 pub mod metrics;
@@ -213,6 +214,7 @@ pub fn all_routes(
         .merge(notifications::router(state.clone()))
         .merge(gitops::router(state.clone()))
         .merge(vm_manifest::router(state.clone()))
+        .merge(machine_yaml::router(state.clone()))
         .merge(scheduling::router(state.clone()))
         .merge(cilium::router(state.clone()))
         .merge(observability::router(state.clone()))
