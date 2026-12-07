@@ -5,6 +5,7 @@ import {
 } from './api.js';
 import { Table } from './Table.jsx';
 import { PageHero } from './PageHero.jsx';
+import { MachineExportBand } from './GitopsExport.jsx';
 
 /** Loads every source independently so one slow or failing endpoint never blanks the page. */
 export function useSources(sources) {
@@ -974,6 +975,7 @@ export function GitopsPage({ user, showToast }) {
           <pre className="insight-pre">{typeof preview === 'string' ? preview : JSON.stringify(preview, null, 2).slice(0, 3000)}</pre>
         )}
       </Band>
+      <MachineExportBand showToast={showToast} />
       <Band
         kicker="Catalog"
         title="Templates & profiles"

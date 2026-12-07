@@ -108,6 +108,7 @@ pub mod traces;
 pub mod velero;
 #[cfg(feature = "kairon")]
 pub mod vm_fork;
+pub mod vm_manifest;
 #[cfg(feature = "kairon")]
 pub mod vm_media;
 pub mod vmis;
@@ -200,6 +201,7 @@ pub fn all_routes(
         .merge(audit::router(state.clone()))
         .merge(notifications::router(state.clone()))
         .merge(gitops::router(state.clone()))
+        .merge(vm_manifest::router(state.clone()))
         .merge(scheduling::router(state.clone()))
         .merge(cilium::router(state.clone()))
         .merge(observability::router(state.clone()))
