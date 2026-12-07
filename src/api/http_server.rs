@@ -1163,6 +1163,10 @@ pub mod web {
                     get(guest_runtime_status_handler),
                 )
                 .route(
+                    "/api/v1/vms/:ns/:name/network",
+                    get(vm_network_summary_handler),
+                )
+                .route(
                     "/api/v1/vms/:ns/:name/guest/evidence",
                     get(guest_evidence_handler),
                 )

@@ -391,6 +391,8 @@ pub async fn egress_grant_tick(
 
 // ---- GET /vms/:ns/:name/egress ------------------------------------------------------------
 
+const LIVE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
 async fn get_egress(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
@@ -399,8 +401,25 @@ async fn get_egress(
     let c = ctx(&state).await;
     let m = get_machine(&c, &ns, &name).await?;
     let relay = relay_for(&c, &m).await;
-    let live = live_policy(relay.as_ref()).await;
-    let flows = observed_flows(relay.as_ref()).await.unwrap_or_default();
+    // The node relay has no overall timeout of its own: bound every live read so a wedged
+    // node degrades to "live state unknown" instead of hanging the tab.
+    let (live, flows) = tokio::join!(
+        async {
+            tokio::time::timeout(LIVE_READ_TIMEOUT, live_policy(relay.as_ref()))
+                .await
+                .unwrap_or_else(|_| Live {
+                    reply: None,
+                    error: Some("the node did not answer in time".into()),
+                })
+        },
+        async {
+            tokio::time::timeout(LIVE_READ_TIMEOUT, observed_flows(relay.as_ref()))
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        }
+    );
     let (blocked, would_block) = flow_counts(&flows);
 
     let configured = desired_of(&m);
