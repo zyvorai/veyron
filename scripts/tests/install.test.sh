@@ -180,7 +180,7 @@ case "$sub" in
           in="$(cat)"; printf '%s\n' "$in" >"$S/applied_last.yaml"
           case "$in" in ns:*) touch "$S/ns_${in#ns:}"; exit 0 ;; esac
           img="$(printf '%s\n' "$in" | sed -n 's/^ *image: \(.*veyron[a-z-]*:.*\)$/\1/p' | tail -n1)"
-          if printf '%s' "$in" | grep -q 'veyron-operator'; then echo "$img" >"$S/deploy_veyron-operator"; touch "$S/applied_operator"
+          if printf '%s' "$in" | grep -q 'image: .*veyron-operator'; then echo "$img" >"$S/deploy_veyron-operator"; touch "$S/applied_operator"
           else echo "$img" >"$S/deploy_veyron-api"; cp "$S/applied_last.yaml" "$S/applied_api.yaml"; fi
         else
           case "$2" in *nats*) touch "$S/deploy_nats" ;; esac
