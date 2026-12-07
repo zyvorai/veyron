@@ -15,3 +15,9 @@ API key:
   kubectl -n {{ .Release.Namespace }} get secret {{ include "veyron.apiKeySecretName" . }} -o jsonpath='{.data.api-key}' | base64 -d; echo
 
 Console: https://<node>:<port>/console
+{{- $cg := ((.Values.console).gateway) | default dict }}
+{{- if $cg.enabled }}
+
+Through Setura: {{ if or $cg.tlsSecretName (not $cg.createGateway) }}https{{ else }}http{{ end }}://{{ $cg.host }}/console  (add the port if your gateway is not on the default one)
+Check it:  kubectl -n {{ .Release.Namespace }} get gateway,httproute,backendtlspolicy
+{{- end }}

@@ -165,10 +165,11 @@ SECRET
     _secret_exists veyron-tls || _create_tls_secret || return 1
 }
 
-# Create Secret veyron-tls (kubernetes.io/tls): EC prime256v1, 10 years, valid for the in-cluster names, localhost
-# and this server's address. Key material goes in by stdin only and the temp dir is removed.
+# Create a self-signed Secret (kubernetes.io/tls): EC prime256v1, 10 years. Default: veyron-tls, valid for the
+# in-cluster names, localhost and this server's address. Args: [secret name, subjectAltName].
+# Key material goes in by stdin only and the temp dir is removed.
 _create_tls_secret() {
-    local d addr san crt key
+    local d addr san crt key name="${1:-veyron-tls}" alt="${2:-}"
     have openssl || { STEP_HINT="openssl is needed to create the HTTPS certificate."; return 1; }
     d="$(mktemp -d)" || return 1
     addr="$(server_address)"
@@ -176,10 +177,11 @@ _create_tls_secret() {
         *[!0-9.]*) san="DNS:${addr}" ;;
         *) san="IP:${addr}" ;;
     esac
-    _log "creating Secret veyron-tls for ${addr} (key not logged)"
+    [ -n "${alt}" ] || alt="DNS:veyron-api,DNS:veyron-api.${NAMESPACE}.svc,DNS:localhost,IP:127.0.0.1,${san}"
+    _log "creating Secret ${name} (key not logged)"
     if ! openssl req -x509 -nodes -days 3650 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
             -keyout "${d}/tls.key" -out "${d}/tls.crt" -subj "/CN=veyron/O=veyron" \
-            -addext "subjectAltName=DNS:veyron-api,DNS:veyron-api.${NAMESPACE}.svc,DNS:localhost,IP:127.0.0.1,${san}" \
+            -addext "subjectAltName=${alt}" \
             >>"${LOG_FILE}" 2>&1; then
         rm -rf "${d}"; return 1
     fi
@@ -189,7 +191,7 @@ _create_tls_secret() {
 apiVersion: v1
 kind: Secret
 metadata:
-  name: veyron-tls
+  name: ${name}
 type: kubernetes.io/tls
 data:
   tls.crt: "${crt}"
@@ -335,6 +337,7 @@ do_uninstall() {
         have helm && run hc uninstall kairon -n "${KAIRON_NS}" || true
         run kc delete namespace "${KAIRON_NS}" --ignore-not-found --wait --timeout=180s || true
         ok "Veyron and Kairon removed."
+        [ "$(state_get setura-ours)" = yes ] && say "  Setura (namespace setura-system) is left in place because other apps may use it."
     fi
     if [ "$(state_get fluxvm)" = installed ]; then
         local d; d="$(_tmpdir)"

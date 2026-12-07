@@ -22,9 +22,18 @@
 #   --yes, -y               do not ask questions
 #   --force                 continue even if the checks find problems (not recommended)
 #   -h, --help
+#   Console through the Setura gateway (optional): set VEYRON_GATEWAY_HOST=veyron.example.com (see docs/setura.md)
 #
 # Environment: VEYRON_VERSION, VEYRON_IMAGE, VEYRON_NODE_PORT, KAIRON_VERSION, FLUXVM_VERSION,
 # K3S_VERSION, HELM_VERSION, VEYRON_INSTALL_REF (which Veyron source to fetch when run through curl; default main).
+#
+# Optional, off by default (docs/setura.md): serve the console through Setura, Zyvor's Gateway API gateway, as well as
+# on the port above. Setura is installed only if the cluster has none. Pass the same variables to re-runs and --check.
+#   VEYRON_GATEWAY_HOST        DNS name to serve the console at, e.g. veyron.example.com
+#   VEYRON_GATEWAY_TLS_SECRET  your kubernetes.io/tls Secret in the Veyron namespace (default: a self-signed one is made)
+#   VEYRON_GATEWAY_HTTP_PORT, VEYRON_GATEWAY_HTTPS_PORT  node ports when Setura is installed here (30080, 30443)
+#   VEYRON_GATEWAY_PUBLIC_PORT HTTPS port browsers use, if the installer cannot tell (e.g. a proxy in front)
+#   SETURA_VERSION, SETURA_IMAGE, GATEWAY_API_VERSION
 
 # shellcheck disable=SC2034  # settings are shared with the sourced lib/installer files
 # shellcheck source-path=SCRIPTDIR
@@ -72,6 +81,14 @@ BUILD_FROM_SOURCE=0
 ASSUME_YES=0
 FORCE=0
 IMAGE_SET="${VEYRON_IMAGE:-}"
+GATEWAY_HOST="${VEYRON_GATEWAY_HOST:-}"
+GATEWAY_TLS_SECRET="${VEYRON_GATEWAY_TLS_SECRET:-}"
+GATEWAY_HTTP_NODE_PORT="${VEYRON_GATEWAY_HTTP_PORT:-30080}"
+GATEWAY_HTTPS_NODE_PORT="${VEYRON_GATEWAY_HTTPS_PORT:-30443}"
+GATEWAY_PUBLIC_PORT="${VEYRON_GATEWAY_PUBLIC_PORT:-}"
+SETURA_VERSION="${SETURA_VERSION:-0.9.1}"
+SETURA_IMAGE="${SETURA_IMAGE:-ghcr.io/zyvorai/zyvor-setura-gateway:${SETURA_VERSION}}"
+GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.7.0}"
 
 usage() { sed -n '/^# Options:/,/^# Environment/p' "${SCRIPT_DIR}/install.sh" | sed 's/^# \{0,1\}//; /^Environment/d'; }
 
@@ -99,6 +116,19 @@ if [ "${NODE_PORT}" -lt 30000 ] || [ "${NODE_PORT}" -gt 32767 ]; then
     echo "--port must be between 30000 and 32767." >&2; exit 64
 fi
 
+if [ -n "${GATEWAY_HOST}" ]; then
+    # A Gateway API hostname: lower-case DNS name, not an IP address, URL or host:port.
+    if ! printf '%s' "${GATEWAY_HOST}" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$' \
+            || ! printf '%s' "${GATEWAY_HOST}" | grep -q '[a-z]'; then
+        echo "VEYRON_GATEWAY_HOST must be a DNS name such as veyron.example.com (no https://, port or IP address)." >&2; exit 64
+    fi
+elif [ -n "${GATEWAY_TLS_SECRET}" ]; then
+    echo "VEYRON_GATEWAY_TLS_SECRET needs VEYRON_GATEWAY_HOST." >&2; exit 64
+fi
+for p in "${GATEWAY_HTTP_NODE_PORT}" "${GATEWAY_HTTPS_NODE_PORT}" ${GATEWAY_PUBLIC_PORT}; do
+    case "${p}" in ''|*[!0-9]*) echo "The VEYRON_GATEWAY_*_PORT values must be numbers." >&2; exit 64 ;; esac
+done
+
 if [ "${BUILD_FROM_SOURCE}" = 1 ]; then
     VEYRON_IMAGE="${IMAGE_SET:-docker.io/library/veyron:${VEYRON_VERSION}}"
 else
@@ -107,6 +137,8 @@ fi
 
 # shellcheck source=lib/installer/stack.sh
 source "${SCRIPT_DIR}/lib/installer/stack.sh"
+# shellcheck source=lib/installer/gateway.sh
+source "${SCRIPT_DIR}/lib/installer/gateway.sh"
 
 # name|what a person sees. Order matters.
 steps_table() {
@@ -126,6 +158,9 @@ link-kairon|Link between Veyron and the scheduler
 veyron-deploy|Veyron
 setup-code|One-time setup code
 TABLE
+    if [ -n "${GATEWAY_HOST}" ]; then
+        printf '%s\n' 'setura|Gateway (Setura)' 'console-gateway|Console through the gateway'
+    fi
 }
 
 do_check() {
@@ -175,6 +210,7 @@ do_install() {
         say ""
         say "  Enter the setup code on the first screen. Your browser will warn about the certificate; that is expected."
     fi
+    [ -z "${GATEWAY_HOST}" ] || print_gateway_info
     printf '%s========================================%s\n' "${C_BLD}" "${C_OFF}"
     _log "install finished; setup code and admin password shown on screen only"
 }

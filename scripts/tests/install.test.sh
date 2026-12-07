@@ -91,6 +91,10 @@ case "${url}" in
   https://get.k3s.io) printf '#!/bin/sh\necho "k3s-install $INSTALL_K3S_VERSION | $INSTALL_K3S_EXEC" >>"${FAKE_STATE}/calls.log"\ncp "${FAKE_LATE}/k3s" "${FAKE_BIN}/k3s"\ntouch "${FAKE_STATE}/k3s_installed"\n' >"${out}" ;;
   *fluxvm*install.sh) printf '#!/bin/sh\necho "fluxvm-install $*" >>"${FAKE_STATE}/calls.log"\ncase "$*" in *--uninstall*) rm -f "${FAKE_STATE}/fluxvm_installed";; *) touch "${FAKE_STATE}/fluxvm_installed";; esac\n' >"${out}" ;;
   *helm-*.tar.gz) d="$(mktemp -d)"; mkdir "${d}/linux-amd64"; cp "${FAKE_LATE}/helm" "${d}/linux-amd64/helm"; tar -czf "${out}" -C "${d}" linux-amd64 ;;
+  */standard-install.yaml) : ;;
+  */setura_*.tar.gz) d="$(mktemp -d)"; cp "${FAKE_LATE}-setura" "${d}/setura"; tar -czf "${out}" -C "${d}" setura
+      echo "$( (sha256sum "${out}" 2>/dev/null || shasum -a 256 "${out}") | awk '{print $1}')  ${url##*/}" >"${FAKE_STATE}/setura.sum" ;;
+  */checksums.txt) if [ -n "${FAKE_BAD_SUM:-}" ]; then echo "0000  setura_0.9.1_linux_amd64.tar.gz" >"${out}"; else cp "${FAKE_STATE}/setura.sum" "${out}"; fi ;;
   *helm-*.sha256sum) f="${out%.sha256sum}"; echo "$( (sha256sum "${f}" 2>/dev/null || shasum -a 256 "${f}") | awk '{print $1}')  helm.tar.gz" >"${out}" ;;
   *) : ;;
 esac
@@ -119,10 +123,17 @@ F
 [ -e "${FAKE_STATE}/acl_default" ] && echo "default:user:65532:rwx"
 exit 0
 F
+    w "${late}-setura" <<'F'
+#!/bin/sh
+echo "setura $*" >>"${FAKE_STATE}/calls.log"
+echo "# fake-setura-manifest"
+echo "token: SETURA-ADMIN-TOKEN-VALUE"
+F
     w "${late}/helm" <<'F'
 #!/bin/sh
 echo "helm $*" >>"${FAKE_STATE}/calls.log"
 case "$*" in
+  template*) echo "# fake-console-gateway"; for a in "$@"; do case "$a" in console.gateway.*|service.port=*) echo "# $a" ;; esac; done; exit 0 ;;
   *"list "*) [ -e "${FAKE_STATE}/kairon_installed" ] && echo kairon; exit 0 ;;
   *"upgrade --install kairon"*)
       touch "${FAKE_STATE}/kairon_installed"
@@ -154,6 +165,31 @@ case "$sub" in
       get)
         kind="$1"; name="$2"
         case "$kind" in
+          gatewayclass)
+            [ -e "$S/setura_class" ] || exit 0
+            case "$*" in
+              *range*) echo "other example.com/other"; echo "$(cat "$S/setura_class") zyvor.dev/setura-gateway" ;;
+              *) [ -n "${FAKE_SETURA_BROKEN:-}" ] || printf True ;;
+            esac
+            exit 0 ;;
+          crd) [ -e "$S/crd_${name%%.*}" ]; exit $? ;;
+          service)
+            case "$*" in
+              *spec.type*) if [ -e "$S/setura_nodeport" ]; then printf NodePort; else printf LoadBalancer; fi ;;
+              *nodePort*) printf 30443 ;;
+            esac
+            exit 0 ;;
+          gateway|httproute|backendtlspolicy)
+            g="$S/gw_applied.yaml"; [ -f "$g" ] || exit 1
+            val() { sed -n "s/^# console\.gateway\.$1=//p" "$g"; }
+            case "$*" in
+              *conditions*) if [ -n "${FAKE_ROUTE_REFUSED:-}" ]; then printf False; else printf True; fi ;;
+              *hostname*) val host ;;
+              *certificateRefs*) val tlsSecretName ;;
+              *requestRedirect*) val publicHttpsPort ;;
+            esac
+            exit 0 ;;
+          configmap) cat "$S/ca_applied.crt" 2>/dev/null; exit $? ;;
           nodes) [ -e "$S/k3s_installed" ] || exit 1; echo "testhost Ready control-plane 1d v1.35"; exit 0 ;;
           namespace) [ -e "$S/ns_$name" ]; exit $? ;;
           secret)
@@ -161,7 +197,7 @@ case "$sub" in
             case "$*" in *jsonpath*)
               key="$(printf '%s' "$*" | sed -n 's/.*{\.data\.\([^}]*\)}.*/\1/p')"
               val="$(sed -n "s/^$key=//p" "$f")"
-              printf '%s' "$val" | base64 | tr -d '\n' ;; esac
+              case "$key" in tls*) printf '%s' "$val" ;; *) printf '%s' "$val" | base64 | tr -d '\n' ;; esac ;; esac
             exit 0 ;;
           deployment)
             [ -e "$S/deploy_$name" ] || exit 1
@@ -170,11 +206,25 @@ case "$sub" in
         esac ;;
       create)
         if [ "$1" = namespace ]; then echo "ns:$2"; exit 0; fi
+        if [ "$1" = configmap ]; then
+          for a in "$@"; do case "$a" in --from-file=ca.crt=*) cp "${a#--from-file=ca.crt=}" "$S/ca_pending.crt" ;; esac; done
+          echo "# fake-ca-configmap"; exit 0
+        fi
         in="$(cat)"; name="$(printf '%s\n' "$in" | sed -n 's/^  name: //p' | head -n1)"
         mkdir -p "$S/secrets/$ns"
         printf '%s\n' "$in" | sed -n 's/^  \([A-Za-z0-9_.-]*\): "\(.*\)"$/\1=\2/p' >"$S/secrets/$ns/$name"
         exit 0 ;;
       apply)
+        case "$*" in
+          *standard-install.yaml*) touch "$S/crd_gateways" "$S/crd_backendtlspolicies"; exit 0 ;;
+        esac
+        if [ "$1" = "-f" ] && [ -f "$2" ]; then
+          if grep -q fake-setura-manifest "$2"; then echo setura >"$S/setura_class"; touch "$S/setura_nodeport"
+          elif grep -q fake-ca-configmap "$2"; then cp "$S/ca_pending.crt" "$S/ca_applied.crt"
+          elif grep -q fake-console-gateway "$2"; then cp "$2" "$S/gw_applied.yaml"
+          fi
+          exit 0
+        fi
         if [ "$2" = "-" ]; then
           in="$(cat)"; printf '%s\n' "$in" >"$S/applied_last.yaml"
           case "$in" in ns:*) touch "$S/ns_${in#ns:}"; exit 0 ;; esac
@@ -182,7 +232,7 @@ case "$sub" in
           echo "$img" >"$S/deploy_veyron-api"; cp "$S/applied_last.yaml" "$S/applied_api.yaml"
         fi
         exit 0 ;;
-      delete) exit 0 ;;
+      delete) [ "$1" = secret ] && rm -f "$S/secrets/$ns/$2"; exit 0 ;;
       label|rollout) exit 0 ;;
     esac ;;
 esac
@@ -216,6 +266,7 @@ AA
     export VEYRON_FAKE_UID=0 VEYRON_FAKE_ARCH=x86_64 VEYRON_POLL_INTERVAL=0 VEYRON_POLL_CAP=2
     export VEYRON_ADDRESS=203.0.113.5 NO_COLOR=1
     unset FAKE_NO_NET FAKE_PULL_FAIL FAKE_DISK_KB FAKE_APPARMOR_RC VEYRON_IMAGE VEYRON_VERSION
+    unset FAKE_SETURA_BROKEN FAKE_ROUTE_REFUSED FAKE_BAD_SUM VEYRON_GATEWAY_HOST VEYRON_GATEWAY_TLS_SECRET VEYRON_GATEWAY_PUBLIC_PORT
     LOG="${VEYRON_ROOT}/var/log/veyron-install.log"
 }
 
@@ -226,7 +277,7 @@ IFS=':' read -r -a HOST_DIRS <<<"${PATH}"
 for d in "${HOST_DIRS[@]}"; do
     case "${d}" in /*) ln -s "${d}"/* "${HOSTBIN}/" 2>/dev/null ;; esac   # first directory wins, as on PATH
 done
-for t in podman git update-ca-certificates setfacl getfacl helm k3s kubectl fluxctl; do rm -f "${HOSTBIN}/${t}"; done
+for t in podman git update-ca-certificates setfacl getfacl helm k3s kubectl fluxctl setura; do rm -f "${HOSTBIN}/${t}"; done
 PATH_ORIG="${HOSTBIN}"
 inst() { OUT="$(bash "${INSTALL}" "$@" 2>&1)"; RC=$?; }
 
@@ -455,6 +506,113 @@ assert_eq "kairon release removed" "$(calls 'uninstall kairon')" 1
 assert_nofile "state directory removed" "${VEYRON_ROOT}/var/lib/veyron-installer"
 assert_file "log kept" "${LOG}"
 assert_file "VM data directory kept" "${VEYRON_ROOT}/var/lib/fluxvm/instances"
+
+echo "Setura gateway: off by default"
+new_world gw-off
+inst --yes
+assert_eq "plain install exits 0" "${RC}" 0
+assert_absent "plain install says nothing about Setura" "${OUT}" "Setura"
+assert_eq "plain install touches no gateway objects" "$(calls 'gatewayclass')$(calls 'setura gateway')$(calls 'standard-install')" "000"
+assert_nofile "plain install makes no gateway certificate" "${FAKE_STATE}/secrets/veyron-system/veyron-gateway-tls"
+
+echo "Setura gateway: input checks"
+new_world gw-args
+for bad in 203.0.113.5 https://veyron.example.com veyron.example.com:8443 'Bad_Host' 'a b'; do
+    VEYRON_GATEWAY_HOST="${bad}" inst --yes
+    assert_eq "host '${bad}' refused" "${RC}" 64
+done
+VEYRON_GATEWAY_TLS_SECRET=web inst --yes
+assert_eq "TLS secret without a host refused" "${RC}" 64
+assert_nofile "refused input changed nothing" "${VEYRON_ROOT}/var/lib/veyron-installer"
+
+echo "Setura gateway: cluster without Setura"
+new_world gw-fresh
+export VEYRON_GATEWAY_HOST=veyron.example.com
+inst --yes
+assert_eq "gateway install exits 0" "${RC}" 0
+C="$(cat "${FAKE_STATE}/calls.log")"
+assert_contains "Gateway API definitions installed" "${C}" "apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml"
+assert_contains "Setura installed as NodePort with fixed ports" "${C}" "setura gateway install --image ghcr.io/zyvorai/zyvor-setura-gateway:0.9.1 --namespace setura-system --service-type NodePort --node-port HTTP=30080,HTTPS=30443"
+assert_file "Setura CLI installed" "${VEYRON_ROOT}/usr/local/bin/setura"
+assert_absent "log never holds Setura's admin token" "$(cat "${LOG}")" "SETURA-ADMIN-TOKEN-VALUE"
+assert_contains "chart template renders the gateway objects" "${C}" "--show-only templates/console-gateway.yaml"
+G="$(cat "${FAKE_STATE}/gw_applied.yaml")"
+assert_contains "route host" "${G}" "console.gateway.host=veyron.example.com"
+assert_contains "self-signed listener certificate used" "${G}" "console.gateway.tlsSecretName=veyron-gateway-tls"
+assert_contains "backend port matches deploy/k8s.yaml" "${G}" "service.port=443"
+assert_contains "redirect uses the node port" "${G}" "console.gateway.publicHttpsPort=30443"
+assert_contains "BackendTLSPolicy CA ConfigMap named" "${G}" "console.gateway.backendTLS.caConfigMapName=veyron-api-ca"
+assert_eq "CA ConfigMap holds Veyron's own certificate" "$(cat "${FAKE_STATE}/ca_applied.crt")" "$(sed -n 's/^tls.crt=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-tls" | base64 -d)"
+assert_match "gateway certificate names the host" "$(sed -n 's/^tls.crt=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-gateway-tls" | base64 -d | openssl x509 -noout -text)" "DNS:veyron.example.com"
+assert_contains "prints the gateway URL" "${OUT}" "https://veyron.example.com:30443/console"
+assert_contains "NodePort URL still printed" "${OUT}" "https://203.0.113.5:30151/console"
+
+GW_SUM="$(cksum <"${FAKE_STATE}/secrets/veyron-system/veyron-gateway-tls")"
+: >"${FAKE_STATE}/calls.log"
+inst --yes
+assert_eq "gateway re-run exits 0" "${RC}" 0
+assert_eq "re-run does not reinstall Setura" "$(calls 'setura gateway install')" 0
+assert_eq "re-run does not re-render" "$(calls 'show-only')" 0
+assert_eq "re-run keeps the gateway certificate" "$(cksum <"${FAKE_STATE}/secrets/veyron-system/veyron-gateway-tls")" "${GW_SUM}"
+inst --check
+assert_eq "--check with the gateway healthy" "${RC}" 0
+assert_contains "--check lists the gateway" "${OUT}" "Console through the gateway"
+
+export VEYRON_GATEWAY_HOST=other.example.com
+inst --yes
+assert_eq "changing the host exits 0" "${RC}" 0
+assert_contains "new host applied" "$(cat "${FAKE_STATE}/gw_applied.yaml")" "console.gateway.host=other.example.com"
+assert_match "self-signed certificate remade for the new host" "$(sed -n 's/^tls.crt=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-gateway-tls" | base64 -d | openssl x509 -noout -text)" "DNS:other.example.com"
+
+echo "Setura gateway: cluster that already has Setura"
+new_world gw-existing
+echo shared-setura >"${FAKE_STATE}/setura_class"; touch "${FAKE_STATE}/crd_gateways" "${FAKE_STATE}/crd_backendtlspolicies"
+export VEYRON_GATEWAY_HOST=veyron.example.com
+inst --yes
+assert_eq "exits 0" "${RC}" 0
+assert_eq "existing Setura left alone" "$(calls 'setura gateway install')$(calls 'standard-install')" "00"
+assert_contains "uses the existing class" "$(cat "${FAKE_STATE}/gw_applied.yaml")" "console.gateway.gatewayClassName=shared-setura"
+assert_contains "LoadBalancer Setura: default HTTPS port" "${OUT}" "https://veyron.example.com/console"
+
+new_world gw-broken
+echo setura >"${FAKE_STATE}/setura_class"
+export VEYRON_GATEWAY_HOST=veyron.example.com FAKE_SETURA_BROKEN=1
+inst --yes
+assert_eq "broken foreign Setura stops the install" "${RC}" 1
+assert_eq "and is not reinstalled over" "$(calls 'setura gateway install')" 0
+
+echo "Setura gateway: refusals"
+new_world gw-oldcrd
+touch "${FAKE_STATE}/crd_gateways"
+export VEYRON_GATEWAY_HOST=veyron.example.com
+inst --yes
+assert_eq "CRDs without BackendTLSPolicy stop the install" "${RC}" 1
+assert_contains "explains why" "${OUT}" "no BackendTLSPolicy"
+assert_eq "existing CRDs not replaced" "$(calls 'standard-install')" 0
+
+new_world gw-sum
+export VEYRON_GATEWAY_HOST=veyron.example.com FAKE_BAD_SUM=1
+inst --yes
+assert_eq "checksum mismatch stops the install" "${RC}" 1
+assert_nofile "unverified Setura not installed" "${VEYRON_ROOT}/usr/local/bin/setura"
+
+new_world gw-mysecret
+export VEYRON_GATEWAY_HOST=veyron.example.com VEYRON_GATEWAY_TLS_SECRET=web-cert
+inst --yes
+assert_eq "missing TLS secret stops the install" "${RC}" 1
+assert_contains "says how to create it" "${OUT}" "create secret tls web-cert"
+echo "tls.crt=eA==" >"${FAKE_STATE}/secrets/veyron-system/web-cert"
+inst --yes
+assert_eq "completes once the secret exists" "${RC}" 0
+assert_contains "listener uses your secret" "$(cat "${FAKE_STATE}/gw_applied.yaml")" "console.gateway.tlsSecretName=web-cert"
+assert_nofile "no self-signed certificate made" "${FAKE_STATE}/secrets/veyron-system/veyron-gateway-tls"
+
+new_world gw-refused
+export VEYRON_GATEWAY_HOST=veyron.example.com FAKE_ROUTE_REFUSED=1
+inst --yes
+assert_eq "route not accepted stops the install" "${RC}" 1
+assert_contains "points at describe" "${OUT}" "describe gateway,httproute,backendtlspolicy"
+unset VEYRON_GATEWAY_HOST
 
 echo
 echo "passed: ${PASS}  failed: ${FAIL}"
