@@ -260,28 +260,6 @@ fn machine_usage(vm: &str, machine: &serde_json::Value) -> Option<MetricsRespons
     })
 }
 
-#[cfg(test)]
-mod machine_usage_tests {
-    use super::machine_usage;
-
-    #[test]
-    fn usage_becomes_percentages() {
-        let m = serde_json::json!({
-            "info": {"memory": "2Gi"},
-            "status": {"resourceUsage": {"cpuPercent": 12.5, "memoryBytes": 1073741824u64, "diskReadBytes": 5, "diskWriteBytes": 7}}
-        });
-        let u = machine_usage("vm", &m).expect("usage");
-        assert_eq!(u.cpu_usage_percent, 12.5);
-        assert_eq!(u.memory_usage_percent, 50.0);
-        assert_eq!(u.disk_write_bytes, 7);
-    }
-
-    #[test]
-    fn no_report_is_none() {
-        assert!(machine_usage("vm", &serde_json::json!({"info": {"memory": "2Gi"}})).is_none());
-    }
-}
-
 #[cfg(feature = "web")]
 async fn get_metrics_timeline(
     State(state): State<SharedState>,
@@ -352,4 +330,26 @@ async fn get_metrics_timeline(
 
 fn parse_k8s_memory(s: &str) -> u64 {
     crate::utils::parse_memory_bytes(s)
+}
+
+#[cfg(test)]
+mod machine_usage_tests {
+    use super::machine_usage;
+
+    #[test]
+    fn usage_becomes_percentages() {
+        let m = serde_json::json!({
+            "info": {"memory": "2Gi"},
+            "status": {"resourceUsage": {"cpuPercent": 12.5, "memoryBytes": 1073741824u64, "diskReadBytes": 5, "diskWriteBytes": 7}}
+        });
+        let u = machine_usage("vm", &m).expect("usage");
+        assert_eq!(u.cpu_usage_percent, 12.5);
+        assert_eq!(u.memory_usage_percent, 50.0);
+        assert_eq!(u.disk_write_bytes, 7);
+    }
+
+    #[test]
+    fn no_report_is_none() {
+        assert!(machine_usage("vm", &serde_json::json!({"info": {"memory": "2Gi"}})).is_none());
+    }
 }
