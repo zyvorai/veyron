@@ -70,17 +70,8 @@ fn fork_blocker(parent: &Machine) -> Option<String> {
             parent.name()
         ));
     }
-    if let Some(b) = parent
-        .spec
-        .runtime
-        .as_ref()
-        .and_then(|r| r.backend.as_deref())
-        .filter(|b| matches!(*b, "qemu" | "cloud-hypervisor"))
-    {
-        return Some(format!(
-            "Machine '{}' runs on the {b} backend; only flux-vm (or sandbox) Machines can be forked",
-            parent.name()
-        ));
+    if let Err(why) = parent.fork_backend_check() {
+        return Some(why);
     }
     if parent.node().is_none() {
         return Some(format!(
@@ -254,6 +245,10 @@ mod tests {
 
     fn running(name: &str) -> Machine {
         let mut m = Machine::new(name, MachineSpec::default());
+        m.spec.runtime = Some(crate::kairon::RuntimeSpec {
+            backend: Some("flux-vm".into()),
+            kernel: None,
+        });
         m.metadata.namespace = Some("default".into());
         m.metadata.labels = Some([("team".to_string(), "a".to_string())].into());
         m.status = Some(MachineStatus {
@@ -300,7 +295,22 @@ mod tests {
             backend: Some("qemu".into()),
             kernel: None,
         });
-        assert!(fork_blocker(&m).unwrap().contains("qemu"));
+        assert!(fork_blocker(&m).unwrap().contains("QEMU"));
+    }
+
+    #[test]
+    fn status_backend_wins_and_unreported_backend_is_blocked() {
+        let mut m = running("base");
+        m.status.as_mut().unwrap().backend = Some("qemu".into());
+        assert_eq!(
+            fork_blocker(&m).unwrap(),
+            "Needs the FluxVM backend; this machine runs on QEMU"
+        );
+        m.status.as_mut().unwrap().backend = Some("flux-vm".into());
+        assert!(fork_blocker(&m).is_none());
+        m.status.as_mut().unwrap().backend = None;
+        m.spec.runtime = None;
+        assert!(fork_blocker(&m).is_some());
     }
 
     #[test]

@@ -113,6 +113,15 @@ pub struct VmInfo {
     /// the node and the forwarded ports, or a note that nothing is forwarded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<String>,
+    /// Kairon only: hypervisor backend of the machine (`qemu`, `flux-vm`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    /// Kairon only: whether "Fork live" can work (FluxVM backend). `None` elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_fork: Option<bool>,
+    /// Kairon only: why `can_fork` is false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_blocker: Option<String>,
 }
 
 const OS_LABELS: &[&str] = &[
@@ -324,6 +333,9 @@ impl VmInfo {
             os: vm_os_hint(vm),
             cdroms: Vec::new(),
             access: None,
+            backend: None,
+            can_fork: None,
+            fork_blocker: None,
         }
     }
 

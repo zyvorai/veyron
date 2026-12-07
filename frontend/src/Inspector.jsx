@@ -1,3 +1,4 @@
+import { forkDisabledReason } from './forkGate.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Play, Square, Pause, ArrowLeftRight, Terminal, Camera, Trash2, RefreshCw,
@@ -612,8 +613,8 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
               key={a}
               className={`btn ${a === 'console' || a === 'logs' ? 'primary' : a === 'delete' ? 'danger' : ''}`}
               onClick={() => onAct(a)}
-              disabled={!actState(a).enabled}
-              title={actState(a).why || undefined}
+              disabled={!actState(a).enabled || (a === 'fork' && !!forkDisabledReason(row))}
+              title={actState(a).why || (a === 'fork' ? forkDisabledReason(row) : undefined) || undefined}
             >
               <I size={13} />
               {l}
@@ -634,8 +635,8 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
                     <button
                       key={a}
                       className={a === 'delete' ? 'danger' : ''}
-                      disabled={!actState(a).enabled}
-                      title={actState(a).why || undefined}
+                      disabled={!actState(a).enabled || (a === 'fork' && !!forkDisabledReason(row))}
+                      title={actState(a).why || (a === 'fork' ? forkDisabledReason(row) : undefined) || undefined}
                       onClick={() => {
                         setMoreOpen(false);
                         onAct(a);

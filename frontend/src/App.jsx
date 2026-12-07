@@ -1,3 +1,4 @@
+import { forkDisabledReason } from './forkGate.js';
 import { accessCloudInit, sshForwardHint } from './access.js';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { sizeFields } from './instanceTypes.js';
@@ -520,6 +521,11 @@ export default function App() {
             else if (a === 'snapshot') await api.createSnapshot(ns, t.name);
             else if (a === 'clone') await api.cloneVm(ns, t.name, `${t.name}-clone`);
             else if (a === 'fork') {
+              const why = forkDisabledReason(t);
+              if (why) {
+                showToast(why, true);
+                return;
+              }
               const raw = await askText({
                 title: 'Fork VM',
                 message: `Fork ${ns}/${t.name} into how many live copies? (1-10)\n\nEach copy keeps the running processes and memory of the parent (Kairon + FluxVM only).`,

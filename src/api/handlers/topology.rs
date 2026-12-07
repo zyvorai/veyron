@@ -42,6 +42,41 @@ pub struct TopologyQuery {
     pub namespace: Option<String>,
 }
 
+/// Adds each machine as a `VirtualMachine` node with a `runs_on` edge to its host node
+/// (only when that host is already a node of the map, so no edge dangles).
+pub fn append_machines(
+    nodes: &mut Vec<TopologyNode>,
+    edges: &mut Vec<TopologyEdge>,
+    vms: &[crate::tui::state::VmInfo],
+) {
+    for vm in vms {
+        let id = format!("vm/{}", vm.name);
+        let mut metadata = std::collections::HashMap::new();
+        metadata.insert("namespace".to_string(), vm.namespace.clone());
+        if !vm.node.is_empty() {
+            metadata.insert("node".to_string(), vm.node.clone());
+        }
+        if let Some(b) = &vm.backend {
+            metadata.insert("backend".to_string(), b.clone());
+        }
+        nodes.push(TopologyNode {
+            id: id.clone(),
+            name: vm.name.clone(),
+            kind: "VirtualMachine".to_string(),
+            status: vm.status.clone(),
+            metadata,
+        });
+        let host = format!("node/{}", vm.node);
+        if !vm.node.is_empty() && nodes.iter().any(|n| n.id == host) {
+            edges.push(TopologyEdge {
+                source: id,
+                target: host,
+                relation: "runs_on".to_string(),
+            });
+        }
+    }
+}
+
 #[cfg(feature = "web")]
 pub fn router(state: SharedState) -> Router {
     Router::new()
@@ -101,6 +136,19 @@ async fn get_topology_map(
         }
     }
 
+    // Kairon: machines instead of KubeVirt VMIs.
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        let scope = query.namespace.as_deref().unwrap_or(&s.namespace);
+        if let Ok(vms) = crate::api::vm_backend::VmBackend::for_client(s.client())
+            .list(scope)
+            .await
+        {
+            append_machines(&mut nodes, &mut edges, &vms);
+        }
+        return Json(TopologyMap { nodes, edges });
+    }
+
     // List VMIs
     let client = s.client().client();
     let vmi_api: Api<crate::kube::VirtualMachineInstance> = match query.namespace.as_deref() {
@@ -151,4 +199,42 @@ async fn get_topology_map(
     }
 
     Json(TopologyMap { nodes, edges })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::state::VmInfo;
+
+    fn vm(name: &str, node: &str) -> VmInfo {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "namespace": "default", "status": "Running", "cpu": "1",
+            "memory": "1Gi", "age": "1m", "ready": true, "disk": "N/A", "ip": "", "node": node,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn machines_become_vm_nodes_with_host_edges() {
+        let mut nodes = vec![TopologyNode {
+            id: "node/n1".into(),
+            name: "n1".into(),
+            kind: "Node".into(),
+            status: "Ready".into(),
+            metadata: Default::default(),
+        }];
+        let mut edges = vec![];
+        append_machines(
+            &mut nodes,
+            &mut edges,
+            &[vm("a", "n1"), vm("b", "gone"), vm("c", "")],
+        );
+        assert_eq!(nodes.len(), 4);
+        assert_eq!(nodes[1].kind, "VirtualMachine");
+        assert_eq!(nodes[1].metadata["node"], "n1");
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].source, "vm/a");
+        assert_eq!(edges[0].target, "node/n1");
+        assert_eq!(edges[0].relation, "runs_on");
+    }
 }

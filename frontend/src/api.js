@@ -342,6 +342,8 @@ export function mapVm(raw, i) {
     age: ageOf(raw),
     os: raw.os || raw.guest_os || raw.template || '—',
     cdroms: Array.isArray(raw.cdroms) ? raw.cdroms : [],
+    canFork: typeof raw.can_fork === 'boolean' ? raw.can_fork : null,
+    forkBlocker: raw.fork_blocker || '',
   };
 }
 

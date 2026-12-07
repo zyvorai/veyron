@@ -30,6 +30,7 @@ pub fn kubevirt_only(method: &Method, path: &str) -> Option<&'static str> {
         ["vms", _, _, "disks", _, "migrate"] => Some("KubeVirt volume migration"),
         ["vms", _, _, "drift", ..] => Some("operator drift"),
         ["vms", _, _, "storage", "data-disk", ..] => Some("PVC data disk provisioning"),
+        ["migrations"] if get => None,
         ["migrations"] | ["migrations", _] => Some("cluster-wide KubeVirt migrations"),
         ["crds", "veyronvms" | "blueprints", ..] => Some("Veyron operator CRDs"),
         ["clones"] => Some("KubeVirt VirtualMachineClone"),
@@ -82,7 +83,8 @@ mod tests {
                 "/api/v1/vms/default/web/storage/data-disk/defaults",
             ),
             (Method::POST, "/api/v1/vms/default/web/storage/data-disk"),
-            (Method::GET, "/api/v1/migrations"),
+            (Method::POST, "/api/v1/migrations"),
+            (Method::DELETE, "/api/v1/migrations/abc"),
             (Method::POST, "/api/v1/crds/veyronvms"),
             (Method::POST, "/api/v1/clones"),
             (Method::POST, "/api/v1/snapshots/abc/restore"),
@@ -96,6 +98,7 @@ mod tests {
     fn keeps_backend_neutral_routes() {
         for (m, p) in [
             (Method::GET, "/api/v1/vms"),
+            (Method::GET, "/api/v1/migrations"),
             (Method::POST, "/api/v1/vms/default/web/start"),
             (Method::GET, "/api/v1/vms/default/web/migrations"),
             (Method::POST, "/api/v1/vms/default/web/migrate"),
