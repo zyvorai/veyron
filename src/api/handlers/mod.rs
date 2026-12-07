@@ -62,8 +62,6 @@ pub mod ingress;
 pub mod integrations;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod kairon_ext;
-#[cfg(all(feature = "web", feature = "kairon"))]
-pub mod vm_resize;
 pub mod kryton;
 pub mod logs;
 #[cfg(all(feature = "web", feature = "kairon"))]
@@ -115,6 +113,8 @@ pub mod vm_fork;
 pub mod vm_manifest;
 #[cfg(feature = "kairon")]
 pub mod vm_media;
+#[cfg(all(feature = "web", feature = "kairon"))]
+pub mod vm_resize;
 pub mod vmis;
 pub mod webhooks;
 pub mod windows;

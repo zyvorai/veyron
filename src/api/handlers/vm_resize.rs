@@ -75,7 +75,6 @@ fn ns_ok(ns: &str) -> Result<(), Response> {
     }
 }
 
-
 #[derive(Deserialize)]
 struct ResizeBody {
     cpus: Option<u32>,
