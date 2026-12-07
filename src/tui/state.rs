@@ -109,6 +109,10 @@ pub struct VmInfo {
     /// Install-media drive names still listed on a Kairon Machine (`spec.cdroms`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cdroms: Vec<String>,
+    /// How to reach a machine whose `ip` is only the guest's private NAT address (user-mode networking):
+    /// the node and the forwarded ports, or a note that nothing is forwarded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<String>,
 }
 
 const OS_LABELS: &[&str] = &[
@@ -319,6 +323,7 @@ impl VmInfo {
             gpu_count,
             os: vm_os_hint(vm),
             cdroms: Vec::new(),
+            access: None,
         }
     }
 

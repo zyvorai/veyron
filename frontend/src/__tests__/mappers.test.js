@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   listOf, money, mapRecommendation, mapIncident, mapAudit, mapRole, mapBinding, mapOperator,
   mapHelmRelease, mapQuota, mapCustomResource, mapWorkload, mapOrphan, mapSchedule,
-  mapCiliumPolicy, mapNetworkPolicy, mapIngress, mapUser,
+  mapCiliumPolicy, mapNetworkPolicy, mapIngress, mapUser, mapVm,
 } from '../api.js';
 
 describe('listOf', () => {
@@ -105,5 +105,12 @@ describe('storage and network mappers', () => {
     expect(mapNetworkPolicy({ name: 'p', pod_selector: {} }, 0).selector).toBe('all pods');
     const i = mapIngress({ name: 'i', hosts: ['a.example'], tls: true, rules: [{ path: '/api', service_name: 'api', service_port: 9191 }] }, 0);
     expect(i).toMatchObject({ hosts: 'a.example', tls: 'Yes', backends: '/api → api:9191' });
+  });
+});
+
+describe('mapVm address', () => {
+  it('shows the access note when the backend has no routable IP (user-mode NAT)', () => {
+    expect(mapVm({ name: 'a', ip: '', access: 'node:2222→22' }, 0).ip).toBe('node:2222→22');
+    expect(mapVm({ name: 'a', ip: '10.1.2.3', access: 'x' }, 0).ip).toBe('10.1.2.3');
   });
 });

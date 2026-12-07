@@ -430,7 +430,77 @@ mod kairon {
             .unwrap_or_else(|| "Unknown".to_string())
     }
 
+    /// QEMU's user-mode (SLIRP) guest address. Every such VM has it, so it says nothing about how to reach one.
+    const SLIRP_GUEST_IP: &str = "10.0.2.15";
+
+    /// "ubuntu-24.04" -> "Ubuntu 24.04", "centos-stream-10" -> "CentOS Stream 10". Unknown names are title-cased.
+    pub(super) fn pretty_os(raw: &str) -> String {
+        let name = raw.rsplit('/').next().unwrap_or(raw);
+        let name = name.split(['@', '?']).next().unwrap_or(name);
+        let name = name
+            .strip_suffix(".qcow2")
+            .or_else(|| name.strip_suffix(".img"))
+            .or_else(|| name.strip_suffix(".raw"))
+            .unwrap_or(name);
+        // "ubuntu:24.04" (an OCI repository and tag) reads like the template name "ubuntu-24.04".
+        let name = name.replacen(':', "-", 1).to_lowercase();
+        let (family, version) = match name.find(|c: char| c.is_ascii_digit()) {
+            Some(i) => (name[..i].trim_end_matches(['-', '_']), name[i..].replace('_', ".")),
+            None => (name.trim_end_matches(['-', '_']), String::new()),
+        };
+        let label = match family {
+            "ubuntu" => "Ubuntu".to_string(),
+            "debian" => "Debian".to_string(),
+            "fedora" => "Fedora".to_string(),
+            "almalinux" | "alma" => "AlmaLinux".to_string(),
+            "rocky" | "rockylinux" => "Rocky Linux".to_string(),
+            "centos-stream" | "centos" => "CentOS Stream".to_string(),
+            "opensuse" | "opensuse-leap" => "openSUSE".to_string(),
+            "windows" | "win" => "Windows".to_string(),
+            "" => return raw.to_string(),
+            other => other
+                .split('-')
+                .map(|w| {
+                    let mut cs = w.chars();
+                    cs.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + cs.as_str())
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        };
+        if version.is_empty() { label } else { format!("{label} {version}") }
+    }
+
+    /// Where to reach a user-mode machine: forwarded host ports on its node, or a note that none are.
+    fn access_note(m: &Machine) -> Option<String> {
+        let net = m.spec.network.as_ref()?;
+        let user_mode = net.mode.as_deref().map_or(true, |mode| mode == "user");
+        if !user_mode {
+            return None;
+        }
+        if net.forwards.is_empty() {
+            return Some("NAT · no forwarded ports".to_string());
+        }
+        let node = m.node().filter(|n| !n.is_empty()).unwrap_or("node");
+        let ports: Vec<String> = net
+            .forwards
+            .iter()
+            .map(|f| format!(":{}→{}", f.host_port, f.guest_port))
+            .collect();
+        Some(format!("{node}{}", ports.join(" ")))
+    }
+
     pub(super) fn machine_info(m: &Machine) -> VmInfo {
+        let guest_ip = m.guest_ip().unwrap_or_default();
+        // Behind user-mode networking the guest's own address is the same everywhere; show how to reach it instead.
+        let behind_nat = guest_ip == SLIRP_GUEST_IP || guest_ip.is_empty();
+        let access = if behind_nat { access_note(m) } else { None };
+        let os_source = m
+            .metadata
+            .annotations
+            .as_ref()
+            .and_then(|a| a.get(crate::kairon::egress::ANN_TEMPLATE))
+            .cloned()
+            .or_else(|| m.image_ref());
         VmInfo {
             name: m.name().to_string(),
             namespace: m.namespace().to_string(),
@@ -443,8 +513,15 @@ mod kairon {
             },
             age: age(m),
             ready: m.is_running(),
-            disk: m.image_ref().unwrap_or_else(|| "N/A".to_string()),
-            ip: m.guest_ip().unwrap_or_default(),
+            // The root disk size when the Machine records one; the image reference is not a disk.
+            disk: m
+                .spec
+                .image
+                .disk_size
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "N/A".to_string()),
+            ip: if guest_ip == SLIRP_GUEST_IP { String::new() } else { guest_ip },
             node: m.node().unwrap_or_default().to_string(),
             // The Veyron operator and its drift detection are KubeVirt-only.
             veyron_managed: Some(false),
@@ -454,8 +531,9 @@ mod kairon {
             gpu_count: m
                 .has_device_claims()
                 .then_some(m.spec.device_claims.len() as u32),
-            os: m.image_ref(),
+            os: os_source.as_deref().map(pretty_os),
             cdroms: m.spec.cdroms.iter().map(|c| c.name.clone()).collect(),
+            access,
         }
     }
 
@@ -776,6 +854,40 @@ mod kairon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "kairon")]
+    #[test]
+    fn os_names_are_readable() {
+        for (raw, want) in [
+            ("ubuntu-24.04", "Ubuntu 24.04"),
+            ("quay.io/containerdisks/ubuntu:24.04", "Ubuntu 24.04"),
+            ("/var/lib/fluxvm/images/ubuntu.qcow2", "Ubuntu"),
+            ("centos-stream-10", "CentOS Stream 10"),
+            ("almalinux-10", "AlmaLinux 10"),
+            ("windows-11", "Windows 11"),
+            ("opensuse-16", "openSUSE 16"),
+            ("rocky-9", "Rocky Linux 9"),
+            ("my-custom-image", "My Custom Image"),
+        ] {
+            assert_eq!(kairon::pretty_os(raw), want, "{raw}");
+        }
+    }
+
+    #[cfg(feature = "kairon")]
+    #[test]
+    fn nat_machines_show_how_to_reach_them() {
+        use crate::kairon::{Machine, MachineSpec, NetworkSpec, PortForward};
+        let mut m = Machine::new("web", MachineSpec::default());
+        m.spec.network = Some(NetworkSpec::default());
+        assert_eq!(kairon::machine_info(&m).access.as_deref(), Some("NAT · no forwarded ports"));
+        m.spec.network = Some(NetworkSpec {
+            forwards: vec![PortForward { host_port: 2222, guest_port: 22, protocol: None }],
+            ..Default::default()
+        });
+        assert!(kairon::machine_info(&m).access.unwrap().ends_with(":2222→22"));
+        m.spec.network = Some(NetworkSpec { mode: Some("tap".into()), ..Default::default() });
+        assert!(kairon::machine_info(&m).access.is_none());
+    }
 
     #[cfg(feature = "kairon")]
     #[test]

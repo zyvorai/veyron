@@ -10,6 +10,8 @@ import {
 import { Status } from './status.jsx';
 import { api, loginErrorMessage } from './api.js';
 import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
+import { groupFiringAlerts } from './alertGroups.js';
+import { sshKeyError } from './access.js';
 import { PasswordHelp } from './PasswordHelp.jsx';
 import { LogsPanel } from './LogsPanel.jsx';
 
@@ -35,7 +37,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
     ...(data.pvcs?.rows || []).filter((p) => p.status === 'Pending').map((p) => ['pvcs', p]),
   ];
   // Firing alerts count too; before this, Mission Control could say "Operational" with an alert firing.
-  const firing = (data.alerts?.rows || []).filter((a) => !/resolved/i.test(String(a.status || '')));
+  const firing = groupFiringAlerts(data.alerts?.rows);
   attn.push(...firing.map((a) => ['alerts', { ...a, status: 'Degraded' }]));
   const hot = hosts.filter((h) => (h.cpu ?? 0) >= HOT_PCT || (h.mem ?? 0) >= HOT_PCT);
   for (const h of hot) {
@@ -56,7 +58,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
   const measured = hosts.filter((h) => h.cpu != null);
   const cpuAvg = measured.length ? Math.round(measured.reduce((a, h) => a + h.cpu, 0) / measured.length) : null;
   const memGiB = vms.filter((v) => v.status === 'Running').reduce((a, v) => a + (Number(v.ram) || 0), 0);
-  const alertCount = (data.alerts?.rows || []).length + attn.length;
+  const alertCount = (data.alerts?.rows || []).length + attn.filter(([k]) => k !== 'alerts').length;
   const series = useSeries({ run, cpu: cpuAvg ?? 0, mem: memGiB, alerts: alertCount });
 
   const needs = attnRows.length;
@@ -679,6 +681,8 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const [catalogImage, setCatalogImage] = useState('');
   const [iso, setIso] = useState('');
   const [installSize, setInstallSize] = useState('60Gi');
+  const [sshKey, setSshKey] = useState('');
+  const keyError = sshKeyError(sshKey);
   // Image sheet: upload a file, or import a migrated disk by URL.
   const [mode, setMode] = useState('upload');
   const [file, setFile] = useState(null);
@@ -736,7 +740,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
         sha256,
         format,
         cidr,
-        ...(isVm ? { cpus: preset.cpus, memory: preset.memory, boot, catalogImage, iso } : {}),
+        ...(isVm ? { cpus: preset.cpus, memory: preset.memory, boot, catalogImage, iso, sshKey } : {}),
         ...(isImage ? { mode: isUpload ? 'upload' : 'import', file, imgKind, os: imgOs, onProgress: setProgress } : {}),
       });
     } finally {
@@ -882,6 +886,24 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 onKeyDown={(e) => e.key === 'Enter' && canCreate && submit()}
                 placeholder={suggested}
               />
+
+              <h3 className="create-step">
+                <span>4</span> How will you log in? <small className="create-optional">Optional</small>
+              </h3>
+              <textarea
+                className="create-key"
+                rows={3}
+                value={sshKey}
+                onChange={(e) => setSshKey(e.target.value)}
+                placeholder="Paste an SSH public key: ssh-ed25519 AAAA… you@host"
+                spellCheck={false}
+                aria-label="SSH public key"
+                aria-invalid={Boolean(keyError)}
+                aria-describedby="create-key-hint"
+              />
+              <p id="create-key-hint" className={`ops-hint${keyError ? ' create-key-err' : ''}`} role={keyError ? 'alert' : undefined}>
+                {keyError || 'Cloud images have no password. A key lets you ssh in as the image’s default user; leave it empty to use the console only.'}
+              </p>
             </div>
             <aside className="create-summary">
               <OsBadge name={template} size={64} />
@@ -900,10 +922,12 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                     <dd className="mono">{(boot === 'iso' ? iso : catalogImage) || '—'}</dd>
                   </>
                 )}
+                <dt>Login</dt>
+                <dd>{sshKey.trim() && !keyError ? 'SSH key' : 'Console only'}</dd>
                 <dt>Starts</dt>
                 <dd>Immediately</dd>
               </dl>
-              <button className="btn primary create-go" disabled={!canCreate} onClick={submit}>
+              <button className="btn primary create-go" disabled={!canCreate || Boolean(keyError)} onClick={submit}>
                 Create machine
               </button>
             </aside>

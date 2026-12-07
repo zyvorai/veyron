@@ -335,7 +335,8 @@ export function mapVm(raw, i) {
     disk: parseDiskGb(raw.disk_gb ?? raw.disk ?? raw.storage),
     diskSrc: present(raw.disk),
     host: present(raw.node || raw.host || raw.node_name),
-    ip: present(raw.ip || raw.ips?.[0] || raw.interfaces?.[0]?.ipAddress),
+    // Behind user-mode NAT the backend sends no ip and an `access` note (node and forwarded ports) instead.
+    ip: present(raw.ip || raw.ips?.[0] || raw.interfaces?.[0]?.ipAddress || raw.access),
     age: ageOf(raw),
     os: raw.os || raw.guest_os || raw.template || '—',
     cdroms: Array.isArray(raw.cdroms) ? raw.cdroms : [],

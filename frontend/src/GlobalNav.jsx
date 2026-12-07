@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Search, Bell, Sun, Moon, Plus, Menu, X, LogOut, Settings, Sparkles } from 'lucide-react';
 import { NAV, RES_META, CHAPTER_ICONS, pageLabel } from './resources.js';
 import zyvorLogomark from './assets/zyvor-logomark.svg';
+import { VeyronMark } from './VeyronMark.jsx';
 
 const OPEN_DELAY_MS = 120;
 const CLOSE_DELAY_MS = 450;
@@ -82,7 +83,7 @@ export function GlobalNav({
     <nav className={`gn${openGroup ? ' gn--open' : ''}`} aria-label="Global" ref={navRef}>
       <div className="gn-inner">
         <button type="button" className="gn-brand" onClick={() => pick('mission')} aria-label="Veyron home">
-          <ZyvorMark />
+          <VeyronMark size={26} title="" />
           <span>Veyron</span>
         </button>
 
