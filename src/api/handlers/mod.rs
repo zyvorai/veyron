@@ -59,10 +59,10 @@ pub mod import_validate;
 pub mod imports;
 pub mod incidents;
 pub mod ingress;
+pub mod instance_types;
 pub mod integrations;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod kairon_ext;
-pub mod instance_types;
 pub mod kryton;
 pub mod logs;
 #[cfg(all(feature = "web", feature = "kairon"))]

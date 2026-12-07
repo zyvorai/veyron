@@ -123,7 +123,10 @@ async fn list_types(State(state): State<SharedState>, Query(q): Query<NsQuery>) 
     for b in BUILTIN {
         // A built-in not yet in the namespace is still listed (installed=false) with its
         // canonical size; a live object of the same name wins, so edits show through.
-        match live.iter().find(|o| o.metadata.name.as_deref() == Some(b.name)) {
+        match live
+            .iter()
+            .find(|o| o.metadata.name.as_deref() == Some(b.name))
+        {
             Some(o) => items.push(summarize(o, true)),
             None => items.push(summarize(&it::builtin_object(b, &ns), false)),
         }
@@ -162,11 +165,11 @@ async fn create_type(State(state): State<SharedState>, Json(b): Json<CreateType>
             "that name belongs to a built-in size; use POST /instance-types/seed to install it",
         );
     }
-    let resources =
-        match it::custom_resources(b.cpu, &b.memory, b.max_cpu, b.max_memory.as_deref()) {
-            Ok(r) => r,
-            Err(m) => return err(StatusCode::UNPROCESSABLE_ENTITY, m),
-        };
+    let resources = match it::custom_resources(b.cpu, &b.memory, b.max_cpu, b.max_memory.as_deref())
+    {
+        Ok(r) => r,
+        Err(m) => return err(StatusCode::UNPROCESSABLE_ENTITY, m),
+    };
     let client = match kairon_client(&state).await {
         Ok(c) => c,
         Err(r) => return r,

@@ -2697,11 +2697,14 @@ pub(super) async fn create_vm_handler(
         if vm_backend::is_kairon() {
             let kc = { state.read().await.kube_client.client() };
             let explicit = req.cpus.is_some() || req.memory.is_some() || req.profile.is_some();
-            if let Err((code, msg)) =
-                crate::api::handlers::instance_types::apply_instance_type(
-                    &kc, ns, it_name, &mut config, explicit,
-                )
-                .await
+            if let Err((code, msg)) = crate::api::handlers::instance_types::apply_instance_type(
+                &kc,
+                ns,
+                it_name,
+                &mut config,
+                explicit,
+            )
+            .await
             {
                 return err_json(code, "INVALID_INSTANCE_TYPE", &msg);
             }

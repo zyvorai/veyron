@@ -36,19 +36,84 @@ pub struct Builtin {
 /// `u1` is general purpose (1 vCPU : 4 GiB from `medium` up); `m1` is memory optimised
 /// (1 vCPU : 8 GiB). Names follow the common-instancetypes convention `<series>.<size>`.
 pub const BUILTIN: &[Builtin] = &[
-    Builtin { name: "u1.nano", series: "u1", cpus: 1, memory: "512Mi" },
-    Builtin { name: "u1.micro", series: "u1", cpus: 1, memory: "1Gi" },
-    Builtin { name: "u1.small", series: "u1", cpus: 1, memory: "2Gi" },
-    Builtin { name: "u1.medium", series: "u1", cpus: 1, memory: "4Gi" },
-    Builtin { name: "u1.large", series: "u1", cpus: 2, memory: "8Gi" },
-    Builtin { name: "u1.xlarge", series: "u1", cpus: 4, memory: "16Gi" },
-    Builtin { name: "u1.2xlarge", series: "u1", cpus: 8, memory: "32Gi" },
-    Builtin { name: "u1.4xlarge", series: "u1", cpus: 16, memory: "64Gi" },
-    Builtin { name: "u1.8xlarge", series: "u1", cpus: 32, memory: "128Gi" },
-    Builtin { name: "m1.large", series: "m1", cpus: 2, memory: "16Gi" },
-    Builtin { name: "m1.xlarge", series: "m1", cpus: 4, memory: "32Gi" },
-    Builtin { name: "m1.2xlarge", series: "m1", cpus: 8, memory: "64Gi" },
-    Builtin { name: "m1.4xlarge", series: "m1", cpus: 16, memory: "128Gi" },
+    Builtin {
+        name: "u1.nano",
+        series: "u1",
+        cpus: 1,
+        memory: "512Mi",
+    },
+    Builtin {
+        name: "u1.micro",
+        series: "u1",
+        cpus: 1,
+        memory: "1Gi",
+    },
+    Builtin {
+        name: "u1.small",
+        series: "u1",
+        cpus: 1,
+        memory: "2Gi",
+    },
+    Builtin {
+        name: "u1.medium",
+        series: "u1",
+        cpus: 1,
+        memory: "4Gi",
+    },
+    Builtin {
+        name: "u1.large",
+        series: "u1",
+        cpus: 2,
+        memory: "8Gi",
+    },
+    Builtin {
+        name: "u1.xlarge",
+        series: "u1",
+        cpus: 4,
+        memory: "16Gi",
+    },
+    Builtin {
+        name: "u1.2xlarge",
+        series: "u1",
+        cpus: 8,
+        memory: "32Gi",
+    },
+    Builtin {
+        name: "u1.4xlarge",
+        series: "u1",
+        cpus: 16,
+        memory: "64Gi",
+    },
+    Builtin {
+        name: "u1.8xlarge",
+        series: "u1",
+        cpus: 32,
+        memory: "128Gi",
+    },
+    Builtin {
+        name: "m1.large",
+        series: "m1",
+        cpus: 2,
+        memory: "16Gi",
+    },
+    Builtin {
+        name: "m1.xlarge",
+        series: "m1",
+        cpus: 4,
+        memory: "32Gi",
+    },
+    Builtin {
+        name: "m1.2xlarge",
+        series: "m1",
+        cpus: 8,
+        memory: "64Gi",
+    },
+    Builtin {
+        name: "m1.4xlarge",
+        series: "m1",
+        cpus: 16,
+        memory: "128Gi",
+    },
 ];
 
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
@@ -109,7 +174,9 @@ pub fn custom_resources(
     };
     if let Some(m) = max_cpu {
         if m < cpu || m > MAX_VCPUS {
-            return Err(format!("maxCpu must be between cpu ({cpu}) and {MAX_VCPUS}"));
+            return Err(format!(
+                "maxCpu must be between cpu ({cpu}) and {MAX_VCPUS}"
+            ));
         }
     }
     if let Some(mm) = max_memory {
@@ -156,7 +223,10 @@ mod tests {
             assert!(b.name.starts_with(b.series));
             let r = builtin_resources(b);
             assert!(parse_quantity_bytes(&r.memory).unwrap() >= 512 << 20);
-            assert!(parse_quantity_bytes(r.max_memory.as_ref().unwrap()).unwrap() >= parse_quantity_bytes(&r.memory).unwrap());
+            assert!(
+                parse_quantity_bytes(r.max_memory.as_ref().unwrap()).unwrap()
+                    >= parse_quantity_bytes(&r.memory).unwrap()
+            );
         }
     }
 
@@ -177,7 +247,10 @@ mod tests {
         assert_eq!(o.metadata.namespace.as_deref(), Some("lab"));
         let l = o.metadata.labels.unwrap();
         assert_eq!(l.get(LABEL_BUILTIN).map(String::as_str), Some("true"));
-        assert_eq!(l.get("veyron.io/instance-type-series").map(String::as_str), Some("m1"));
+        assert_eq!(
+            l.get("veyron.io/instance-type-series").map(String::as_str),
+            Some("m1")
+        );
     }
 
     #[test]
