@@ -1080,7 +1080,6 @@ pub mod web {
                 .route("/api/v1/vms/:ns/:name/start", post(start_vm_handler))
                 .route("/api/v1/vms/:ns/:name/stop", post(stop_vm_handler))
                 .route("/api/v1/vms/:ns/:name/restart", post(restart_vm_handler))
-                .route("/api/v1/metrics/:vm", get(vm_metrics_handler))
                 .route("/api/v1/vms/:ns/:name/clone", post(clone_vm_handler))
                 .route("/api/v1/vms/:ns/:name/pause", post(pause_vm_handler))
                 .route("/api/v1/vms/:ns/:name/unpause", post(unpause_vm_handler))

@@ -194,6 +194,15 @@ async fn get_vm_metrics(
     } else {
         scope
     };
+    // A Kairon Machine carries its usage in status.resourceUsage (kairon-node samples it); the collector below only
+    // knows KubeVirt and Prometheus, so on the Kairon backend it always failed and the console said "No live metrics".
+    if crate::api::vm_backend::selected() != crate::api::vm_backend::BackendKind::KubeVirt {
+        let detail = crate::api::vm_backend::VmBackend::for_client(s.client())
+            .get(&metrics_ns, &vm)
+            .await
+            .ok();
+        return Json(detail.as_ref().and_then(|d| machine_usage(&vm, d)));
+    }
     let collector = crate::monitoring::metrics::MetricsCollector::new(metrics_ns);
 
     match collector.collect(&vm).await {
@@ -208,6 +217,50 @@ async fn get_vm_metrics(
             timestamp: m.timestamp.to_rfc3339(),
         })),
         Err(_) => Json(None),
+    }
+}
+
+/// CPU and memory percentages from a Kairon Machine's `status.resourceUsage` and its requested memory, or None when
+/// the node has not reported usage yet. Network rates are not sampled for Machines and stay zero.
+fn machine_usage(vm: &str, machine: &serde_json::Value) -> Option<MetricsResponse> {
+    let usage = machine.pointer("/status/resourceUsage").filter(|u| u.is_object())?;
+    let used = usage.get("memoryBytes").and_then(|v| v.as_u64()).unwrap_or(0);
+    let total = machine
+        .pointer("/info/memory")
+        .and_then(|v| v.as_str())
+        .map(crate::utils::parse_memory_bytes)
+        .unwrap_or(0);
+    Some(MetricsResponse {
+        vm_name: vm.to_string(),
+        cpu_usage_percent: usage.get("cpuPercent").and_then(|v| v.as_f64()).unwrap_or(0.0),
+        memory_usage_percent: if total > 0 { (used as f64 / total as f64 * 100.0).min(100.0) } else { 0.0 },
+        disk_read_bytes: usage.get("diskReadBytes").and_then(|v| v.as_u64()).unwrap_or(0),
+        disk_write_bytes: usage.get("diskWriteBytes").and_then(|v| v.as_u64()).unwrap_or(0),
+        network_rx_bytes: 0,
+        network_tx_bytes: 0,
+        timestamp: chrono::Utc::now().to_rfc3339(),
+    })
+}
+
+#[cfg(test)]
+mod machine_usage_tests {
+    use super::machine_usage;
+
+    #[test]
+    fn usage_becomes_percentages() {
+        let m = serde_json::json!({
+            "info": {"memory": "2Gi"},
+            "status": {"resourceUsage": {"cpuPercent": 12.5, "memoryBytes": 1073741824u64, "diskReadBytes": 5, "diskWriteBytes": 7}}
+        });
+        let u = machine_usage("vm", &m).expect("usage");
+        assert_eq!(u.cpu_usage_percent, 12.5);
+        assert_eq!(u.memory_usage_percent, 50.0);
+        assert_eq!(u.disk_write_bytes, 7);
+    }
+
+    #[test]
+    fn no_report_is_none() {
+        assert!(machine_usage("vm", &serde_json::json!({"info": {"memory": "2Gi"}})).is_none());
     }
 }
 
