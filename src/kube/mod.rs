@@ -333,6 +333,22 @@ impl KubeClient {
             .collect())
     }
 
+    /// `(namespace, pvc name) -> Machine name` for PVCs referenced by Machines in `scope`.
+    pub async fn pvc_machine_index(
+        &self,
+        scope: &str,
+    ) -> std::collections::HashMap<(String, String), String> {
+        let api: Api<crate::kairon::Machine> = if scope == "all" {
+            Api::all(self.client.clone())
+        } else {
+            Api::namespaced(self.client.clone(), scope)
+        };
+        match api.list(&ListParams::default()).await {
+            Ok(l) => crate::kairon::compat::claim_owners(&l.items),
+            Err(_) => Default::default(),
+        }
+    }
+
     /// Get a specific VM
     pub async fn get_vm(&self, namespace: &str, name: &str) -> Result<VirtualMachine> {
         #[cfg(feature = "kairon")]

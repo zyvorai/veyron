@@ -93,6 +93,17 @@ pub fn machine_as_vmi(m: &Machine) -> Option<VirtualMachineInstance> {
     .ok()
 }
 
+/// `(namespace, claim name) -> Machine name` for every PVC a Machine references.
+pub fn claim_owners(machines: &[Machine]) -> std::collections::HashMap<(String, String), String> {
+    let mut out = std::collections::HashMap::new();
+    for m in machines {
+        for claim in m.claim_names() {
+            out.insert((m.namespace().to_string(), claim), m.name().to_string());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +177,19 @@ mod tests {
             "spec": {"image": {}, "resources": {"cpu": "2", "memory": "2Gi"}}
         }));
         assert!(machine_as_vmi(&unplaced).is_none());
+    }
+
+    #[test]
+    fn claim_owners_maps_boot_and_data_disks() {
+        let m = machine(json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "web", "namespace": "prod"},
+            "spec": {"image": {}, "resources": {"cpu": "1", "memory": "1Gi"},
+                "volumes": [{"name": "root", "claimName": "web-root"}],
+                "disks": [{"name": "d1", "claimName": "web-data"}]}
+        }));
+        let idx = claim_owners(&[m]);
+        assert_eq!(idx[&("prod".to_string(), "web-root".to_string())], "web");
+        assert_eq!(idx[&("prod".to_string(), "web-data".to_string())], "web");
     }
 }
