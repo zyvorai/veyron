@@ -94,13 +94,6 @@ export function VmYaml({ row, role = 'admin', onDone }) {
           Fixed once created: {immutable.map((i) => i.path).join(', ')}. Server-managed fields (status, uid, resourceVersion) are not shown.
         </small>
       )}
-      {err && <p className="yaml-msg err" role="alert">{err}</p>}
-      {verdict && !err && (
-        <p className="yaml-msg ok">
-          <CheckCircle size={12} /> {verdictText(verdict)}
-          {verdict.ignored?.length > 0 && ` · ignored: ${verdict.ignored.join(', ')}`}
-        </p>
-      )}
       {verdict?.changes?.length > 0 && (
         <ul className="yaml-changes">
           {verdict.changes.map((c) => (
@@ -127,6 +120,7 @@ export function VmYaml({ row, role = 'admin', onDone }) {
           )}
         </div>
       )}
+      <div className="yaml-foot">
       <div className="yaml-acts">
         <button type="button" className="btn sm" onClick={load} disabled={busy}>
           <RefreshCw size={12} /> Reload
@@ -144,6 +138,16 @@ export function VmYaml({ row, role = 'admin', onDone }) {
             </button>
           </>
         )}
+      </div>
+      <div className="yaml-status" role="status" aria-live="polite">
+        {err && <p className="yaml-msg err">{err}</p>}
+        {verdict && !err && (
+          <p className="yaml-msg ok">
+            <CheckCircle size={12} /> {verdictText(verdict)}
+            {verdict.ignored?.length > 0 && ` · ignored: ${verdict.ignored.join(', ')}`}
+          </p>
+        )}
+      </div>
       </div>
     </div>
   );

@@ -58,6 +58,8 @@ import { Assistant } from './Assistant.jsx';
 import { EmptyArt, OsBadge, Reveal } from './story.jsx';
 import { useFocusTrap } from './a11y.js';
 
+const DELETING_TTL_MS = 2 * 60 * 1000;
+
 function warnCount(rows) {
   return (rows || []).filter((x) => ['Degraded', 'Failed', 'Pending', 'Cordoned'].includes(x.status)).length;
 }
@@ -254,6 +256,8 @@ export default function App() {
     podSummary, includeCompleted, setIncludeCompleted,
   } = useResources({ enabled: authed, page });
   const load = refreshVisible;
+  // Machines deleted from here keep their row until the finalizer finishes; show them as Deleting… meanwhile.
+  const [deleting, setDeleting] = useState(() => new Map());
 
   useEffect(() => {
     const out = () => {
@@ -295,7 +299,24 @@ export default function App() {
     setAuthed(false);
   };
 
-  const res = data[page];
+  const vmRowsRaw = data.vms?.rows;
+  useEffect(() => {
+    if (!deleting.size) return undefined;
+    const prune = () =>
+      setDeleting((m) => {
+        const present = new Set((vmRowsRaw || []).map((r) => r.id));
+        const n = new Map([...m].filter(([id, t]) => present.has(id) && Date.now() - t < DELETING_TTL_MS));
+        return n.size === m.size ? m : n;
+      });
+    prune();
+    const t = setInterval(prune, 10000);
+    return () => clearInterval(t);
+  }, [deleting, vmRowsRaw]);
+  const res = useMemo(() => {
+    const d = data[page];
+    if (page !== 'vms' || !d || !deleting.size) return d;
+    return { ...d, rows: d.rows.map((r) => (deleting.has(r.id) ? { ...r, status: 'Deleting…', deleting: true } : r)) };
+  }, [data, page, deleting]);
   const rows = useMemo(
     () => {
       if (!res) return [];
@@ -693,6 +714,13 @@ export default function App() {
       } else {
         showToast(`${a} on ${page}: no API for this action`, true);
         return;
+      }
+      if (a === 'delete' && page === 'vms') {
+        setDeleting((m) => {
+          const n = new Map(m);
+          for (const t of targets) n.set(t.id, Date.now());
+          return n;
+        });
       }
       await load();
       showToast(`${ACT[a]?.[0] || a} · done`);

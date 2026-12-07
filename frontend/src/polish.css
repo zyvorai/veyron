@@ -168,3 +168,15 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
 .gx-check:checked { background: var(--apple-blue); border-color: var(--apple-blue); }
 .gx-check:checked::after { content: ''; width: 8px; height: 4px; border: 2px solid #fff; border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px, -1px); }
 .gx-check:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* Inspector: one scrolling body with the action row pinned; YAML actions + result stick to the bottom. */
+.insp { min-height: 0; }
+.insp-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.insp-acts { flex: none; }
+.yaml-foot { position: sticky; bottom: 0; z-index: 1; display: grid; gap: 6px; padding: 8px 0 6px; background: var(--insp); border-top: 1px solid var(--line); }
+.yaml-status:empty { display: none; }
+.yaml-status .yaml-msg { margin: 0; }
+.yaml-edit { min-height: min(260px, 38vh); }
+/* Tab strip: keep the active tab clear of the edge fades and the panel edge. */
+.itabs { scroll-padding-inline: 36px; }
+.itabs::after { content: ''; flex: 0 0 28px; }
