@@ -326,6 +326,16 @@ pub(super) async fn get_vm_expose_handler(
         s.kube_client.clone()
     };
 
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        if let Some(body) =
+            crate::api::kairon_ops::machine_forward_json(&client, &ns, &name, 22).await
+        {
+            let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/expose");
+            return ok_json(&ApiResponse::success(&body, &ctx.request_id));
+        }
+    }
+
     match client.get_vm_expose_service(&ns, &name).await {
         Ok(svc) => {
             let body = vm_expose_status_json(svc.as_ref(), &name);
@@ -351,6 +361,10 @@ pub(super) async fn put_vm_expose_handler(
     };
 
     if !req.enabled {
+        #[cfg(feature = "kairon")]
+        if let Some(resp) = kairon_forward_disable_guard(&client, &ns, &name, 22).await {
+            return resp;
+        }
         match client.delete_vm_expose_service(&ns, &name).await {
             Ok(()) => {
                 let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name/expose");
@@ -446,6 +460,10 @@ pub(super) async fn delete_vm_expose_handler(
         s.kube_client.clone()
     };
 
+    #[cfg(feature = "kairon")]
+    if let Some(resp) = kairon_forward_disable_guard(&client, &ns, &name, 22).await {
+        return resp;
+    }
     match client.delete_vm_expose_service(&ns, &name).await {
         Ok(()) => {
             let body = vm_expose_status_json(None, &name);
@@ -690,6 +708,29 @@ async fn kairon_put_ssh_expose(
     }
 }
 
+/// Kairon applies forwards only at stop/start, so a forward-backed expose cannot be
+/// disabled live: answer 409 instead of pretending it worked.
+#[cfg(feature = "kairon")]
+async fn kairon_forward_disable_guard(
+    client: &crate::kube::KubeClient,
+    ns: &str,
+    name: &str,
+    guest_port: u16,
+) -> Option<(StatusCode, Json<serde_json::Value>)> {
+    if !crate::api::vm_backend::is_kairon() {
+        return None;
+    }
+    crate::api::kairon_ops::machine_forward_json(client, ns, name, guest_port)
+        .await
+        .map(|_| {
+            err_json(
+                409,
+                "EXPOSE_UNAVAILABLE",
+                crate::api::kairon_ops::FORWARD_DISABLE_MSG,
+            )
+        })
+}
+
 #[cfg(feature = "kairon")]
 fn kairon_expose_error(e: &anyhow::Error) -> (StatusCode, Json<serde_json::Value>) {
     let raw = format!("{e:#}");
@@ -821,6 +862,10 @@ pub(super) async fn put_vm_rdp_expose_handler(
     };
 
     if !req.enabled {
+        #[cfg(feature = "kairon")]
+        if let Some(resp) = kairon_forward_disable_guard(&kube, &ns, &name, 3389).await {
+            return resp;
+        }
         match vm_rdp::delete_rdp_expose_service(kube.client(), &ns, &name).await {
             #[cfg(feature = "kairon")]
             Ok(()) if crate::api::vm_backend::is_kairon() => {
@@ -1279,6 +1324,10 @@ pub(super) async fn delete_vm_rdp_expose_handler(
         let s = state.read().await;
         s.kube_client.clone()
     };
+    #[cfg(feature = "kairon")]
+    if let Some(resp) = kairon_forward_disable_guard(&kube, &ns, &name, 3389).await {
+        return resp;
+    }
     match vm_rdp::delete_rdp_expose_service(kube.client(), &ns, &name).await {
         Ok(()) => match rdp_context_for_vm(&kube, &ns, &name).await {
             Ok(body) => {
