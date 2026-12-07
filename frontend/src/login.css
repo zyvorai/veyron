@@ -185,12 +185,16 @@
 .siw-go:focus-visible { outline: 2px solid var(--apple-blue); outline-offset: 2px; }
 .siw-go:disabled { cursor: wait; }
 .login-help { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary, var(--text-tertiary)); text-align: left; }
-.login-help summary { cursor: pointer; text-align: center; }
+.login-help-toggle { display: block; margin: 0 auto; font: inherit; color: inherit; background: none; border: 0; padding: 4px 6px; min-height: 0; cursor: pointer; text-decoration: underline; border-radius: 6px; }
+.login-help-toggle:focus-visible, .login-copy:focus-visible { outline: 2px solid var(--apple-blue, #0071e3); outline-offset: 2px; }
 .login-help p { margin: 8px 0 0; }
-.login-cmd { margin-top: 10px; }
-.login-cmd > span { display: block; margin-bottom: 4px; color: var(--text-tertiary); }
+.login-help-steps { margin: 8px 0 0; padding-left: 18px; }
+.login-help-steps li { margin: 0 0 10px; }
+.login-help-note { color: var(--text-tertiary); }
+.login-help code { overflow-wrap: anywhere; }
+.login-cmd { margin-top: 6px; }
 .login-cmd > div { display: flex; align-items: flex-start; gap: 8px; }
-.login-cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 11.5px; user-select: all; }
+.login-cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word; font-size: 11.5px; user-select: all; }
 .login-copy { font: inherit; font-size: 12px; cursor: pointer; background: none; border: 0; padding: 0; min-height: 0; color: var(--text-secondary, var(--text-tertiary)); text-decoration: underline; }
 
 /* Product story under the sign-in card. */
@@ -280,7 +284,8 @@
 [data-theme="dark"] .login-shell .siw-go:hover:not(:disabled) { border-color: #38bdf8; color: #38bdf8; }
 [data-theme="dark"] .login-shell .siw-field input:not(:placeholder-shown) ~ .siw-go { border-color: transparent; background: linear-gradient(135deg, #2dd4bf, #38bdf8 55%, #818cf8); color: #04121f; }
 [data-theme="dark"] .login-shell .login-help { color: #9fb0cc; }
-[data-theme="dark"] .login-shell .login-cmd > span { color: #7f92b2; }
+[data-theme="dark"] .login-shell .login-help-note { color: #7f92b2; }
+[data-theme="dark"] .login-shell .login-help-toggle:focus-visible, [data-theme="dark"] .login-shell .login-copy:focus-visible { outline-color: #7dd3fc; }
 
 [data-theme="dark"] .login-shell .login-story { border-top-color: rgba(148, 197, 255, 0.14); }
 [data-theme="dark"] .login-shell .login-story > div {

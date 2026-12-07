@@ -316,7 +316,18 @@ assert_file "log written" "${LOG}"
 API_KEY="$(sed -n 's/^api-key=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-api-key")"
 ADMIN_PW="$(sed -n 's/^admin-password=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-api-key")"
 assert_absent "output never shows the API key" "${OUT}" "${API_KEY}"
-assert_absent "output never shows the admin password" "${OUT}" "${ADMIN_PW}"
+CRED="${VEYRON_ROOT}/root/veyron-admin-credentials.txt"
+assert_contains "terminal shows the admin username" "${OUT}" "Username:  admin"
+assert_contains "terminal shows the generated admin password" "${OUT}" "Password:  ${ADMIN_PW}"
+assert_eq "admin password printed exactly once" "$(printf '%s\n' "${OUT}" | grep -cF "${ADMIN_PW}")" 1
+assert_contains "says Save this now" "${OUT}" "Save this now"
+assert_contains "mentions the credentials file" "${OUT}" "/root/veyron-admin-credentials.txt"
+assert_file "credentials file written" "${CRED}"
+assert_eq "credentials file is mode 600" "$(ls -l "${CRED}" | cut -c1-10)" "-rw-------"
+assert_contains "credentials file holds the password" "$(cat "${CRED}")" "Password:  ${ADMIN_PW}"
+assert_contains "credentials file holds the console URL" "$(cat "${CRED}")" "https://203.0.113.5:30151/console"
+assert_absent "log never contains the admin password" "$(cat "${LOG}")" "${ADMIN_PW}"
+assert_absent "state file never contains the admin password" "$(cat "${VEYRON_ROOT}/var/lib/veyron-installer/state")" "${ADMIN_PW}"
 assert_absent "log never contains the API key" "$(cat "${LOG}")" "${API_KEY}"
 assert_absent "log never contains the setup code" "$(cat "${LOG}")" "${CODE}"
 assert_absent "log never contains the console token" "$(cat "${LOG}")" "console-token-value"
@@ -328,6 +339,13 @@ inst --yes
 assert_eq "re-run exits 0" "${RC}" 0
 assert_contains "re-run says things are in place" "${OUT}" "already in place"
 assert_contains "re-run prints the same setup code" "${OUT}" "Setup code:  ${CODE}"
+assert_absent "re-run never reprints the admin password" "${OUT}" "${ADMIN_PW}"
+assert_absent "re-run does not say Save this now" "${OUT}" "Save this now"
+assert_contains "re-run says where the password is saved" "${OUT}" "/root/veyron-admin-credentials.txt"
+assert_contains "re-run says how to reset" "${OUT}" "reset-admin-password.sh"
+assert_eq "re-run keeps the same admin password Secret" "$(sed -n 's/^admin-password=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-api-key")" "${ADMIN_PW}"
+assert_contains "credentials file untouched by re-run" "$(cat "${CRED}")" "Password:  ${ADMIN_PW}"
+assert_absent "log (after re-run) never contains the admin password" "$(cat "${LOG}")" "${ADMIN_PW}"
 assert_eq "no k3s reinstall" "$(calls 'k3s-install v')" 0
 assert_eq "no helm upgrade" "$(calls 'upgrade --install')" 0
 assert_eq "no package install" "$(calls 'apt-get install')" 0
@@ -397,6 +415,27 @@ assert_contains "custom port printed" "${OUT}" ":31999/console"
 new_world envimg
 VEYRON_IMAGE=registry.example/veyron:env VEYRON_VERSION=9.9.9 inst --yes
 assert_contains "VEYRON_IMAGE env honoured" "$(cat "${FAKE_STATE}/deploy_veyron-api")" "registry.example/veyron:env"
+
+echo "interrupted install shows the password at the end of the run that finishes"
+new_world resume-pw
+export FAKE_PULL_FAIL=1
+inst --yes
+assert_eq "first run fails at the image" "${RC}" 1
+assert_absent "failed run printed no password" "${OUT}" "Password:"
+unset FAKE_PULL_FAIL
+inst --yes
+assert_contains "finishing run shows the password" "${OUT}" "Password:  $(sed -n 's/^admin-password=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-api-key")"
+
+echo "existing server from before this feature: no password is reprinted"
+new_world legacy-pw
+inst --yes
+rm -f "${VEYRON_ROOT}/root/veyron-admin-credentials.txt"
+LEGACY_PW="$(sed -n 's/^admin-password=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-api-key")"
+sed -i.bak '/^admin-credentials=/d' "${VEYRON_ROOT}/var/lib/veyron-installer/state"
+inst --yes
+assert_absent "no reprint without a first-install marker" "${OUT}" "${LEGACY_PW}"
+assert_nofile "no file recreated from an old Secret" "${VEYRON_ROOT}/root/veyron-admin-credentials.txt"
+assert_contains "points at the reset script" "${OUT}" "reset-admin-password.sh"
 
 echo "AppArmor rejection is rolled back"
 new_world aa-fail
