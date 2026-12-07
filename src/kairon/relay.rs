@@ -565,6 +565,47 @@ impl RelayTarget {
         Ok(())
     }
 
+    /// Checkpoint tags FluxVM holds for this Machine (`GET /vm-snapshots/{id}`). Needs a
+    /// kairon-node that has the list/delete relay; older nodes answer 404.
+    pub async fn vm_snapshots(&self) -> Result<Vec<VmCheckpoint>> {
+        let resp = self
+            .http(Duration::from_secs(30))?
+            .get(self.url("vm-snapshots"))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .context("kairon-node relay GET /vm-snapshots")?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            bail!(
+                "kairon-node relay /vm-snapshots returned {status}: {}",
+                text.trim()
+            );
+        }
+        parse_checkpoints(&text)
+    }
+
+    /// Deletes one checkpoint tag (`DELETE /vm-snapshots/{id}/{tag}`).
+    pub async fn vm_snapshot_delete(&self, tag: &str) -> Result<()> {
+        let resp = self
+            .http(Duration::from_secs(120))?
+            .delete(format!("{}/{}", self.url("vm-snapshots"), urlencode(tag)))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .context("kairon-node relay DELETE /vm-snapshots")?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            bail!(
+                "kairon-node relay /vm-snapshots/{tag} returned {status}: {}",
+                text.trim()
+            );
+        }
+        Ok(())
+    }
+
     pub async fn fsfreeze_status(&self) -> Result<String> {
         let resp = self
             .http(Duration::from_secs(30))?
@@ -603,6 +644,39 @@ impl RelayTarget {
     }
 }
 
+/// One checkpoint tag as FluxVM reports it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct VmCheckpoint {
+    pub tag: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    /// 0 means disk-only.
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+    #[serde(default)]
+    pub has_memory: Option<bool>,
+}
+
+/// Accepts `{"snapshots":[...]}`, `{"items":[...]}` or a bare array.
+pub fn parse_checkpoints(body: &str) -> Result<Vec<VmCheckpoint>> {
+    let v: serde_json::Value =
+        serde_json::from_str(body).context("decode relay /vm-snapshots response")?;
+    let arr = match &v {
+        serde_json::Value::Array(_) => v.clone(),
+        _ => v
+            .get("snapshots")
+            .or_else(|| v.get("items"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Array(vec![])),
+    };
+    let arr = if arr.is_null() {
+        serde_json::json!([])
+    } else {
+        arr
+    };
+    serde_json::from_value(arr).context("decode relay /vm-snapshots entries")
+}
+
 fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
@@ -624,6 +698,28 @@ fn shell_quote(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn checkpoint_list_accepts_every_wire_shape() {
+        let one = r#"{"snapshots":[{"tag":"a","size_bytes":5,"has_memory":true,"created_at":"2026-12-07T10:00:00Z"}]}"#;
+        let v = super::parse_checkpoints(one).unwrap();
+        assert_eq!(v[0].tag, "a");
+        assert_eq!(v[0].size_bytes, Some(5));
+        assert_eq!(
+            super::parse_checkpoints(r#"{"items":[{"tag":"b"}]}"#).unwrap()[0].tag,
+            "b"
+        );
+        assert_eq!(
+            super::parse_checkpoints(r#"[{"tag":"c"}]"#).unwrap().len(),
+            1
+        );
+        assert!(
+            super::parse_checkpoints(r#"{"snapshots":null}"#)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(super::parse_checkpoints("nope").is_err());
+    }
+
     use super::*;
 
     #[test]

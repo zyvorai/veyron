@@ -39,6 +39,7 @@ pub mod pam_auth;
 pub mod prometheus;
 pub mod routes;
 pub mod server;
+pub mod snapshot_caps;
 #[cfg(feature = "web")]
 pub mod tenant_admission;
 #[cfg(feature = "web")]

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { SnapshotCreateNotice } from './SnapshotBanner.jsx';
 import { IntentPanel } from './IntentPanel.jsx';
 import { ForecastBand } from './ForecastBand.jsx';
 import { McpServersBox } from './McpServersBox.jsx';
@@ -985,6 +986,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 <label>Name</label>
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder={`e.g. ${res.rows[0]?.name || 'name'}`} />
               </div>
+              {isVm && <SnapshotCreateNotice />}
               {res.kind === 'PersistentVolumeClaim' && (
                 <>
                   <div className="field">

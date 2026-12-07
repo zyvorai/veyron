@@ -115,7 +115,7 @@ async fn pre_patch_snapshot(
 ) -> anyhow::Result<()> {
     #[cfg(feature = "kairon")]
     if crate::api::vm_backend::is_kairon() {
-        return crate::api::kairon_ops::create_snapshot(kube, ns, name, snap_name)
+        return crate::api::kairon_ops::create_snapshot(kube, ns, name, Some(snap_name))
             .await
             .map(|_| ());
     }

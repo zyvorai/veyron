@@ -6,7 +6,7 @@ import {
   Search, Plus, List, LayoutGrid, Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
 } from 'lucide-react';
 import {
-  api, getToken, clearSession, getAuthUser, UNAUTHORIZED_EVENT,
+  api, getToken, clearSession, getAuthUser, UNAUTHORIZED_EVENT, unwrap,
 } from './api.js';
 import { readThemePref, writeThemePref, nextTheme, resolveTheme, systemPrefersDark, applyTheme } from './theme.js';
 import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb, pageGroup } from './resources.js';
@@ -58,7 +58,9 @@ import { InvestigationStrip } from './InvestigationStrip.jsx';
 import { Assistant } from './Assistant.jsx';
 import { EmptyArt, OsBadge, Reveal } from './story.jsx';
 import { useFocusTrap } from './a11y.js';
-import { askConfirm, askText, askForm, DialogProvider } from './Dialogs.jsx';
+import { askConfirm, askText, askForm, notice, DialogProvider } from './Dialogs.jsx';
+import { SnapshotBanner, ScheduleNote } from './SnapshotBanner.jsx';
+import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
@@ -520,7 +522,18 @@ export default function App() {
           for (const t of targets) {
             const ns = t.ns || 'default';
             if (a === 'delete') await api.deleteVm(ns, t.name);
-            else if (a === 'snapshot') await api.createSnapshot(ns, t.name);
+            else if (a === 'snapshot') {
+              try {
+                const r = await api.createSnapshot(ns, t.name);
+                showToast(unwrap(r)?.message || `Snapshot of ${t.name} created`);
+              } catch (e) {
+                const f = snapshotFailure(e);
+                if (!f.blocking) throw e;
+                // Never a silent no-op: say why it cannot be taken and what to do.
+                await notice({ title: f.title, message: f.message, confirmLabel: 'OK' });
+                return;
+              }
+            }
             else if (a === 'clone') await api.cloneVm(ns, t.name, `${t.name}-clone`);
             else if (a === 'fork') {
               const why = forkDisabledReason(t);
@@ -597,9 +610,32 @@ export default function App() {
       } else if (page === 'snapshots') {
         for (const t of targets) {
           const ns = t.ns || 'default';
-          if (a === 'restore') await api.restoreSnapshot(ns, t.name);
-          else if (a === 'delete') await api.deleteSnapshot(ns, t.name);
-          else {
+          if (a === 'restore') {
+            if (!canRestore(t)) {
+              showToast(`${t.name} is ${t.status}${t.reason ? `: ${t.reason}` : ''}; only a Ready snapshot can be restored.`, true);
+              return;
+            }
+            const plan = restorePlan(t);
+            let newName;
+            if (plan.askName) {
+              const v = await askText({ title: plan.title, message: `${plan.message}\n\nName for the new machine:`, defaultValue: plan.defaultName, confirmLabel: plan.confirmLabel });
+              if (!v) return;
+              if (!validMachineName(v.trim())) {
+                showToast('Use 1-63 lowercase letters, digits or dashes for the machine name.', true);
+                return;
+              }
+              newName = v.trim();
+            } else if (!(await askConfirm({ title: plan.title, message: `${plan.message}\n\n${plan.hint}`, confirmLabel: plan.confirmLabel, danger: plan.danger }))) {
+              return;
+            }
+            const r = unwrap(await api.restoreSnapshot(ns, t.name, newName));
+            showToast(r?.message || `Restore of ${t.name} started`);
+          } else if (a === 'delete') {
+            const what = t.type && t.type !== '—' ? t.type.toLowerCase() : 'snapshot';
+            if (!(await askConfirm({ title: 'Please confirm', message: `Delete ${what} ${t.name}? This cannot be undone.`, confirmLabel: 'Delete', danger: true }))) return;
+            const r = unwrap(await api.deleteSnapshot(ns, t.name));
+            if (r?.note) showToast(r.note);
+          } else {
             showToast(`Unsupported snapshot action: ${a}`, true);
             return;
           }
@@ -1146,6 +1182,16 @@ export default function App() {
               )}
 
               {page === 'incidents' && <InvestigationStrip onOpen={() => go('investigations')} />}
+              {page === 'snapshots' && (
+                <div className="page-snap-banner">
+                  <SnapshotBanner />
+                </div>
+              )}
+              {page === 'schedules' && (
+                <div className="page-snap-banner">
+                  <ScheduleNote />
+                </div>
+              )}
 
               {rows.length === 0 ? (
                 errors[page] && !loaded(page) ? null : (

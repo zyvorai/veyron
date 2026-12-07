@@ -230,7 +230,7 @@ async fn quiesced_snapshot(
     });
     json_call(&t, Method::POST, "freeze", &[], "", None).await?;
     let kube = { state.read().await.kube_client.clone() };
-    let snap = crate::api::kairon_ops::create_snapshot(&kube, &ns, &vm, &name).await;
+    let snap = crate::api::kairon_ops::create_snapshot(&kube, &ns, &vm, Some(&name)).await;
     let thawed = json_call(&t, Method::POST, "thaw", &[], "", None).await;
     if thawed.is_err() {
         log::error!("quiesced snapshot {ns}/{vm}: thaw failed; guest filesystems may stay frozen");

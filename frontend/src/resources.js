@@ -225,12 +225,14 @@ export const RES_META = {
     cols: [
       ['name', 'Name'],
       ['vm', 'Machine', 'm'],
+      ['type', 'Type'],
       ['size', 'Size', 'n'],
       ['age', 'Taken', 'n'],
       ['status', 'Status', 'st'],
     ],
     insp: [
       ['Machine', 'vm'],
+      ['Type', 'type'],
       ['Size', 'size'],
       ['Taken', 'age'],
       ['Reason', 'reason'],

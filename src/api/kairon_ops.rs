@@ -4,16 +4,23 @@
 //! Kairon implementations of the VM day-2 routes that have no KubeVirt-shaped
 //! equivalent in [`crate::api::vm_backend`]: snapshots, guest access and expose.
 //!
-//! Snapshots come in two kinds, picked per Machine:
-//! - **disk**: Machines with PVC volumes get a `MachineSnapshot` (CSI). Kubernetes
-//!   cannot roll a bound PVC back, so restore creates new claims and a new Machine
-//!   on them, leaving the original untouched.
-//! - **vm-state**: image-booted Machines have no PVC to snapshot, so Veyron takes a
-//!   FluxVM checkpoint (RAM, CPU and disk state) through the kairon-node relay and
-//!   restores it in place. FluxVM cannot list or delete checkpoints, so Veyron records
-//!   each one in a ConfigMap labelled `veyron.io/type=kairon-vm-checkpoint`.
+//! Snapshots come in two kinds, picked per Machine by [`crate::api::snapshot_caps`]:
+//! - **disk**: a Machine with a PVC-backed volume on a cluster that can take CSI
+//!   snapshots (CRDs, snapshot-controller, a capable driver and a VolumeSnapshotClass)
+//!   gets a `MachineSnapshot`. Kubernetes cannot roll a bound PVC back, so restore
+//!   creates new claims and a new Machine on them, leaving the original untouched.
+//! - **vm-state** (checkpoint): everything else that is Running or Paused gets a FluxVM
+//!   checkpoint (RAM, CPU and disk state) through the kairon-node relay, restored in
+//!   place. Veyron records each one in a ConfigMap labelled
+//!   `veyron.io/type=kairon-vm-checkpoint` (owned by the Machine) and, when the
+//!   kairon-node relay can list tags, reads the live list from FluxVM too.
+//!
+//! A snapshot that cannot succeed is never created: [`SnapshotRefusal`] carries a plain
+//! reason and the fix, answered as 409 (change the Machine's state) or 501 (this setup
+//! cannot do it).
 
-use crate::kairon::relay::{ExecRequest, RelayTarget};
+use crate::api::snapshot_caps::{self as caps, Mechanism};
+use crate::kairon::relay::{ExecRequest, RelayTarget, VmCheckpoint};
 use crate::kairon::{
     LABEL_MANAGED_BY, Machine, MachineBackup, MachineBackupRestore, MachineBackupRestoreSpec,
     MachineBackupSpec, MachineSnapshot, MachineSnapshotRestore, MachineSnapshotRestoreSpec,
@@ -23,15 +30,23 @@ use crate::kube::KubeClient;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
 use k8s_openapi::api::core::v1::ConfigMap;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::Api;
 use kube::api::{DeleteParams, ListParams, PostParams};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+pub use caps::Refusal as SnapshotRefusal;
+
 pub const CHECKPOINT_TYPE: &str = "kairon-vm-checkpoint";
 const LABEL_TYPE: &str = "veyron.io/type";
 const LABEL_VM: &str = "veyron.io/vm";
 const CHECKPOINT_PREFIX: &str = "veyron-ckpt-";
+
+pub const KIND_DISK: &str = "disk";
+pub const KIND_VM_STATE: &str = "vm-state";
+pub const TYPE_DISK: &str = "Disk (CSI)";
+pub const TYPE_CHECKPOINT: &str = "Checkpoint (RAM+disk)";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SnapshotRecord {
@@ -46,6 +61,13 @@ pub struct SnapshotRecord {
     pub age: String,
     /// `disk` (MachineSnapshot) or `vm-state` (FluxVM checkpoint).
     pub kind: &'static str,
+    /// Human label of `kind`: "Disk (CSI)" or "Checkpoint (RAM+disk)".
+    #[serde(rename = "type")]
+    pub type_label: &'static str,
+    /// Size when the platform reports it (checkpoints, from FluxVM).
+    pub size: Option<String>,
+    /// RFC 3339 creation time when known.
+    pub created: Option<String>,
 }
 
 fn age_since(ts: Option<DateTime<Utc>>) -> String {
@@ -62,6 +84,20 @@ fn age_since(ts: Option<DateTime<Utc>>) -> String {
     }
 }
 
+pub fn human_size(bytes: u64) -> String {
+    const U: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut v = bytes as f64 / 1024.0;
+    let mut i = 0;
+    while v >= 1024.0 && i < U.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    format!("{v:.1} {}", U[i])
+}
+
 fn snapshots(c: &KubeClient, ns: Option<&str>) -> Api<MachineSnapshot> {
     match ns {
         Some(ns) => Api::namespaced(c.client(), ns),
@@ -76,41 +112,106 @@ fn configmaps(c: &KubeClient, ns: Option<&str>) -> Api<ConfigMap> {
     }
 }
 
-fn disk_record(s: &MachineSnapshot) -> SnapshotRecord {
+pub fn disk_record(s: &MachineSnapshot) -> SnapshotRecord {
     let st = s.status.as_ref();
     let ready = st.is_some_and(|s| s.ready_to_use);
+    let status = st
+        .and_then(|s| s.phase.clone())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| if ready { "Ready" } else { "Pending" }.to_string());
+    let reason = st
+        .and_then(|s| s.message.clone())
+        .filter(|m| !m.trim().is_empty() && !ready);
+    let created = s.metadata.creation_timestamp.as_ref().map(|t| t.0);
     SnapshotRecord {
         name: s.metadata.name.clone().unwrap_or_default(),
         vm_name: s.spec.machine_name.clone(),
         namespace: s.metadata.namespace.clone().unwrap_or_default(),
-        status: st
-            .and_then(|s| s.phase.clone())
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| if ready { "Ready" } else { "Pending" }.to_string()),
+        status,
         ready,
-        reason: st
-            .and_then(|s| s.message.clone())
-            .filter(|m| !m.trim().is_empty()),
-        age: age_since(s.metadata.creation_timestamp.as_ref().map(|t| t.0)),
-        kind: "disk",
+        age: age_since(created),
+        kind: KIND_DISK,
+        type_label: TYPE_DISK,
+        size: None,
+        created: created.map(|t| t.to_rfc3339()),
+        reason,
     }
 }
 
-fn checkpoint_record(cm: &ConfigMap) -> Option<SnapshotRecord> {
+fn record_created(cm: &ConfigMap) -> Option<DateTime<Utc>> {
+    cm.data
+        .as_ref()
+        .and_then(|d| d.get("created"))
+        .and_then(|c| DateTime::parse_from_rfc3339(c).ok())
+        .map(|t| t.with_timezone(&Utc))
+        .or_else(|| cm.metadata.creation_timestamp.as_ref().map(|t| t.0))
+}
+
+pub fn checkpoint_record(cm: &ConfigMap) -> Option<SnapshotRecord> {
     let data = cm.data.as_ref()?;
+    let created = record_created(cm);
     Some(SnapshotRecord {
         name: data.get("tag")?.clone(),
         vm_name: data.get("machine")?.clone(),
         namespace: cm.metadata.namespace.clone().unwrap_or_default(),
         status: "Ready".to_string(),
         ready: true,
+        age: age_since(created),
+        kind: KIND_VM_STATE,
+        type_label: TYPE_CHECKPOINT,
+        size: None,
+        created: created.map(|t| t.to_rfc3339()),
         reason: None,
-        age: age_since(cm.metadata.creation_timestamp.as_ref().map(|t| t.0)),
-        kind: "vm-state",
     })
 }
 
-/// Snapshots in `scope_ns` (`"all"` for every namespace), optionally for one VM.
+/// Merge FluxVM's live tag list over Veyron's records for one Machine: a tag FluxVM no
+/// longer has is dropped, a tag only FluxVM has (taken outside Veyron) is added, and FluxVM's
+/// size and time win when it reports them.
+pub fn merge_checkpoints(
+    records: Vec<SnapshotRecord>,
+    live: &[VmCheckpoint],
+    ns: &str,
+    vm: &str,
+) -> Vec<SnapshotRecord> {
+    let mut out = Vec::new();
+    for l in live {
+        let mut rec = records
+            .iter()
+            .find(|r| r.name == l.tag)
+            .cloned()
+            .unwrap_or_else(|| SnapshotRecord {
+                name: l.tag.clone(),
+                vm_name: vm.to_string(),
+                namespace: ns.to_string(),
+                status: "Ready".into(),
+                ready: true,
+                age: "Unknown".into(),
+                kind: KIND_VM_STATE,
+                type_label: TYPE_CHECKPOINT,
+                size: None,
+                created: None,
+                reason: None,
+            });
+        if let Some(b) = l.size_bytes.filter(|b| *b > 0) {
+            rec.size = Some(human_size(b));
+        }
+        if let Some(t) = l
+            .created_at
+            .as_deref()
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+        {
+            let t = t.with_timezone(&Utc);
+            rec.created = Some(t.to_rfc3339());
+            rec.age = age_since(Some(t));
+        }
+        out.push(rec);
+    }
+    out
+}
+
+/// Snapshots in `scope_ns` (`"all"` for every namespace), optionally for one VM. For one VM
+/// the live FluxVM tag list is consulted when the kairon-node relay offers it.
 pub async fn list_snapshots(
     c: &KubeClient,
     scope_ns: &str,
@@ -119,20 +220,29 @@ pub async fn list_snapshots(
     let ns = (scope_ns != "all").then_some(scope_ns);
     let mut out: Vec<SnapshotRecord> = snapshots(c, ns)
         .list(&ListParams::default())
+        .await
+        .map(|l| l.items.iter().map(disk_record).collect())
+        // Clusters without the Kairon snapshot CRD still list their checkpoints.
+        .unwrap_or_default();
+    let lp = ListParams::default().labels(&format!("{LABEL_TYPE}={CHECKPOINT_TYPE}"));
+    let mut ckpts: Vec<SnapshotRecord> = configmaps(c, ns)
+        .list(&lp)
         .await?
         .items
         .iter()
-        .map(disk_record)
+        .filter_map(checkpoint_record)
         .collect();
-    let lp = ListParams::default().labels(&format!("{LABEL_TYPE}={CHECKPOINT_TYPE}"));
-    out.extend(
-        configmaps(c, ns)
-            .list(&lp)
-            .await?
-            .items
-            .iter()
-            .filter_map(checkpoint_record),
-    );
+    if let (Some(vm), Some(ns)) = (vm, ns)
+        && let Ok(m) = Api::<Machine>::namespaced(c.client(), ns).get(vm).await
+        && matches!(m.phase(), "Running" | "Paused")
+        && let Ok(target) = RelayTarget::for_machine(&c.client(), &m).await
+        && let Ok(live) = target.vm_snapshots().await
+    {
+        let (mine, others): (Vec<_>, Vec<_>) = ckpts.into_iter().partition(|r| r.vm_name == vm);
+        ckpts = others;
+        ckpts.extend(merge_checkpoints(mine, &live, ns, vm));
+    }
+    out.extend(ckpts);
     if let Some(vm) = vm {
         out.retain(|r| r.vm_name == vm);
     }
@@ -164,6 +274,16 @@ pub fn checkpoint_configmap(m: &Machine, tag: &str) -> ConfigMap {
         (LABEL_VM.to_string(), m.name().to_string()),
         (LABEL_MANAGED_BY.to_string(), "veyron".to_string()),
     ]));
+    // Owned by the Machine so the record goes away with it.
+    if let Some(uid) = m.metadata.uid.clone() {
+        cm.metadata.owner_references = Some(vec![OwnerReference {
+            api_version: "kairon.zyvor.dev/v1beta1".to_string(),
+            kind: "Machine".to_string(),
+            name: m.name().to_string(),
+            uid,
+            ..Default::default()
+        }]);
+    }
     cm.data = Some(BTreeMap::from([
         ("machine".to_string(), m.name().to_string()),
         ("tag".to_string(), tag.to_string()),
@@ -172,47 +292,128 @@ pub fn checkpoint_configmap(m: &Machine, tag: &str) -> ConfigMap {
     cm
 }
 
+/// Name used when the caller gives none. Checkpoint tags are at most 40 characters.
+pub fn generated_name(vm: &str, mechanism: Mechanism, now: DateTime<Utc>) -> String {
+    let ts = now.format("%Y%m%d-%H%M%S");
+    match mechanism {
+        Mechanism::Checkpoint => {
+            let short: String = vm.chars().take(19).collect();
+            format!("{}-ckpt-{ts}", short.trim_end_matches('-'))
+        }
+        _ => format!("{vm}-snap-{ts}"),
+    }
+}
+
+/// Which mechanism a Machine gets right now, or why it gets none (pure).
+pub fn plan_snapshot(
+    cluster: &caps::ClusterFacts,
+    m: &caps::MachineFacts,
+) -> std::result::Result<Mechanism, SnapshotRefusal> {
+    let csi = caps::csi_machine(cluster, m);
+    let ckpt = caps::checkpoint_machine(m);
+    match caps::choose(&csi, &ckpt) {
+        Mechanism::None => Err(caps::refusal(&csi, &ckpt, m)),
+        mech => Ok(mech),
+    }
+}
+
+/// Takes a snapshot of `vm` with whichever mechanism works; `name` is the tag/object name
+/// (generated when `None`). Never creates an object that cannot succeed.
 pub async fn create_snapshot(
     c: &KubeClient,
     ns: &str,
     vm: &str,
-    name: &str,
+    name: Option<&str>,
 ) -> Result<SnapshotRecord> {
     let m = Api::<Machine>::namespaced(c.client(), ns).get(vm).await?;
-    if !m.spec.volumes.is_empty() {
+    let cluster = crate::api::handlers::snapshot_capabilities::gather_cluster(&c.client()).await;
+    let facts =
+        crate::api::handlers::snapshot_capabilities::machine_facts_for(&c.client(), &m).await;
+    let mech = plan_snapshot(&cluster, &facts).map_err(anyhow::Error::new)?;
+    let name = name
+        .map(str::to_string)
+        .unwrap_or_else(|| generated_name(vm, mech, Utc::now()));
+    if mech == Mechanism::Disk {
         let created = snapshots(c, Some(ns))
-            .create(&PostParams::default(), &new_snapshot(&m, name))
+            .create(&PostParams::default(), &new_snapshot(&m, &name))
             .await
             .with_context(|| format!("creating MachineSnapshot {ns}/{name}"))?;
         return Ok(disk_record(&created));
     }
-    if !matches!(m.phase(), "Running" | "Paused") {
-        bail!(
-            "Machine '{vm}' must be Running or Paused for a VM-state snapshot (phase {}) (conflict)",
-            m.phase()
-        );
+    caps::valid_tag(&name).map_err(|e| anyhow!("{e} (invalid)"))?;
+    let cm_name = format!("{CHECKPOINT_PREFIX}{name}");
+    if configmaps(c, Some(ns)).get_opt(&cm_name).await?.is_some() {
+        bail!("a checkpoint named '{name}' already exists for this namespace (conflict)");
     }
-    RelayTarget::for_machine(&c.client(), &m)
-        .await?
-        .vm_snapshot(name)
-        .await?;
+    let target = RelayTarget::for_machine(&c.client(), &m).await?;
+    if let Ok(live) = target.vm_snapshots().await
+        && live.iter().any(|l| l.tag == name)
+    {
+        bail!("Machine '{vm}' already has a checkpoint named '{name}' (conflict)");
+    }
+    target.vm_snapshot(&name).await?;
     let cm = configmaps(c, Some(ns))
-        .create(&PostParams::default(), &checkpoint_configmap(&m, name))
+        .create(&PostParams::default(), &checkpoint_configmap(&m, &name))
         .await
-        .context("recording the VM-state snapshot")?;
+        .context("the checkpoint was taken but Veyron could not record it")?;
     checkpoint_record(&cm).ok_or_else(|| anyhow!("checkpoint record is malformed"))
+}
+
+/// Writes a SOC audit event for a snapshot action. `soc_ns` is Veyron's own namespace.
+pub async fn audit(
+    c: &KubeClient,
+    soc_ns: &str,
+    actor: &str,
+    action: &str,
+    outcome: &str,
+    detail: String,
+) {
+    log::warn!("{action} by {actor}: {outcome} ({detail})");
+    let ev = crate::soc::SecurityEvent::new(
+        "audit",
+        "low",
+        "veyron",
+        format!("{action} {outcome}: {detail}"),
+    )
+    .with_actor(actor.to_string())
+    .with_action(action.to_string())
+    .with_outcome(outcome.to_string());
+    crate::soc::store::append_events(&c.client(), soc_ns, vec![ev]).await;
+}
+
+/// True when a relay error means "this kairon-node has no such route" (older build).
+pub fn relay_route_missing(err: &str) -> bool {
+    err.contains("404") || err.contains("405") || err.contains("501")
 }
 
 /// Returns a note for the caller when part of the snapshot outlives the delete.
 pub async fn delete_snapshot(c: &KubeClient, ns: &str, name: &str) -> Result<Option<String>> {
     let cm_name = format!("{CHECKPOINT_PREFIX}{name}");
-    if configmaps(c, Some(ns)).get_opt(&cm_name).await?.is_some() {
+    if let Some(cm) = configmaps(c, Some(ns)).get_opt(&cm_name).await? {
+        let mut note = None;
+        if let Some(rec) = checkpoint_record(&cm)
+            && let Ok(m) = Api::<Machine>::namespaced(c.client(), ns)
+                .get(&rec.vm_name)
+                .await
+            && m.status
+                .as_ref()
+                .and_then(|s| s.runtime_id.as_ref())
+                .is_some()
+        {
+            let target = RelayTarget::for_machine(&c.client(), &m).await?;
+            if let Err(e) = target.vm_snapshot_delete(name).await {
+                let msg = format!("{e:#}");
+                if relay_route_missing(&msg) {
+                    note = Some("This kairon-node cannot delete checkpoints yet (it needs the vm-snapshots relay); the record is gone but the checkpoint data stays on the node until the Machine is deleted".to_string());
+                } else {
+                    return Err(e.context(format!("deleting checkpoint '{name}' on the node")));
+                }
+            }
+        }
         configmaps(c, Some(ns))
             .delete(&cm_name, &DeleteParams::default())
             .await?;
-        return Ok(Some(
-            "FluxVM cannot delete VM-state checkpoints; the record is gone but its data stays on the node until the Machine is deleted".to_string(),
-        ));
+        return Ok(note);
     }
     snapshots(c, Some(ns))
         .delete(name, &DeleteParams::default())
@@ -267,7 +468,23 @@ pub fn restored_machine(
     Ok(m)
 }
 
-pub async fn restore_snapshot(c: &KubeClient, ns: &str, name: &str) -> Result<serde_json::Value> {
+fn valid_machine_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 63
+        && n.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !n.starts_with('-')
+        && !n.ends_with('-')
+}
+
+/// Restores a checkpoint in place (the Machine stops and starts from it) or a disk snapshot
+/// into new claims and a new Machine named `new_name` (default `<vm>-restored-<stamp>`).
+pub async fn restore_snapshot(
+    c: &KubeClient,
+    ns: &str,
+    name: &str,
+    new_name: Option<&str>,
+) -> Result<serde_json::Value> {
     let machines = Api::<Machine>::namespaced(c.client(), ns);
     if let Some(cm) = configmaps(c, Some(ns))
         .get_opt(&format!("{CHECKPOINT_PREFIX}{name}"))
@@ -276,6 +493,15 @@ pub async fn restore_snapshot(c: &KubeClient, ns: &str, name: &str) -> Result<se
         let rec =
             checkpoint_record(&cm).ok_or_else(|| anyhow!("checkpoint record is malformed"))?;
         let m = machines.get(&rec.vm_name).await?;
+        let facts =
+            crate::api::handlers::snapshot_capabilities::machine_facts_for(&c.client(), &m).await;
+        if facts.backend.contains("firecracker") {
+            return Err(anyhow::Error::new(SnapshotRefusal {
+                status: 501,
+                reason: caps::checkpoint_machine(&facts).reason,
+                fix: "Use a QEMU or Cloud Hypervisor Machine.".into(),
+            }));
+        }
         RelayTarget::for_machine(&c.client(), &m)
             .await?
             .vm_restore_snapshot(name)
@@ -283,8 +509,9 @@ pub async fn restore_snapshot(c: &KubeClient, ns: &str, name: &str) -> Result<se
         return Ok(serde_json::json!({
             "name": name,
             "vm_name": rec.vm_name,
-            "kind": "vm-state",
-            "message": format!("VM '{}' restarted from snapshot '{name}'", rec.vm_name),
+            "kind": KIND_VM_STATE,
+            "in_place": true,
+            "message": format!("VM '{}' restarted from checkpoint '{name}'", rec.vm_name),
         }));
     }
 
@@ -303,7 +530,20 @@ pub async fn restore_snapshot(c: &KubeClient, ns: &str, name: &str) -> Result<se
             )
         })?;
     let stamp = Utc::now().format("%m%d%H%M%S");
-    let new_name = format!("{}-restored-{stamp}", src.name());
+    let new_name = match new_name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => {
+            if !valid_machine_name(n) {
+                bail!(
+                    "the new Machine name must be 1-63 characters: lowercase letters, digits and dashes (invalid)"
+                );
+            }
+            n.to_string()
+        }
+        None => format!("{}-restored-{stamp}", src.name()),
+    };
+    if machines.get_opt(&new_name).await?.is_some() {
+        bail!("a Machine named '{new_name}' already exists; choose another name (conflict)");
+    }
     let restores = Api::<MachineSnapshotRestore>::namespaced(c.client(), ns);
     let mut claims = BTreeMap::new();
     for vs in &status.volume_snapshots {
@@ -333,7 +573,8 @@ pub async fn restore_snapshot(c: &KubeClient, ns: &str, name: &str) -> Result<se
     Ok(serde_json::json!({
         "name": name,
         "vm_name": src.name(),
-        "kind": "disk",
+        "kind": KIND_DISK,
+        "in_place": false,
         "restored_vm": new_name,
         "claims": claims,
         "message": format!(
@@ -1243,5 +1484,202 @@ mod tests {
         assert_eq!(rec.kind, "vm-state");
         let snap = new_snapshot(&pvc_machine(), "s1");
         assert_eq!(disk_record(&snap).vm_name, "db");
+    }
+
+    fn k3s_cluster() -> caps::ClusterFacts {
+        caps::ClusterFacts {
+            crds_present: Some(false),
+            controller_present: Some(false),
+            storage_classes: vec![caps::StorageClassFact {
+                name: "local-path".into(),
+                provisioner: "rancher.io/local-path".into(),
+                default: true,
+            }],
+            snapshot_classes: vec![],
+        }
+    }
+
+    fn longhorn_cluster() -> caps::ClusterFacts {
+        caps::ClusterFacts {
+            crds_present: Some(true),
+            controller_present: Some(true),
+            storage_classes: vec![caps::StorageClassFact {
+                name: "longhorn".into(),
+                provisioner: "driver.longhorn.io".into(),
+                default: false,
+            }],
+            snapshot_classes: vec![caps::SnapshotClassFact {
+                name: "ls".into(),
+                driver: "driver.longhorn.io".into(),
+            }],
+        }
+    }
+
+    fn running(mut m: Machine) -> Machine {
+        m.status = Some(crate::kairon::MachineStatus {
+            phase: Some("Running".into()),
+            backend: Some("qemu".into()),
+            ..Default::default()
+        });
+        m
+    }
+
+    fn image_machine() -> Machine {
+        let mut m = Machine::new("demo", MachineSpec::default());
+        m.metadata.namespace = Some("default".into());
+        running(m)
+    }
+
+    fn facts(m: &Machine, class: Option<&str>) -> caps::MachineFacts {
+        caps::machine_facts(m, &|_| class.map(str::to_string))
+    }
+
+    #[test]
+    fn image_booted_machine_gets_a_checkpoint_on_k3s_never_a_doomed_snapshot() {
+        let m = image_machine();
+        assert_eq!(
+            plan_snapshot(&k3s_cluster(), &facts(&m, None)).unwrap(),
+            Mechanism::Checkpoint
+        );
+    }
+
+    #[test]
+    fn pvc_machine_on_k3s_local_path_also_gets_a_checkpoint() {
+        let m = running(pvc_machine());
+        assert_eq!(
+            plan_snapshot(&k3s_cluster(), &facts(&m, Some("local-path"))).unwrap(),
+            Mechanism::Checkpoint
+        );
+    }
+
+    #[test]
+    fn pvc_machine_with_csi_gets_a_disk_snapshot() {
+        let m = running(pvc_machine());
+        assert_eq!(
+            plan_snapshot(&longhorn_cluster(), &facts(&m, Some("longhorn"))).unwrap(),
+            Mechanism::Disk
+        );
+    }
+
+    #[test]
+    fn stopped_machine_without_csi_is_refused_with_409_and_the_fix() {
+        let mut m = image_machine();
+        m.status.as_mut().unwrap().phase = Some("Stopped".into());
+        let r = plan_snapshot(&k3s_cluster(), &facts(&m, None)).unwrap_err();
+        assert_eq!(r.status, 409);
+        assert!(r.message().contains("Start Machine 'demo'"));
+        assert!(r.message().contains("Running or Paused"));
+        let e = anyhow::Error::new(r);
+        assert!(e.downcast_ref::<SnapshotRefusal>().is_some());
+    }
+
+    #[test]
+    fn firecracker_machine_without_csi_is_refused_with_501() {
+        let mut m = image_machine();
+        m.status.as_mut().unwrap().backend = Some("firecracker".into());
+        let r = plan_snapshot(&k3s_cluster(), &facts(&m, None)).unwrap_err();
+        assert_eq!(r.status, 501);
+        assert!(r.message().contains("Firecracker"));
+    }
+
+    #[test]
+    fn generated_names_fit_checkpoint_tags() {
+        let now = DateTime::parse_from_rfc3339("2026-12-07T10:15:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let long = "a-very-long-machine-name-that-keeps-going-and-going";
+        let tag = generated_name(long, Mechanism::Checkpoint, now);
+        assert!(caps::valid_tag(&tag).is_ok(), "{tag}");
+        assert_eq!(tag, "a-very-long-machine-ckpt-20261207-101500");
+        assert_eq!(
+            generated_name("db", Mechanism::Disk, now),
+            "db-snap-20261207-101500"
+        );
+    }
+
+    #[test]
+    fn checkpoint_record_is_owned_by_its_machine_and_labelled_for_the_ui() {
+        let mut m = image_machine();
+        m.metadata.uid = Some("uid-1".into());
+        let cm = checkpoint_configmap(&m, "t1");
+        let owner = &cm.metadata.owner_references.as_ref().unwrap()[0];
+        assert_eq!(
+            (owner.kind.as_str(), owner.uid.as_str()),
+            ("Machine", "uid-1")
+        );
+        let rec = checkpoint_record(&cm).unwrap();
+        assert_eq!(rec.type_label, "Checkpoint (RAM+disk)");
+        assert!(rec.created.is_some() && rec.reason.is_none());
+    }
+
+    #[test]
+    fn failed_disk_snapshot_carries_kairons_reason() {
+        let mut s = new_snapshot(&pvc_machine(), "s1");
+        s.status = Some(crate::kairon::MachineSnapshotStatus {
+            phase: Some("Failed".into()),
+            message: Some("machine has no PVC-backed spec.volumes to snapshot".into()),
+            ..Default::default()
+        });
+        let r = disk_record(&s);
+        assert_eq!(r.status, "Failed");
+        assert_eq!(r.type_label, "Disk (CSI)");
+        assert_eq!(
+            r.reason.as_deref(),
+            Some("machine has no PVC-backed spec.volumes to snapshot")
+        );
+        s.status = Some(crate::kairon::MachineSnapshotStatus {
+            phase: Some("Ready".into()),
+            ready_to_use: true,
+            message: Some("ok".into()),
+            ..Default::default()
+        });
+        assert!(disk_record(&s).reason.is_none());
+    }
+
+    #[test]
+    fn live_tags_win_over_records_and_drop_stale_ones() {
+        let m = image_machine();
+        let recs = vec![
+            checkpoint_record(&checkpoint_configmap(&m, "kept")).unwrap(),
+            checkpoint_record(&checkpoint_configmap(&m, "gone")).unwrap(),
+        ];
+        let live = vec![
+            VmCheckpoint {
+                tag: "kept".into(),
+                created_at: Some("2026-12-07T10:00:00Z".into()),
+                size_bytes: Some(3 * 1024 * 1024),
+                has_memory: Some(true),
+            },
+            VmCheckpoint {
+                tag: "outside".into(),
+                created_at: None,
+                size_bytes: Some(0),
+                has_memory: None,
+            },
+        ];
+        let out = merge_checkpoints(recs, &live, "default", "demo");
+        let names: Vec<&str> = out.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["kept", "outside"]);
+        assert_eq!(out[0].size.as_deref(), Some("3.0 MiB"));
+        assert_eq!(out[1].size, None);
+        assert_eq!(out[1].vm_name, "demo");
+    }
+
+    #[test]
+    fn sizes_and_relay_route_detection() {
+        assert_eq!(human_size(512), "512 B");
+        assert_eq!(human_size(1536), "1.5 KiB");
+        assert!(relay_route_missing(
+            "relay /vm-snapshots returned 404 Not Found"
+        ));
+        assert!(!relay_route_missing("relay returned 502 Bad Gateway"));
+    }
+
+    #[test]
+    fn new_machine_names_are_dns_labels() {
+        assert!(valid_machine_name("db-restored"));
+        for bad in ["", "Db", "-a", "a-", "a_b", &"a".repeat(64)] {
+            assert!(!valid_machine_name(bad), "{bad}");
+        }
     }
 }

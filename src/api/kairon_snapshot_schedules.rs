@@ -274,6 +274,25 @@ pub struct Created {
     pub warnings: Vec<String>,
 }
 
+/// Plain reason a Kairon-native schedule cannot be created, or `Ok` when it can run.
+pub fn schedule_refusal(
+    cluster: &crate::api::snapshot_caps::ClusterFacts,
+    m: &crate::api::snapshot_caps::MachineFacts,
+) -> std::result::Result<(), String> {
+    let csi = crate::api::snapshot_caps::csi_machine(cluster, m);
+    if csi.available {
+        Ok(())
+    } else {
+        Err(schedule_unavailable(&csi.reason))
+    }
+}
+
+fn schedule_unavailable(reason: &str) -> String {
+    format!(
+        "Scheduled snapshots are Kairon-native disk (CSI) snapshots and cannot take VM checkpoints, so no schedule was created. {reason} Take checkpoints by hand from the Snapshot button, or set up disk snapshots first (see Snapshots in the console)."
+    )
+}
+
 pub async fn create(c: &KubeClient, ns: &str, req: &ScheduleRequest) -> Result<Created> {
     let cadence = cadence_of(req).map_err(|e| anyhow!("{e} (invalid)"))?;
     let (keep_last, max_age) = retention_of(req).map_err(|e| anyhow!("{e} (invalid)"))?;
@@ -283,12 +302,14 @@ pub async fn create(c: &KubeClient, ns: &str, req: &ScheduleRequest) -> Result<C
         }
         (Some(vm), None) => {
             let m = Api::<Machine>::namespaced(c.client(), ns).get(vm).await?;
-            // An image-booted Machine has no PVC, and MachineSnapshot is a CSI snapshot.
-            if m.spec.volumes.is_empty() {
-                bail!(
-                    "Machine '{vm}' is image-booted and has no disk to snapshot; scheduled snapshots need a disk-backed Machine (conflict)"
-                );
-            }
+            // Kairon runs schedules itself and only ever creates disk (CSI) snapshots, so a
+            // schedule is refused up front when it could never succeed.
+            let cluster =
+                crate::api::handlers::snapshot_capabilities::gather_cluster(&c.client()).await;
+            let facts =
+                crate::api::handlers::snapshot_capabilities::machine_facts_for(&c.client(), &m)
+                    .await;
+            schedule_refusal(&cluster, &facts).map_err(|e| anyhow!("{e} (conflict)"))?;
             let name = schedule_name_for(vm);
             (
                 name.clone(),
@@ -308,6 +329,12 @@ pub async fn create(c: &KubeClient, ns: &str, req: &ScheduleRequest) -> Result<C
                 selector_matches(sel, m.metadata.labels.as_ref().unwrap_or(&BTreeMap::new()))
             }) {
                 bail!("selector matches no Machine in {ns} (invalid)");
+            }
+            let cluster =
+                crate::api::handlers::snapshot_capabilities::gather_cluster(&c.client()).await;
+            let csi = crate::api::snapshot_caps::csi_cluster(&cluster);
+            if !csi.available {
+                bail!("{} (conflict)", schedule_unavailable(&csi.reason));
             }
             let key = sel
                 .iter()
@@ -682,5 +709,47 @@ mod tests {
         let v = serde_json::to_value(&s.spec).unwrap();
         assert_eq!(v["dailyAt"], "02:00");
         assert!(v.get("intervalSeconds").is_none());
+    }
+
+    #[test]
+    fn schedules_are_refused_when_they_could_only_ever_fail() {
+        use crate::api::snapshot_caps::*;
+        let k3s = ClusterFacts {
+            crds_present: Some(false),
+            controller_present: Some(false),
+            storage_classes: vec![StorageClassFact {
+                name: "local-path".into(),
+                provisioner: "rancher.io/local-path".into(),
+                default: true,
+            }],
+            snapshot_classes: vec![],
+        };
+        let m = MachineFacts {
+            namespace: "default".into(),
+            name: "demo".into(),
+            phase: "Running".into(),
+            backend: "qemu".into(),
+            claims: vec![],
+            guest_agent: false,
+        };
+        let err = schedule_refusal(&k3s, &m).unwrap_err();
+        assert!(err.contains("cannot take VM checkpoints"));
+        assert!(err.contains("no PVC-backed volume"));
+        let ok = ClusterFacts {
+            crds_present: Some(true),
+            controller_present: Some(true),
+            storage_classes: vec![StorageClassFact {
+                name: "lh".into(),
+                provisioner: "driver.longhorn.io".into(),
+                default: false,
+            }],
+            snapshot_classes: vec![SnapshotClassFact {
+                name: "c".into(),
+                driver: "driver.longhorn.io".into(),
+            }],
+        };
+        let mut pvc = m.clone();
+        pvc.claims = vec![("demo-root".into(), Some("lh".into()))];
+        assert!(schedule_refusal(&ok, &pvc).is_ok());
     }
 }
