@@ -65,7 +65,7 @@ Run the API and console with `veyron api-serve`:
 | `-p, --port` | Listen port (config default 8080; the in-cluster Deployment uses 5151) |
 | `--host` | Bind address (config default `127.0.0.1`; the Deployment uses `0.0.0.0`) |
 | `--tls`, `--tls-cert`, `--tls-key` | Serve HTTPS from a PEM certificate and key. Both paths are required with `--tls`. Without `--tls` the server speaks plain HTTP, so API keys cross the network in clear text |
-| `--rate-limit` | Requests per minute for the whole server, one shared bucket (default 60; `0` disables the limit). Exempt: health, OIDC config/token and `GET` polling of the console's read routes; the console shell and assets are not exempt ([limits](api.md#limits-worth-knowing)) |
+| `--rate-limit` | Requests per minute per client, keyed on peer IP plus the credential presented (default 600; `0` disables the limit; `X-Forwarded-For` is ignored, and a per-IP ceiling of 20x stops rotating credentials dodging it). Exempt: health, OIDC config/token and `GET` polling of the console's read routes; the console shell and assets are not exempt ([limits](api.md#limits-worth-knowing)) |
 | `--auth` | Accepted for compatibility (`none`, `api-key`, `bearer`, `basic`, `oauth2` or `mtls`; anything else is an error) and only echoed in the startup banner. The HTTP server always requires an API key, JWT or OIDC bearer; this flag does not change that |
 
 Two more settings belong to the `veyron` command rather than `api-serve`, so they go **before** the subcommand:
@@ -346,7 +346,7 @@ cut short); a half-set JWT pair or a short JWT secret; the published default boo
 settings or a missing audience; TLS files that are absent or not PEM (expiry is not checked); an invalid
 `VEYRON_NAMESPACE`; integration URLs that are not http(s), or plain `http://` to a non-cluster host while a token is
 set; `*` in `VEYRON_CORS_ORIGINS` (it is not a wildcard); a global rate limit (`--rate-limit`, else the config file's
-`api.rate_limit`) that is `0` (disabled), under 10 requests per minute (one window shared by every client) or over 60000
+`api.rate_limit`) that is `0` (disabled), under 10 requests per minute per client or over 60000
 (effectively unlimited); an unsigned plan webhook; risk-lowering flags that are on; and
 a missing kubeconfig outside a cluster. Secret values are never printed. It is the configuration counterpart of
 `veyron doctor`, which checks the cluster connection and KubeVirt. Findings are `ok`, `warn` or `fail`.

@@ -105,6 +105,17 @@ async fn compute_cost_entries(
     scope: &str,
 ) -> (Vec<CostEntry>, VmrogueFeatureContext) {
     let s = state.read().await;
+
+    // Kairon: workloads are `Machine`s, not KubeVirt VirtualMachines, so price those.
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        let machines = list_machines_for_cost(s.client(), scope).await;
+        return (
+            cost_entries_from_machines(&machines.0, &machines.1),
+            VmrogueFeatureContext::costs_list(),
+        );
+    }
+
     let vms = s.client().list_vms_for_scope(scope).await;
     let client = s.client().client();
 
@@ -137,6 +148,106 @@ async fn compute_cost_entries(
         cost_entries_from_vms(&vms),
         VmrogueFeatureContext::costs_list(),
     )
+}
+
+/// Machines in scope plus the custom instance types needed to size those that name one.
+#[cfg(all(feature = "web", feature = "kairon"))]
+async fn list_machines_for_cost(
+    c: &crate::kube::KubeClient,
+    scope: &str,
+) -> (
+    Vec<crate::kairon::Machine>,
+    Vec<crate::kairon::MachineInstanceType>,
+) {
+    use kube::Api;
+    use kube::api::ListParams;
+    let lp = ListParams::default();
+    let machines = if scope == "all" {
+        Api::<crate::kairon::Machine>::all(c.client())
+            .list(&lp)
+            .await
+    } else {
+        Api::<crate::kairon::Machine>::namespaced(c.client(), scope)
+            .list(&lp)
+            .await
+    }
+    .map(|l| l.items)
+    .unwrap_or_default();
+    let types = Api::<crate::kairon::MachineInstanceType>::all(c.client())
+        .list(&lp)
+        .await
+        .map(|l| l.items)
+        .unwrap_or_default();
+    (machines, types)
+}
+
+/// vCPU count and memory (GiB) a Machine is priced on: its resolved `spec.resources`, else the
+/// instance type it names (a namespace's custom type first, then a built-in size). `None` when
+/// neither is known yet, so the Machine is not priced rather than priced at a made-up size.
+#[cfg(feature = "kairon")]
+pub(crate) fn machine_size(
+    m: &crate::kairon::Machine,
+    types: &[crate::kairon::MachineInstanceType],
+) -> Option<(f64, f64)> {
+    let from = |r: &crate::kairon::MachineResources| {
+        (!r.cpu.trim().is_empty() && !r.memory.trim().is_empty()).then(|| {
+            (
+                f64::from(crate::kairon::parse_cpu(&r.cpu).max(1)),
+                parse_memory_gib(r.memory.trim()),
+            )
+        })
+    };
+    if let Some(sz) = from(&m.spec.resources) {
+        return Some(sz);
+    }
+    let it = m.spec.instance_type_name.as_deref()?;
+    let ns = m.namespace();
+    if let Some(t) = types
+        .iter()
+        .find(|t| {
+            t.metadata.name.as_deref() == Some(it) && t.metadata.namespace.as_deref() == Some(ns)
+        })
+        .or_else(|| {
+            types
+                .iter()
+                .find(|t| t.metadata.name.as_deref() == Some(it))
+        })
+    {
+        if let Some(sz) = from(&t.spec.resources) {
+            return Some(sz);
+        }
+    }
+    crate::kairon::instance_types::builtin(it)
+        .map(|b| (f64::from(b.cpus), parse_memory_gib(b.memory)))
+}
+
+/// Price Kairon Machines from their resolved size with the same rate table as KubeVirt VMs.
+#[cfg(feature = "kairon")]
+pub(crate) fn cost_entries_from_machines(
+    machines: &[crate::kairon::Machine],
+    types: &[crate::kairon::MachineInstanceType],
+) -> Vec<CostEntry> {
+    machines
+        .iter()
+        .filter_map(|m| {
+            let (cpu_cores, memory_gib) = machine_size(m, types)?;
+            let cpu_cost = cpu_cores * CPU_RATE * HOURS_PER_MONTH;
+            let memory_cost = memory_gib * MEMORY_RATE * HOURS_PER_MONTH;
+            let storage_cost = 20.0 * STORAGE_RATE * HOURS_PER_MONTH;
+            let network_cost = NETWORK_RATE_PER_VM;
+            Some(CostEntry {
+                vm_name: m.name().to_string(),
+                namespace: m.namespace().to_string(),
+                cpu_cost: round2(cpu_cost),
+                memory_cost: round2(memory_cost),
+                storage_cost: round2(storage_cost),
+                network_cost: round2(network_cost),
+                total_cost: round2(cpu_cost + memory_cost + storage_cost + network_cost),
+                currency: "USD".to_string(),
+                period: "monthly".to_string(),
+            })
+        })
+        .collect()
 }
 
 #[cfg(feature = "web")]
@@ -302,6 +413,13 @@ async fn list_budgets(
     // Build namespace -> total cost mapping
     let mut namespace_costs: std::collections::HashMap<String, f64> =
         std::collections::HashMap::new();
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        let (machines, types) = list_machines_for_cost(s.client(), "all").await;
+        for e in cost_entries_from_machines(&machines, &types) {
+            *namespace_costs.entry(e.namespace).or_default() += e.total_cost;
+        }
+    }
     for vm in &vms {
         let ns = vm
             .metadata
@@ -496,4 +614,88 @@ fn parse_memory_gib(s: &str) -> f64 {
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
+}
+
+#[cfg(all(test, feature = "kairon"))]
+mod tests {
+    use super::*;
+    use crate::kairon::{
+        Machine, MachineInstanceType, MachineInstanceTypeSpec, MachineResources, MachineSpec,
+    };
+
+    fn machine(name: &str, ns: &str, res: MachineResources, it: Option<&str>) -> Machine {
+        let mut m = Machine::new(
+            name,
+            MachineSpec {
+                resources: res,
+                instance_type_name: it.map(str::to_string),
+                ..Default::default()
+            },
+        );
+        m.metadata.namespace = Some(ns.to_string());
+        m
+    }
+
+    fn res(cpu: &str, mem: &str) -> MachineResources {
+        MachineResources {
+            cpu: cpu.into(),
+            memory: mem.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn machines_are_priced_from_resolved_resources() {
+        let ms = vec![machine("a", "default", res("2", "4Gi"), Some("u1.medium"))];
+        let e = cost_entries_from_machines(&ms, &[]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].vm_name, "a");
+        assert_eq!(e[0].namespace, "default");
+        assert_eq!(e[0].cpu_cost, round2(2.0 * CPU_RATE * HOURS_PER_MONTH));
+        assert_eq!(
+            e[0].memory_cost,
+            round2(4.0 * MEMORY_RATE * HOURS_PER_MONTH)
+        );
+        assert!(e[0].total_cost > 0.0);
+    }
+
+    #[test]
+    fn instance_type_prices_machines_without_resolved_resources() {
+        let mut custom = MachineInstanceType::new(
+            "custom.one",
+            MachineInstanceTypeSpec {
+                resources: res("3", "6Gi"),
+            },
+        );
+        custom.metadata.namespace = Some("team".into());
+        let ms = vec![
+            machine("b", "team", MachineResources::default(), Some("custom.one")),
+            machine("c", "team", MachineResources::default(), Some("m1.xlarge")),
+        ];
+        let e = cost_entries_from_machines(&ms, &[custom]);
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0].cpu_cost, round2(3.0 * CPU_RATE * HOURS_PER_MONTH));
+        assert_eq!(e[1].cpu_cost, round2(4.0 * CPU_RATE * HOURS_PER_MONTH));
+        assert_eq!(
+            e[1].memory_cost,
+            round2(32.0 * MEMORY_RATE * HOURS_PER_MONTH)
+        );
+    }
+
+    #[test]
+    fn unresolved_machines_are_not_counted_as_priced() {
+        let ms = vec![
+            machine("d", "default", MachineResources::default(), None),
+            machine(
+                "e",
+                "default",
+                MachineResources::default(),
+                Some("nope.type"),
+            ),
+            machine("f", "default", res("1", "1Gi"), None),
+        ];
+        let e = cost_entries_from_machines(&ms, &[]);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].vm_name, "f");
+    }
 }

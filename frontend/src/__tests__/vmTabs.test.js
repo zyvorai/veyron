@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guestProblem, guestViewModel, networkViewModel } from '../vmTabs.js';
+import { filesystemNote, guestProblem, guestViewModel, networkViewModel } from '../vmTabs.js';
 
 describe('guestViewModel', () => {
   it('settles with an explanation when the agent is not enabled', () => {
@@ -61,5 +61,17 @@ describe('networkViewModel', () => {
   });
   it('is null without data', () => {
     expect(networkViewModel(null)).toBeNull();
+  });
+});
+
+describe('filesystemNote', () => {
+  it('is quiet and explanatory without an agent, never an error string', () => {
+    expect(filesystemNote({ available: false, reason: 'Resource not found' }, false)).toBe('Needs the guest agent');
+    expect(filesystemNote({ available: false, needs_agent: true, reason: 'Needs the guest agent' }, true)).toBe('Needs the guest agent');
+    expect(filesystemNote(null, false)).toBe('Needs the guest agent');
+  });
+  it('hides raw not-found errors even when the agent is connected', () => {
+    expect(filesystemNote({ available: false, reason: 'Resource not found' }, true)).not.toMatch(/Resource not found/);
+    expect(filesystemNote({ available: false, reason: 'agent timed out' }, true)).toBe('agent timed out');
   });
 });

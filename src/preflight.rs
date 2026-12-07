@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 const DEFAULT_SECRET: &str = "Admin@321";
 const MIN_KEY_LEN: usize = 16;
 const MIN_JWT_SECRET_LEN: usize = 32;
-/// Below this the one global window (shared by every client) is easy to exhaust.
+/// Below this a single client's window is easy to exhaust.
 const LOW_RATE_LIMIT: u32 = 10;
 /// Above this (1000 requests per second) the limiter no longer protects anything.
 const HIGH_RATE_LIMIT: u32 = 60_000;
@@ -601,9 +601,7 @@ fn check_rate_limit(inp: &Inputs, o: &mut Out) {
     } else if n < LOW_RATE_LIMIT {
         o.warn(
             "rate-limit",
-            format!(
-                "{n} requests/minute is one window shared by every client; the console and a few callers will exhaust it"
-            ),
+            format!("{n} requests/minute per client is low; one console session will exhaust it"),
             format!("raise --rate-limit to at least {LOW_RATE_LIMIT}"),
         );
     } else if n > HIGH_RATE_LIMIT {

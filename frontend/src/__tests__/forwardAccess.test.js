@@ -20,6 +20,7 @@ describe('forward-backed access', () => {
   it('builds the ssh command only when the node is known', () => {
     expect(sshForwardCommand(fwd)).toBe('ssh -p 2223 <user>@kairon-1');
     expect(sshForwardCommand({ ...fwd, node: '' })).toBe('');
+    expect(sshForwardCommand({ ...fwd, ssh_user: 'ubuntu' })).toBe('ssh -p 2223 ubuntu@kairon-1');
   });
 
   it('renders a muted label with the command instead of a button', () => {

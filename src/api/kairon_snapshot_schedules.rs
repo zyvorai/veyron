@@ -516,6 +516,7 @@ pub async fn policy_for(c: &KubeClient, ns: &str, vm: &str) -> Result<Value> {
                 "created": s.metadata.creation_timestamp.as_ref().map(|t| t.0.to_rfc3339()),
                 "ready": s.status.as_ref().is_some_and(|st| st.ready_to_use),
                 "phase": s.status.as_ref().and_then(|st| st.phase.clone()),
+                "reason": s.status.as_ref().and_then(|st| st.message.clone()).filter(|m| !m.trim().is_empty()),
                 "schedule": sched,
             })
         })

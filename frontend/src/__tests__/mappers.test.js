@@ -121,6 +121,12 @@ describe('mapVm address', () => {
 });
 
 describe('mapSnapshot status', () => {
+  it('carries the failure reason from a Kairon snapshot with phase Failed', () => {
+    const r = mapSnapshot({ name: 's', vm_name: 'v', status: 'Failed', ready: false, reason: 'VolumeSnapshotClass missing' }, 0);
+    expect(r.status).toBe('Failed');
+    expect(r.reason).toBe('VolumeSnapshotClass missing');
+    expect(mapSnapshot({ name: 's', ready: true }, 0).reason).toBe('');
+  });
   it('keeps a Failed phase instead of reporting Ready', () => {
     expect(mapSnapshot({ name: 's', vm_name: 'v', status: 'Failed', ready: false }, 0).status).toBe('Failed');
   });

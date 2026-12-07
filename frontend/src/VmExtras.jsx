@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { HardDrive, ArrowLeftRight, Stethoscope, Wrench, Upload, Download, Snowflake, Network } from 'lucide-react';
 import { api, relTime } from './api.js';
 import { Meter } from './status.jsx';
-import { guestViewModel } from './vmTabs.js';
+import { filesystemNote, guestViewModel } from './vmTabs.js';
 import { askConfirm } from './Dialogs.jsx';
 
 const label = (k) => String(k).replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -157,7 +157,7 @@ export function VmGuest({ row }) {
             );
           })
         ) : (
-          <small className="ops-hint">{fs?.reason || 'No filesystem data.'}</small>
+          <small className="ops-hint">{filesystemNote(fs, connected)}</small>
         )}
       </div>
 

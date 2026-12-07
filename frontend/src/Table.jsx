@@ -5,7 +5,7 @@ import { Status, Meter } from './status.jsx';
 function Cell({ col, row }) {
   const [k, , t, unit] = col;
   const v = row[k];
-  if (t === 'st') return <Status s={v} />;
+  if (t === 'st') return row.reason ? <span title={row.reason}><Status s={v} /></span> : <Status s={v} />;
   if (t === 'meter') return <Meter v={v} />;
   if (t === 'act') return <span className="vt-acts">{v}</span>;
   if (k === 'name') return <span className="name">{v}</span>;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseBytes, previewResize, resizeBody } from '../resize.js';
+import { parseBytes, previewResize, resizeBody, resizeNote } from '../resize.js';
 
 describe('quantities', () => {
   it('parses', () => {
@@ -33,5 +33,24 @@ describe('resize preview', () => {
   it('sends only changed fields', () => {
     expect(resizeBody(cur, { cpus: 4, memory: '4Gi' }, 'auto')).toEqual({ mode: 'auto', cpus: 4 });
     expect(resizeBody(cur, { cpus: 2, memory: ' 8Gi ' }, 'cold')).toEqual({ mode: 'cold', memory: '8Gi' });
+  });
+});
+
+describe('resize status line', () => {
+  const cur = { cpus: 2, memory: '4Gi', maxCpu: 8, maxMemory: '16Gi', running: true };
+  const note = (cpus, memory) => resizeNote(cur, previewResize(cur, true, { cpus: parseInt(cpus, 10), memory }), cpus, memory);
+
+  it('stays silent while the fields still hold the current size', () => {
+    expect(note('2', '4Gi')).toBe('');
+    expect(resizeNote(null, null, '', '')).toBe('');
+  });
+
+  it('explains once the user edits a field', () => {
+    expect(note('4', '4Gi')).toMatch(/live/i);
+    expect(note('2', '64Mi')).toMatch(/at least 128Mi/);
+  });
+
+  it('still says "current size" when an edit is reverted to an equivalent quantity', () => {
+    expect(note('2', '4096Mi')).toBe('That is the current size.');
   });
 });
