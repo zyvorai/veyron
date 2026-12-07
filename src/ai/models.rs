@@ -62,7 +62,7 @@ pub struct CreateModel {
     pub cpus: Option<u32>,
     #[serde(default)]
     pub memory: Option<String>,
-    /// Scratch disk for weights and runtimes (ephemeral, re-downloaded on restart).
+    /// Size of the Machine's root disk, which also holds weights and runtimes.
     #[serde(default)]
     pub disk_size: Option<String>,
     #[serde(default)]
@@ -322,6 +322,28 @@ fn kerr(status: u16, msg: impl AsRef<str>) -> Response {
 
 // ── Handlers ──────────────────────────────────────────────────────
 
+/// The `POST /api/v1/vms` body for a model server. A Kairon Machine gets one disk from its
+/// image, so `disk_size` sizes that root disk; the runtime keeps weights on it.
+fn vm_request(name: &str, ns: &str, p: &Plan, gpu: Option<&Value>) -> Value {
+    let mut spec = json!({
+        "name": name,
+        "namespace": ns,
+        "template": TEMPLATE,
+        "cpus": p.cpus,
+        "memory": p.memory,
+        "disk_size": p.disk,
+        "cloud_init": cloud_init(p),
+        "start": false,
+        "allow_internet": true,
+        "expose": {"enabled": true, "service_type": "ClusterIP",
+                   "ports": [{"name": "http", "port": PORT, "target_port": PORT}]},
+    });
+    if let Some(g) = gpu {
+        spec["gpu"] = g.clone();
+    }
+    spec
+}
+
 pub async fn create_handler(
     State(state): State<SharedState>,
     Extension(auth): Extension<AuthContext>,
@@ -339,21 +361,7 @@ pub async fn create_handler(
         Ok(p) => p,
         Err(e) => return kerr(400, e),
     };
-    let mut spec = json!({
-        "name": name,
-        "namespace": ns,
-        "template": TEMPLATE,
-        "cpus": p.cpus,
-        "memory": p.memory,
-        "cloud_init": cloud_init(&p),
-        "start": false,
-        "allow_internet": true,
-        "expose": {"enabled": true, "service_type": "ClusterIP",
-                   "ports": [{"name": "http", "port": PORT, "target_port": PORT}]},
-    });
-    if let Some(g) = &req.gpu {
-        spec["gpu"] = g.clone();
-    }
+    let spec = vm_request(&name, &ns, &p, req.gpu.as_ref());
     let r = match exec::call(
         &auth.role,
         &auth.subject,
@@ -373,8 +381,8 @@ pub async fn create_handler(
     let client = state.read().await.kube_client.client();
     let vms: Api<crate::kairon::Machine> = Api::namespaced(client, &ns);
     let mut notes = Vec::new();
-    if let Err(e) = label_and_size(&vms, &name, &p).await {
-        notes.push(format!("Could not set model labels or disk size: {e}"));
+    if let Err(e) = label_model(&vms, &name, &p).await {
+        notes.push(format!("Could not set model labels: {e}"));
     }
     let start = exec::call(
         &auth.role,
@@ -405,7 +413,7 @@ pub async fn create_handler(
     .into_response()
 }
 
-async fn label_and_size(
+async fn label_model(
     vms: &Api<crate::kairon::Machine>,
     name: &str,
     p: &Plan,
@@ -866,6 +874,14 @@ mod tests {
             context: None,
             gpu: gpu.then(|| json!({"count": 1})),
         }
+    }
+
+    #[test]
+    fn requested_disk_size_reaches_the_create_request() {
+        let mut r = req("llamacpp", None, false);
+        r.disk_size = Some("250Gi".into());
+        let body = vm_request("llm", "default", &plan(&r).unwrap(), None);
+        assert_eq!(body["disk_size"], "250Gi");
     }
 
     #[test]

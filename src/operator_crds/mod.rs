@@ -8,6 +8,10 @@
 // via kube-rs, enabling the Rust API server and CLI to interact with the
 // Go operator's custom resources.
 
+/// Why Veyron refuses to create or change VeyronVM, VeyronBlueprint and VeyronAction objects:
+/// the operator that acted on them was removed with KubeVirt support.
+pub const NO_CONTROLLER: &str = "Not available: the Veyron operator was removed, so nothing acts on VeyronVM, VeyronBlueprint or VeyronAction objects. Existing objects can still be listed and deleted. Create VMs with POST /api/v1/vms.";
+
 use kube::CustomResource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

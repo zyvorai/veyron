@@ -140,16 +140,10 @@ pub fn builtin_tools() -> Vec<ToolSpec> {
             vm_obj(),
         ),
         read(
-            "guest_doctor",
-            "In-guest health checks (services, disk, memory).",
-            vm_obj(),
-        ),
-        read(
             "guest_filesystem",
             "In-guest filesystem usage per mount.",
             vm_obj(),
         ),
-        read("guest_metrics", "In-guest CPU, memory and load.", vm_obj()),
         read(
             "list_nodes",
             "Nodes with readiness, capacity and load.",
@@ -511,20 +505,6 @@ pub fn builtin_tools() -> Vec<ToolSpec> {
         obj(json!({"spec": {"type": "object"}}), &["spec"]),
     ));
     t.push(change(
-        "expand_disk",
-        "Grow a VM disk's PersistentVolumeClaim (the StorageClass must allow expansion). `disk` is the PVC name.",
-        ApiRole::Write,
-        obj(
-            json!({
-                "namespace": {"type": "string"},
-                "vm_name": {"type": "string"},
-                "disk": {"type": "string"},
-                "new_size": {"type": "string", "description": "e.g. 60Gi; must be larger than today"}
-            }),
-            &["vm_name", "disk", "new_size"],
-        ),
-    ));
-    t.push(change(
         "create_snapshot_schedule",
         "Snapshot a VM on a cron schedule (five fields, UTC).",
         ApiRole::Write,
@@ -735,9 +715,7 @@ fn read_path(name: &str, args: &Value) -> Result<Option<String>, String> {
         "vm_security" => return vm_path("/security"),
         "vm_migrations" => return vm_path("/migrations"),
         "guest_status" => return vm_path("/guest/status"),
-        "guest_doctor" => return vm_path("/guest/doctor"),
         "guest_filesystem" => return vm_path("/guest-filesystem"),
-        "guest_metrics" => return vm_path("/guest/metrics"),
         "list_nodes" => Some("/api/v1/nodes".into()),
         "recent_events" => Some(format!(
             "/api/v1/events/recent?namespace={}",
@@ -866,10 +844,8 @@ fn is_untrusted(name: &str) -> bool {
             | "vm_egress"
             | "recent_events"
             | "search_logs"
-            | "guest_doctor"
             | "guest_status"
             | "guest_filesystem"
-            | "guest_metrics"
             | "incidents"
             | "audit_trail"
             | "network_flows"
@@ -1565,73 +1541,6 @@ pub async fn draft_change(ctx: &ToolCtx, name: &str, args: &Value) -> anyhow::Re
                 format!("/api/v1/vms/{ns}/{vm}"),
                 None,
                 format!("Delete {target}"),
-                &w,
-            ));
-        }
-        "expand_disk" => {
-            let (ns, vm) = ns_vm(args).map_err(err)?;
-            let disk = safe_name(arg(args, "disk").unwrap_or("")).map_err(err)?;
-            let new_size =
-                arg(args, "new_size").ok_or_else(|| anyhow::anyhow!("new_size is required"))?;
-            let want = crate::utils::parse_memory_bytes(new_size);
-            if want == 0 {
-                anyhow::bail!("new_size must be a quantity like 60Gi");
-            }
-            let pvcs: kube::Api<k8s_openapi::api::core::v1::PersistentVolumeClaim> =
-                kube::Api::namespaced(ctx.kube.client(), &ns);
-            let pvc = pvcs
-                .get(&disk)
-                .await
-                .map_err(|e| anyhow::anyhow!("PVC {ns}/{disk}: {e}"))?;
-            let before = pvc
-                .status
-                .as_ref()
-                .and_then(|s| s.capacity.as_ref())
-                .and_then(|c| c.get("storage"))
-                .or_else(|| {
-                    pvc.spec
-                        .as_ref()?
-                        .resources
-                        .as_ref()?
-                        .requests
-                        .as_ref()?
-                        .get("storage")
-                })
-                .map(|q| q.0.clone())
-                .unwrap_or_default();
-            if !before.is_empty() && want <= crate::utils::parse_memory_bytes(&before) {
-                anyhow::bail!(
-                    "{new_size} is not larger than the current {before}; PVCs can only grow"
-                );
-            }
-            let target = format!("{ns}/{vm}");
-            p.title = format!("Grow disk {disk} of {target} to {new_size}");
-            p.blast_radius.vms = vec![target.clone()];
-            p.blast_radius.namespaces = vec![ns.clone()];
-            p.blast_radius.reversible = false;
-            p.blast_radius.notes.push(
-                "Volumes cannot shrink again. The guest may need its partition and filesystem grown (cloud-init growpart does this on reboot).".into(),
-            );
-            p.diff.push(DiffLine {
-                target: format!("{ns}/{disk}"),
-                field: "size".into(),
-                before: if before.is_empty() {
-                    "unknown".into()
-                } else {
-                    before
-                },
-                after: new_size.to_string(),
-            });
-            p.snapshot_targets = vec![SnapshotTarget {
-                namespace: ns.clone(),
-                vm_name: vm.clone(),
-                snapshot_name: None,
-            }];
-            p.steps.push(step(
-                "POST",
-                "/api/v1/disks/expand".into(),
-                Some(json!({"namespace": ns, "vm_name": vm, "disk_name": disk, "new_size": new_size})),
-                p.title.clone(),
                 &w,
             ));
         }

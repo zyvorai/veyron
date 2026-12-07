@@ -4,7 +4,7 @@
 use anyhow::Result;
 use kube::{
     Api,
-    api::{DeleteParams, ListParams, PostParams},
+    api::{DeleteParams, ListParams},
 };
 
 use crate::operator_crds::*;
@@ -126,55 +126,10 @@ pub async fn handle_vrvm_create(namespace: &str, name: &str, args: VrvmCreateArg
         return Ok(());
     }
 
-    let client = crate::kube::get_client().await?;
-    let api: Api<VeyronVM> = Api::namespaced(client, namespace);
-    let vm = VeyronVM::new(name, spec);
-    let created = api.create(&PostParams::default(), &vm).await?;
-    println!(
-        "VeyronVM '{}' created in namespace '{}'",
-        created.metadata.name.unwrap_or_default(),
-        namespace
-    );
-
-    // Print hardware summary
-    let s = &created.spec;
-    println!("  CPU:    {} cores", s.cpu.cores);
-    println!("  Memory: {}", s.memory.size);
-    println!(
-        "  Disks:  {}",
-        if s.disks.is_empty() {
-            "none (template default)".to_string()
-        } else {
-            s.disks
-                .iter()
-                .map(|d| format!("{}({})", d.name, d.size))
-                .collect::<Vec<_>>()
-                .join(", ")
-        }
-    );
-    println!(
-        "  NICs:   {}",
-        s.interfaces
-            .iter()
-            .map(|i| format!("{}({})", i.name, i.network_type.net_type))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    if s.enable_tpm {
-        println!("  TPM:    enabled");
-    }
-    if let Some(fw) = &s.firmware {
-        println!(
-            "  Firmware: {}{}",
-            fw.bootloader,
-            if fw.secure_boot { " + SecureBoot" } else { "" }
-        );
-    }
-    if args.start {
-        println!("  Status: starting (operator will reconcile)");
-    }
-
-    Ok(())
+    anyhow::bail!(
+        "{} Use --dry-run to render the manifest only. (namespace {namespace})",
+        crate::operator_crds::NO_CONTROLLER
+    )
 }
 
 fn build_spec_from_args(name: &str, args: &VrvmCreateArgs) -> Result<VeyronVMSpec> {
@@ -506,25 +461,10 @@ pub async fn handle_vrvm_apply(namespace: &str, file: &str, dry_run: bool) -> Re
         return Ok(());
     }
 
-    let client = crate::kube::get_client().await?;
-    let api: Api<VeyronVM> = Api::namespaced(client, &ns);
-
-    // Try to get existing — if exists, replace; otherwise create
-    match api.get(&name).await {
-        Ok(existing) => {
-            let mut updated = vm;
-            updated.metadata.resource_version = existing.metadata.resource_version;
-            api.replace(&name, &PostParams::default(), &updated).await?;
-            println!("VeyronVM '{}' updated in namespace '{}'", name, ns);
-        }
-        Err(kube::Error::Api(ae)) if ae.code == 404 => {
-            api.create(&PostParams::default(), &vm).await?;
-            println!("VeyronVM '{}' created in namespace '{}'", name, ns);
-        }
-        Err(e) => return Err(e.into()),
-    }
-
-    Ok(())
+    anyhow::bail!(
+        "{} Use --dry-run to check the file only. ({ns}/{name} was not written)",
+        crate::operator_crds::NO_CONTROLLER
+    )
 }
 
 pub async fn handle_vrvm_delete(namespace: &str, name: &str) -> Result<()> {
@@ -752,12 +692,8 @@ pub async fn handle_vract_list(namespace: &str) -> Result<()> {
 }
 
 pub async fn handle_vract_approve(namespace: &str, name: &str) -> Result<()> {
-    let client = crate::kube::get_client().await?;
-    let api: Api<VeyronAction> = Api::namespaced(client, namespace);
-
-    let mut action = api.get(name).await?;
-    action.spec.approved = true;
-    api.replace(name, &PostParams::default(), &action).await?;
-    println!("VeyronAction '{}' approved — operator will execute", name);
-    Ok(())
+    anyhow::bail!(
+        "{} ({namespace}/{name} was not approved)",
+        crate::operator_crds::NO_CONTROLLER
+    )
 }

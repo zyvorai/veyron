@@ -451,6 +451,15 @@ fn check(id: &str, ok: bool, level: &str, message: String) -> Value {
     json!({"check": id, "ok": ok, "level": if ok { "ok" } else { level }, "message": message})
 }
 
+/// kairon-node labels a node it found virtualization usable on.
+fn kairon_capable(n: &Node) -> bool {
+    n.metadata
+        .labels
+        .as_ref()
+        .and_then(|l| l.get("kairon.zyvor.dev/capable"))
+        .is_some_and(|v| v == "true")
+}
+
 /// What would stop this VM from being created or scheduled.
 pub async fn preflight(client: &kube::Client, spec: &Value, nodes: &[Node]) -> Vec<Value> {
     let mut out = Vec::new();
@@ -509,18 +518,15 @@ pub async fn preflight(client: &kube::Client, spec: &Value, nodes: &[Node]) -> V
                 .unwrap_or(false)
         })
         .collect();
-    let kvm = schedulable
-        .iter()
-        .filter(|n| alloc(n, "devices.kubevirt.io/kvm").is_some_and(|v| v != "0"))
-        .count();
+    let kvm = schedulable.iter().filter(|n| kairon_capable(n)).count();
     out.push(check(
         "kvm",
         kvm > 0,
         "error",
         if kvm > 0 {
-            format!("{kvm} schedulable node(s) offer KVM")
+            format!("{kvm} schedulable node(s) can run Machines")
         } else {
-            "No schedulable node advertises devices.kubevirt.io/kvm".into()
+            "No schedulable node is labelled kairon.zyvor.dev/capable=true".into()
         },
     ));
     let fits = schedulable
@@ -881,6 +887,17 @@ mod tests {
         assert_eq!(s["template"], "ubuntu-24.04");
         assert_eq!(s["memory"], "8Gi");
         assert!(s.get("evil").is_none());
+    }
+
+    #[test]
+    fn capability_comes_from_the_kairon_node_label() {
+        let node = |v: serde_json::Value| -> Node { serde_json::from_value(v).unwrap() };
+        assert!(kairon_capable(&node(
+            json!({"metadata": {"labels": {"kairon.zyvor.dev/capable": "true"}}})
+        )));
+        assert!(!kairon_capable(&node(
+            json!({"metadata": {}, "status": {"allocatable": {"devices.kubevirt.io/kvm": "110"}}})
+        )));
     }
 
     #[test]

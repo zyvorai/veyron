@@ -24,7 +24,7 @@ use super::namespace_scope::{self, DashboardNamespaceQuery};
 #[cfg(feature = "web")]
 use kube::{
     Api,
-    api::{DeleteParams, Patch, PatchParams, PostParams},
+    api::{DeleteParams, PostParams},
 };
 
 use crate::operator_crds::*;
@@ -169,18 +169,18 @@ pub fn router(state: SharedState) -> Router {
     Router::new()
         // VeyronVM endpoints
         .route("/crds/veyronvms", get(list_veyron_vms))
-        .route("/crds/veyronvms", post(create_veyron_vm))
+        .route("/crds/veyronvms", post(no_controller))
         .route(
             "/crds/veyronvms/:ns/:name",
             get(get_veyron_vm).delete(delete_veyron_vm),
         )
         // VeyronBlueprint endpoints
         .route("/crds/blueprints", get(list_blueprints))
-        .route("/crds/blueprints", post(create_blueprint))
+        .route("/crds/blueprints", post(no_controller))
         .route(
             "/crds/blueprints/:ns/:name",
             get(get_blueprint)
-                .put(update_blueprint)
+                .put(no_controller)
                 .delete(delete_blueprint),
         )
         // VeyronPolicy endpoints
@@ -198,12 +198,12 @@ pub fn router(state: SharedState) -> Router {
         )
         // VeyronAction endpoints
         .route("/crds/actions", get(list_actions))
-        .route("/crds/actions", post(create_action))
+        .route("/crds/actions", post(no_controller))
         .route(
             "/crds/actions/:ns/:name",
             get(get_action).delete(delete_action),
         )
-        .route("/crds/actions/:ns/:name/approve", post(approve_action))
+        .route("/crds/actions/:ns/:name/approve", post(no_controller))
         .route(
             "/crds/templates",
             get(list_catalog_templates).post(create_catalog_template),
@@ -214,6 +214,18 @@ pub fn router(state: SharedState) -> Router {
             get(list_catalog_profiles).post(create_catalog_profile),
         )
         .with_state(state)
+}
+
+/// Writes that only the removed operator would act on answer 501 instead of "success".
+#[cfg(feature = "web")]
+async fn no_controller() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(serde_json::json!({
+            "error": "NO_CONTROLLER",
+            "message": crate::operator_crds::NO_CONTROLLER,
+        })),
+    )
 }
 
 // ── VeyronVM handlers ─────────────────────────────────────────
@@ -287,61 +299,6 @@ async fn get_veyron_vm(
                 .unwrap_or_default(),
         })),
         Err(_) => Err(StatusCode::NOT_FOUND),
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct CreateVeyronVMRequest {
-    pub namespace: Option<String>,
-    pub name: Option<String>,
-    #[serde(flatten)]
-    pub spec: VeyronVMSpec,
-}
-
-#[cfg(feature = "web")]
-async fn create_veyron_vm(
-    State(state): State<SharedState>,
-    Json(body): Json<CreateVeyronVMRequest>,
-) -> Result<Json<VeyronVMSummary>, (StatusCode, Json<serde_json::Value>)> {
-    let s = state.read().await;
-    let ns = body
-        .namespace
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| s.namespace.clone());
-    let api: Api<VeyronVM> = Api::namespaced(s.client().client().clone(), &ns);
-
-    let name = body.name.filter(|n| !n.is_empty()).unwrap_or_else(|| {
-        format!(
-            "vrvm-{}-{}",
-            body.spec
-                .template
-                .clone()
-                .unwrap_or_else(|| "vm".to_string())
-                .replace('.', "-"),
-            random_suffix()
-        )
-    });
-
-    let vm = VeyronVM::new(&name, body.spec);
-    match api.create(&PostParams::default(), &vm).await {
-        Ok(created) => Ok(Json(VeyronVMSummary {
-            name: created.metadata.name.clone().unwrap_or_default(),
-            namespace: ns,
-            template: created.spec.template.clone(),
-            cpu_cores: created.spec.cpu.cores,
-            memory: created.spec.memory.size.clone(),
-            phase: None,
-            kubevirt_vm: None,
-            node: None,
-            ip: None,
-            created_at: created
-                .metadata
-                .creation_timestamp
-                .as_ref()
-                .map(|t| t.0.to_rfc3339())
-                .unwrap_or_default(),
-        })),
-        Err(e) => Err(crd_write_err(e)),
     }
 }
 
@@ -435,68 +392,6 @@ async fn get_blueprint(
     match api.get(&name).await {
         Ok(bp) => Ok(Json(blueprint_detail(&bp, &ns))),
         Err(_) => Err(StatusCode::NOT_FOUND),
-    }
-}
-
-#[cfg(feature = "web")]
-async fn update_blueprint(
-    State(state): State<SharedState>,
-    Path((ns, name)): Path<(String, String)>,
-    Json(spec): Json<VeyronBlueprintSpec>,
-) -> Result<Json<VeyronBlueprintDetail>, (StatusCode, Json<serde_json::Value>)> {
-    let s = state.read().await;
-    let api: Api<VeyronBlueprint> = Api::namespaced(s.client().client().clone(), &ns);
-    let patch = Patch::Merge(serde_json::json!({ "spec": spec }));
-    match api
-        .patch(&name, &PatchParams::apply("veyron"), &patch)
-        .await
-    {
-        Ok(bp) => Ok(Json(blueprint_detail(&bp, &ns))),
-        Err(e) => Err(crd_write_err(e)),
-    }
-}
-
-#[cfg(feature = "web")]
-#[derive(Debug, Clone, Deserialize)]
-pub struct CreateBlueprintRequest {
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(flatten)]
-    pub spec: VeyronBlueprintSpec,
-}
-
-#[cfg(feature = "web")]
-async fn create_blueprint(
-    State(state): State<SharedState>,
-    Json(body): Json<CreateBlueprintRequest>,
-) -> Result<Json<VeyronBlueprintSummary>, (StatusCode, Json<serde_json::Value>)> {
-    let s = state.read().await;
-    let ns = &s.namespace;
-    let api: Api<VeyronBlueprint> = Api::namespaced(s.client().client().clone(), ns);
-
-    let name = body
-        .name
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| format!("bp-{}", random_suffix()));
-    let spec = body.spec;
-    let bp = VeyronBlueprint::new(&name, spec.clone());
-    match api.create(&PostParams::default(), &bp).await {
-        Ok(created) => Ok(Json(VeyronBlueprintSummary {
-            name: created.metadata.name.clone().unwrap_or_default(),
-            namespace: ns.clone(),
-            description: spec.description,
-            vm_count: spec.vms.len(),
-            phase: None,
-            ready_vms: None,
-            tags: spec.tags,
-            created_at: created
-                .metadata
-                .creation_timestamp
-                .as_ref()
-                .map(|t| t.0.to_rfc3339())
-                .unwrap_or_default(),
-        })),
-        Err(e) => Err(crd_write_err(e)),
     }
 }
 
@@ -807,52 +702,6 @@ async fn get_action(
 }
 
 #[cfg(feature = "web")]
-async fn create_action(
-    State(state): State<SharedState>,
-    axum::Extension(caller): axum::Extension<crate::api::auth_context::AuthContext>,
-    Json(spec): Json<VeyronActionSpec>,
-) -> Result<Json<VeyronActionSummary>, (StatusCode, Json<serde_json::Value>)> {
-    let spec = enforce_action_approval(spec, &caller);
-    let s = state.read().await;
-    let ns = &s.namespace;
-    let api: Api<VeyronAction> = Api::namespaced(s.client().client().clone(), ns);
-    let name = format!("act-{}", random_suffix());
-    let a = VeyronAction::new(&name, spec.clone());
-    match api.create(&PostParams::default(), &a).await {
-        Ok(created) => Ok(Json(VeyronActionSummary {
-            name: created.metadata.name.clone().unwrap_or_default(),
-            namespace: ns.clone(),
-            action_type: spec.action_type,
-            vm_ref: spec.vm_ref,
-            approved: spec.approved,
-            phase: None,
-            message: None,
-            created_at: created
-                .metadata
-                .creation_timestamp
-                .as_ref()
-                .map(|t| t.0.to_rfc3339())
-                .unwrap_or_default(),
-        })),
-        Err(e) => Err(crd_write_err(e)),
-    }
-}
-
-/// Approving an action is an Admin decision (`auth_context::min_role_for_route`), so a caller
-/// below Admin may not create one that is already approved or approves itself.
-#[cfg(feature = "web")]
-fn enforce_action_approval(
-    mut spec: VeyronActionSpec,
-    caller: &crate::api::auth_context::AuthContext,
-) -> VeyronActionSpec {
-    if !caller.allows(&crate::api::http_server::web::ApiRole::Admin) {
-        spec.approved = false;
-        spec.auto_approve = false;
-    }
-    spec
-}
-
-#[cfg(feature = "web")]
 async fn delete_action(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
@@ -861,26 +710,6 @@ async fn delete_action(
     let api: Api<VeyronAction> = Api::namespaced(s.client().client().clone(), &ns);
     match api.delete(&name, &DeleteParams::default()).await {
         Ok(_) => StatusCode::OK,
-        Err(_) => StatusCode::NOT_FOUND,
-    }
-}
-
-#[cfg(feature = "web")]
-async fn approve_action(
-    State(state): State<SharedState>,
-    Path((ns, name)): Path<(String, String)>,
-) -> StatusCode {
-    let s = state.read().await;
-    let api: Api<VeyronAction> = Api::namespaced(s.client().client().clone(), &ns);
-
-    match api.get(&name).await {
-        Ok(mut action) => {
-            action.spec.approved = true;
-            match api.replace(&name, &PostParams::default(), &action).await {
-                Ok(_) => StatusCode::OK,
-                Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            }
-        }
         Err(_) => StatusCode::NOT_FOUND,
     }
 }
@@ -1210,37 +1039,4 @@ fn random_suffix() -> String {
             }
         })
         .collect()
-}
-
-#[cfg(all(test, feature = "web"))]
-mod approval_tests {
-    use super::*;
-    use crate::api::auth_context::AuthContext;
-    use crate::api::http_server::web::ApiRole;
-
-    fn spec() -> VeyronActionSpec {
-        VeyronActionSpec {
-            action_type: "restart".into(),
-            vm_ref: Some("vm1".into()),
-            insight_ref: None,
-            description: None,
-            approved: true,
-            auto_approve: true,
-            parameters: Default::default(),
-        }
-    }
-
-    #[test]
-    fn only_admin_can_create_a_pre_approved_action() {
-        let ctx = |role| AuthContext {
-            role,
-            subject: "u".into(),
-        };
-        for role in [ApiRole::ReadOnly, ApiRole::Write] {
-            let s = enforce_action_approval(spec(), &ctx(role));
-            assert!(!s.approved && !s.auto_approve);
-        }
-        let s = enforce_action_approval(spec(), &ctx(ApiRole::Admin));
-        assert!(s.approved && s.auto_approve);
-    }
 }

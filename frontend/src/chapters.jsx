@@ -3,7 +3,7 @@ import { Activity, Map, Cloud, Radar, Waypoints, RefreshCw, ChevronRight, Cpu } 
 import { api } from './api.js';
 import { Status } from './status.jsx';
 import { PageHero } from './PageHero.jsx';
-import { askConfirm, askText, askForm } from './Dialogs.jsx';
+import { askText } from './Dialogs.jsx';
 
 function ChapterShell({ kicker, title, lede, children, onRefresh, busy }) {
   return (
@@ -277,28 +277,6 @@ export function DrPage({ showToast }) {
               <RefreshCw size={22} />
               <b>Restore from backup</b>
               <p>Prompt for backup name.</p>
-            </button>
-            <button
-              className="apple-tile"
-              disabled={!!busy}
-              onClick={async () => {
-                const f = await askForm({
-                  title: 'DR failback',
-                  confirmLabel: 'Continue',
-                  fields: [
-                    { name: 'ns', label: 'Namespace for failback', defaultValue: 'default' },
-                    { name: 'vm', label: 'VM name' },
-                  ],
-                });
-                if (!f) return;
-                const { ns, vm } = f;
-                if (!(await askConfirm({ title: 'Please confirm', message: `Run DR failback for ${ns}/${vm}?`, confirmLabel: 'Run' }))) return;
-                run('DR failback', () => api.drFailback({ namespace: ns, name: vm }));
-              }}
-            >
-              <ChevronRight size={22} />
-              <b>DR failback</b>
-              <p>Confirm before mutating.</p>
             </button>
           </div>
         </div>

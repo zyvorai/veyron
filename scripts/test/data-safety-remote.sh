@@ -3,10 +3,9 @@
 # SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 #
 # P4 — Data safety round-trips. The gap the current suite can't close: it runs
-# on ephemeral containerDisk VMs, so a snapshot restore proves nothing about the
-# disk. This drives real round-trips on disposable PVC/DataVolume-backed VMs:
+# on ephemeral image-backed VMs, so a snapshot restore proves nothing about the
+# disk. This drives real round-trips on disposable VMs:
 #   - snapshot → mutate → restore → assert data returns
-#   - DR export → apply → assert reconstructed
 #   - orphan reclaim dry-run (opt-in real delete)
 #   - Velero backup→(opt-in)delete→restore
 #
@@ -35,68 +34,23 @@ MARKER_PATH="/root/veyron-marker"
 
 section "P4 · Snapshot round-trip"
 
-# The built-in ubuntu-22.04 template is containerDisk-rooted (ephemeral) — a file
-# written to the root disk does not survive a restore, so the in-guest DATA proof
-# needs a PVC-backed root from a published golden image. A Linux DataSource is
-# auto-discovered when present (override with VEYRON_READY_DATASOURCE=<name>); if
-# none exists, the snapshot create→ready→restore lifecycle still runs and the
-# in-guest data assertion SKIPs honestly (never a false FAIL).
-DS="${VEYRON_READY_DATASOURCE:-}"
-DS_NS="${VEYRON_READY_DATASOURCE_NS:-}"       # namespace holding the DataSource
-DS_SC="${VEYRON_READY_DATASOURCE_SC:-}"       # optional clone StorageClass
-DS_MODE="${VEYRON_READY_DATASOURCE_MODE:-}"   # optional clone volumeMode (Filesystem|Block)
-DS_SIZE="${VEYRON_READY_DATASOURCE_SIZE:-20Gi}" # clone disk size (>= golden PVC size)
-
-# Auto-discover a published Linux golden image if none was given, so the real
-# data round-trip runs out-of-the-box on any cluster that has one (no need to
-# know the DataSource name / namespace). Windows images are skipped — this test
-# boots with the Linux ubuntu-22.04 template for its GuestKit cloud-init.
-if [[ -z "${DS}" ]] && command -v python3 >/dev/null 2>&1; then
-    curl_api GET "/api/v1/images/datasources"
-    _ads="$(python3 - "${_CURL_BODY}" <<'PY'
-import sys, json
-try:
-    d = json.loads(sys.argv[1])
-except Exception:
-    d = {}
-for x in d.get("data_sources", []):
-    fam = (x.get("family") or "").lower()
-    tags = " ".join(x.get("tags", []) or []).lower()
-    if "windows" in fam or "windows" in tags:
-        continue
-    print((x.get("name") or "") + "|" + (x.get("namespace") or "default"))
-    break
-PY
-)"
-    if [[ -n "${_ads}" && "${_ads}" != "|default" ]]; then
-        DS="${_ads%%|*}"
-        [[ -z "${DS_NS}" ]] && DS_NS="${_ads##*|}"
-        [[ -z "${DS_MODE}" ]] && DS_MODE="Filesystem"
-        printf '  auto-detected golden image DataSource: %s (ns=%s)\n' "${DS}" "${DS_NS}"
-    fi
-fi
+# A file written to an image-backed root disk does not survive a restore, so the
+# in-guest DATA proof needs a PVC-backed root: name an empty Filesystem-mode PVC in
+# TEST_NS with VEYRON_READY_ROOT_VOLUME. Without it the snapshot lifecycle still
+# runs and the data assertion SKIPs.
+ROOT_VOLUME="${VEYRON_READY_ROOT_VOLUME:-}"
 PVC_BACKED=0
 # The restore handler derives the VM name from the snapshot name by splitting on
 # "-snap-", so the VM name must NOT contain "-snap-" and the snapshot must be
 # "<vm>-snap-<suffix>" (trailing suffix so rsplit lands on the right boundary).
 VM="$(new_name data)"
 SNAP="${VM}-snap-rt"
-DR_VM=""
-
-if [[ -n "${DS}" ]]; then
+root_field=""
+if [[ -n "${ROOT_VOLUME}" ]]; then
     PVC_BACKED=1
-    # template=ubuntu-22.04 supplies the GuestKit cloud-init (needed for the
-    # in-guest marker); image={} repoints the root disk to a clone of the golden
-    # image so a restore actually restores real disk data.
-    img="{\"name\":\"${DS}\""
-    [[ -n "${DS_NS}" ]] && img="${img},\"namespace\":\"${DS_NS}\""
-    [[ -n "${DS_SC}" ]] && img="${img},\"storage_class\":\"${DS_SC}\""
-    [[ -n "${DS_MODE}" ]] && img="${img},\"volume_mode\":\"${DS_MODE}\""
-    img="${img}}"
-    create_body="$(printf '{"name":"%s","namespace":"%s","template":"ubuntu-22.04","image":%s,"cpus":2,"memory":"2Gi","disk_size":"%s","start":true}' "${VM}" "${TEST_NS}" "${img}" "${DS_SIZE}")"
-else
-    create_body="$(printf '{"name":"%s","namespace":"%s","template":"ubuntu-22.04","cpus":1,"memory":"1Gi","disk_size":"10Gi","start":true}' "${VM}" "${TEST_NS}")"
+    root_field=",\"root_volume\":\"${ROOT_VOLUME}\""
 fi
+create_body="$(printf '{"name":"%s","namespace":"%s","template":"ubuntu-22.04","cpus":1,"memory":"1Gi","disk_size":"10Gi","start":true%s}' "${VM}" "${TEST_NS}" "${root_field}")"
 
 curl_api POST "/api/v1/vms" "${create_body}"
 if ! body_success "${_CURL_BODY}"; then
@@ -105,8 +59,7 @@ if ! body_success "${_CURL_BODY}"; then
 else
     register_cleanup "dispose_snapshot ${TEST_NS} ${SNAP}"
     register_cleanup "dispose_vm ${TEST_NS} ${VM}"
-    DR_VM="${VM}"
-    pass "created snapshot test VM ${VM} ($([[ ${PVC_BACKED} -eq 1 ]] && echo "PVC-backed from ${DS}" || echo containerDisk))"
+    pass "created snapshot test VM ${VM} ($([[ ${PVC_BACKED} -eq 1 ]] && echo "PVC-backed on ${ROOT_VOLUME}" || echo containerDisk))"
 
     if ! wait_vm_status "${TEST_NS}" "${VM}" Running 360; then
         fail "test VM did not reach Running within 6m"
@@ -126,7 +79,7 @@ else
                 && pass "wrote data marker to ${MARKER_PATH}" \
                 || { GUEST_OK=0; skip "in-guest marker write" "guest_exec_failed:$(printf '%s' "${_CURL_BODY}" | head -c 120)"; }
         elif [[ "${PVC_BACKED}" -eq 0 ]]; then
-            skip "in-guest data round-trip" "no_pvc_backed_image:set VEYRON_READY_DATASOURCE"
+            skip "in-guest data round-trip" "no_pvc_backed_root:set VEYRON_READY_ROOT_VOLUME"
         else
             skip "in-guest data round-trip" "no_guest_agent"
         fi
@@ -197,30 +150,6 @@ else
                 skip "snapshot create/restore lifecycle" "no_snapshottable_volume:containerdisk_only"
             fi
         fi
-    fi
-fi
-
-section "P4 · DR export → apply → verify"
-
-# DR export/apply is per-VM (namespace + vm_name → that VM's manifest + snapshots).
-# Reconstruction proof: export the test VM's manifest, then dry-run apply it under
-# a new target name to prove the reconstruction path works — without actually
-# duplicating the disk.
-if [[ -z "${DR_VM:-}" ]]; then
-    skip "DR export/apply round-trip" "no_test_vm"
-else
-    curl_api GET "/api/v1/dr/export?namespace=${TEST_NS}&vm_name=${DR_VM}"
-    if body_has "${_CURL_BODY}" '"virtual_machine"'; then
-        pass "GET /dr/export returned ${DR_VM} manifest + snapshot set"
-        curl_api POST "/api/v1/dr/apply" \
-            "$(printf '{"namespace":"%s","vm_name":"%s","target_name":"%s-drcopy","dry_run":true}' "${TEST_NS}" "${DR_VM}" "${DR_VM}")"
-        if [[ "${_CURL_CODE}" == "200" ]] && body_has "${_CURL_BODY}" '"status"|"target_name"|"message"'; then
-            pass "POST /dr/apply (dry-run reconstruction) accepted"
-        else
-            skip "DR apply dry-run" "apply_unsupported:HTTP ${_CURL_CODE}"
-        fi
-    else
-        skip "DR export/apply round-trip" "dr_export_failed:HTTP ${_CURL_CODE}"
     fi
 fi
 

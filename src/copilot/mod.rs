@@ -9,7 +9,6 @@
 mod agent;
 mod alert_advisor;
 mod backup_advisor;
-mod blueprint_studio;
 mod briefing;
 mod catalog_advisor;
 mod cilium_advisor;
@@ -49,7 +48,6 @@ mod yaml_build;
 pub use agent::copilot_chat;
 pub use alert_advisor::alert_advisor;
 pub use backup_advisor::backup_advisor;
-pub use blueprint_studio::{BlueprintSaveRequest, BlueprintSaveResponse, save_blueprint};
 pub use briefing::{CopilotBriefingItem, fleet_briefing};
 pub use catalog_advisor::catalog_advisor;
 pub use cilium_advisor::cilium_advisor;

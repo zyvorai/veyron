@@ -124,7 +124,6 @@ function VmOps({ row, onDone }) {
   const [rdp, setRdp] = useState(null);
   const [guest, setGuest] = useState(null);
   const [inet, setInet] = useState(null);
-  const [drift, setDrift] = useState(null);
   const [strategy, setStrategy] = useState('Always');
   const [sockets, setSockets] = useState(String(parseInt(String(row.cpu), 10) || 2));
   const [memory, setMemory] = useState(`${Number(row.ram) || 2}Gi`);
@@ -132,18 +131,16 @@ function VmOps({ row, onDone }) {
   const [err, setErr] = useState('');
 
   const refresh = async () => {
-    const [ex, rd, gs, net, dr] = await Promise.all([
+    const [ex, rd, gs, net] = await Promise.all([
       api.getExpose(ns, name).catch(() => null),
       api.getRdpExpose(ns, name).catch(() => null),
       api.getGuestStatus(ns, name).catch(() => null),
       api.getInternet(ns, name).catch(() => null),
-      row.managed ? api.getDrift(ns, name).catch(() => null) : null,
     ]);
     setExpose(ex);
     setRdp(rd);
     setGuest(gs);
     setInet(net);
-    setDrift(dr);
   };
 
   useEffect(() => {
@@ -180,7 +177,6 @@ function VmOps({ row, onDone }) {
   const sshFwd = forwardPort(expose) !== null;
   const rdpFwd = forwardPort(rdp) !== null;
   const inetOn = !!(inet?.enabled || inet?.allowed || inet?.policy);
-  const drifted = !!(drift?.drift_detected);
 
   return (
     <div className="ops">
@@ -343,24 +339,6 @@ function VmOps({ row, onDone }) {
             Atlas Ceph snap
           </button>
         </div>
-      </div>
-
-      <div className="ops-block">
-        <h4>Drift</h4>
-        <small className="ops-hint">
-          {drift
-            ? drifted
-              ? drift.drift_message || 'Drift detected'
-              : 'In sync with VeyronVM desired state'
-            : 'No VeyronVM drift status (unmanaged VM)'}
-        </small>
-        <button
-          className="btn sm secondary"
-          disabled={!!busy || !drift}
-          onClick={() => run('Remediate', () => api.remediateDrift(ns, name))}
-        >
-          Remediate drift
-        </button>
       </div>
 
       <VmResize row={row} onDone={onDone} />

@@ -99,11 +99,6 @@ else
         && pass "write key POST …/restore → 403 (admin required)" \
         || fail "write key snapshot restore should be 403" "HTTP ${_CURL_CODE}"
 
-    curl_api POST "/api/v1/images/publish" '{"name":"x"}' yes "${WRITE_KEY}"
-    [[ "${_CURL_CODE}" == "403" ]] \
-        && pass "write key POST /images/publish → 403 (fleet-wide blast radius; admin required)" \
-        || fail "write key images/publish should be 403" "HTTP ${_CURL_CODE}"
-
     # Alias canonicalization: the /api/v1/veyron/* prefix must NOT bypass admin gates.
     curl_api POST "/api/v1/veyron/tenants" '{"name":"veyron-readiness-x"}' yes "${WRITE_KEY}"
     [[ "${_CURL_CODE}" == "403" ]] \

@@ -1264,6 +1264,29 @@ pub async fn handle_status(
     Ok(())
 }
 
+async fn clone_with(
+    client: &crate::kube::KubeClient,
+    namespace: &str,
+    source: &str,
+    target: &str,
+) -> Result<()> {
+    crate::api::vm_backend::VmBackend::for_client(client)
+        .clone_vm(namespace, source, target)
+        .await
+}
+
+/// The Machine as a manifest that can be applied again: no status or server-assigned metadata.
+fn exportable_machine(mut m: crate::kairon::Machine) -> crate::kairon::Machine {
+    m.status = None;
+    m.metadata.uid = None;
+    m.metadata.resource_version = None;
+    m.metadata.generation = None;
+    m.metadata.creation_timestamp = None;
+    m.metadata.managed_fields = None;
+    m.metadata.owner_references = None;
+    m
+}
+
 pub async fn handle_clone(
     source: String,
     target: String,
@@ -1276,13 +1299,8 @@ pub async fn handle_clone(
         crate::output::spinner::spinner(&format!("Cloning VM '{}' to '{}'...", source, target));
     let client = kube::KubeClient::new().await?;
 
-    // Get source VM and convert to VMConfig to preserve all fields
-    let source_vm = client.get_vm(namespace, &source).await?;
-    let mut config = vm_to_config(&source_vm, namespace);
-    config.name = target.clone();
-
-    // Create the cloned VM
-    client.create_vm(&config).await?;
+    // Same path as the API: refuses Machines with PVCs instead of silently dropping them.
+    clone_with(&client, namespace, &source, &target).await?;
     sp.finish_and_clear();
     println!(
         "{}",
@@ -1427,12 +1445,14 @@ pub async fn handle_export(
     use std::fs;
 
     let client = kube::KubeClient::new().await?;
-    let vm = client.get_vm(namespace, &name).await?;
 
     let manifest = if machine {
-        output::to_yaml(&vm)?
+        let api: ::kube::Api<crate::kairon::Machine> =
+            ::kube::Api::namespaced(client.client(), namespace);
+        output::to_yaml(&exportable_machine(api.get(&name).await?))?
     } else {
         // Convert the Machine projection to VMConfig format
+        let vm = client.get_vm(namespace, &name).await?;
         let config = vm_to_config(&vm, namespace);
         output::to_yaml(&config)?
     };
@@ -2696,6 +2716,43 @@ mod tests {
     use crate::config::{DiskSource, NetworkType};
     use crate::kube::types::*;
     use std::collections::BTreeMap;
+
+    fn pvc_machine() -> serde_json::Value {
+        serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "db", "namespace": "prod", "uid": "u", "resourceVersion": "7"},
+            "spec": {"image": {}, "resources": {"cpu": "2", "memory": "4Gi"},
+                     "volumes": [{"name": "root", "claimName": "db-root"}]},
+            "status": {"phase": "Running"}
+        })
+    }
+
+    #[test]
+    fn export_writes_a_kairon_machine_without_server_fields() {
+        let m = serde_json::from_value(pvc_machine()).unwrap();
+        let yaml = crate::output::to_yaml(&exportable_machine(m)).unwrap();
+        assert!(yaml.contains("kairon.zyvor.dev/v1beta1") && yaml.contains("kind: Machine"));
+        assert!(yaml.contains("db-root"));
+        assert!(!yaml.contains("resourceVersion") && !yaml.contains("phase"));
+        assert!(!yaml.contains("kubevirt"));
+    }
+
+    #[tokio::test]
+    async fn clone_refuses_a_machine_with_claims_and_creates_nothing() {
+        use axum::http::{Method, Request, Response};
+        let svc = tower::service_fn(|req: Request<::kube::client::Body>| async move {
+            assert_eq!(req.method(), Method::GET, "clone must not write");
+            Ok::<_, std::convert::Infallible>(Response::new(::kube::client::Body::from(
+                serde_json::to_vec(&pvc_machine()).unwrap(),
+            )))
+        });
+        let client = crate::kube::KubeClient::from_client(::kube::Client::new(svc, "prod"));
+        let err = clone_with(&client, "prod", "db", "db2").await.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("PersistentVolumeClaims"),
+            "{err:#}"
+        );
+    }
 
     /// Helper to build a minimal VirtualMachine for testing vm_to_config
     fn build_test_vm(

@@ -726,13 +726,6 @@ export const api = {
       body: JSON.stringify({ namespace, names, action }),
     }),
 
-  getDrift: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/drift`).then(unwrap),
-  remediateDrift: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/drift/remediate`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
   getInternet: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`).then(unwrap),
   putInternet: (ns, name) =>
@@ -835,7 +828,6 @@ export const api = {
     request('/api/v1/velero/backups', { method: 'POST', body: JSON.stringify(body) }),
   createVeleroRestore: (body) =>
     request('/api/v1/velero/restores', { method: 'POST', body: JSON.stringify(body) }),
-  drFailback: (body) => request('/api/v1/dr/failback', { method: 'POST', body: JSON.stringify(body) }),
   gryviaStatus: async () => unwrap(await request('/api/v1/gryvia/status')) || {},
   gryviaNodes: async () => asArray(await request('/api/v1/gryvia/nodes')),
   gryviaTenants: async () => asArray(await request('/api/v1/gryvia/tenants')),
@@ -893,7 +885,7 @@ export const api = {
   runSocHunt: (body) => request('/api/v1/soc/hunts/run', { method: 'POST', body: JSON.stringify(body) }),
   socPlaybooks: async () => listOf(await request('/api/v1/soc/playbooks'), 'playbooks'),
   triggerSocPlaybook: (id, eventType) =>
-    request(`/api/v1/soc/playbooks/${encodeURIComponent(id)}/trigger`, {
+    request('/api/v1/soc/playbooks/trigger', {
       method: 'POST',
       body: JSON.stringify({ playbook_id: id, event_type: eventType }),
     }),

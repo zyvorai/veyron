@@ -5,15 +5,13 @@
 //! rules use the operator's variables, dry-run against the VMs that exist now.
 //! Saving goes through a proposal. Policies audit and warn; they never block.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use axum::{Extension, Json, extract::State, response::IntoResponse, response::Response};
 use k8s_openapi::api::core::v1::{ConfigMap, Service};
-use k8s_openapi::api::networking::v1::NetworkPolicy;
 use kube::Api;
-use kube::api::{ApiResource, DynamicObject, ListParams};
-use kube::core::GroupVersionKind;
+use kube::api::ListParams;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,9 +22,10 @@ use super::llm::OpenAiBackend;
 use super::registry::{self, safe_name};
 use crate::api::auth_context::{AuthContext, role_rank};
 use crate::api::http_server::web::{ApiRole, SharedState};
+use crate::kairon::Machine;
 use crate::operator_crds::PolicyLabelSelector;
 
-/// CEL variables, matching `evaluateCEL` in operator/internal/controller/veyronpolicy_controller.go.
+/// CEL variables a guardrail rule can read.
 pub const VARIABLES: &[(&str, &str)] = &[
     ("cpu_cores", "uint: vCPU cores per socket"),
     ("cpu_sockets", "uint"),
@@ -51,7 +50,7 @@ pub const VARIABLES: &[(&str, &str)] = &[
     ("rdp_exposed", "bool: a Service exposes RDP (3389)"),
     (
         "internet_egress",
-        "bool: a per-VM internet egress policy exists",
+        "bool: the Machine's egress policy lets the guest reach the internet",
     ),
     ("gpu_count", "int"),
     (
@@ -64,7 +63,6 @@ pub const VARIABLES: &[(&str, &str)] = &[
 #[derive(Default)]
 pub struct Facts {
     rdp: BTreeSet<(String, String)>,
-    egress: BTreeSet<(String, String)>,
     schedules: BTreeSet<(String, String)>,
 }
 
@@ -77,14 +75,12 @@ pub async fn facts(client: &kube::Client) -> Facts {
         for s in l.items {
             let ns = s.metadata.namespace.clone().unwrap_or_default();
             let Some(spec) = s.spec else { continue };
-            let sel = spec.selector.unwrap_or_default();
-            let vm = [
-                "kubevirt.io/vm",
-                "vm.kubevirt.io/name",
-                "kubevirt.io/domain",
-            ]
-            .iter()
-            .find_map(|k| sel.get(*k).cloned());
+            // RDP exposure and create-time expose label their Service differently.
+            let vm = s.metadata.labels.as_ref().and_then(|l| {
+                l.get("veyron.io/vm-name")
+                    .or_else(|| l.get("veyron.io/expose-for-vm"))
+                    .cloned()
+            });
             let rdp = spec.ports.unwrap_or_default().iter().any(|p| {
                 p.port == 3389
                     || matches!(
@@ -95,37 +91,6 @@ pub async fn facts(client: &kube::Client) -> Facts {
             if let (Some(vm), true) = (vm, rdp) {
                 f.rdp.insert((ns, vm));
             }
-        }
-    }
-    let mut egress_names: Vec<(String, String)> = Vec::new();
-    if let Ok(l) = Api::<NetworkPolicy>::all(client.clone())
-        .list(&ListParams::default())
-        .await
-    {
-        egress_names.extend(l.items.into_iter().map(|n| {
-            (
-                n.metadata.namespace.unwrap_or_default(),
-                n.metadata.name.unwrap_or_default(),
-            )
-        }));
-    }
-    let gvk = GroupVersionKind::gvk("cilium.io", "v2", "CiliumNetworkPolicy");
-    let mut ar = ApiResource::from_gvk(&gvk);
-    ar.plural = "ciliumnetworkpolicies".into();
-    if let Ok(l) = Api::<DynamicObject>::all_with(client.clone(), &ar)
-        .list(&ListParams::default())
-        .await
-    {
-        egress_names.extend(l.items.into_iter().map(|n| {
-            (
-                n.metadata.namespace.unwrap_or_default(),
-                n.metadata.name.unwrap_or_default(),
-            )
-        }));
-    }
-    for (ns, name) in egress_names {
-        if let Some(vm) = name.strip_prefix("veyron-net-") {
-            f.egress.insert((ns, vm.to_string()));
         }
     }
     let lp = ListParams::default().labels("veyron.io/type=snapshot-schedule");
@@ -148,113 +113,133 @@ pub async fn facts(client: &kube::Client) -> Facts {
     f
 }
 
-/// CEL variables for one KubeVirt VM (the API's view of what the operator sees).
-pub fn vm_env(vm: &Value, f: &Facts) -> Env {
-    let name = vm
-        .pointer("/metadata/name")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let ns = vm
-        .pointer("/metadata/namespace")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let spec = vm
-        .pointer("/spec/template/spec")
-        .cloned()
-        .unwrap_or_default();
-    let dom = &spec["domain"];
-    let devs = &dom["devices"];
-    let n = |v: &Value, d: f64| Val::Num(v.as_f64().unwrap_or(d));
-    let mem = dom
-        .pointer("/memory/guest")
-        .or_else(|| dom.pointer("/resources/requests/memory"))
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let count = |v: &Value| Val::Num(v.as_array().map(|a| a.len()).unwrap_or(0) as f64);
-    let labels: BTreeMap<String, Val> = vm
-        .pointer("/metadata/labels")
-        .and_then(|l| l.as_object())
-        .map(|m| {
-            m.iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), Val::Str(s.to_string()))))
-                .collect()
-        })
-        .unwrap_or_default();
-    let template = [
-        "veyron.io/template",
-        "vm.kubevirt.io/template",
-        "veyron.io/os",
+/// Variables a Kairon Machine has no equivalent for. A rule that reads one is reported as not
+/// evaluated, never as passed.
+const UNSUPPORTED: &[&str] = &[
+    "enable_rng",
+    "has_eviction_strategy",
+    "has_features",
+    "has_firmware",
+    "num_disks",
+];
+
+fn is_private_cidr(cidr: &str) -> bool {
+    let Ok((addr, len)) = crate::kairon::egress::parse_cidr(cidr) else {
+        return false;
+    };
+    [
+        (0x0a00_0000u32, 8u8),
+        (0xac10_0000, 12),
+        (0xc0a8_0000, 16),
+        (0x7f00_0000, 8),
+        (0xa9fe_0000, 16),
+        (0x6440_0000, 10),
     ]
     .iter()
-    .find_map(|k| {
-        vm.pointer("/metadata/labels")
-            .and_then(|l| l.get(*k))
-            .and_then(|v| v.as_str())
+    .any(|(net, l)| len >= *l && addr >> (32 - l) == net >> (32 - l))
+}
+
+/// Whether the guest can reach the internet, or `None` when the Machine does not say: no
+/// `spec.network.egress`, or a bridged mode where FluxVM does not enforce it.
+fn internet_egress(m: &Machine) -> Option<bool> {
+    use crate::kairon::egress::EgressMode;
+    if !crate::api::kairon_ops::is_nat_machine(m) {
+        return None;
+    }
+    let policy = m.spec.network.as_ref()?.egress.as_ref()?;
+    Some(match policy.mode {
+        EgressMode::Open | EgressMode::Audit => true,
+        EgressMode::Loopback => false,
+        EgressMode::Allowlist => policy.rules.iter().any(|r| !is_private_cidr(&r.cidr)),
     })
-    .or_else(|| {
-        vm.pointer("/metadata/annotations")
-            .and_then(|a| a.get("veyron.io/template"))
-            .and_then(|v| v.as_str())
-    })
-    .unwrap_or_default()
-    .to_string();
-    let running = vm
-        .pointer("/status/printableStatus")
-        .and_then(|v| v.as_str())
-        == Some("Running")
-        || vm.pointer("/spec/running").and_then(|v| v.as_bool()) == Some(true)
-        || vm.pointer("/spec/runStrategy").and_then(|v| v.as_str()) == Some("Always");
-    let has_ci = spec["volumes"].as_array().is_some_and(|v| {
-        v.iter()
-            .any(|x| x.get("cloudInitNoCloud").is_some() || x.get("cloudInitConfigDrive").is_some())
-    });
+}
+
+/// CEL variables for one Machine. Variables Veyron cannot determine are left out.
+pub fn machine_env(m: &Machine, f: &Facts) -> Env {
+    let name = m.name().to_string();
+    let ns = m.namespace().to_string();
     let key = (ns.clone(), name.clone());
-    Env::from([
-        ("cpu_cores".into(), n(&dom["cpu"]["cores"], 1.0)),
-        ("cpu_sockets".into(), n(&dom["cpu"]["sockets"], 1.0)),
-        ("cpu_threads".into(), n(&dom["cpu"]["threads"], 1.0)),
+    let bytes = m.memory_bytes();
+    let mem = if m.memory().is_empty() {
+        format!("{}Mi", bytes / (1024 * 1024))
+    } else {
+        m.memory().to_string()
+    };
+    let labels = m.metadata.labels.clone().unwrap_or_default();
+    let template = ["veyron.io/template", "veyron.io/os"]
+        .iter()
+        .find_map(|k| labels.get(*k))
+        .or_else(|| {
+            m.metadata
+                .annotations
+                .as_ref()
+                .and_then(|a| a.get(crate::kairon::egress::ANN_TEMPLATE))
+        })
+        .cloned()
+        .unwrap_or_default();
+    let net = m.spec.network.as_ref();
+    let rdp = f.rdp.contains(&key)
+        || net.is_some_and(|n| n.forwards.iter().any(|p| p.guest_port == 3389));
+    let num = |n: usize| Val::Num(n as f64);
+    let mut env = Env::from([
+        ("cpu_cores".into(), Val::Num(f64::from(m.vcpus().max(1)))),
+        ("cpu_sockets".into(), Val::Num(1.0)),
+        ("cpu_threads".into(), Val::Num(1.0)),
         (
             "memory_gib".into(),
-            Val::Num(if mem.is_empty() {
-                0.0
-            } else {
-                crate::utils::parse_memory_gib(&mem)
-            }),
+            Val::Num(bytes as f64 / (1024.0 * 1024.0 * 1024.0)),
         ),
         ("memory_size".into(), Val::Str(mem)),
-        ("enable_tpm".into(), Val::Bool(devs.get("tpm").is_some())),
-        ("enable_rng".into(), Val::Bool(devs.get("rng").is_some())),
-        ("has_cloud_init".into(), Val::Bool(has_ci)),
         (
-            "has_eviction_strategy".into(),
-            Val::Bool(spec.get("evictionStrategy").is_some()),
+            "enable_tpm".into(),
+            Val::Bool(m.spec.security.as_ref().is_some_and(|s| s.tpm)),
         ),
         (
-            "has_firmware".into(),
-            Val::Bool(dom.get("firmware").is_some()),
+            "has_cloud_init".into(),
+            Val::Bool(m.spec.cloud_init.is_some()),
         ),
         (
-            "has_features".into(),
-            Val::Bool(dom.get("features").is_some()),
+            "num_interfaces".into(),
+            num(1 + net.map_or(0, |n| n.extra_interfaces.len())),
         ),
-        ("num_disks".into(), count(&devs["disks"])),
-        ("num_interfaces".into(), count(&devs["interfaces"])),
         ("template".into(), Val::Str(template)),
         ("name".into(), Val::Str(name)),
         ("namespace".into(), Val::Str(ns)),
-        ("running".into(), Val::Bool(running)),
-        ("rdp_exposed".into(), Val::Bool(f.rdp.contains(&key))),
-        ("internet_egress".into(), Val::Bool(f.egress.contains(&key))),
-        ("gpu_count".into(), count(&devs["gpus"])),
+        (
+            "running".into(),
+            Val::Bool(m.power_state() == crate::kairon::POWER_RUNNING),
+        ),
+        ("rdp_exposed".into(), Val::Bool(rdp)),
+        ("gpu_count".into(), num(m.spec.device_claims.len())),
         (
             "has_snapshot_schedule".into(),
             Val::Bool(f.schedules.contains(&key)),
         ),
-        ("labels".into(), Val::Map(labels)),
-    ])
+        (
+            "labels".into(),
+            Val::Map(labels.into_iter().map(|(k, v)| (k, Val::Str(v))).collect()),
+        ),
+    ]);
+    if let Some(open) = internet_egress(m) {
+        env.insert("internet_egress".into(), Val::Bool(open));
+    }
+    env
+}
+
+/// `Err` when the rule reads something this Machine cannot answer.
+fn evaluate_rule(prog: &Program, env: &Env) -> Result<bool, String> {
+    let missing: Vec<String> = prog
+        .variables()
+        .into_iter()
+        .filter(|v| !env.contains_key(v.as_str()))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "{} is not available for this Kairon Machine",
+            missing.join(", ")
+        ));
+    }
+    prog.eval_bool(env).map_err(|e| e.to_string())
 }
 
 /// Check rules compile and only use known variables. Returns (good rules, errors).
@@ -298,15 +283,28 @@ pub async fn dry_run(client: &kube::Client, policy: &Value) -> Value {
         .get("selector")
         .cloned()
         .and_then(|s| serde_json::from_value(s).ok());
-    let vms = crate::kube::KubeClient::from_client(client.clone())
-        .list_all_vms()
+    let vms = match Api::<Machine>::all(client.clone())
+        .list(&ListParams::default())
         .await
-        .unwrap_or_default();
+    {
+        Ok(l) => l.items,
+        Err(e) => {
+            errors.push(format!("Machines could not be listed: {e}"));
+            Vec::new()
+        }
+    };
     let f = facts(client).await;
     let sandbox_ns = crate::sandbox::namespace();
     let mut checked = 0;
     let mut violations = Vec::new();
     let mut eval_errors = BTreeSet::new();
+    for (name, prog, _) in &rules {
+        for v in prog.variables() {
+            if UNSUPPORTED.contains(&v.as_str()) {
+                eval_errors.insert(format!("Rule {name}: {v} cannot be evaluated on Kairon"));
+            }
+        }
+    }
     for vm in vms {
         if vm.metadata.namespace.as_deref() == Some(sandbox_ns.as_str()) {
             continue;
@@ -316,15 +314,14 @@ pub async fn dry_run(client: &kube::Client, policy: &Value) -> Value {
             continue;
         }
         checked += 1;
-        let v = serde_json::to_value(&vm).unwrap_or_default();
-        let env = vm_env(&v, &f);
+        let env = machine_env(&vm, &f);
         let id = format!(
             "{}/{}",
             vm.metadata.namespace.clone().unwrap_or_default(),
             vm.metadata.name.clone().unwrap_or_default()
         );
         for (name, prog, msg) in &rules {
-            match prog.eval_bool(&env) {
+            match evaluate_rule(prog, &env) {
                 Ok(true) => {}
                 Ok(false) => violations.push(json!({"vm": id, "rule": name, "message": msg})),
                 Err(e) => {
@@ -401,7 +398,7 @@ pub fn draft_rules(text: &str) -> Value {
         rules.push(rule(
             "no-internet-egress",
             "!internet_egress".into(),
-            "VM has an internet egress policy".into(),
+            "VM can reach the internet".into(),
         ));
     }
     if t.contains("tpm") {
@@ -606,7 +603,7 @@ async fn policy_ns(state: &SharedState, requested: Option<&str>) -> String {
 
 fn scope_note(ns: &str) -> String {
     format!(
-        "The dry run checks every VM the API can see. Once saved in {ns}, the operator re-checks VeyronVM resources in that namespace every two minutes and records violations; nothing is blocked."
+        "The dry run checks every VM the API can see. Saving in {ns} stores the policy but does not enforce these expressions: the operator that re-checked them was removed. VM create only checks the built-in conditions (max_cpu_cores, min_memory_gib, max_disk_gib, require_cloud_init, require_network and similar)."
     )
 }
 
@@ -761,37 +758,54 @@ mod tests {
         assert_eq!(errs.len(), 2);
     }
 
-    #[test]
-    fn vm_env_reads_kubevirt_spec_and_facts() {
-        let vm = json!({
+    fn machine(spec: serde_json::Value) -> Machine {
+        serde_json::from_value(json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
             "metadata": {"name": "w", "namespace": "p", "labels": {"env": "prod"}},
-            "spec": {"runStrategy": "Always", "template": {"spec": {
-                "evictionStrategy": "LiveMigrate",
-                "domain": {"cpu": {"cores": 4}, "memory": {"guest": "8Gi"}, "devices": {"tpm": {}, "disks": [{}, {}], "gpus": [{}]}},
-                "volumes": [{"cloudInitNoCloud": {}}]
-            }}}
-        });
-        let mut f = Facts::default();
-        f.rdp.insert(("p".into(), "w".into()));
-        let env = vm_env(&vm, &f);
-        for (expr, want) in [
-            ("cpu_cores == 4 && memory_gib == 8.0", true),
-            (
-                "enable_tpm && has_cloud_init && has_eviction_strategy && running",
-                true,
-            ),
-            ("num_disks == 2 && gpu_count == 1", true),
-            (
-                "rdp_exposed && !internet_egress && !has_snapshot_schedule",
-                true,
-            ),
-            ("labels['env'] == 'prod'", true),
+            "spec": spec,
+        }))
+        .unwrap()
+    }
+
+    fn eval(expr: &str, env: &Env) -> Result<bool, String> {
+        evaluate_rule(&Program::compile(expr).unwrap(), env)
+    }
+
+    #[test]
+    fn machine_env_reads_the_machine_spec() {
+        let m = machine(json!({
+            "image": {}, "resources": {"cpu": "4", "memory": "8Gi"},
+            "security": {"tpm": true}, "cloudInit": {"user": "a"},
+            "network": {"mode": "user", "forwards": [{"hostPort": 13389, "guestPort": 3389}],
+                        "egress": {"mode": "open", "rules": []}},
+        }));
+        let env = machine_env(&m, &Facts::default());
+        for expr in [
+            "cpu_cores == 4 && memory_gib == 8.0",
+            "enable_tpm && has_cloud_init && running",
+            "rdp_exposed && internet_egress && !has_snapshot_schedule",
+            "labels['env'] == 'prod' && gpu_count == 0",
         ] {
-            assert_eq!(
-                Program::compile(expr).unwrap().eval_bool(&env).unwrap(),
-                want,
-                "{expr}"
-            );
+            assert_eq!(eval(expr, &env), Ok(true), "{expr}");
         }
+    }
+
+    #[test]
+    fn what_kairon_cannot_answer_is_never_compliant() {
+        let m = machine(json!({"image": {}, "resources": {"cpu": "1", "memory": "1Gi"}}));
+        let env = machine_env(&m, &Facts::default());
+        for expr in [
+            "!internet_egress",
+            "has_eviction_strategy",
+            "!enable_rng",
+            "num_disks <= 4",
+        ] {
+            assert!(eval(expr, &env).is_err(), "{expr}");
+        }
+        let closed = machine(json!({
+            "image": {}, "resources": {"cpu": "1", "memory": "1Gi"},
+            "network": {"egress": {"mode": "allowlist", "rules": [{"cidr": "10.0.0.0/8"}]}},
+        }));
+        assert_eq!(internet_egress(&closed), Some(false));
     }
 }
