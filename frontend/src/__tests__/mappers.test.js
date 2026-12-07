@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   listOf, money, mapRecommendation, mapIncident, mapAudit, mapRole, mapBinding, mapOperator,
   mapHelmRelease, mapQuota, mapCustomResource, mapWorkload, mapOrphan, mapSchedule,
-  mapCiliumPolicy, mapNetworkPolicy, mapIngress, mapUser, mapVm,
+  mapCiliumPolicy, mapNetworkPolicy, mapIngress, mapUser, mapVm, mapSnapshot,
 } from '../api.js';
 
 describe('listOf', () => {
@@ -112,5 +112,24 @@ describe('mapVm address', () => {
   it('shows the access note when the backend has no routable IP (user-mode NAT)', () => {
     expect(mapVm({ name: 'a', ip: '', access: 'node:2222→22' }, 0).ip).toBe('node:2222→22');
     expect(mapVm({ name: 'a', ip: '10.1.2.3', access: 'x' }, 0).ip).toBe('10.1.2.3');
+  });
+});
+
+describe('mapSnapshot status', () => {
+  it('keeps a Failed phase instead of reporting Ready', () => {
+    expect(mapSnapshot({ name: 's', vm_name: 'v', status: 'Failed', ready: false }, 0).status).toBe('Failed');
+  });
+  it('falls back to Ready when only ready is set, and to the phase otherwise', () => {
+    expect(mapSnapshot({ name: 's', ready: true }, 0).status).toBe('Ready');
+    expect(mapSnapshot({ name: 's', phase: 'Pending' }, 0).status).toBe('Pending');
+    expect(mapSnapshot({ name: 's' }, 0).status).toBe('Unknown');
+  });
+});
+
+describe('money', () => {
+  it('never prints a negative zero', () => {
+    expect(money(-0)).not.toContain('-');
+    expect(money(-0.001)).not.toContain('-');
+    expect(money(-12.5)).toContain('-');
   });
 });
