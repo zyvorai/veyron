@@ -14,7 +14,6 @@ pub mod capacity;
 pub mod catalog;
 pub mod chaos_engineering;
 pub mod cilium;
-pub mod clones;
 pub mod clusters;
 pub mod compliance;
 pub mod compute;
@@ -26,7 +25,6 @@ pub mod custom_dashboards;
 pub mod custom_resources;
 pub mod dependencies;
 pub mod disks;
-pub mod dr;
 #[cfg(feature = "web")]
 pub mod enterprise;
 pub mod events;
@@ -72,7 +70,6 @@ pub mod machine_yaml;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod maintenance;
 pub mod metrics;
-pub mod migration_policies;
 pub mod migrations;
 pub mod monitoring;
 pub mod multus;
@@ -124,7 +121,6 @@ pub mod vm_manifest;
 pub mod vm_media;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod vm_resize;
-pub mod vmis;
 pub mod webhooks;
 pub mod windows;
 pub mod workloads;
@@ -170,7 +166,6 @@ pub fn all_routes(
         // Real K8s data handlers (wired to KubeClient via SharedState)
         // NOTE: pods, nodes, events, namespaces, snapshots, templates are served from
         // `http_server.rs` under `/api/v1/...` (ApiResponse envelope); do not merge here or routes duplicate after nest.
-        .merge(vmis::router(state.clone()))
         .merge(search::router(state.clone()))
         .merge(metrics::router(state.clone()))
         .merge(costs::router(state.clone()))
@@ -178,14 +173,12 @@ pub fn all_routes(
         .merge(logs::router(state.clone()))
         .merge(gpus::router(state.clone()))
         .merge(migrations::router(state.clone()))
-        .merge(migration_policies::router(state.clone()))
         .merge(storage::router(state.clone()))
         .merge(disks::router(state.clone()))
         .merge(network::router(state.clone()))
         .merge(topology::router(state.clone()))
         .merge(dependencies::router(state.clone()))
         // K8s-wired handlers (Phase 2)
-        .merge(clones::router(state.clone()))
         .merge(rbac::router(state.clone()))
         .merge(quotas::router(state.clone()))
         .merge(quota_edit::router(state.clone()))
@@ -234,7 +227,6 @@ pub fn all_routes(
         .merge(traces::router(state.clone()))
         // RDP (VM discovery + config, proxy requires external gateway)
         .merge(rdp::router(state.clone()))
-        .merge(dr::router(state.clone()))
         .merge(windows::router())
         .merge(tenants::router(state.clone()))
         .merge(enterprise::router(state.clone()))
