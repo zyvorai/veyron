@@ -1443,6 +1443,19 @@ pub(super) async fn guest_filesystem_handler(
         s.kube_client.clone()
     };
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/guest-filesystem");
+    // Kairon has no KubeVirt VMI to ask; the KubeVirt lookup would only answer "Resource not found".
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        return ok_json(&ApiResponse::success(
+            &serde_json::json!({
+                "available": false,
+                "filesystems": [],
+                "needs_agent": true,
+                "reason": "Needs the guest agent",
+            }),
+            &ctx.request_id,
+        ));
+    }
     match kube.guest_filesystem_metrics(&ns, &name).await {
         Ok(resp) => ok_json(&ApiResponse::success(&resp, &ctx.request_id)),
         // Guest filesystem data needs a connected guest runtime; when it's
