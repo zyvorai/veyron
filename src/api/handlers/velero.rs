@@ -234,7 +234,7 @@ fn velero_context(available: bool) -> super::feature_context::VmrogueFeatureCont
             data_source: "velero_not_installed".to_string(),
             scope: "Velero CRDs not detected.".to_string(),
             limitations:
-                "Install Velero in the cluster or use KubeVirt snapshot schedules as tier-1 backup."
+                "Install Velero in the cluster or use machine snapshot schedules as tier-1 backup."
                     .to_string(),
         }
     }

@@ -229,11 +229,7 @@ pub async fn copilot_ask(
 }
 
 pub fn general_help() -> CopilotResponse {
-    let mut r = CopilotResponse::new(
-        "Veyron Copilot",
-        "help",
-        "AI-native VM operator for KubeVirt",
-    );
+    let mut r = CopilotResponse::new("Veyron Copilot", "help", "AI-native VM operator for Kairon");
     r.summary =
         "Ask about VM health, scheduling, YAML, backups, security, or paste a Kubernetes error."
             .into();
@@ -311,7 +307,7 @@ pub fn recommend_template(description: &str) -> CopilotResponse {
         "Recommended VM profile",
     );
     if lower.contains("postgres") || lower.contains("database") || lower.contains("db") {
-        r.summary = "Linux VM tuned for PostgreSQL on KubeVirt.".into();
+        r.summary = "Linux VM tuned for PostgreSQL on Kairon.".into();
         r.evidence = vec![
             "Template: ubuntu-22.04 or ubuntu-24.04".into(),
             "CPU: 8 vCPU".into(),

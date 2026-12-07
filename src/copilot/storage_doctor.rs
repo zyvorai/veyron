@@ -76,7 +76,7 @@ pub async fn storage_doctor(client: &KubeClient, scope: &str) -> CopilotResponse
 
     r.evidence.push(format!("PVCs in scope: {}", pvcs.len()));
     r.evidence
-        .push(format!("KubeVirt snapshots: {} total", snapshots.len()));
+        .push(format!("Machine snapshots: {} total", snapshots.len()));
     if prom_usage.is_empty() {
         r.evidence.push(
             "PVC usage %: set VEYRON_PROMETHEUS_URL for kubelet volume stats (optional).".into(),

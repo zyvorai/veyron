@@ -6,14 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **SLO figures describe right now, and only what is known (API behaviour change).** `/api/v1/slo/*` counts only
+  machines meant to be running (stopped, paused, idle-suspended and deleting ones are listed under `excluded`).
+  `error_budget_remaining` and `budget_consumed_percent` are percentages of the error budget (0-100, with
+  `budget_overspent`), `window` is `now`, and `burn_rate` is `unavailability / (1 - target)`. `burn_rate_1h`,
+  `burn_rate_24h` and `projected_exhaustion_hours` are always `null` because no history is recorded. `current` and
+  the budget fields are `null` with status `no_data` when nothing is eligible; burn-rate statuses are now `met`,
+  `at_risk`, `breached` or `no_data`; `service` is `kairon-machines`. The incident timeline's SLO row follows the
+  same rules.
+
 ### Fixed
 
 - **Network access: a bulk change needs an explicit selection.** With nothing selected the console
   used to target every VM shown. VMs are now ticked individually or with "Select all shown",
   hidden selections block the change until shown or unselected, and a preview is discarded when
   the selection, the VM list or the server's answer changes before Apply.
-
-
+- A failed machine list on the SLO routes returns `502` with the reason instead of looking like an empty cluster.
+- Leftover KubeVirt/virtctl wording in the console, API responses, CLI and TUI; the endpoint catalogue no longer
+  lists guest freeze/soft-reboot or MigrationPolicy routes that the server does not have.
 
 ### Removed
 

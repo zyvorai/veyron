@@ -178,7 +178,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool(
             "explain_error",
-            "Translate a Kubernetes or KubeVirt error message",
+            "Translate a Kubernetes or Kairon error message",
             json!({
                 "type": "object",
                 "properties": {

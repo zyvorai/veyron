@@ -44,6 +44,20 @@ pub async fn list_vm_objects(
     Ok(client.list_vms_for_scope(scope_ns).await)
 }
 
+/// Machines in `scope` (a namespace or `"all"`). Unlike [`list_vm_objects`], a failed list is
+/// returned as an error instead of looking like an empty cluster.
+pub async fn list_machines(
+    client: &KubeClient,
+    scope: &str,
+) -> Result<Vec<crate::kairon::Machine>> {
+    let api: kube::Api<crate::kairon::Machine> = if scope == "all" {
+        kube::Api::all(client.client())
+    } else {
+        kube::Api::namespaced(client.client(), scope)
+    };
+    Ok(api.list(&Default::default()).await?.items)
+}
+
 impl VmBackend {
     pub fn for_client(client: &KubeClient) -> Self {
         VmBackend(client.clone())

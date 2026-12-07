@@ -34,7 +34,7 @@ pub fn render(f: &mut Frame, _config: &TuiConfig) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(" - ", Style::default().fg(colors::TEXT_MUTED)),
-        Span::styled("KubeVirt VM Manager", Style::default().fg(colors::TEXT)),
+        Span::styled("Kairon VM Manager", Style::default().fg(colors::TEXT)),
         Span::styled("  |  ", Style::default().fg(colors::TEXT_MUTED)),
         Span::styled(
             "Keyboard Reference",

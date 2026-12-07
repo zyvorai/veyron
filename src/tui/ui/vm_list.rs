@@ -91,7 +91,7 @@ fn render_header(f: &mut Frame, state: &AppState, area: Rect) {
         ),
         Span::styled(" - ".to_string(), Style::default().fg(colors::TEXT_MUTED)),
         Span::styled(
-            "KubeVirt VM Manager".to_string(),
+            "Kairon VM Manager".to_string(),
             Style::default().fg(colors::TEXT),
         ),
         Span::styled("  │  ".to_string(), Style::default().fg(colors::TEXT_MUTED)),

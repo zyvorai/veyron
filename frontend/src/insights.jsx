@@ -9,6 +9,7 @@ import { PageHero } from './PageHero.jsx';
 import { MachineExportBand } from './GitopsExport.jsx';
 import { askConfirm, askText } from './Dialogs.jsx';
 import { statText, anyPending, applicableAverage } from './loadingState.js';
+import { percentText, budgetText, burnText, machinesText, scopeNote, worstBurn, breachedCount } from './sloView.js';
 
 /** Loads every source independently so one slow or failing endpoint never blanks the page. */
 export function useSources(sources) {
@@ -340,13 +341,13 @@ export function SloPage() {
   const s = useSources({ objectives: api.sloObjectives, burn: api.sloBurnRate });
   const objectives = s.get('objectives') || [];
   const burn = s.get('burn') || [];
-  const breached = objectives.filter((o) => /breach/i.test(o.status)).length;
-  const worst = burn.reduce((m, b) => Math.max(m, Number(b.burn_rate_1h) || 0), 0);
+  const breached = breachedCount(objectives);
+  const worst = worstBurn(burn);
   return (
     <Shell
       kicker="Operations"
       title="SLOs"
-      lede="Availability targets for your machines, and how fast each one is spending its error budget."
+      lede="Availability of your machines against the target, as of right now. No availability history is recorded."
       busy={s.busy}
       onRefresh={s.reload}
     >
@@ -354,8 +355,8 @@ export function SloPage() {
         loading={s.loading('objectives', 'burn')}
         items={[
           ['Objectives', s.loaded('objectives') ? objectives.length : s.pending('objectives')],
-          ['Breached', s.loaded('objectives') ? breached : s.pending('objectives'), breached > 0],
-          ['Worst 1h burn', s.loaded('burn') ? `${Math.round(worst * 10) / 10}×` : s.pending('burn'), worst > 1],
+          ['Below target now', s.loaded('objectives') ? (breached ?? '—') : s.pending('objectives'), breached > 0],
+          ['Worst burn now', s.loaded('burn') ? burnText(worst) : s.pending('burn'), worst > 1],
         ]}
       />
       <Band wide kicker="Targets" title="Objectives">
@@ -366,6 +367,7 @@ export function SloPage() {
             ['service', 'Service', 'm'],
             ['target', 'Target', 'n'],
             ['current', 'Current', 'n'],
+            ['machines', 'Running', 'n'],
             ['budget', 'Budget left', 'n'],
             ['window', 'Window', 'm'],
           ]}
@@ -374,40 +376,45 @@ export function SloPage() {
             name: o.name,
             status: titleCase(o.status),
             service: o.service || '—',
-            target: pct(o.target),
-            current: pct(o.current),
-            budget: pct(o.error_budget_remaining),
+            target: percentText(o.target),
+            current: percentText(o.current),
+            machines: machinesText(o),
+            budget: budgetText(o.error_budget_remaining, o.budget_overspent),
             window: o.window || '—',
           }))}
           loading={!s.loaded('objectives')}
           error={s.err('objectives')}
-          empty="No objectives defined."
+          empty="No machines, so there is nothing to measure."
         />
+        {objectives.map((o) => (
+          <Note key={o.name}>{scopeNote(o)}</Note>
+        ))}
       </Band>
-      <Band wide kicker="Error budget" title="Burn rate" lede="A burn rate of 1× spends the whole budget in exactly one window; higher means faster.">
+      <Band
+        wide
+        kicker="Error budget"
+        title="Burn rate"
+        lede="The error budget is the unavailability the target allows. A burn rate of 1× is exactly that much; higher spends it faster. A 30-day budget, 1h or 24h burn and a run-out time need history, so they are not shown."
+      >
         <DataTable
           cols={[
             ['name', 'Objective'],
             ['status', 'Status', 'st'],
             ['availability', 'Availability', 'n'],
             ['consumed', 'Budget used', 'n'],
-            ['h1', '1h burn', 'n'],
-            ['h24', '24h burn', 'n'],
-            ['exhaust', 'Runs out in', 'n'],
+            ['rate', 'Burn now', 'n'],
           ]}
           rows={burn.map((b, i) => ({
             id: b.slo_name || i,
             name: b.slo_name,
             status: titleCase(b.status),
-            availability: pct(b.current_availability),
-            consumed: pct(b.budget_consumed_percent),
-            h1: `${b.burn_rate_1h ?? '—'}×`,
-            h24: `${b.burn_rate_24h ?? '—'}×`,
-            exhaust: b.projected_exhaustion_hours == null ? '—' : b.projected_exhaustion_hours <= 0 ? 'Exhausted' : `${Math.round(b.projected_exhaustion_hours)}h`,
+            availability: percentText(b.current_availability),
+            consumed: budgetText(b.budget_consumed_percent, b.budget_overspent),
+            rate: burnText(b.burn_rate),
           }))}
           loading={!s.loaded('burn')}
           error={s.err('burn')}
-          empty="No burn-rate data."
+          empty="No machines, so there is nothing to measure."
         />
       </Band>
     </Shell>

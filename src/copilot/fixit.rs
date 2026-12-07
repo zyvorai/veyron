@@ -79,7 +79,7 @@ pub fn explain_error_message(message: &str, context: Option<&str>) -> CopilotRes
     } else if ctx == "migrate" && (lower.contains("migration") || lower.contains("live migrate")) {
         (
             "Live migration blocked",
-            "KubeVirt could not migrate this running VM. Common causes: shared storage missing, VM not running, or network/storage policy.",
+            "Kairon could not migrate this running VM. Common causes: shared storage missing, VM not running, or network/storage policy.",
             vec![
                 ("Check VM status", "navigate", Some("vms")),
                 ("View nodes", "navigate", Some("nodes")),
@@ -94,7 +94,7 @@ pub fn explain_error_message(message: &str, context: Option<&str>) -> CopilotRes
     } else {
         (
             "Operation failed",
-            "The platform returned an error. Check events and VM details for the underlying Kubernetes or KubeVirt cause.",
+            "The platform returned an error. Check events and VM details for the underlying Kubernetes or Kairon cause.",
             vec![
                 ("View events", "navigate", Some("events")),
                 ("Open VM", "navigate", Some("vms")),

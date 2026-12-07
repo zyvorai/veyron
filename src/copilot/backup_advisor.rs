@@ -98,7 +98,7 @@ pub async fn backup_advisor(client: &KubeClient, scope: &str) -> CopilotResponse
     };
 
     r.evidence.push(format!(
-        "KubeVirt snapshots in scope: {} across {} VM(s)",
+        "Machine snapshots in scope: {} across {} VM(s)",
         snapshots.len(),
         snap_by_vm.len()
     ));
@@ -112,7 +112,7 @@ pub async fn backup_advisor(client: &KubeClient, scope: &str) -> CopilotResponse
         ));
     } else {
         r.evidence
-            .push("Velero not detected — tier-1 backup is KubeVirt snapshots + schedules".into());
+            .push("Velero not detected — tier-1 backup is machine snapshots + schedules".into());
     }
 
     for key in unprotected.iter().take(12) {
