@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { withVmCounts } from './maintenance.js';
 import {
   api, getToken,
   mapVm, mapNode, mapPod, mapPvc, mapClass,
@@ -55,7 +56,10 @@ const mapProfile = (p, i) => ({
 /** key -> async () => ({ rows, extra? }) */
 const LOADERS = {
   vms: async () => ({ rows: ((await api.listVms('all')) || []).map(mapVm) }),
-  hosts: async () => ({ rows: ((await api.listNodes()) || []).map(mapNode) }),
+  hosts: async () => {
+    const [nodes, vms] = await Promise.all([api.listNodes(), api.listVms().catch(() => [])]);
+    return { rows: withVmCounts((nodes || []).map(mapNode), vms) };
+  },
   gpus: async () => {
     const d = await api.listGpus();
     const list = Array.isArray(d?.nodes) ? d.nodes : Array.isArray(d) ? d : [];

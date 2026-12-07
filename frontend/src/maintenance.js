@@ -97,3 +97,9 @@ export function vmCountsByNode(vms) {
   }
   return out;
 }
+
+/** Host rows with their VM count taken from the VM list (the node endpoint reports 0 on some backends). */
+export function withVmCounts(rows, vms) {
+  const counts = vmCountsByNode(vms);
+  return (rows || []).map((r) => (counts[r.name] != null ? { ...r, vms: counts[r.name] } : r));
+}
