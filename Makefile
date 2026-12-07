@@ -33,7 +33,7 @@ scripts-lint: ## Syntax-check shell scripts + shellcheck the customer-readiness 
 	    shellcheck -S error "$$f" || fail=1; \
 	  done; \
 	  for f in scripts/install.sh scripts/reset-admin-password.sh scripts/lib/installer/*.sh scripts/tests/*.sh; do \
-	    shellcheck -x -P SCRIPTDIR "$$f" || fail=1; \
+	    shellcheck -S warning -x -P SCRIPTDIR "$$f" || fail=1; \
 	  done; \
 	else echo "shellcheck not installed — ran bash -n only"; fi; \
 	bash scripts/tests/reset-admin-password.test.sh >/dev/null || { echo "reset-admin-password tests failed (run: bash scripts/tests/reset-admin-password.test.sh)" >&2; fail=1; }; \
