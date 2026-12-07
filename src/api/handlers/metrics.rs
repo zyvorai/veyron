@@ -223,8 +223,13 @@ async fn get_vm_metrics(
 /// CPU and memory percentages from a Kairon Machine's `status.resourceUsage` and its requested memory, or None when
 /// the node has not reported usage yet. Network rates are not sampled for Machines and stay zero.
 fn machine_usage(vm: &str, machine: &serde_json::Value) -> Option<MetricsResponse> {
-    let usage = machine.pointer("/status/resourceUsage").filter(|u| u.is_object())?;
-    let used = usage.get("memoryBytes").and_then(|v| v.as_u64()).unwrap_or(0);
+    let usage = machine
+        .pointer("/status/resourceUsage")
+        .filter(|u| u.is_object())?;
+    let used = usage
+        .get("memoryBytes")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
     let total = machine
         .pointer("/info/memory")
         .and_then(|v| v.as_str())
@@ -232,10 +237,23 @@ fn machine_usage(vm: &str, machine: &serde_json::Value) -> Option<MetricsRespons
         .unwrap_or(0);
     Some(MetricsResponse {
         vm_name: vm.to_string(),
-        cpu_usage_percent: usage.get("cpuPercent").and_then(|v| v.as_f64()).unwrap_or(0.0),
-        memory_usage_percent: if total > 0 { (used as f64 / total as f64 * 100.0).min(100.0) } else { 0.0 },
-        disk_read_bytes: usage.get("diskReadBytes").and_then(|v| v.as_u64()).unwrap_or(0),
-        disk_write_bytes: usage.get("diskWriteBytes").and_then(|v| v.as_u64()).unwrap_or(0),
+        cpu_usage_percent: usage
+            .get("cpuPercent")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0),
+        memory_usage_percent: if total > 0 {
+            (used as f64 / total as f64 * 100.0).min(100.0)
+        } else {
+            0.0
+        },
+        disk_read_bytes: usage
+            .get("diskReadBytes")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+        disk_write_bytes: usage
+            .get("diskWriteBytes")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
         network_rx_bytes: 0,
         network_tx_bytes: 0,
         timestamp: chrono::Utc::now().to_rfc3339(),

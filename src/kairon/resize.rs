@@ -14,7 +14,8 @@ pub const MAX_VCPUS: u32 = 256;
 pub fn valid_dns_label(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 63
-        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && !s.starts_with('-')
         && !s.ends_with('-')
 }
@@ -122,9 +123,11 @@ pub fn plan_resize(
                     ));
                 }
                 None => {
-                    return Err("this Machine was created without maxCpu, so CPUs cannot be \
+                    return Err(
+                        "this Machine was created without maxCpu, so CPUs cannot be \
                                 hot-added; use mode \"cold\""
-                        .into());
+                            .into(),
+                    );
                 }
             }
         }
@@ -138,9 +141,11 @@ pub fn plan_resize(
                     ));
                 }
                 None => {
-                    return Err("this Machine was created without maxMemory, so memory cannot \
+                    return Err(
+                        "this Machine was created without maxMemory, so memory cannot \
                                 be hot-added; use mode \"cold\""
-                        .into());
+                            .into(),
+                    );
                 }
             }
         }
@@ -249,12 +254,30 @@ mod tests {
     #[test]
     fn rejects_bad_input() {
         let cur = res("2", "4Gi", None, None);
-        assert!(matches!(plan_resize(&cur, false, None, None, None), Err(ResizeError::Invalid(_))));
-        assert!(matches!(plan_resize(&cur, false, Some(0), None, None), Err(ResizeError::Invalid(_))));
-        assert!(matches!(plan_resize(&cur, false, Some(257), None, None), Err(ResizeError::Invalid(_))));
-        assert!(matches!(plan_resize(&cur, false, None, Some("x"), None), Err(ResizeError::Invalid(_))));
-        assert!(matches!(plan_resize(&cur, false, Some(2), Some("4Gi"), None), Err(ResizeError::Invalid(_))));
-        assert!(matches!(plan_resize(&cur, false, Some(3), None, Some("warm")), Err(ResizeError::Invalid(_))));
+        assert!(matches!(
+            plan_resize(&cur, false, None, None, None),
+            Err(ResizeError::Invalid(_))
+        ));
+        assert!(matches!(
+            plan_resize(&cur, false, Some(0), None, None),
+            Err(ResizeError::Invalid(_))
+        ));
+        assert!(matches!(
+            plan_resize(&cur, false, Some(257), None, None),
+            Err(ResizeError::Invalid(_))
+        ));
+        assert!(matches!(
+            plan_resize(&cur, false, None, Some("x"), None),
+            Err(ResizeError::Invalid(_))
+        ));
+        assert!(matches!(
+            plan_resize(&cur, false, Some(2), Some("4Gi"), None),
+            Err(ResizeError::Invalid(_))
+        ));
+        assert!(matches!(
+            plan_resize(&cur, false, Some(3), None, Some("warm")),
+            Err(ResizeError::Invalid(_))
+        ));
     }
 
     #[test]
@@ -265,7 +288,14 @@ mod tests {
 
     #[test]
     fn hot_on_stopped_notes_cold() {
-        let p = plan_resize(&res("2", "4Gi", None, None), false, Some(4), None, Some("hot")).unwrap();
+        let p = plan_resize(
+            &res("2", "4Gi", None, None),
+            false,
+            Some(4),
+            None,
+            Some("hot"),
+        )
+        .unwrap();
         assert_eq!(p.mode, ResizeMode::Cold);
         assert!(!p.notes.is_empty());
     }

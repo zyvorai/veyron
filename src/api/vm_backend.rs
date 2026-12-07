@@ -445,7 +445,10 @@ mod kairon {
         // "ubuntu:24.04" (an OCI repository and tag) reads like the template name "ubuntu-24.04".
         let name = name.replacen(':', "-", 1).to_lowercase();
         let (family, version) = match name.find(|c: char| c.is_ascii_digit()) {
-            Some(i) => (name[..i].trim_end_matches(['-', '_']), name[i..].replace('_', ".")),
+            Some(i) => (
+                name[..i].trim_end_matches(['-', '_']),
+                name[i..].replace('_', "."),
+            ),
             None => (name.trim_end_matches(['-', '_']), String::new()),
         };
         let label = match family {
@@ -462,12 +465,18 @@ mod kairon {
                 .split('-')
                 .map(|w| {
                     let mut cs = w.chars();
-                    cs.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + cs.as_str())
+                    cs.next().map_or(String::new(), |f| {
+                        f.to_uppercase().collect::<String>() + cs.as_str()
+                    })
                 })
                 .collect::<Vec<_>>()
                 .join(" "),
         };
-        if version.is_empty() { label } else { format!("{label} {version}") }
+        if version.is_empty() {
+            label
+        } else {
+            format!("{label} {version}")
+        }
     }
 
     /// Where to reach a user-mode machine: forwarded host ports on its node, or a note that none are.
@@ -521,7 +530,11 @@ mod kairon {
                 .clone()
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "N/A".to_string()),
-            ip: if guest_ip == SLIRP_GUEST_IP { String::new() } else { guest_ip },
+            ip: if guest_ip == SLIRP_GUEST_IP {
+                String::new()
+            } else {
+                guest_ip
+            },
             node: m.node().unwrap_or_default().to_string(),
             // The Veyron operator and its drift detection are KubeVirt-only.
             veyron_managed: Some(false),
@@ -879,13 +892,28 @@ mod tests {
         use crate::kairon::{Machine, MachineSpec, NetworkSpec, PortForward};
         let mut m = Machine::new("web", MachineSpec::default());
         m.spec.network = Some(NetworkSpec::default());
-        assert_eq!(kairon::machine_info(&m).access.as_deref(), Some("NAT · no forwarded ports"));
+        assert_eq!(
+            kairon::machine_info(&m).access.as_deref(),
+            Some("NAT · no forwarded ports")
+        );
         m.spec.network = Some(NetworkSpec {
-            forwards: vec![PortForward { host_port: 2222, guest_port: 22, protocol: None }],
+            forwards: vec![PortForward {
+                host_port: 2222,
+                guest_port: 22,
+                protocol: None,
+            }],
             ..Default::default()
         });
-        assert!(kairon::machine_info(&m).access.unwrap().ends_with(":2222→22"));
-        m.spec.network = Some(NetworkSpec { mode: Some("tap".into()), ..Default::default() });
+        assert!(
+            kairon::machine_info(&m)
+                .access
+                .unwrap()
+                .ends_with(":2222→22")
+        );
+        m.spec.network = Some(NetworkSpec {
+            mode: Some("tap".into()),
+            ..Default::default()
+        });
         assert!(kairon::machine_info(&m).access.is_none());
     }
 
