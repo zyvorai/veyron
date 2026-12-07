@@ -1,101 +1,51 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! Which platform runs VMs behind `/api/v1/vms`.
-//!
-//! Kairon (`kairon.zyvor.dev` Machines, the `kairon` cargo feature, on by default) is the
-//! VM engine: unset, `auto`, `kairon` and unknown values of `VEYRON_VM_BACKEND` all select
-//! it, and Veyron never falls back to KubeVirt on its own. `VEYRON_VM_BACKEND=kubevirt` is
-//! an explicit legacy opt-in; builds without the `kairon` feature can only run KubeVirt.
+//! VM lifecycle behind `/api/v1/vms`: Kairon `Machine`s (`kairon.zyvor.dev`) on the FluxVM
+//! runtime. Kairon is the only VM engine Veyron supports.
 
 use crate::config::VMConfig;
 use crate::kube::KubeClient;
 use crate::tui::state::VmInfo;
 use anyhow::Result;
-use once_cell::sync::Lazy;
 
+/// The VM engine. Kept as an enum so API responses keep reporting a `backend` string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendKind {
-    KubeVirt,
-    #[cfg(feature = "kairon")]
     Kairon,
 }
 
 impl BackendKind {
     pub fn as_str(self) -> &'static str {
-        match self {
-            BackendKind::KubeVirt => "kubevirt",
-            #[cfg(feature = "kairon")]
-            BackendKind::Kairon => "kairon",
-        }
+        "kairon"
     }
 }
-
-pub fn parse_backend(value: Option<&str>) -> BackendKind {
-    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("kubevirt") => BackendKind::KubeVirt,
-        #[cfg(feature = "kairon")]
-        None | Some("") | Some("auto") | Some("kairon") => BackendKind::Kairon,
-        #[cfg(feature = "kairon")]
-        Some(other) => {
-            log::warn!("VEYRON_VM_BACKEND={other} is not a backend; using kairon");
-            BackendKind::Kairon
-        }
-        #[cfg(not(feature = "kairon"))]
-        _ => BackendKind::KubeVirt,
-    }
-}
-
-static CONFIGURED: Lazy<Option<String>> = Lazy::new(|| {
-    std::env::var("VEYRON_VM_BACKEND")
-        .ok()
-        .map(|v| v.trim().to_ascii_lowercase())
-});
 
 pub fn selected() -> BackendKind {
-    static SELECTED: Lazy<BackendKind> = Lazy::new(|| parse_backend(CONFIGURED.as_deref()));
-    *SELECTED
+    BackendKind::Kairon
 }
 
-/// Log the active backend at startup and warn when its CRDs are missing. Never switches
-/// backend: a Kairon build without Kairon installed reports errors instead of quietly
-/// serving KubeVirt.
+/// Log the engine at startup and warn when the Machine CRD is missing.
 pub async fn resolve(client: &kube::Client) -> BackendKind {
     use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-    let kind = selected();
-    let crd = match kind {
-        BackendKind::KubeVirt => "virtualmachines.kubevirt.io",
-        #[cfg(feature = "kairon")]
-        BackendKind::Kairon => "machines.kairon.zyvor.dev",
-    };
+    let crd = "machines.kairon.zyvor.dev";
     let crds = kube::Api::<CustomResourceDefinition>::all(client.clone());
     match crds.get_opt(crd).await {
-        Ok(Some(_)) => log::info!("VM backend: {}", kind.as_str()),
-        Ok(None) => log::warn!(
-            "VM backend {} selected but CRD {crd} is not installed; VM routes will fail until it is",
-            kind.as_str()
-        ),
-        Err(e) => log::warn!(
-            "VM backend {}: could not check CRD {crd}: {e}",
-            kind.as_str()
-        ),
+        Ok(Some(_)) => log::info!("VM backend: kairon"),
+        Ok(None) => log::warn!("CRD {crd} is not installed; VM routes will fail until it is"),
+        Err(e) => log::warn!("could not check CRD {crd}: {e}"),
     }
-    kind
+    BackendKind::Kairon
 }
 
 pub fn is_kairon() -> bool {
-    selected() != BackendKind::KubeVirt
+    true
 }
 
-/// VM lifecycle operations shared by every backend.
-pub enum VmBackend {
-    KubeVirt(KubeClient),
-    #[cfg(feature = "kairon")]
-    Kairon(KubeClient),
-}
+/// VM lifecycle operations on Kairon Machines.
+pub struct VmBackend(KubeClient);
 
 /// Security posture of a Kairon Machine, in the shape of `/vms/:ns/:name/security`.
-#[cfg(feature = "kairon")]
 pub async fn machine_security(
     client: &KubeClient,
     ns: &str,
@@ -104,151 +54,71 @@ pub async fn machine_security(
     kairon::security(client, ns, name).await
 }
 
-/// VMs as KubeVirt `VirtualMachine` objects for handlers that only need
-/// metadata and `status.ready`/`printableStatus` (SLO, forecasting, namespaces…).
-/// Under Kairon they are synthesized from Machines; the spec is a stub.
+/// VMs as read-only `VirtualMachine` projections of Machines (SLO, forecasting, namespaces...).
 pub async fn list_vm_objects(
     client: &KubeClient,
     scope_ns: &str,
 ) -> Result<Vec<crate::kube::types::VirtualMachine>> {
-    let backend = VmBackend::for_client(client);
-    if backend.kind() == BackendKind::KubeVirt {
-        return if scope_ns == "all" {
-            client.list_all_vms().await
-        } else {
-            client.list_vms(scope_ns).await
-        };
-    }
     Ok(client.list_vms_for_scope(scope_ns).await)
 }
 
 impl VmBackend {
     pub fn for_client(client: &KubeClient) -> Self {
-        match selected() {
-            BackendKind::KubeVirt => VmBackend::KubeVirt(client.clone()),
-            #[cfg(feature = "kairon")]
-            BackendKind::Kairon => VmBackend::Kairon(client.clone()),
-        }
+        VmBackend(client.clone())
     }
 
     pub fn kind(&self) -> BackendKind {
-        match self {
-            VmBackend::KubeVirt(_) => BackendKind::KubeVirt,
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(_) => BackendKind::Kairon,
-        }
+        BackendKind::Kairon
     }
 
     pub async fn list(&self, scope_ns: &str) -> Result<Vec<VmInfo>> {
-        match self {
-            VmBackend::KubeVirt(c) => {
-                let vms = if scope_ns == "all" {
-                    c.list_all_vms().await?
-                } else {
-                    c.list_vms(scope_ns).await?
-                };
-                Ok(vms.iter().map(VmInfo::from_vm).collect())
-            }
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::list(c, scope_ns).await,
-        }
+        kairon::list(&self.0, scope_ns).await
     }
 
-    /// Full object as JSON (`VirtualMachine` or `Machine`).
+    /// Full `Machine` object as JSON.
     pub async fn get(&self, ns: &str, name: &str) -> Result<serde_json::Value> {
-        match self {
-            VmBackend::KubeVirt(c) => Ok(serde_json::to_value(c.get_vm(ns, name).await?)?),
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::get(c, ns, name).await,
-        }
-    }
-
-    fn kube_client(&self) -> &KubeClient {
-        match self {
-            VmBackend::KubeVirt(c) => c,
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => c,
-        }
+        kairon::get(&self.0, ns, name).await
     }
 
     pub async fn create(&self, config: &VMConfig) -> Result<()> {
-        crate::api::tenant_admission::reserve(self.kube_client(), config).await?;
-        match self {
-            VmBackend::KubeVirt(c) => c.create_vm(config).await.map(|_| ()),
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::create(c, config).await,
-        }
+        crate::api::tenant_admission::reserve(&self.0, config).await?;
+        kairon::create(&self.0, config).await
     }
 
     pub async fn delete(&self, ns: &str, name: &str) -> Result<()> {
-        match self {
-            VmBackend::KubeVirt(c) => c.delete_vm(ns, name).await,
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::delete(c, ns, name).await,
-        }
+        kairon::delete(&self.0, ns, name).await
     }
 
     pub async fn start(&self, ns: &str, name: &str) -> Result<()> {
-        match self {
-            VmBackend::KubeVirt(c) => c.start_vm(ns, name).await.map(|_| ()),
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => {
-                kairon::set_power(c, ns, name, crate::kairon::POWER_RUNNING).await
-            }
-        }
+        kairon::set_power(&self.0, ns, name, crate::kairon::POWER_RUNNING).await
     }
 
     pub async fn stop(&self, ns: &str, name: &str) -> Result<()> {
-        match self {
-            VmBackend::KubeVirt(c) => c.stop_vm(ns, name).await.map(|_| ()),
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::stop(c, ns, name).await,
-        }
+        kairon::stop(&self.0, ns, name).await
     }
 
     pub async fn restart(&self, ns: &str, name: &str) -> Result<()> {
-        match self {
-            VmBackend::KubeVirt(c) => c.restart_vm(ns, name).await.map(|_| ()),
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::restart(c, ns, name).await,
-        }
+        kairon::restart(&self.0, ns, name).await
     }
 
     pub async fn pause(&self, ns: &str, name: &str) -> Result<()> {
-        match self {
-            VmBackend::KubeVirt(c) => c.pause_vm(ns, name).await,
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::pause(c, ns, name, true).await,
-        }
+        kairon::pause(&self.0, ns, name, true).await
     }
 
     pub async fn unpause(&self, ns: &str, name: &str) -> Result<()> {
-        match self {
-            VmBackend::KubeVirt(c) => c.unpause_vm(ns, name).await,
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::pause(c, ns, name, false).await,
-        }
+        kairon::pause(&self.0, ns, name, false).await
     }
 
     pub async fn clone_vm(&self, ns: &str, name: &str, new_name: &str) -> Result<()> {
-        match self {
-            VmBackend::KubeVirt(c) => c.clone_vm(ns, name, new_name).await.map(|_| ()),
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::clone(c, ns, name, new_name).await,
-        }
+        kairon::clone(&self.0, ns, name, new_name).await
     }
 
-    /// KubeVirt run strategy (`Always|Manual|Halted|RerunOnFailure`); Kairon maps it
-    /// onto `spec.powerState`.
+    /// Run strategy (`Always|Manual|Halted|RerunOnFailure`) mapped onto `spec.powerState`.
     pub async fn set_run_strategy(&self, ns: &str, name: &str, strategy: &str) -> Result<()> {
-        match self {
-            VmBackend::KubeVirt(c) => c.set_run_strategy(ns, name, strategy).await.map(|_| ()),
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => match crate::kairon::power_state_for_run_strategy(strategy) {
-                Some(crate::kairon::POWER_STOPPED) => kairon::stop(c, ns, name).await,
-                Some(state) => kairon::set_power(c, ns, name, state).await,
-                None => anyhow::bail!("unknown run strategy '{strategy}'"),
-            },
+        match crate::kairon::power_state_for_run_strategy(strategy) {
+            Some(crate::kairon::POWER_STOPPED) => kairon::stop(&self.0, ns, name).await,
+            Some(state) => kairon::set_power(&self.0, ns, name, state).await,
+            None => anyhow::bail!("unknown run strategy '{strategy}'"),
         }
     }
 
@@ -259,56 +129,36 @@ impl VmBackend {
         cpus: Option<u32>,
         memory: Option<&str>,
     ) -> Result<()> {
-        match self {
-            VmBackend::KubeVirt(c) => c
-                .hotplug_vm_resources(ns, name, cpus, memory)
-                .await
-                .map(|_| ()),
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::hotplug(c, ns, name, cpus, memory).await,
-        }
+        kairon::hotplug(&self.0, ns, name, cpus, memory).await
     }
 
-    /// Start a migration and return its object name. KubeVirt callers run their
-    /// own eligibility gate first; Kairon refuses live-migrating VFIO devices here.
+    /// Volumes of a Machine in the shape the volumes tab renders.
+    pub async fn volume_status(&self, ns: &str, name: &str) -> Result<serde_json::Value> {
+        kairon::volume_status(&self.0, ns, name).await
+    }
+
+    /// Hot-attach a PVC as a SCSI data disk (`spec.disks`).
+    pub async fn attach_disk(&self, ns: &str, name: &str, disk: &str, claim: &str) -> Result<()> {
+        kairon::attach_disk(&self.0, ns, name, disk, claim).await
+    }
+
+    /// Hot-detach a data disk by name.
+    pub async fn detach_disk(&self, ns: &str, name: &str, disk: &str) -> Result<()> {
+        kairon::detach_disk(&self.0, ns, name, disk).await
+    }
+
+    /// Start a `MachineMigration` and return its object name; refuses live-migrating VFIO devices.
     pub async fn migrate(&self, ns: &str, name: &str, req: &MigrateRequest) -> Result<String> {
-        match self {
-            VmBackend::KubeVirt(c) => {
-                let opts = req
-                    .target_node
-                    .as_ref()
-                    .map(|host| crate::kube::MigrateVmOptions {
-                        added_node_selector: Some(
-                            [("kubernetes.io/hostname".to_string(), host.clone())].into(),
-                        ),
-                        priority: None,
-                    });
-                c.migrate_vm(ns, name, opts).await?;
-                Ok(String::new())
-            }
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::migrate(c, ns, name, req).await,
-        }
+        kairon::migrate(&self.0, ns, name, req).await
     }
 
     pub async fn list_migrations(&self, ns: &str, name: &str) -> Result<serde_json::Value> {
-        match self {
-            VmBackend::KubeVirt(c) => Ok(serde_json::to_value(
-                c.list_migrations_for_vmi(ns, name).await?,
-            )?),
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::list_migrations(c, ns, name).await,
-        }
+        kairon::list_migrations(&self.0, ns, name).await
     }
 
-    /// KubeVirt deletes the migration object; Kairon sets `spec.cancel` so the
-    /// controller rolls back cleanly before commit.
+    /// Sets `spec.cancel` so the controller rolls back cleanly before commit.
     pub async fn cancel_migration(&self, ns: &str, migration: &str) -> Result<()> {
-        match self {
-            VmBackend::KubeVirt(c) => c.delete_migration(ns, migration).await,
-            #[cfg(feature = "kairon")]
-            VmBackend::Kairon(c) => kairon::cancel_migration(c, ns, migration).await,
-        }
+        kairon::cancel_migration(&self.0, ns, migration).await
     }
 }
 
@@ -377,7 +227,6 @@ impl std::fmt::Display for MigrationBlocked {
 
 impl std::error::Error for MigrationBlocked {}
 
-#[cfg(feature = "kairon")]
 mod kairon {
     use super::*;
     use crate::kairon::{
@@ -764,6 +613,77 @@ mod kairon {
         Ok(())
     }
 
+    /// Boot volume, shares and hot-attached data disks of a Machine.
+    pub(super) fn volume_rows(m: &Machine) -> serde_json::Value {
+        let mut rows = Vec::new();
+        for (i, v) in m.spec.volumes.iter().enumerate() {
+            rows.push(serde_json::json!({
+                "name": v.name,
+                "claimName": v.claim_name,
+                "target": if i == 0 { "boot" } else { "share" },
+                "hotplugVolume": false,
+                "phase": "Attached",
+            }));
+        }
+        for d in &m.spec.disks {
+            rows.push(serde_json::json!({
+                "name": d.name,
+                "claimName": d.claim_name,
+                "target": "scsi",
+                "hotplugVolume": true,
+                "phase": "Attached",
+            }));
+        }
+        serde_json::json!({ "volumes": rows })
+    }
+
+    pub(super) async fn volume_status(
+        c: &KubeClient,
+        ns: &str,
+        name: &str,
+    ) -> Result<serde_json::Value> {
+        let m = api(c, Some(ns)).get(name).await?;
+        Ok(volume_rows(&m))
+    }
+
+    pub(super) async fn attach_disk(
+        c: &KubeClient,
+        ns: &str,
+        name: &str,
+        disk: &str,
+        claim: &str,
+    ) -> Result<()> {
+        use crate::kairon::MachineDisk;
+        let api = api(c, Some(ns));
+        let m = api.get(name).await?;
+        let mut disks = m.spec.disks.clone();
+        if disks.iter().any(|d| d.name == disk) {
+            anyhow::bail!("disk '{disk}' is already attached");
+        }
+        disks.push(MachineDisk {
+            name: disk.to_string(),
+            claim_name: claim.to_string(),
+            ..Default::default()
+        });
+        let patch = serde_json::json!({ "spec": { "disks": disks } });
+        api.patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn detach_disk(c: &KubeClient, ns: &str, name: &str, disk: &str) -> Result<()> {
+        let api = api(c, Some(ns));
+        let m = api.get(name).await?;
+        let disks: Vec<_> = m.spec.disks.iter().filter(|d| d.name != disk).cloned().collect();
+        if disks.len() == m.spec.disks.len() {
+            anyhow::bail!("disk '{disk}' is not a hot-attached data disk of this machine");
+        }
+        let patch = serde_json::json!({ "spec": { "disks": disks } });
+        api.patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+            .await?;
+        Ok(())
+    }
+
     fn migrations(c: &KubeClient, ns: &str) -> Api<MachineMigration> {
         Api::namespaced(c.client(), ns)
     }
@@ -1035,5 +955,29 @@ mod tests {
         assert_eq!(info.memory, "4Gi");
         assert_eq!(info.ip, "10.0.0.5");
         assert!(info.ready);
+    }
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use super::kairon::volume_rows;
+    use crate::kairon::Machine;
+
+    #[test]
+    fn volumes_list_boot_shares_and_data_disks() {
+        let m: Machine = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "web", "namespace": "prod"},
+            "spec": {"image": {}, "resources": {"cpu": "1", "memory": "1Gi"},
+                "volumes": [{"name": "root", "claimName": "web-root"}],
+                "disks": [{"name": "data", "claimName": "web-data"}]}
+        }))
+        .unwrap();
+        let rows = volume_rows(&m);
+        let v = rows["volumes"].as_array().unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0]["target"], "boot");
+        assert_eq!(v[1]["hotplugVolume"], true);
+        assert_eq!(v[1]["claimName"], "web-data");
     }
 }

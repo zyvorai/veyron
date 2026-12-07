@@ -114,62 +114,16 @@ pub(super) async fn vnc_websocket_handler(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
 ) -> impl IntoResponse {
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let client = { state.read().await.kube_client.clone() };
-        return match kairon_relay_upstream(&client, &ns, &name, "console").await {
-            Ok(upstream) => ws
-                .protocols(["binary"])
-                .on_upgrade(move |socket| {
-                    kubevirt_subresource_ws_proxy(socket, ns, name, upstream, "VNC")
-                })
-                .into_response(),
-            Err(resp) => resp.into_response(),
-        };
+    let client = { state.read().await.kube_client.clone() };
+    match kairon_relay_upstream(&client, &ns, &name, "console").await {
+        Ok(upstream) => ws
+            .protocols(["binary"])
+            .on_upgrade(move |socket| {
+                relay_ws_proxy(socket, ns, name, upstream, "VNC")
+            })
+            .into_response(),
+        Err(resp) => resp.into_response(),
     }
-    let running = {
-        let s = state.read().await;
-        s.kube_client.is_running(&ns, &name).await
-    };
-
-    // Check VM is running
-    match running {
-        Ok(true) => {}
-        Ok(false) => {
-            return (StatusCode::BAD_REQUEST, "VM is not running").into_response();
-        }
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to check VM status",
-            )
-                .into_response();
-        }
-    }
-
-    let client = {
-        let s = state.read().await;
-        s.kube_client.clone()
-    };
-    let vmi_name = match client.resolve_vmi_name_for_console(&ns, &name).await {
-        Ok(n) => n,
-        Err(e) => {
-            log::warn!("VNC: could not resolve VMI for {}/{}: {}", ns, name, e);
-            return (StatusCode::NOT_FOUND, format!("No VMI for VM {name}: {e}")).into_response();
-        }
-    };
-
-    log::info!(
-        "VNC WebSocket upgrade requested for {}/{} (VMI {})",
-        ns,
-        name,
-        vmi_name
-    );
-    ws.protocols(["binary"])
-        .on_upgrade(move |socket| {
-            kubevirt_subresource_ws_proxy(socket, ns, vmi_name, Upstream::KubeVirt("vnc"), "VNC")
-        })
-        .into_response()
 }
 
 pub(super) async fn serial_websocket_handler(
@@ -177,72 +131,16 @@ pub(super) async fn serial_websocket_handler(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
 ) -> impl IntoResponse {
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let client = { state.read().await.kube_client.clone() };
-        return match kairon_relay_upstream(&client, &ns, &name, "text-console").await {
-            Ok(upstream) => ws
-                .protocols(["binary"])
-                .on_upgrade(move |socket| {
-                    kubevirt_subresource_ws_proxy(socket, ns, name, upstream, "serial console")
-                })
-                .into_response(),
-            Err(resp) => resp.into_response(),
-        };
+    let client = { state.read().await.kube_client.clone() };
+    match kairon_relay_upstream(&client, &ns, &name, "text-console").await {
+        Ok(upstream) => ws
+            .protocols(["binary"])
+            .on_upgrade(move |socket| {
+                relay_ws_proxy(socket, ns, name, upstream, "serial console")
+            })
+            .into_response(),
+        Err(resp) => resp.into_response(),
     }
-    let running = {
-        let s = state.read().await;
-        s.kube_client.is_running(&ns, &name).await
-    };
-
-    match running {
-        Ok(true) => {}
-        Ok(false) => {
-            return (StatusCode::BAD_REQUEST, "VM is not running").into_response();
-        }
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to check VM status",
-            )
-                .into_response();
-        }
-    }
-
-    let client = {
-        let s = state.read().await;
-        s.kube_client.clone()
-    };
-    let vmi_name = match client.resolve_vmi_name_for_console(&ns, &name).await {
-        Ok(n) => n,
-        Err(e) => {
-            log::warn!(
-                "Serial console: could not resolve VMI for {}/{}: {}",
-                ns,
-                name,
-                e
-            );
-            return (StatusCode::NOT_FOUND, format!("No VMI for VM {name}: {e}")).into_response();
-        }
-    };
-
-    log::info!(
-        "Serial console WebSocket upgrade requested for {}/{} (VMI {})",
-        ns,
-        name,
-        vmi_name
-    );
-    ws.protocols(["binary"])
-        .on_upgrade(move |socket| {
-            kubevirt_subresource_ws_proxy(
-                socket,
-                ns,
-                vmi_name,
-                Upstream::KubeVirt("console"),
-                "serial console",
-            )
-        })
-        .into_response()
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -259,57 +157,43 @@ pub(super) async fn tunnel_websocket_handler(
     Path((ns, name)): Path<(String, String)>,
     Query(q): Query<TunnelQuery>,
 ) -> impl IntoResponse {
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        if q.port == 0 {
-            return (StatusCode::BAD_REQUEST, "port must be 1-65535").into_response();
-        }
-        let client = { state.read().await.kube_client.clone() };
-        return match kairon_relay_upstream(&client, &ns, &name, "portforward").await {
-            Ok(Upstream::Relay { url, token }) => {
-                let mut url = format!("{url}?port={}", q.port);
-                if let Some(ip) =
-                    q.ip.as_deref()
-                        .filter(|ip| ip.parse::<std::net::IpAddr>().is_ok())
-                {
-                    url.push_str(&format!("&ip={ip}"));
-                }
-                ws.protocols(["binary"])
-                    .on_upgrade(move |socket| {
-                        kubevirt_subresource_ws_proxy(
-                            socket,
-                            ns,
-                            name,
-                            Upstream::Relay { url, token },
-                            "TCP tunnel",
-                        )
-                    })
-                    .into_response()
-            }
-            Ok(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            Err(resp) => resp.into_response(),
-        };
+    if q.port == 0 {
+        return (StatusCode::BAD_REQUEST, "port must be 1-65535").into_response();
     }
-    let _ = (&state, &ns, &name, &q);
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        "TCP tunnel requires the Kairon backend",
-    )
-        .into_response()
+    let client = { state.read().await.kube_client.clone() };
+    match kairon_relay_upstream(&client, &ns, &name, "portforward").await {
+        Ok(Upstream { url, token }) => {
+            let mut url = format!("{url}?port={}", q.port);
+            if let Some(ip) =
+                q.ip.as_deref()
+                    .filter(|ip| ip.parse::<std::net::IpAddr>().is_ok())
+            {
+                url.push_str(&format!("&ip={ip}"));
+            }
+            ws.protocols(["binary"])
+                .on_upgrade(move |socket| {
+                    relay_ws_proxy(
+                        socket,
+                        ns,
+                        name,
+                        Upstream { url, token },
+                        "TCP tunnel",
+                    )
+                })
+                .into_response()
+        }
+        Err(resp) => resp.into_response(),
+    }
 }
 
-/// Where a console WebSocket is proxied to.
-pub(super) enum Upstream {
-    /// KubeVirt VMI subresource (`vnc`, `console`) through the Kubernetes API.
-    KubeVirt(&'static str),
-    /// kairon-node relay: full `ws(s)://` URL and its bearer token.
-    #[cfg_attr(not(feature = "kairon"), allow(dead_code))]
-    Relay { url: String, token: String },
+/// Where a console WebSocket is proxied to: a kairon-node relay URL and its bearer token.
+pub(super) struct Upstream {
+    pub url: String,
+    pub token: String,
 }
 
 /// Resolve a running Machine's console on its kairon-node relay
 /// (`console` = VNC, `text-console` = serial).
-#[cfg(feature = "kairon")]
 pub(super) async fn kairon_relay_upstream(
     client: &crate::kube::KubeClient,
     ns: &str,
@@ -326,15 +210,14 @@ pub(super) async fn kairon_relay_upstream(
     let target = crate::kairon::relay::RelayTarget::for_machine(&client.client(), &m)
         .await
         .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}")))?;
-    Ok(Upstream::Relay {
+    Ok(Upstream {
         url: target.websocket_url(kind),
         token: target.token.clone(),
     })
 }
 
-/// Proxy a browser WebSocket to a VM console: a KubeVirt VMI subresource or a
-/// kairon-node relay.
-pub(super) async fn kubevirt_subresource_ws_proxy(
+/// Proxy a browser WebSocket to a VM console on its kairon-node relay.
+pub(super) async fn relay_ws_proxy(
     mut client_ws: WebSocket,
     ns: String,
     vmi_name: String,
@@ -376,67 +259,15 @@ pub(super) async fn kubevirt_subresource_ws_proxy(
         })
     }
 
-    let mut kube_roots: Option<Vec<Vec<u8>>> = None;
-    let (ws_url, bearer, verify_tls) = match upstream {
-        Upstream::Relay { url, token } => {
-            log::info!(
-                "{} proxy connecting to kairon-node relay for {}/{}",
-                label,
-                ns,
-                vmi_name
-            );
-            #[cfg(feature = "kairon")]
-            let verify = !crate::kairon::relay::tls_insecure();
-            #[cfg(not(feature = "kairon"))]
-            let verify = true;
-            (url, Some(token), verify)
-        }
-        Upstream::KubeVirt(subpath) => {
-            let config = match kube::Config::infer().await {
-                Ok(c) => c,
-                Err(e) => {
-                    log::error!("Failed to infer kube config: {}", e);
-                    let _ = client_ws
-                        .send(Message::Close(Some(axum::extract::ws::CloseFrame {
-                            code: 1011,
-                            reason: "Failed to get cluster config".into(),
-                        })))
-                        .await;
-                    return;
-                }
-            };
-            kube_roots = config.root_cert.clone();
-            let api_url = config
-                .cluster_url
-                .to_string()
-                .trim_end_matches('/')
-                .to_string();
-            let path = format!(
-                "/apis/subresources.kubevirt.io/v1/namespaces/{}/virtualmachineinstances/{}/{}",
-                ns, vmi_name, subpath
-            );
-            log::info!("{} proxy connecting to K8s API: {}", label, path);
-            let url = api_url
-                .replace("https://", "wss://")
-                .replace("http://", "ws://")
-                + &path;
-            let token =
-                std::fs::read_to_string("/var/run/secrets/kubernetes.io/serviceaccount/token")
-                    .ok()
-                    .map(|t| t.trim().to_string());
-            // Verified against the cluster CA unless explicitly opted out.
-            (url, token, !kubevirt_ws_insecure_tls())
-        }
-    };
-
-    let tls_connector = if verify_tls {
-        // Relay: default trust store (as before). KubeVirt: the cluster CA.
-        kubevirt_ws_connector(kube_roots.as_deref(), false)
-    } else {
-        // Explicit opt-outs only (relay: VEYRON_KAIRON_NODE_TLS_INSECURE;
-        // KubeVirt: VEYRON_KUBEVIRT_WS_INSECURE_TLS).
-        kubevirt_ws_connector(None, true)
-    };
+    log::info!(
+        "{} proxy connecting to kairon-node relay for {}/{}",
+        label,
+        ns,
+        vmi_name
+    );
+    let ws_url = upstream.url;
+    let bearer = Some(upstream.token);
+    let tls_connector = ws_connector(None, crate::kairon::relay::tls_insecure());
 
     let mut request =
         tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
@@ -467,7 +298,7 @@ pub(super) async fn kubevirt_subresource_ws_proxy(
         {
             Ok((ws, _)) => ws,
             Err(e) => {
-                log::error!("Failed to connect to KubeVirt {} API: {}", label, e);
+                log::error!("Failed to connect to {} relay: {}", label, e);
                 let reason = format!("Failed to connect to {}", label);
                 let _ = client_ws
                     .send(Message::Close(Some(axum::extract::ws::CloseFrame {

@@ -110,50 +110,11 @@ pub(super) async fn list_vms_handler(
         .or(query.ns.as_deref())
         .unwrap_or(default_namespace.as_str());
 
-    if vm_backend::selected() != BackendKind::KubeVirt {
-        let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms");
-        return match VmBackend::for_client(&client).list(scope_ns).await {
-            Ok(vm_infos) => ok_json(&ApiResponse::success(&vm_infos, &ctx.request_id)),
-            Err(e) => err_json(500, "INTERNAL_ERROR", &sanitize_error(&e)),
-        };
-    }
-
-    let vms = client.list_vms_for_scope(scope_ns).await;
-    let vmi_index = vmi_ip_node_index(&client, scope_ns).await;
-    let drift_index = vrvm_drift_index(&client, scope_ns).await;
-    let hide_sandboxes = !query.include_sandboxes && scope_ns != crate::sandbox::namespace();
-    let vm_infos: Vec<VmInfo> = vms
-        .iter()
-        .filter(|vm| {
-            !hide_sandboxes
-                || vm
-                    .metadata
-                    .labels
-                    .as_ref()
-                    .and_then(|l| l.get(crate::sandbox::LABEL_SANDBOX))
-                    .is_none_or(|v| v != "true")
-        })
-        .map(|vm| {
-            let ns = vm.metadata.namespace.as_deref().unwrap_or("default");
-            let name = vm.metadata.name.as_deref().unwrap_or("");
-            let (ip, node, agent_connected) = vmi_index
-                .get(&(ns.to_string(), name.to_string()))
-                .cloned()
-                .unwrap_or((None, None, false));
-            let mut info = VmInfo::from_vm_with_vmi_data(vm, ip, node);
-            info.guest_agent_connected = Some(agent_connected);
-            if let Some((drift, message)) = drift_index.get(&(ns.to_string(), name.to_string())) {
-                info.veyron_managed = Some(true);
-                info.drift_detected = Some(*drift);
-                info.drift_message = message.clone();
-            } else {
-                info.veyron_managed = Some(false);
-            }
-            info
-        })
-        .collect();
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms");
-    ok_json(&ApiResponse::success(&vm_infos, &ctx.request_id))
+    match VmBackend::for_client(&client).list(scope_ns).await {
+        Ok(vm_infos) => ok_json(&ApiResponse::success(&vm_infos, &ctx.request_id)),
+        Err(e) => err_json(500, "INTERNAL_ERROR", &sanitize_error(&e)),
+    }
 }
 
 pub(super) async fn get_vm_handler(
@@ -169,38 +130,8 @@ pub(super) async fn get_vm_handler(
         s.kube_client.clone()
     };
 
-    if vm_backend::selected() != BackendKind::KubeVirt {
-        return match VmBackend::for_client(&client).get(&ns, &name).await {
-            Ok(detail) => {
-                let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name");
-                ok_json(&ApiResponse::success(&detail, &ctx.request_id))
-            }
-            Err(e) => {
-                let msg = sanitize_error(&e);
-                if msg.contains("NotFound") || msg.contains("not found") {
-                    err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name))
-                } else {
-                    err_json(500, "INTERNAL_ERROR", &msg)
-                }
-            }
-        };
-    }
-
-    match client.get_vm(&ns, &name).await {
-        Ok(vm) => {
-            let (ip, node) = client
-                .get_vm_ip_and_node(&ns, &name)
-                .await
-                .unwrap_or((None, None));
-            let info = VmInfo::from_vm_with_vmi_data(&vm, ip, node);
-
-            // Also fetch VMI details if running
-            let vmi_detail = client.get_vmi(&ns, &name).await.ok();
-            let detail = VmDetail {
-                info,
-                vmi_status: vmi_detail.and_then(|v| v.status),
-            };
-
+    match VmBackend::for_client(&client).get(&ns, &name).await {
+        Ok(detail) => {
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name");
             ok_json(&ApiResponse::success(&detail, &ctx.request_id))
         }
@@ -375,28 +306,6 @@ async fn gateway_attach_route(
     Ok(route)
 }
 
-async fn gateway_detach_route(
-    kube: &KubeClient,
-    ns: &str,
-    vm: &str,
-    proto: crate::api::gateway::Proto,
-) -> Result<(), GwResp> {
-    let cfg = crate::api::gateway::GatewayConfig::from_env();
-    if !cfg.enabled {
-        return Ok(());
-    }
-    crate::api::gateway::delete_routes(&kube.client(), ns, vm, proto)
-        .await
-        .map_err(|e| gw_problem(500, "GATEWAY_ROUTE_FAILED", &sanitize_error(&e)))?;
-    log::info!(
-        "audit: gateway route removed {}/{} proto={}",
-        ns,
-        vm,
-        proto.role()
-    );
-    Ok(())
-}
-
 /// Add the `gateway` availability block to an expose body, and when this VM has a
 /// route (KubeVirt) or gateway access (Kairon) report it as type `Gateway`.
 async fn with_gateway(
@@ -412,33 +321,23 @@ async fn with_gateway(
         base["gateway"] = gw::Availability::Disabled.json(&cfg);
         return base;
     }
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        if let Ok(m) = kube::Api::<crate::kairon::Machine>::namespaced(kube.client(), ns)
-            .get(name)
-            .await
+    if let Ok(m) = kube::Api::<crate::kairon::Machine>::namespaced(kube.client(), ns)
+        .get(name)
+        .await
+    {
+        if let Some(j) = serde_json::to_value(&m)
+            .ok()
+            .and_then(|m| gw::kairon_gateway_json(&m, proto, &cfg))
         {
-            if let Some(j) = serde_json::to_value(&m)
-                .ok()
-                .and_then(|m| gw::kairon_gateway_json(&m, proto, &cfg))
-            {
-                return j;
-            }
+            return j;
         }
-        base["gateway"] =
-            serde_json::json!({"available": true, "enabled": true, "parent": cfg.parent_display()});
-        return base;
     }
-    let avail = gw::availability(&kube.client(), &cfg, ns).await;
-    if let Ok(Some(route)) = gw::get_route(&kube.client(), ns, name, proto).await {
-        return gw::gateway_expose_json(base, &route, name, ns, &cfg, &avail);
-    }
-    base["gateway"] = avail.json(&cfg);
-    base
+    base["gateway"] =
+        serde_json::json!({"available": true, "enabled": true, "parent": cfg.parent_display()});
+    return base;
 }
 
 /// Kairon: is gateway access currently on for this protocol?
-#[cfg(feature = "kairon")]
 async fn kairon_gateway_on(
     kube: &KubeClient,
     ns: &str,
@@ -459,7 +358,6 @@ async fn kairon_gateway_on(
 
 /// Kairon: set `spec.access.gateway.<proto>` and report what the controller says.
 /// 501 when the CRD prunes the field (older Kairon): never fake success.
-#[cfg(feature = "kairon")]
 async fn kairon_set_gateway(
     kube: &KubeClient,
     ns: &str,
@@ -536,36 +434,22 @@ pub(super) async fn get_vm_expose_handler(
         s.kube_client.clone()
     };
 
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let body = match crate::api::kairon_ops::machine_forward_json(&client, &ns, &name, 22).await
-        {
-            Some(b) => b,
-            None => vm_expose_status_json(
-                client
-                    .get_vm_expose_service(&ns, &name)
-                    .await
-                    .ok()
-                    .flatten()
-                    .as_ref(),
-                &name,
-            ),
-        };
-        let body = with_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, body).await;
-        let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/expose");
-        return ok_json(&ApiResponse::success(&body, &ctx.request_id));
-    }
-
-    match client.get_vm_expose_service(&ns, &name).await {
-        Ok(svc) => {
-            let body = vm_expose_status_json(svc.as_ref(), &name);
-            let body =
-                with_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, body).await;
-            let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/expose");
-            ok_json(&ApiResponse::success(&body, &ctx.request_id))
-        }
-        Err(e) => err_json(500, "INTERNAL_ERROR", &sanitize_error(&e)),
-    }
+    let body = match crate::api::kairon_ops::machine_forward_json(&client, &ns, &name, 22).await
+    {
+        Some(b) => b,
+        None => vm_expose_status_json(
+            client
+                .get_vm_expose_service(&ns, &name)
+                .await
+                .ok()
+                .flatten()
+                .as_ref(),
+            &name,
+        ),
+    };
+    let body = with_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, body).await;
+    let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/expose");
+    return ok_json(&ApiResponse::success(&body, &ctx.request_id));
 }
 
 pub(super) async fn put_vm_expose_handler(
@@ -583,22 +467,14 @@ pub(super) async fn put_vm_expose_handler(
     };
 
     if !req.enabled {
-        #[cfg(feature = "kairon")]
         if gateway_enabled()
-            && crate::api::vm_backend::is_kairon()
             && kairon_gateway_on(&client, &ns, &name, crate::api::gateway::Proto::Ssh).await
         {
             return kairon_set_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, false)
                 .await;
         }
-        #[cfg(feature = "kairon")]
         if let Some(resp) = kairon_forward_disable_guard(&client, &ns, &name, 22).await {
             return resp;
-        }
-        if let Err(r) =
-            gateway_detach_route(&client, &ns, &name, crate::api::gateway::Proto::Ssh).await
-        {
-            return r;
         }
         match client.delete_vm_expose_service(&ns, &name).await {
             Ok(()) => {
@@ -616,109 +492,17 @@ pub(super) async fn put_vm_expose_handler(
             }
         }
     } else {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            if req.via_gateway {
-                return kairon_set_gateway(
-                    &client,
-                    &ns,
-                    &name,
-                    crate::api::gateway::Proto::Ssh,
-                    true,
-                )
-                .await;
-            }
-            return kairon_put_ssh_expose(&client, &ns, &name, req).await;
+        if req.via_gateway {
+            return kairon_set_gateway(
+                &client,
+                &ns,
+                &name,
+                crate::api::gateway::Proto::Ssh,
+                true,
+            )
+            .await;
         }
-        let via_gateway = req.via_gateway;
-        let gateway_route = req.gateway_route.clone();
-        let gw_pre = if via_gateway {
-            match gateway_preflight(&client, &ns, gateway_route.as_deref()).await {
-                Ok(p) => Some(p),
-                Err(r) => return r,
-            }
-        } else {
-            None
-        };
-        match client.get_vm(&ns, &name).await {
-            Ok(_) => {}
-            Err(e) => {
-                let msg = sanitize_error(&e);
-                if msg.contains("NotFound")
-                    || msg.contains("not found")
-                    || msg.eq("Resource not found")
-                {
-                    return err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name));
-                }
-                return err_json(500, "INTERNAL_ERROR", &msg);
-            }
-        }
-        let Some(cfg) = vm_expose_from_api_req(req) else {
-            return err_json(
-                400,
-                "INVALID_REQUEST",
-                "enabled=true requires a valid expose configuration",
-            );
-        };
-        // NodePort/LoadBalancer node ports must fall within the cluster
-        // NodePort range; reject anything outside 30000–32767 up front.
-        if matches!(
-            cfg.service_type.to_ascii_lowercase().as_str(),
-            "nodeport" | "loadbalancer"
-        ) {
-            for p in &cfg.ports {
-                if let Some(np) = p.node_port {
-                    if !(30000..=32767).contains(&np) {
-                        return err_json(
-                            400,
-                            "INVALID_NODE_PORT",
-                            &format!(
-                                "node_port {} is out of range — NodePort services must use 30000–32767 (suggested 30100–30199 per VM)",
-                                np
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-        let svc_port = cfg.ports.first().map(|p| p.port).unwrap_or(22);
-        match client.upsert_vm_expose_service(&ns, &name, &cfg).await {
-            Ok(()) => match client.get_vm_expose_service(&ns, &name).await {
-                Ok(svc) => {
-                    if let Some((gcfg, _, kind)) = &gw_pre {
-                        if let Err(r) = gateway_attach_route(
-                            &client,
-                            &ns,
-                            &name,
-                            crate::api::gateway::Proto::Ssh,
-                            &crate::kube::vm_expose_service_name(&name),
-                            svc_port,
-                            *kind,
-                            gcfg,
-                        )
-                        .await
-                        {
-                            return r;
-                        }
-                    }
-                    let body = vm_expose_status_json(svc.as_ref(), &name);
-                    let body =
-                        with_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, body)
-                            .await;
-                    let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name/expose");
-                    ok_json(&ApiResponse::success(&body, &ctx.request_id))
-                }
-                Err(e) => err_json(500, "INTERNAL_ERROR", &sanitize_error(&e)),
-            },
-            Err(e) => {
-                let msg = sanitize_error(&e);
-                err_json(
-                    status_for_sanitized_error(&msg),
-                    "EXPOSE_UPSERT_FAILED",
-                    &msg,
-                )
-            }
-        }
+        return kairon_put_ssh_expose(&client, &ns, &name, req).await;
     }
 }
 
@@ -735,21 +519,14 @@ pub(super) async fn delete_vm_expose_handler(
         s.kube_client.clone()
     };
 
-    #[cfg(feature = "kairon")]
     if gateway_enabled()
-        && crate::api::vm_backend::is_kairon()
         && kairon_gateway_on(&client, &ns, &name, crate::api::gateway::Proto::Ssh).await
     {
         return kairon_set_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, false)
             .await;
     }
-    #[cfg(feature = "kairon")]
     if let Some(resp) = kairon_forward_disable_guard(&client, &ns, &name, 22).await {
         return resp;
-    }
-    if let Err(r) = gateway_detach_route(&client, &ns, &name, crate::api::gateway::Proto::Ssh).await
-    {
-        return r;
     }
     match client.delete_vm_expose_service(&ns, &name).await {
         Ok(()) => {
@@ -861,92 +638,6 @@ pub(super) struct PutRdpExposeReq {
     gateway_route: Option<String>,
 }
 
-pub(super) async fn rdp_context_for_vm(
-    kube: &KubeClient,
-    ns: &str,
-    name: &str,
-) -> Result<vm_rdp::RdpAccessStatus, String> {
-    let vm = kube
-        .get_vm(ns, name)
-        .await
-        .map_err(|e| sanitize_error(&e))?;
-    let vm_json = serde_json::to_value(&vm).map_err(|e| e.to_string())?;
-    let spec_has_rdp = vm_json
-        .pointer("/spec/template/spec/domain/devices/interfaces")
-        .and_then(|i| i.as_array())
-        .is_some_and(|ifaces| {
-            ifaces.iter().any(|iface| {
-                iface
-                    .get("ports")
-                    .and_then(|p| p.as_array())
-                    .is_some_and(|ports| {
-                        ports.iter().any(|p| {
-                            p.get("port")
-                                .and_then(|n| n.as_i64())
-                                .is_some_and(|n| n == 3389)
-                        })
-                    })
-            })
-        });
-
-    let (guest_ip, vmi_json) = kube
-        .list_vmis(ns)
-        .await
-        .ok()
-        .and_then(|vmis| {
-            vmis.into_iter()
-                .find(|v| v.metadata.name.as_deref() == Some(name))
-                .map(|vmi| {
-                    let ip = vmi.status.as_ref().and_then(|s| {
-                        s.interfaces.iter().find_map(|iface| {
-                            iface
-                                .ip_address
-                                .as_ref()
-                                .filter(|ip| !ip.is_empty())
-                                .cloned()
-                        })
-                    });
-                    let json = serde_json::to_value(&vmi).ok();
-                    (ip, json)
-                })
-        })
-        .unwrap_or((None, None));
-    let is_windows = windows_rdp::is_windows_guest(Some(&vm_json), vmi_json.as_ref());
-
-    let node_ips: Vec<String> = kube
-        .list_nodes()
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|n| {
-            n.status.as_ref().and_then(|st| {
-                st.addresses.as_ref().and_then(|rows| {
-                    rows.iter().find_map(|a| {
-                        if a.type_ == "InternalIP" {
-                            Some(a.address.clone())
-                        } else {
-                            None
-                        }
-                    })
-                })
-            })
-        })
-        .collect();
-
-    vm_rdp::assemble_rdp_access(
-        kube.client(),
-        ns,
-        name,
-        guest_ip,
-        is_windows,
-        spec_has_rdp,
-        node_ips,
-    )
-    .await
-    .map_err(|e| sanitize_error(&e))
-}
-
-#[cfg(feature = "kairon")]
 async fn kairon_put_ssh_expose(
     client: &crate::kube::KubeClient,
     ns: &str,
@@ -1002,16 +693,12 @@ async fn kairon_put_ssh_expose(
 
 /// Kairon applies forwards only at stop/start, so a forward-backed expose cannot be
 /// disabled live: answer 409 instead of pretending it worked.
-#[cfg(feature = "kairon")]
 async fn kairon_forward_disable_guard(
     client: &crate::kube::KubeClient,
     ns: &str,
     name: &str,
     guest_port: u16,
 ) -> Option<(StatusCode, Json<serde_json::Value>)> {
-    if !crate::api::vm_backend::is_kairon() {
-        return None;
-    }
     crate::api::kairon_ops::machine_forward_json(client, ns, name, guest_port)
         .await
         .map(|_| {
@@ -1023,7 +710,6 @@ async fn kairon_forward_disable_guard(
         })
 }
 
-#[cfg(feature = "kairon")]
 fn kairon_expose_error(e: &anyhow::Error) -> (StatusCode, Json<serde_json::Value>) {
     let raw = format!("{e:#}");
     if raw.ends_with("(conflict)") {
@@ -1038,7 +724,6 @@ fn kairon_expose_error(e: &anyhow::Error) -> (StatusCode, Json<serde_json::Value
     }
 }
 
-#[cfg(feature = "kairon")]
 async fn kairon_rdp_status(
     kube: &crate::kube::KubeClient,
     ns: &str,
@@ -1065,7 +750,6 @@ async fn kairon_rdp_status(
     }
 }
 
-#[cfg(feature = "kairon")]
 async fn kairon_put_rdp_expose(
     kube: &crate::kube::KubeClient,
     ns: &str,
@@ -1125,21 +809,10 @@ pub(super) async fn get_vm_rdp_expose_handler(
         let s = state.read().await;
         s.kube_client.clone()
     };
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let body = kairon_rdp_status(&kube, &ns, &name).await;
-        let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
-        let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/rdp-expose");
-        return ok_json(&ApiResponse::success(&body, &ctx.request_id));
-    }
-    match rdp_context_for_vm(&kube, &ns, &name).await {
-        Ok(body) => {
-            let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
-            let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/rdp-expose");
-            ok_json(&ApiResponse::success(&body, &ctx.request_id))
-        }
-        Err(msg) => err_json(500, "INTERNAL_ERROR", &msg),
-    }
+    let body = kairon_rdp_status(&kube, &ns, &name).await;
+    let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
+    let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/rdp-expose");
+    return ok_json(&ApiResponse::success(&body, &ctx.request_id));
 }
 
 pub(super) async fn put_vm_rdp_expose_handler(
@@ -1156,38 +829,21 @@ pub(super) async fn put_vm_rdp_expose_handler(
     };
 
     if !req.enabled {
-        #[cfg(feature = "kairon")]
         if gateway_enabled()
-            && crate::api::vm_backend::is_kairon()
             && kairon_gateway_on(&kube, &ns, &name, crate::api::gateway::Proto::Rdp).await
         {
             return kairon_set_gateway(&kube, &ns, &name, crate::api::gateway::Proto::Rdp, false)
                 .await;
         }
-        #[cfg(feature = "kairon")]
         if let Some(resp) = kairon_forward_disable_guard(&kube, &ns, &name, 3389).await {
             return resp;
         }
-        if let Err(r) =
-            gateway_detach_route(&kube, &ns, &name, crate::api::gateway::Proto::Rdp).await
-        {
-            return r;
-        }
         match vm_rdp::delete_rdp_expose_service(kube.client(), &ns, &name).await {
-            #[cfg(feature = "kairon")]
-            Ok(()) if crate::api::vm_backend::is_kairon() => {
+            Ok(()) => {
                 let body = kairon_rdp_status(&kube, &ns, &name).await;
                 let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name/rdp-expose");
                 ok_json(&ApiResponse::success(&body, &ctx.request_id))
             }
-            Ok(()) => match rdp_context_for_vm(&kube, &ns, &name).await {
-                Ok(body) => {
-                    let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
-                    let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name/rdp-expose");
-                    ok_json(&ApiResponse::success(&body, &ctx.request_id))
-                }
-                Err(msg) => err_json(500, "INTERNAL_ERROR", &msg),
-            },
             Err(e) => {
                 let msg = sanitize_error(&e);
                 err_json(
@@ -1230,96 +886,17 @@ pub(super) async fn put_vm_rdp_expose_handler(
             // ClusterIP ignores node_port; upsert won't set one on the service.
             req.node_port.unwrap_or(0)
         };
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            if req.via_gateway {
-                return kairon_set_gateway(
-                    &kube,
-                    &ns,
-                    &name,
-                    crate::api::gateway::Proto::Rdp,
-                    true,
-                )
-                .await;
-            }
-            return kairon_put_rdp_expose(&kube, &ns, &name, svc_type, node_port).await;
+        if req.via_gateway {
+            return kairon_set_gateway(
+                &kube,
+                &ns,
+                &name,
+                crate::api::gateway::Proto::Rdp,
+                true,
+            )
+            .await;
         }
-        let gw_pre = if req.via_gateway {
-            match gateway_preflight(&kube, &ns, req.gateway_route.as_deref()).await {
-                Ok(p) => Some(p),
-                Err(r) => return r,
-            }
-        } else {
-            None
-        };
-        if let Err(e) = kube.get_vm(&ns, &name).await {
-            let msg = sanitize_error(&e);
-            if msg.contains("NotFound") || msg.contains("not found") || msg.eq("Resource not found")
-            {
-                return err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name));
-            }
-            return err_json(500, "INTERNAL_ERROR", &msg);
-        }
-        // Auto-patch masquerade port 3389 if missing, then restart VMI.
-        // Warn-only: service creation still proceeds even if the patch fails.
-        match kube.ensure_rdp_masquerade_port(&ns, &name).await {
-            Ok(true) => log::info!(
-                "RDP expose: patched masquerade port 3389 on {}/{} and restarted VMI",
-                ns,
-                name
-            ),
-            Ok(false) => {}
-            Err(e) => log::warn!(
-                "RDP expose: could not patch masquerade port on {}/{}: {}",
-                ns,
-                name,
-                e
-            ),
-        }
-
-        match vm_rdp::upsert_rdp_expose_service(kube.client(), &ns, &name, svc_type, node_port)
-            .await
-        {
-            Ok(()) => match rdp_context_for_vm(&kube, &ns, &name).await {
-                Ok(body) => {
-                    if let Some((gcfg, _, kind)) = &gw_pre {
-                        if let Err(r) = gateway_attach_route(
-                            &kube,
-                            &ns,
-                            &name,
-                            crate::api::gateway::Proto::Rdp,
-                            &crate::kube::windows_rdp::veyron_rdp_service_name(&name),
-                            3389,
-                            *kind,
-                            gcfg,
-                        )
-                        .await
-                        {
-                            return r;
-                        }
-                    }
-                    let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
-                    let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name/rdp-expose");
-                    ok_json(&ApiResponse::success(&body, &ctx.request_id))
-                }
-                Err(msg) => err_json(500, "INTERNAL_ERROR", &msg),
-            },
-            Err(e) => {
-                // Check the RAW error for the policy signature — sanitize_error
-                // rewrites the message and would drop it, mis-mapping the refusal
-                // to a 500. Publishing bare RDP is refused by policy, not broken.
-                let raw = e.to_string();
-                if raw.contains("VEYRON_ALLOW_PUBLIC_RDP") {
-                    return err_json(403, "PUBLIC_RDP_FORBIDDEN", &raw);
-                }
-                let msg = sanitize_error(&e);
-                err_json(
-                    status_for_sanitized_error(&msg),
-                    "RDP_EXPOSE_UPSERT_FAILED",
-                    &msg,
-                )
-            }
-        }
+        return kairon_put_rdp_expose(&kube, &ns, &name, svc_type, node_port).await;
     }
 }
 
@@ -1334,14 +911,7 @@ pub(super) async fn guest_agent_enable_rdp_handler(
         let s = state.read().await;
         s.kube_client.clone()
     };
-    #[cfg(feature = "kairon")]
-    let result = if crate::api::vm_backend::is_kairon() {
-        crate::api::kairon_ops::set_windows_rdp(&kube, &ns, &name, true).await
-    } else {
-        kube.enable_rdp_via_guest_agent(&ns, &name).await
-    };
-    #[cfg(not(feature = "kairon"))]
-    let result = kube.enable_rdp_via_guest_agent(&ns, &name).await;
+    let result = crate::api::kairon_ops::set_windows_rdp(&kube, &ns, &name, true).await;
     match result {
         Ok(resp) => {
             let ctx = req_ctx(
@@ -1365,14 +935,7 @@ pub(super) async fn guest_agent_disable_rdp_handler(
         let s = state.read().await;
         s.kube_client.clone()
     };
-    #[cfg(feature = "kairon")]
-    let result = if crate::api::vm_backend::is_kairon() {
-        crate::api::kairon_ops::set_windows_rdp(&kube, &ns, &name, false).await
-    } else {
-        kube.disable_rdp_via_guest_agent(&ns, &name).await
-    };
-    #[cfg(not(feature = "kairon"))]
-    let result = kube.disable_rdp_via_guest_agent(&ns, &name).await;
+    let result = crate::api::kairon_ops::set_windows_rdp(&kube, &ns, &name, false).await;
     match result {
         Ok(resp) => {
             let ctx = req_ctx(
@@ -1398,33 +961,15 @@ pub(super) async fn guest_filesystem_handler(
     };
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/guest-filesystem");
     // Kairon has no KubeVirt VMI to ask; the KubeVirt lookup would only answer "Resource not found".
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        return ok_json(&ApiResponse::success(
-            &serde_json::json!({
-                "available": false,
-                "filesystems": [],
-                "needs_agent": true,
-                "reason": "Needs the guest agent",
-            }),
-            &ctx.request_id,
-        ));
-    }
-    match kube.guest_filesystem_metrics(&ns, &name).await {
-        Ok(resp) => ok_json(&ApiResponse::success(&resp, &ctx.request_id)),
-        // Guest filesystem data needs a connected guest runtime; when it's
-        // unavailable (no/disconnected agent) that's expected, not a 5xx —
-        // degrade to a 200 "unavailable" so the dashboard shows a placeholder
-        // instead of a console error.
-        Err(e) => ok_json(&ApiResponse::success(
-            &serde_json::json!({
-                "available": false,
-                "filesystems": [],
-                "reason": sanitize_error(&e),
-            }),
-            &ctx.request_id,
-        )),
-    }
+    return ok_json(&ApiResponse::success(
+        &serde_json::json!({
+            "available": false,
+            "filesystems": [],
+            "needs_agent": true,
+            "reason": "Needs the guest agent",
+        }),
+        &ctx.request_id,
+    ));
 }
 
 pub(super) async fn guest_runtime_status_handler(
@@ -1438,23 +983,13 @@ pub(super) async fn guest_runtime_status_handler(
         let s = state.read().await;
         s.kube_client.clone()
     };
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        return match crate::api::kairon_ops::guest_status(&kube, &ns, &name).await {
-            Ok(resp) => {
-                let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/guest/status");
-                ok_json(&ApiResponse::success(&resp, &ctx.request_id))
-            }
-            Err(e) => err_json(500, "GUEST_STATUS_FAILED", &sanitize_error(&e)),
-        };
-    }
-    match kube.guest_runtime_status(&ns, &name).await {
+    return match crate::api::kairon_ops::guest_status(&kube, &ns, &name).await {
         Ok(resp) => {
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/guest/status");
             ok_json(&ApiResponse::success(&resp, &ctx.request_id))
         }
         Err(e) => err_json(500, "GUEST_STATUS_FAILED", &sanitize_error(&e)),
-    }
+    };
 }
 
 pub(super) async fn vm_network_summary_handler(
@@ -1464,33 +999,24 @@ pub(super) async fn vm_network_summary_handler(
     if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
         return resp;
     }
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let kube = {
-            let s = state.read().await;
-            s.kube_client.clone()
-        };
-        return match crate::api::kairon_ops::machine_network(&kube, &ns, &name).await {
-            Ok(resp) => {
-                let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/network");
-                ok_json(&ApiResponse::success(&resp, &ctx.request_id))
+    let kube = {
+        let s = state.read().await;
+        s.kube_client.clone()
+    };
+    return match crate::api::kairon_ops::machine_network(&kube, &ns, &name).await {
+        Ok(resp) => {
+            let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/network");
+            ok_json(&ApiResponse::success(&resp, &ctx.request_id))
+        }
+        Err(e) => {
+            let msg = sanitize_error(&e);
+            if msg.contains("NotFound") || msg.contains("not found") {
+                err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name))
+            } else {
+                err_json(500, "NETWORK_SUMMARY_FAILED", &msg)
             }
-            Err(e) => {
-                let msg = sanitize_error(&e);
-                if msg.contains("NotFound") || msg.contains("not found") {
-                    err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name))
-                } else {
-                    err_json(500, "NETWORK_SUMMARY_FAILED", &msg)
-                }
-            }
-        };
-    }
-    let _ = &state;
-    err_json(
-        501,
-        "NOT_IMPLEMENTED",
-        "network summary is available on the Kairon backend only",
-    )
+        }
+    };
 }
 
 pub(super) async fn guest_evidence_handler(
@@ -1610,23 +1136,13 @@ pub(super) async fn guest_exec_handler(
         let s = state.read().await;
         s.kube_client.clone()
     };
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        return match crate::api::kairon_ops::guest_exec(&kube, &ns, &name, &body).await {
-            Ok(resp) => {
-                let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/guest/exec");
-                ok_json(&ApiResponse::success(&resp, &ctx.request_id))
-            }
-            Err(e) => err_json(500, "GUEST_EXEC_FAILED", &sanitize_error(&e)),
-        };
-    }
-    match kube.guest_exec_via_guestkit(&ns, &name, body).await {
+    return match crate::api::kairon_ops::guest_exec(&kube, &ns, &name, &body).await {
         Ok(resp) => {
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/guest/exec");
             ok_json(&ApiResponse::success(&resp, &ctx.request_id))
         }
         Err(e) => err_json(500, "GUEST_EXEC_FAILED", &sanitize_error(&e)),
-    }
+    };
 }
 
 #[derive(Deserialize, Default)]
@@ -1716,29 +1232,21 @@ pub(super) async fn delete_vm_rdp_expose_handler(
         let s = state.read().await;
         s.kube_client.clone()
     };
-    #[cfg(feature = "kairon")]
     if gateway_enabled()
-        && crate::api::vm_backend::is_kairon()
         && kairon_gateway_on(&kube, &ns, &name, crate::api::gateway::Proto::Rdp).await
     {
         return kairon_set_gateway(&kube, &ns, &name, crate::api::gateway::Proto::Rdp, false).await;
     }
-    #[cfg(feature = "kairon")]
     if let Some(resp) = kairon_forward_disable_guard(&kube, &ns, &name, 3389).await {
         return resp;
     }
-    if let Err(r) = gateway_detach_route(&kube, &ns, &name, crate::api::gateway::Proto::Rdp).await {
-        return r;
-    }
     match vm_rdp::delete_rdp_expose_service(kube.client(), &ns, &name).await {
-        Ok(()) => match rdp_context_for_vm(&kube, &ns, &name).await {
-            Ok(body) => {
-                let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
-                let ctx = req_ctx(HttpMethod::DELETE, "/api/v1/vms/:ns/:name/rdp-expose");
-                ok_json(&ApiResponse::success(&body, &ctx.request_id))
-            }
-            Err(msg) => err_json(500, "INTERNAL_ERROR", &msg),
-        },
+        Ok(()) => {
+            let body = kairon_rdp_status(&kube, &ns, &name).await;
+            let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
+            let ctx = req_ctx(HttpMethod::DELETE, "/api/v1/vms/:ns/:name/rdp-expose");
+            ok_json(&ApiResponse::success(&body, &ctx.request_id))
+        }
         Err(e) => {
             let msg = sanitize_error(&e);
             err_json(
@@ -1849,119 +1357,20 @@ pub(super) async fn vm_security_handler(
         s.kube_client.clone()
     };
 
-    #[cfg(feature = "kairon")]
-    if vm_backend::is_kairon() {
-        return match vm_backend::machine_security(&client, &ns, &name).await {
-            Ok(report) => {
-                let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/security");
-                ok_json(&ApiResponse::success(&report, &ctx.request_id))
-            }
-            Err(e) => {
-                let msg = sanitize_error(&e);
-                if msg.contains("NotFound") || msg.contains("not found") {
-                    err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name))
-                } else {
-                    err_json(500, "INTERNAL_ERROR", &msg)
-                }
-            }
-        };
-    }
-
-    match client.get_vm(&ns, &name).await {
-        Ok(vm) => {
-            let domain = &vm.spec.template.spec.domain;
-            let mut checks = Vec::new();
-            let mut score = 100u32;
-
-            // Check Secure Boot
-            let has_secure_boot = domain
-                .firmware
-                .as_ref()
-                .and_then(|f| f.bootloader.as_ref())
-                .and_then(|b| b.efi.as_ref())
-                .is_some_and(|e| e.secure_boot.unwrap_or(false));
-            checks.push(serde_json::json!({
-                "name": "Secure Boot",
-                "pass": has_secure_boot,
-                "detail": if has_secure_boot { "UEFI Secure Boot enabled" } else { "Secure Boot not configured" },
-            }));
-            if !has_secure_boot {
-                score = score.saturating_sub(15);
-            }
-
-            // Check TPM
-            let has_tpm = domain
-                .devices
-                .as_ref()
-                .and_then(|d| d.tpm.as_ref())
-                .is_some();
-            checks.push(serde_json::json!({
-                "name": "TPM 2.0",
-                "pass": has_tpm,
-                "detail": if has_tpm { "TPM device attached" } else { "No TPM device" },
-            }));
-            if !has_tpm {
-                score = score.saturating_sub(10);
-            }
-
-            // Check RNG
-            let has_rng = domain
-                .devices
-                .as_ref()
-                .and_then(|d| d.rng.as_ref())
-                .is_some();
-            checks.push(serde_json::json!({
-                "name": "Hardware RNG",
-                "pass": has_rng,
-                "detail": if has_rng { "virtio-rng configured" } else { "No RNG device" },
-            }));
-            if !has_rng {
-                score = score.saturating_sub(5);
-            }
-
-            // Check eviction strategy
-            let has_eviction = vm
-                .spec
-                .template
-                .spec
-                .eviction_strategy
-                .as_ref()
-                .is_some_and(|e| !e.is_empty());
-            checks.push(serde_json::json!({
-                "name": "Eviction Strategy",
-                "pass": has_eviction,
-                "detail": if has_eviction { "Live migration on eviction" } else { "No eviction strategy" },
-            }));
-            if !has_eviction {
-                score = score.saturating_sub(10);
-            }
-
-            // Check resource limits
-            let has_limits = domain
-                .resources
-                .limits
-                .as_ref()
-                .is_some_and(|l| !l.is_empty());
-            checks.push(serde_json::json!({
-                "name": "Resource Limits",
-                "pass": has_limits,
-                "detail": if has_limits { "CPU/memory limits set" } else { "No resource limits defined" },
-            }));
-            if !has_limits {
-                score = score.saturating_sub(10);
-            }
-
+    return match vm_backend::machine_security(&client, &ns, &name).await {
+        Ok(report) => {
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/security");
-            ok_json(&ApiResponse::success(
-                &serde_json::json!({
-                    "score": score,
-                    "checks": checks,
-                }),
-                &ctx.request_id,
-            ))
+            ok_json(&ApiResponse::success(&report, &ctx.request_id))
         }
-        Err(e) => err_json(500, "INTERNAL_ERROR", &sanitize_error(&e)),
-    }
+        Err(e) => {
+            let msg = sanitize_error(&e);
+            if msg.contains("NotFound") || msg.contains("not found") {
+                err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name))
+            } else {
+                err_json(500, "INTERNAL_ERROR", &msg)
+            }
+        }
+    };
 }
 
 // ── Clone, Pause, Unpause, Migrate, Update, VM Events ──────
@@ -2139,82 +1548,35 @@ pub(super) async fn migrate_vm_handler(
     } else {
         serde_json::from_slice(&body).unwrap_or_default()
     };
-    if crate::api::vm_backend::selected() != crate::api::vm_backend::BackendKind::KubeVirt {
-        let client = { state.read().await.kube_client.clone() };
-        let mreq = crate::api::vm_backend::MigrateRequest {
-            target_node: req.target_hostname,
-            strategy: req.strategy,
-            force: req.force,
-            options: req.options,
-        };
-        return match VmBackend::for_client(&client)
-            .migrate(&ns, &name, &mreq)
-            .await
-        {
-            Ok(migration) => {
-                let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/migrate");
-                ok_json(&ApiResponse::success(
-                    &serde_json::json!({
-                        "message": format!("Migration initiated for VM '{}'", name),
-                        "migration": migration,
-                    }),
-                    &ctx.request_id,
-                ))
-            }
-            Err(e) => match e.downcast_ref::<crate::api::vm_backend::MigrationBlocked>() {
-                Some(b) => err_json(409, "MIGRATION_BLOCKED", &b.0),
-                None => {
-                    let msg = sanitize_error(&e);
-                    err_json(status_for_sanitized_error(&msg), "MIGRATE_FAILED", &msg)
-                }
-            },
-        };
-    }
-    let mut opts = MigrateVmOptions {
-        added_node_selector: req.added_node_selector,
-        priority: req.priority,
-    };
-    if let Some(host) = req.target_hostname {
-        let mut m = opts.added_node_selector.take().unwrap_or_default();
-        m.insert("kubernetes.io/hostname".to_string(), host);
-        opts.added_node_selector = Some(m);
-    }
-    let mopts = if opts.added_node_selector.is_none() && opts.priority.is_none() {
-        None
-    } else {
-        Some(opts)
-    };
     let client = { state.read().await.kube_client.clone() };
-    // Eligibility gate: a passthrough-GPU VM (or one KubeVirt itself marks
-    // non-migratable) would otherwise enter a doomed migration loop. A
-    // failed *probe* never blocks — only a definitive "not eligible" does.
-    if !req.force {
-        if let Ok(elig) = client
-            .migration_eligibility(
-                &ns,
-                &name,
-                crate::kube::migration_guard::ClusterMigrationCaps::from_env(),
-            )
-            .await
-        {
-            if !elig.eligible {
-                return migration_blocked_json(&name, &elig);
-            }
-        }
-    }
-    match client.migrate_vm(&ns, &name, mopts).await {
-        Ok(_) => {
+    let mreq = crate::api::vm_backend::MigrateRequest {
+        target_node: req.target_hostname,
+        strategy: req.strategy,
+        force: req.force,
+        options: req.options,
+    };
+    return match VmBackend::for_client(&client)
+        .migrate(&ns, &name, &mreq)
+        .await
+    {
+        Ok(migration) => {
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/migrate");
             ok_json(&ApiResponse::success(
-                &serde_json::json!({"message": format!("Migration initiated for VM '{}'", name)}),
+                &serde_json::json!({
+                    "message": format!("Migration initiated for VM '{}'", name),
+                    "migration": migration,
+                }),
                 &ctx.request_id,
             ))
         }
-        Err(e) => {
-            let msg = sanitize_error(&e);
-            err_json(status_for_sanitized_error(&msg), "MIGRATE_FAILED", &msg)
-        }
-    }
+        Err(e) => match e.downcast_ref::<crate::api::vm_backend::MigrationBlocked>() {
+            Some(b) => err_json(409, "MIGRATION_BLOCKED", &b.0),
+            None => {
+                let msg = sanitize_error(&e);
+                err_json(status_for_sanitized_error(&msg), "MIGRATE_FAILED", &msg)
+            }
+        },
+    };
 }
 
 pub(super) async fn list_vm_migrations_handler(
@@ -2336,7 +1698,7 @@ pub(super) async fn vm_volume_status_handler(
         return resp;
     }
     let client = { state.read().await.kube_client.clone() };
-    match client.get_vmi_volume_status_json(&ns, &name).await {
+    match VmBackend::for_client(&client).volume_status(&ns, &name).await {
         Ok(v) => {
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/volumes/status");
             ok_json(&ApiResponse::success(&v, &ctx.request_id))
@@ -2359,24 +1721,15 @@ pub(super) async fn vm_hotplug_volume_handler(
     if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
         return resp;
     }
-    // virtctl's addvolume has no way to give the hotplugged volume an
-    // internal label distinct from the PVC it references (see
-    // add_vm_volume) — `--volume-name` must literally be the PVC's own
-    // name. Reject up front rather than silently ignoring volume_name.
-    if req.volume_name != req.pvc_name {
-        return err_json(
-            400,
-            "INVALID_VOLUME_NAME",
-            "volume_name must equal pvc_name — virtctl addvolume can only reference a \
-             volume by its actual PVC name, it has no separate internal-label flag",
-        );
-    }
     let client = { state.read().await.kube_client.clone() };
-    match client.add_vm_volume(&ns, &name, &req.pvc_name).await {
+    match VmBackend::for_client(&client)
+        .attach_disk(&ns, &name, &req.volume_name, &req.pvc_name)
+        .await
+    {
         Ok(()) => {
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/volumes/hotplug");
             ok_json(&ApiResponse::success(
-                &serde_json::json!({"message": "virtctl addvolume invoked"}),
+                &serde_json::json!({"message": "disk attached"}),
                 &ctx.request_id,
             ))
         }
@@ -2401,11 +1754,14 @@ pub(super) async fn vm_hotremove_volume_handler(
         return resp;
     }
     let client = { state.read().await.kube_client.clone() };
-    match client.remove_vm_volume(&ns, &name, &req.volume_name).await {
+    match VmBackend::for_client(&client)
+        .detach_disk(&ns, &name, &req.volume_name)
+        .await
+    {
         Ok(()) => {
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/volumes/hotremove");
             ok_json(&ApiResponse::success(
-                &serde_json::json!({"message": "virtctl removevolume invoked"}),
+                &serde_json::json!({"message": "disk detached"}),
                 &ctx.request_id,
             ))
         }
@@ -2427,10 +1783,8 @@ pub(super) async fn vm_serial_console_hint_handler(
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/console/serial");
     ok_json(&ApiResponse::success(
         &serde_json::json!({
-            "virtctl": format!("virtctl console {} -n {}", name, ns),
-            "kubectl": format!("kubectl console -n {} vmi/{}  (if your cluster provides the kubectl console plugin)", ns, name),
             "websocket": format!("/api/v1/vms/{}/{}/serial?ticket=<ticket from POST /api/v1/ws/ticket> (same host as dashboard; subprotocol binary)", ns, name),
-            "note": "Interactive serial uses the dashboard Serial button or this WebSocket URL; requires a running VMI."
+            "note": "Interactive serial uses the dashboard Serial button or this WebSocket URL; requires a running Machine."
         }),
         &ctx.request_id,
     ))
@@ -2451,8 +1805,8 @@ pub(super) async fn update_vm_handler(
         return resp;
     }
     let client = { state.read().await.kube_client.clone() };
-    match client
-        .update_vm_resources(&ns, &name, req.cpus, req.memory.as_deref())
+    match VmBackend::for_client(&client)
+        .hotplug(&ns, &name, req.cpus, req.memory.as_deref())
         .await
     {
         Ok(_) => {
@@ -2748,11 +2102,9 @@ pub(super) struct CreateVmImageReq {
     infer: bool,
 }
 
-#[cfg(feature = "kairon")]
 use crate::api::handlers::machine_images::{KIND_DISK, KIND_ISO};
 
 /// 400 unless `name` is a Kairon `MachineImage` of `kind`.
-#[cfg(feature = "kairon")]
 async fn check_kairon_catalog_image(
     state: &SharedState,
     name: &str,
@@ -2784,21 +2136,12 @@ async fn check_kairon_catalog_image(
 /// Kairon install media and PVC root disk: `iso` turns the root into a blank
 /// disk with the ISO (and drivers) attached; `root_volume` puts the root disk
 /// on a PVC that Kairon seeds.
-#[cfg(feature = "kairon")]
 async fn apply_kairon_install_media(
     state: &SharedState,
     req: &CreateVmRequest,
     config: &mut crate::config::VMConfig,
 ) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
     use crate::config::{DiskConfig, DiskDeviceType, DiskSource};
-    if !crate::api::vm_backend::is_kairon() {
-        return Err(err_json(
-            400,
-            "KAIRON_REQUIRED",
-            "iso, driver_iso and root_volume need the Kairon backend; on KubeVirt upload \
-             install media with POST /api/v1/images/upload",
-        ));
-    }
     let catalog_cd = |name: &str, iso: &str| DiskConfig {
         name: name.into(),
         size: "0".into(),
@@ -2871,67 +2214,8 @@ async fn apply_kairon_install_media(
     Ok(())
 }
 
-#[cfg(not(feature = "kairon"))]
-async fn apply_kairon_install_media(
-    _state: &SharedState,
-    _req: &CreateVmRequest,
-    _config: &mut crate::config::VMConfig,
-) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
-    Err(err_json(
-        400,
-        "KAIRON_REQUIRED",
-        "iso, driver_iso and root_volume need a Kairon-enabled build",
-    ))
-}
-
 /// Namespace holding the golden-image catalog when the caller doesn't say.
 pub(super) const DEFAULT_IMAGE_NAMESPACE: &str = "vm-images";
-
-/// Resolve the actual size of a golden image's backing PVC, so a caller
-/// who omits `disk_size` doesn't inherit the template's container-disk
-/// placeholder ("0" — see `add_container_disk`, "container disks don't
-/// need size") as the clone's target size. CDI rejects a zero-or-less
-/// storage request outright ("Storage size can't be equal or less than
-/// zero"), and separately requires the clone target to be >= the source,
-/// so matching the source's own size is the only value that always works.
-pub(super) async fn resolve_golden_image_size(
-    client: &kube::Client,
-    name: &str,
-    namespace: &str,
-    from_pvc: bool,
-) -> Option<String> {
-    use kube::Api;
-    use kube::api::{ApiResource, DynamicObject};
-    let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), namespace);
-    let (pvc_name, pvc_ns) = if from_pvc {
-        (name.to_string(), namespace.to_string())
-    } else {
-        let ar = ApiResource {
-            group: "cdi.kubevirt.io".to_string(),
-            version: "v1beta1".to_string(),
-            api_version: "cdi.kubevirt.io/v1beta1".to_string(),
-            kind: "DataSource".to_string(),
-            plural: "datasources".to_string(),
-        };
-        let ds_api: Api<DynamicObject> = Api::namespaced_with(client.clone(), namespace, &ar);
-        let ds = ds_api.get(name).await.ok()?;
-        let src = ds.data.get("spec")?.get("source")?.get("pvc")?;
-        let src_name = src.get("name")?.as_str()?.to_string();
-        let src_ns = src
-            .get("namespace")
-            .and_then(|n| n.as_str())
-            .unwrap_or(namespace)
-            .to_string();
-        (src_name, src_ns)
-    };
-    let pvc_api: Api<PersistentVolumeClaim> = if pvc_ns == namespace {
-        pvc_api
-    } else {
-        Api::namespaced(client.clone(), &pvc_ns)
-    };
-    let pvc = pvc_api.get(&pvc_name).await.ok()?;
-    Some(pvc.spec?.resources?.requests?.get("storage")?.0.clone())
-}
 
 pub(super) fn default_allow_internet() -> bool {
     true
@@ -3099,29 +2383,20 @@ pub(super) async fn create_vm_handler(
     let mut config = builder.build();
 
     if let Some(it_name) = req.instance_type.as_deref().filter(|s| !s.is_empty()) {
-        #[cfg(feature = "kairon")]
-        if vm_backend::is_kairon() {
-            let kc = { state.read().await.kube_client.client() };
-            let explicit = req.cpus.is_some() || req.memory.is_some() || req.profile.is_some();
-            if let Err((code, msg)) = crate::api::handlers::instance_types::apply_instance_type(
-                &kc,
-                ns,
-                it_name,
-                &mut config,
-                explicit,
-            )
-            .await
-            {
-                return err_json(code, "INVALID_INSTANCE_TYPE", &msg);
-            }
-        } else {
-            return err_json(
-                501,
-                "INSTANCE_TYPE_UNSUPPORTED",
-                "instance_type needs the Kairon backend",
-            );
+        let kc = { state.read().await.kube_client.client() };
+        let explicit = req.cpus.is_some() || req.memory.is_some() || req.profile.is_some();
+        if let Err((code, msg)) = crate::api::handlers::instance_types::apply_instance_type(
+            &kc,
+            ns,
+            it_name,
+            &mut config,
+            explicit,
+        )
+        .await
+        {
+            return err_json(code, "INVALID_INSTANCE_TYPE", &msg);
         }
-        #[cfg(not(feature = "kairon"))]
+        } else {
         return err_json(
             501,
             "INSTANCE_TYPE_UNSUPPORTED",
@@ -3131,32 +2406,29 @@ pub(super) async fn create_vm_handler(
 
     // Kairon: remember the template (package presets depend on the OS) and carry the requested
     // network access to the backend, validated now so a typo is a 422 and not a half-made VM.
-    #[cfg(feature = "kairon")]
-    if vm_backend::is_kairon() {
-        if let Some(tpl) = &req.template {
-            config
-                .annotations
-                .insert(crate::kairon::egress::ANN_TEMPLATE.to_string(), tpl.clone());
-        }
-        if let Some(raw) = &req.network_access {
-            let parsed: Result<crate::kairon::egress::NetworkAccessRequest, _> =
-                serde_json::from_value(raw.clone());
-            let checked = parsed.map_err(|e| e.to_string()).and_then(|na| {
-                na.resolve(
-                    &crate::api::handlers::network_access::platform_endpoints(),
-                    req.template.as_deref(),
-                )
-                .map(|_| na)
-            });
-            match checked {
-                Ok(na) => {
-                    config.annotations.insert(
-                        crate::kairon::egress::ANN_NETWORK_ACCESS.to_string(),
-                        serde_json::to_string(&na).unwrap_or_default(),
-                    );
-                }
-                Err(e) => return err_json(422, "INVALID_NETWORK_ACCESS", &e),
+    if let Some(tpl) = &req.template {
+        config
+            .annotations
+            .insert(crate::kairon::egress::ANN_TEMPLATE.to_string(), tpl.clone());
+    }
+    if let Some(raw) = &req.network_access {
+        let parsed: Result<crate::kairon::egress::NetworkAccessRequest, _> =
+            serde_json::from_value(raw.clone());
+        let checked = parsed.map_err(|e| e.to_string()).and_then(|na| {
+            na.resolve(
+                &crate::api::handlers::network_access::platform_endpoints(),
+                req.template.as_deref(),
+            )
+            .map(|_| na)
+        });
+        match checked {
+            Ok(na) => {
+                config.annotations.insert(
+                    crate::kairon::egress::ANN_NETWORK_ACCESS.to_string(),
+                    serde_json::to_string(&na).unwrap_or_default(),
+                );
             }
+            Err(e) => return err_json(422, "INVALID_NETWORK_ACCESS", &e),
         }
     }
 
@@ -3199,39 +2471,14 @@ pub(super) async fn create_vm_handler(
         // PVC instead of silently shipping an unusable "0" — CDI also
         // requires the clone target to be >= the source, so matching it
         // is the only value that's always valid.
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            if let Err(resp) = check_kairon_catalog_image(&state, &img.name, KIND_DISK).await {
-                return resp;
-            }
-            // Kairon sizes from the image (or its MachineImage defaults); a
-            // template's size would be sent as diskSize and may be too small.
-            if !disk_size_explicit {
-                if let Some(disk) = config.disks.first_mut() {
-                    disk.size = "0".into();
-                }
-            }
+        if let Err(resp) = check_kairon_catalog_image(&state, &img.name, KIND_DISK).await {
+            return resp;
         }
-        if !disk_size_explicit && !crate::api::vm_backend::is_kairon() {
-            let client = { state.read().await.kube_client.client() };
-            match resolve_golden_image_size(&client, &img.name, &img_ns, img.from_pvc).await {
-                Some(size) => {
-                    if let Some(disk) = config.disks.first_mut() {
-                        disk.size = size;
-                    }
-                }
-                None => {
-                    return err_json(
-                        400,
-                        "INVALID_IMAGE",
-                        &format!(
-                            "could not resolve a size for image '{}' in namespace '{}' \
-                             (DataSource/source PVC not found or not yet bound) — pass \
-                             disk_size explicitly",
-                            img.name, img_ns
-                        ),
-                    );
-                }
+        // Kairon sizes from the image (or its MachineImage defaults); a
+        // template's size would be sent as diskSize and may be too small.
+        if !disk_size_explicit {
+            if let Some(disk) = config.disks.first_mut() {
+                disk.size = "0".into();
             }
         }
         let Some(root) = config.disks.first_mut() else {
@@ -3305,10 +2552,8 @@ pub(super) async fn create_vm_handler(
     }
 
     // Kairon NAT machines have no routable guest IP, so SSH needs a creation-time hostfwd.
-    #[cfg(feature = "kairon")]
     let mut ssh_forward: Option<(u16, Option<String>)> = None;
-    #[cfg(feature = "kairon")]
-    if vm_backend::is_kairon() && wants_auto_ssh_forward(&config) {
+    if wants_auto_ssh_forward(&config) {
         let kc = { state.read().await.kube_client.client() };
         match kube::Api::<crate::kairon::Machine>::all(kc)
             .list(&Default::default())
@@ -3480,34 +2725,12 @@ pub(super) async fn create_vm_handler(
             } else {
                 false
             };
-            // The egress policy selects virt-launcher pods, which only exist on KubeVirt.
-            let internet = if req.allow_internet && backend.kind() == BackendKind::KubeVirt {
-                match vm_internet::ensure_vm_internet_egress(&client.client(), ns, &req.name).await
-                {
-                    Ok(st) => serde_json::to_value(&st).unwrap_or(serde_json::Value::Null),
-                    Err(e) => {
-                        log::warn!(
-                            "VM '{}' created but internet egress policy failed: {}",
-                            req.name,
-                            e
-                        );
-                        serde_json::json!({
-                            "applied": false,
-                            "error": sanitize_error(&e),
-                        })
-                    }
-                }
-            } else {
-                serde_json::json!({ "applied": false, "skipped": true })
-            };
+            let internet = serde_json::json!({ "applied": false, "skipped": true });
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms");
-            #[cfg(feature = "kairon")]
             let (ssh_port, ssh_user) = match &ssh_forward {
                 Some((p, u)) => (Some(*p), u.clone()),
                 None => (None, None),
             };
-            #[cfg(not(feature = "kairon"))]
-            let (ssh_port, ssh_user): (Option<u16>, Option<String>) = (None, None);
             ok_json(&ApiResponse::success(
                 &serde_json::json!({
                     "message": format!("VM '{}' created{}", req.name, if started { " and started" } else { "" }),
@@ -3541,7 +2764,6 @@ pub(super) async fn create_vm_handler(
 
 /// Cloud-init carries SSH keys, the machine is on pod/NAT networking, and nothing already
 /// forwards guest port 22.
-#[cfg(feature = "kairon")]
 fn wants_auto_ssh_forward(config: &crate::config::VMConfig) -> bool {
     use crate::config::NetworkType;
     let has_keys = config.cloud_init.as_ref().is_some_and(|ci| {
@@ -3560,7 +2782,6 @@ fn wants_auto_ssh_forward(config: &crate::config::VMConfig) -> bool {
     has_keys && nat && !has_forward
 }
 
-#[cfg(feature = "kairon")]
 fn ssh_forward_expose(host_port: u16) -> crate::config::VmExposeConfig {
     crate::config::VmExposeConfig {
         enabled: true,
@@ -3575,7 +2796,7 @@ fn ssh_forward_expose(host_port: u16) -> crate::config::VmExposeConfig {
     }
 }
 
-#[cfg(all(test, feature = "kairon"))]
+#[cfg(test)]
 mod ssh_forward_tests {
     use super::*;
 

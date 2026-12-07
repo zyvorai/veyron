@@ -56,31 +56,17 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAllVerifier {
     }
 }
 
-/// `VEYRON_KUBEVIRT_WS_INSECURE_TLS=1|true` opts out of verifying the Kubernetes
-/// API server certificate on the legacy KubeVirt console proxy.
-pub(super) fn kubevirt_ws_insecure_tls() -> bool {
-    flag_enabled(
-        std::env::var("VEYRON_KUBEVIRT_WS_INSECURE_TLS")
-            .ok()
-            .as_deref(),
-    )
-}
-
-fn flag_enabled(v: Option<&str>) -> bool {
-    v.is_some_and(|v| v.trim() == "1" || v.trim().eq_ignore_ascii_case("true"))
-}
-
-/// TLS connector for the upstream Kubernetes API WebSocket. Verifies the server
+/// TLS connector for the upstream kairon-node relay WebSocket. Verifies the server
 /// certificate by default: against the cluster CA (`roots`, DER, from the
 /// kube config / service account) when present, else the default trust store
 /// (`None`). `insecure` skips verification entirely.
-pub(super) fn kubevirt_ws_connector(
+pub(super) fn ws_connector(
     roots: Option<&[Vec<u8>]>,
     insecure: bool,
 ) -> Option<tokio_tungstenite::Connector> {
     if insecure {
         log::warn!(
-            "VEYRON_KUBEVIRT_WS_INSECURE_TLS is set: the KubeVirt console proxy does not verify the Kubernetes API certificate"
+            "VEYRON_KAIRON_NODE_TLS_INSECURE is set: the console proxy does not verify the kairon-node relay certificate"
         );
         let cfg = rustls::ClientConfig::builder()
             .dangerous()
@@ -177,17 +163,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flag_parsing() {
-        assert!(flag_enabled(Some("1")) && flag_enabled(Some("TRUE")));
-        assert!(!flag_enabled(None) && !flag_enabled(Some("0")) && !flag_enabled(Some("")));
-    }
-
-    #[test]
-    fn kubevirt_connector_verifies_by_default() {
+    fn connector_verifies_by_default() {
         // default trust store: no custom connector
-        assert!(kubevirt_ws_connector(None, false).is_none());
+        assert!(ws_connector(None, false).is_none());
         // cluster CA given: a verifying connector (never the accept-all one)
-        assert!(kubevirt_ws_connector(Some(&[vec![1, 2, 3]]), false).is_some());
-        assert!(kubevirt_ws_connector(None, true).is_some());
+        assert!(ws_connector(Some(&[vec![1, 2, 3]]), false).is_some());
+        assert!(ws_connector(None, true).is_some());
     }
 }
