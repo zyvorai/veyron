@@ -1656,3 +1656,17 @@ Object.assign(api, {
   approvePlan: async (id) =>
     unwrap(await request(`${COPILOT}/plans/${encodeURIComponent(id)}/approve`, { method: 'POST' })),
 });
+
+/** First-run setup wizard. Public until setup completes; after the code check it sends the setup token. */
+const setupHeaders = (token) => (token ? { 'X-Setup-Token': token } : {});
+const setupPost = (path, body, token) =>
+  request(`/api/v1/setup/${path}`, { method: 'POST', body: JSON.stringify(body || {}), headers: setupHeaders(token), skipAuth: true });
+export const setupApi = {
+  status: () => request('/api/v1/setup/status', { skipAuth: true, timeout: HEALTH_TIMEOUT_MS }),
+  verify: (code) => setupPost('verify', { code }),
+  organization: (token, body) => setupPost('organization', body, token),
+  admin: (token, body) => setupPost('admin', body, token),
+  backup: (token, body) => setupPost('backup', body, token),
+  backupTest: (token, body) => setupPost('backup/test', body, token),
+  complete: (token) => setupPost('complete', {}, token),
+};

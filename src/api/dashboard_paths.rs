@@ -5,7 +5,30 @@
 
 /// Routes reachable without an API key (health, guestkit bootstrap, auth, console shell).
 pub fn is_auth_exempt_path(path: &str) -> bool {
-    path == "/api/v1/health"
+    is_auth_exempt_path_with(path, setup_open())
+}
+
+static SETUP_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether the first-run setup routes are reachable without a key. Starts open (the handlers
+/// themselves answer 403 once setup is complete) and is closed for good as soon as the setup
+/// module learns that setup is finished.
+pub fn setup_open() -> bool {
+    SETUP_OPEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn set_setup_open(open: bool) {
+    SETUP_OPEN.store(open, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// `/api/v1/setup/*` (and the `/api/v1/veyron/` alias).
+pub fn is_setup_path(path: &str) -> bool {
+    path.starts_with("/api/v1/setup/") || path.starts_with("/api/v1/veyron/setup/")
+}
+
+pub fn is_auth_exempt_path_with(path: &str, setup_open: bool) -> bool {
+    (setup_open && is_setup_path(path))
+        || path == "/api/v1/health"
         || path == "/api/v1/platform/guestkit/binary"
         || path == "/api/v1/auth/oidc/config"
         || path == "/api/v1/auth/oidc/token"
@@ -127,6 +150,20 @@ pub fn is_ai_rate_limited_path(path: &str, method: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_routes_are_exempt_only_while_setup_is_open() {
+        for p in [
+            "/api/v1/setup/status",
+            "/api/v1/setup/verify",
+            "/api/v1/veyron/setup/admin",
+        ] {
+            assert!(is_auth_exempt_path_with(p, true), "{p}");
+            assert!(!is_auth_exempt_path_with(p, false), "{p}");
+        }
+        assert!(!is_auth_exempt_path_with("/api/v1/setupx/y", true));
+        assert!(!is_auth_exempt_path_with("/api/v1/vms", true));
+    }
 
     #[test]
     fn auth_exempt_includes_health_and_auth() {
