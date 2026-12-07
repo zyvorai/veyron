@@ -8,6 +8,7 @@ import { api } from './api.js';
 import { canAct, canMutate } from './roles.js';
 import { VmGuest, VmDisks, VmRelay } from './VmExtras.jsx';
 import { VmNetworkAccess } from './NetworkAccess.jsx';
+import { VmResize } from './VmResize.jsx';
 
 export const ACT = {
   start: ['Start', Play],
@@ -299,6 +300,8 @@ function VmOps({ row, onDone }) {
           Remediate drift
         </button>
       </div>
+
+      <VmResize row={row} onDone={onDone} />
 
       <div className="ops-block">
         <h4>

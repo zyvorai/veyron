@@ -680,6 +680,14 @@ export const api = {
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/rdp-expose`, {
       method: 'DELETE',
     }),
+  getVmResize: (ns, name) =>
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/resize`),
+  resizeVm: (ns, name, body) =>
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/resize`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      timeout: 150_000,
+    }),
   hotplugVm: (ns, name, { sockets, memory } = {}) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/hotplug`, {
       method: 'POST',
