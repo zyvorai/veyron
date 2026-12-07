@@ -2285,6 +2285,11 @@ pub(super) struct CreateVmRequest {
     /// preset (`VEYRON_VM_DEFAULT_EGRESS_PRESET`), so the guest agent can reach Veyron.
     #[serde(default)]
     network_access: Option<serde_json::Value>,
+    /// Kairon: size the VM from a `MachineInstanceType` (see `GET /instance-types`). Built-in
+    /// sizes such as `u1.large` are installed into the namespace on first use. An explicit
+    /// `cpus`/`memory` in the same request overrides the type's size.
+    #[serde(default)]
+    instance_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2686,6 +2691,37 @@ pub(super) async fn create_vm_handler(
     }
 
     let mut config = builder.build();
+
+    if let Some(it_name) = req.instance_type.as_deref().filter(|s| !s.is_empty()) {
+        #[cfg(feature = "kairon")]
+        if vm_backend::is_kairon() {
+            let kc = { state.read().await.kube_client.client() };
+            let explicit = req.cpus.is_some() || req.memory.is_some() || req.profile.is_some();
+            if let Err((code, msg)) = crate::api::handlers::instance_types::apply_instance_type(
+                &kc,
+                ns,
+                it_name,
+                &mut config,
+                explicit,
+            )
+            .await
+            {
+                return err_json(code, "INVALID_INSTANCE_TYPE", &msg);
+            }
+        } else {
+            return err_json(
+                501,
+                "INSTANCE_TYPE_UNSUPPORTED",
+                "instance_type needs the Kairon backend",
+            );
+        }
+        #[cfg(not(feature = "kairon"))]
+        return err_json(
+            501,
+            "INSTANCE_TYPE_UNSUPPORTED",
+            "instance_type needs the Kairon backend",
+        );
+    }
 
     // Kairon: remember the template (package presets depend on the OS) and carry the requested
     // network access to the backend, validated now so a typo is a 422 and not a half-made VM.

@@ -18,6 +18,7 @@ pub mod types;
 pub mod advisor;
 pub mod defaults;
 pub mod egress;
+pub mod instance_types;
 pub mod maintenance;
 pub mod rebalance;
 pub mod resize;

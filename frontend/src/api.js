@@ -688,6 +688,16 @@ export const api = {
       body: JSON.stringify(body),
       timeout: 150_000,
     }),
+  listInstanceTypes: (namespace = 'default') =>
+    request(`/api/v1/instance-types?namespace=${encodeURIComponent(namespace)}`),
+  seedInstanceTypes: (namespace = 'default') =>
+    request('/api/v1/instance-types/seed', { method: 'POST', body: JSON.stringify({ namespace }) }),
+  createInstanceType: (body) =>
+    request('/api/v1/instance-types', { method: 'POST', body: JSON.stringify(body) }),
+  deleteInstanceType: (name, namespace = 'default') =>
+    request(`/api/v1/instance-types/${encodeURIComponent(name)}?namespace=${encodeURIComponent(namespace)}`, {
+      method: 'DELETE',
+    }),
   hotplugVm: (ns, name, { sockets, memory } = {}) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/hotplug`, {
       method: 'POST',
