@@ -46,3 +46,15 @@ export function resizeBody(cur, target, mode) {
   if (target.memory && parseBytes(target.memory) !== parseBytes(cur.memory)) body.memory = target.memory.trim();
   return body;
 }
+
+/**
+ * Status line under the resize fields. Empty until the user changes a field: untouched fields equal
+ * the current size by construction, and "That is the current size." shown unprompted reads as a stray
+ * error next to unrelated controls.
+ */
+export function resizeNote(cur, preview, cpus, memory) {
+  if (!cur || !preview) return '';
+  const dirty = String(cpus) !== String(cur.cpus) || String(memory).trim() !== String(cur.memory);
+  if (!dirty) return '';
+  return preview.ok ? preview.hint : preview.reason;
+}

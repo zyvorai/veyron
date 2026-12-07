@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Maximize2 } from 'lucide-react';
 import { api } from './api.js';
-import { previewResize, resizeBody } from './resize.js';
+import { previewResize, resizeBody, resizeNote } from './resize.js';
 import { askConfirm } from './Dialogs.jsx';
 
 const errText = (e) => (e?.status === 501 ? 'Resize needs the Kairon backend.' : e?.message || String(e));
@@ -37,6 +37,7 @@ export function VmResize({ row, onDone }) {
 
   const target = useMemo(() => ({ cpus: parseInt(cpus, 10) || undefined, memory: memory.trim() }), [cpus, memory]);
   const preview = cur ? previewResize(cur, cur.running, target) : null;
+  const note = resizeNote(cur, preview, cpus, memory);
 
   const apply = async () => {
     if (!preview?.ok) return;
@@ -83,9 +84,11 @@ export function VmResize({ row, onDone }) {
               <input value={memory} onChange={(e) => setMemory(e.target.value)} placeholder="4Gi" />
             </label>
           </div>
-          <p className="ops-hint" role="status">
-            {preview?.ok ? preview.hint : preview?.reason}
-          </p>
+          {note && (
+            <p className="ops-hint" role="status">
+              {note}
+            </p>
+          )}
           <button className="btn sm primary" disabled={busy || !preview?.ok} onClick={apply}>
             {busy ? 'Resizing…' : preview?.ok && preview.restart ? 'Resize and restart' : 'Resize'}
           </button>
