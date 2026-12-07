@@ -707,3 +707,21 @@ table.vt { width: 100%; border-collapse: collapse; font-size: 14px; user-select:
 .plan-inbox-main b { font-size:13px; overflow-wrap:anywhere; }
 .plan-inbox-main small, .plan-inbox-note { color:var(--soft, #8e8e93); font-size:12px; }
 .plan-inbox-note { display:block; margin-top:8px; }
+
+/* Inspector YAML tab */
+.yaml-tab { display: grid; gap: 8px; }
+.yaml-edit { width: 100%; min-height: 260px; resize: vertical; font-size: 12px; line-height: 1.5; padding: 10px; border-radius: 10px; border: 1px solid var(--hairline-1); background: var(--fill-tertiary); color: var(--text-primary); tab-size: 2; white-space: pre; }
+.yaml-edit:focus { outline: none; border-color: var(--accent); }
+.yaml-hint { color: var(--ink-3); font-size: 11px; }
+.yaml-msg { margin: 0; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.yaml-msg.err { color: var(--danger); }
+.yaml-msg.ok { color: var(--green); }
+.yaml-changes { margin: 0; padding-left: 16px; font-size: 12px; }
+.yaml-changes s { color: var(--ink-3); }
+.yaml-diff { border-radius: 10px; border: 1px solid var(--hairline-1); font-size: 11px; max-height: 220px; overflow: auto; }
+.yaml-diff-h { padding: 4px 8px; color: var(--ink-3); border-bottom: 1px solid var(--hairline-1); }
+.yaml-ln { padding: 0 8px; white-space: pre-wrap; word-break: break-all; }
+.yaml-ln.add { background: color-mix(in srgb, var(--green) 14%, transparent); }
+.yaml-ln.del { background: var(--danger-bg); }
+.yaml-gap { padding: 0 8px; color: var(--ink-3); }
+.yaml-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }

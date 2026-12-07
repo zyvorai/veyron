@@ -8,6 +8,7 @@ import { api } from './api.js';
 import { canAct, canMutate } from './roles.js';
 import { VmGuest, VmDisks, VmRelay } from './VmExtras.jsx';
 import { VmNetworkAccess } from './NetworkAccess.jsx';
+import { VmYaml } from './VmYaml.jsx';
 
 export const ACT = {
   start: ['Start', Play],
@@ -454,7 +455,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
       : [['Events', loadingExtra ? 'Loading…' : 'No recent events']];
 
   const isVm = res.kind === 'VirtualMachine';
-  const tabNames = isVm ? ['Info', 'Events', 'Guest', 'Network', ...(canMutate(role) ? ['Ops'] : [])] : ['Info', 'Events'];
+  const tabNames = isVm ? ['Info', 'Events', 'Guest', 'Network', ...(canMutate(role) ? ['YAML', 'Ops'] : [])] : ['Info', 'Events'];
   const acts = resolveActs(res, row).filter((a) => canAct(role, a));
   const primary = acts.slice(0, 4);
   const more = acts.slice(4);
@@ -519,6 +520,8 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
         <VmOps row={row} onDone={(l) => onOpsDone?.(l)} />
       ) : tab === 'Guest' && isVm ? (
         <VmGuest row={row} />
+      ) : tab === 'YAML' && isVm ? (
+        <VmYaml row={row} role={role} onDone={(l) => onOpsDone?.(l)} />
       ) : tab === 'Network' && isVm ? (
         <VmNetworkAccess row={row} />
       ) : (
