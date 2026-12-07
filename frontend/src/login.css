@@ -203,3 +203,90 @@
 @media (max-width: 760px) {
   .login-story { grid-template-columns: 1fr; gap: 20px; }
 }
+
+/* ── Dark aurora sign-in ─────────────────────────────────────────────────────────────────────────────────────── */
+.login-shell[data-theme="dark"] { background: #050912; color: #e8eefc; }
+.login-shell[data-theme="dark"]::before { display: none; }
+.login-aurora { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.login-aurora::after {
+  content: ""; position: absolute; inset: 0;
+  background-image: linear-gradient(rgba(148, 197, 255, 0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(148, 197, 255, 0.06) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse at 50% 38%, #000 0%, transparent 70%);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 38%, #000 0%, transparent 70%);
+}
+.login-aurora i { position: absolute; width: 56vmax; height: 56vmax; border-radius: 50%; filter: blur(90px); opacity: 0.5; }
+.login-aurora i:nth-child(1) { left: -18vmax; top: -22vmax; background: radial-gradient(circle, #14b8a6, transparent 65%); }
+.login-aurora i:nth-child(2) { right: -20vmax; top: 6vmax; background: radial-gradient(circle, #6366f1, transparent 65%); }
+.login-aurora i:nth-child(3) { left: 22vmax; bottom: -34vmax; background: radial-gradient(circle, #0ea5e9, transparent 65%); opacity: 0.38; }
+@media (prefers-reduced-motion: no-preference) {
+  .login-aurora i:nth-child(1) { animation: auroraA 22s ease-in-out infinite alternate; }
+  .login-aurora i:nth-child(2) { animation: auroraB 28s ease-in-out infinite alternate; }
+  .login-aurora i:nth-child(3) { animation: auroraA 34s ease-in-out infinite alternate-reverse; }
+  .veyron-mark-vm { animation: vmPulse 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  .login-info, .login-card, .login-story > div { animation: loginRise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .login-card { animation-delay: 0.12s; }
+  .login-story > div:nth-child(2) { animation-delay: 0.08s; }
+  .login-story > div:nth-child(3) { animation-delay: 0.16s; }
+}
+@keyframes auroraA { to { transform: translate(8vmax, 6vmax) scale(1.12); } }
+@keyframes auroraB { to { transform: translate(-9vmax, 8vmax) scale(0.92); } }
+@keyframes vmPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.72; transform: scale(0.88); } }
+@keyframes loginRise { from { opacity: 0; transform: translateY(14px); } }
+
+.veyron-lockup { display: inline-flex; align-items: center; gap: 16px; margin: 0 auto 22px; }
+.veyron-mark { display: block; flex: none; }
+.veyron-mark--glow { filter: drop-shadow(0 0 18px rgba(56, 189, 248, 0.45)); }
+.veyron-wordmark {
+  font-family: var(--font-display); font-size: 44px; font-weight: 700; letter-spacing: -0.035em; line-height: 1;
+  background: linear-gradient(100deg, #5eead4 0%, #7dd3fc 50%, #a5b4fc 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.login-shell[data-theme="dark"] .eyebrow { color: #7dd3fc; }
+.login-shell[data-theme="dark"] .login-info h1 { color: #f4f8ff; font-size: clamp(30px, 4.6vw, 52px); letter-spacing: -0.03em; }
+.login-shell[data-theme="dark"] .login-info p:not(.eyebrow) { color: #9fb0cc; }
+.login-status {
+  display: inline-flex !important; align-items: center; gap: 8px; margin-top: 22px !important;
+  padding: 6px 14px; border-radius: 999px; font-size: 13px !important; max-width: none !important;
+  background: rgba(148, 197, 255, 0.08); border: 1px solid rgba(148, 197, 255, 0.18); color: #b6c6e3 !important;
+}
+.login-status-dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; }
+.login-status--ok .login-status-dot { background: #34d399; box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.6); }
+.login-status--down .login-status-dot { background: #f87171; }
+@media (prefers-reduced-motion: no-preference) {
+  .login-status--ok .login-status-dot { animation: statusPing 2.4s ease-out infinite; }
+  .login-status--checking .login-status-dot { animation: vmPulse 1.2s ease-in-out infinite; }
+}
+@keyframes statusPing { 70% { box-shadow: 0 0 0 8px rgba(52, 211, 153, 0); } 100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); } }
+.login-shell[data-theme="dark"] .login-info p.login-host { color: #6f819f; }
+.login-shell[data-theme="dark"] .login-host code { color: #7dd3fc; }
+
+.login-shell[data-theme="dark"] .login-card {
+  background: linear-gradient(180deg, rgba(20, 32, 54, 0.78), rgba(10, 18, 34, 0.78));
+  backdrop-filter: blur(22px) saturate(1.3); -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  border: 1px solid rgba(148, 197, 255, 0.2);
+  box-shadow: 0 30px 80px rgba(2, 8, 23, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+.login-shell[data-theme="dark"] .login-card h1 { color: #f4f8ff; }
+.login-shell[data-theme="dark"] .siw { background: rgba(5, 10, 22, 0.55); border-color: rgba(148, 197, 255, 0.22); }
+.login-shell[data-theme="dark"] .siw:focus-within { border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22); }
+.login-shell[data-theme="dark"] .siw-field input { color: #f4f8ff; }
+.login-shell[data-theme="dark"] .siw-field label { color: #7f92b2; }
+.login-shell[data-theme="dark"] .siw-field--pass { border-top-color: rgba(148, 197, 255, 0.18); }
+.login-shell[data-theme="dark"] .siw-go { border-color: #7f92b2; color: #b6c6e3; }
+.login-shell[data-theme="dark"] .siw-go:hover:not(:disabled) { border-color: #38bdf8; color: #38bdf8; }
+.login-shell[data-theme="dark"] .siw-field input:not(:placeholder-shown) ~ .siw-go { border-color: transparent; background: linear-gradient(135deg, #2dd4bf, #38bdf8 55%, #818cf8); color: #04121f; }
+.login-shell[data-theme="dark"] .login-help { color: #9fb0cc; }
+.login-shell[data-theme="dark"] .login-cmd > span { color: #7f92b2; }
+
+.login-shell[data-theme="dark"] .login-story { border-top-color: rgba(148, 197, 255, 0.14); }
+.login-shell[data-theme="dark"] .login-story > div {
+  padding: 20px; border-radius: 18px; background: rgba(148, 197, 255, 0.045); border: 1px solid rgba(148, 197, 255, 0.12);
+  transition: border-color 0.25s, transform 0.25s, background 0.25s;
+}
+.login-shell[data-theme="dark"] .login-story > div:hover { border-color: rgba(125, 211, 252, 0.4); background: rgba(148, 197, 255, 0.08); transform: translateY(-3px); }
+.login-shell[data-theme="dark"] .login-story-name { color: #5eead4; }
+.login-shell[data-theme="dark"] .login-story b { color: #f4f8ff; }
+.login-shell[data-theme="dark"] .login-story p:not(.login-story-name) { color: #9fb0cc; }
+.login-shell[data-theme="dark"] .login-error { background: rgba(248, 113, 113, 0.12); border-color: rgba(248, 113, 113, 0.4); color: #fecaca; }
+@media (max-width: 520px) { .veyron-wordmark { font-size: 34px; } .login-shell { padding: 40px 16px; gap: 28px; } }

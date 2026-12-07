@@ -1,8 +1,11 @@
 /**
- * Centered sign-in composition — Netra / apple.com contract (../netra/web/src/components/Login.tsx).
+ * Centered sign-in composition on a dark aurora: the Veyron mark, a live control-plane status line (the public
+ * /api/v1/health), the sign-in card, then the product story.
  */
 import './login.css';
-import zyvorMark from './assets/zyvor-mark.svg';
+import { useEffect, useState } from 'react';
+import { VeyronWordmark } from './VeyronMark.jsx';
+import { api } from './api.js';
 
 export function PremiumLoginShell({
   productName = 'Veyron',
@@ -13,14 +16,36 @@ export function PremiumLoginShell({
   footer = null,
   children,
 }) {
+  const [health, setHealth] = useState({ state: 'checking' });
+  useEffect(() => {
+    let live = true;
+    api
+      .health()
+      .then((h) => live && setHealth({ state: 'ok', version: h?.version, ctx: h?.cluster_context }))
+      .catch(() => live && setHealth({ state: 'down' }));
+    return () => {
+      live = false;
+    };
+  }, []);
   const host = typeof window !== 'undefined' ? window.location.host || window.location.hostname : '';
   return (
-    <div className="login-shell" data-theme="light" data-testid="premium-login-shell">
+    <div className="login-shell" data-theme="dark" data-testid="premium-login-shell">
+      <div className="login-aurora" aria-hidden="true">
+        <i /><i /><i />
+      </div>
       <div className="login-info">
-        <img src={zyvorMark} className="login-logo" alt={productName} />
+        <VeyronWordmark size={64} title={productName} />
         <p className="eyebrow">{eyebrow}</p>
         <h1>{heroTitle}</h1>
         {heroLede ? <p>{heroLede}</p> : null}
+        <p className={`login-status login-status--${health.state}`} role="status">
+          <span className="login-status-dot" aria-hidden="true" />
+          {health.state === 'ok'
+            ? `Control plane healthy${health.ctx ? ` · ${health.ctx}` : ''}`
+            : health.state === 'down'
+              ? 'Control plane unreachable'
+              : 'Checking the control plane…'}
+        </p>
         {showHost && host ? (
           <p className="login-host">
             Connecting to <code>{host}</code>
