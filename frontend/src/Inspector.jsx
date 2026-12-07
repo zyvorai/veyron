@@ -13,6 +13,7 @@ import { VmResize } from './VmResize.jsx';
 import { VmProtection } from './Protection.jsx';
 import { VmYaml } from './VmYaml.jsx';
 import { ForwardAccess, forwardPort } from './ForwardAccess.jsx';
+import { POWER_ACTIONS, vmActions } from './vmActions.js';
 
 /** Tab strip that scrolls sideways when the tabs outgrow the panel, with edge fades hinting at what is cut off. */
 function ITabs({ names, tab, onPick }) {
@@ -90,19 +91,20 @@ function resolveActs(res, row) {
   let acts = (res.acts || []).slice();
   if (!row.cdroms?.length) acts = acts.filter((a) => a !== 'eject');
   const prefer = ['console', 'logs', 'start', 'stop', 'pause', 'unpause', 'cordon', 'uncordon'];
-  acts.sort((a, b) => {
+  const byPrefer = (a, b) => {
     const ia = prefer.indexOf(a);
     const ib = prefer.indexOf(b);
     if (ia === -1 && ib === -1) return 0;
     if (ia === -1) return 1;
     if (ib === -1) return -1;
     return ia - ib;
-  });
+  };
+  acts.sort(byPrefer);
+  if (res.kind === 'VirtualMachine') {
+    const va = vmActions(row.status, { deleting: row.deleting });
+    return acts.filter((a) => !POWER_ACTIONS.includes(a) || va[a]?.visible);
+  }
   acts = acts.map((a) => {
-    if (a === 'start' && row.status === 'Running') return 'stop';
-    if (a === 'stop' && row.status !== 'Running') return 'start';
-    if (a === 'pause' && /paus/i.test(String(row.status || ''))) return 'unpause';
-    if (a === 'unpause' && !/paus/i.test(String(row.status || ''))) return 'pause';
     if (a === 'cordon' && row.status === 'Cordoned') return 'uncordon';
     if (a === 'uncordon' && row.status !== 'Cordoned') return 'cordon';
     return a;
@@ -514,6 +516,13 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
     ? ['Info', ...(normRole(role) === 'admin' ? ['Quota', 'Limits'] : [])]
     : isVm ? ['Info', 'Events', 'Guest', 'Network', 'Protection', ...(canMutate(role) ? ['YAML', 'Ops'] : [])] : ['Info', 'Events'];
   const acts = resolveActs(res, row).filter((a) => canAct(role, a));
+  const vmAct = isVm ? vmActions(row.status, { deleting: row.deleting }) : null;
+  const actState = (a) => {
+    const st = vmAct?.[a];
+    if (st) return st;
+    if (isVm && a === 'delete' && row.deleting) return { enabled: false, why: 'Already being deleted' };
+    return { enabled: true, why: '' };
+  };
   const primary = acts.slice(0, 4);
   const more = acts.slice(4);
 
@@ -523,6 +532,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
 
   return (
     <aside className={`insp ${hide ? 'hide' : ''}`}>
+      <div className="insp-scroll">
       <div className="insp-h">
         <h2>{row.name}</h2>
         <div className="kind">
@@ -591,6 +601,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
           ))}
         </div>
       )}
+      </div>
       <div className="insp-acts">
         {primary.map((a) => {
           const [l0, I] = ACT[a] || [a, Activity];
@@ -600,6 +611,8 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
               key={a}
               className={`btn ${a === 'console' || a === 'logs' ? 'primary' : a === 'delete' ? 'danger' : ''}`}
               onClick={() => onAct(a)}
+              disabled={!actState(a).enabled}
+              title={actState(a).why || undefined}
             >
               <I size={13} />
               {l}
@@ -620,6 +633,8 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
                     <button
                       key={a}
                       className={a === 'delete' ? 'danger' : ''}
+                      disabled={!actState(a).enabled}
+                      title={actState(a).why || undefined}
                       onClick={() => {
                         setMoreOpen(false);
                         onAct(a);

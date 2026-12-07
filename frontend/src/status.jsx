@@ -17,6 +17,7 @@ export const SC = {
   Migrating: 'var(--accent)',
   Stopping: 'var(--orange)',
   Terminating: 'var(--orange)',
+  'Deleting…': 'var(--orange)',
   Up: 'var(--green)',
   Cordoned: 'var(--orange)',
   Unknown: 'var(--gray)',

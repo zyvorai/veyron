@@ -323,9 +323,11 @@ function fmtBytes(n) {
 export function mapVm(raw, i) {
   const name = raw.name || raw.metadata?.name || `vm-${i}`;
   const ns = raw.namespace || raw.metadata?.namespace || 'default';
-  const status = raw.status || raw.phase || raw.printables_status || 'Unknown';
+  const deleting = Boolean(raw.deletion_timestamp || raw.deletionTimestamp || raw.metadata?.deletionTimestamp);
+  const status = deleting ? 'Deleting…' : raw.status || raw.phase || raw.printables_status || 'Unknown';
   return {
     id: `${ns}/${name}`,
+    deleting,
     name,
     ns,
     managed: raw.veyron_managed !== false,

@@ -1,0 +1,64 @@
+// Which power buttons a Machine's inspector shows, and which of those can work right now.
+// Pure so the rules are testable: vmActions(phase, flags) -> { [action]: { visible, enabled, why } }.
+
+const POWER = ['start', 'stop', 'restart', 'pause', 'unpause'];
+export const POWER_ACTIONS = POWER;
+
+const BUSY = /^(pending|starting|provisioning|installing|stopping|migrating|terminating|scheduling|scheduled|waitingforvolume)/;
+
+/** Collapse a raw status string into one of: running, paused, halted, busy, error, deleting, unknown. */
+export function phaseKind(phase, flags = {}) {
+  if (flags.deleting) return 'deleting';
+  const p = String(phase || '').replace(/[\s…._-]/g, '').toLowerCase();
+  if (p.startsWith('deleting')) return 'deleting';
+  if (p === 'running' || p === 'ready') return 'running';
+  if (p.startsWith('paus')) return 'paused';
+  if (p === 'halted' || p === 'stopped' || p === 'shutoff' || p === 'succeeded') return 'halted';
+  if (BUSY.test(p)) return 'busy';
+  if (p === 'error' || p === 'failed' || p === 'crashloopbackoff' || p === 'errorunschedulable') return 'error';
+  return 'unknown';
+}
+
+const hide = { visible: false, enabled: false, why: '' };
+const on = { visible: true, enabled: true, why: '' };
+const off = (why) => ({ visible: true, enabled: false, why });
+
+export function vmActions(phase, flags = {}) {
+  const kind = phaseKind(phase, flags);
+  const out = Object.fromEntries(POWER.map((a) => [a, { ...hide }]));
+  switch (kind) {
+    case 'running':
+      Object.assign(out, { stop: on, restart: on, pause: on });
+      break;
+    case 'paused':
+      Object.assign(out, { stop: on, unpause: on, restart: off('Unpause the machine first') });
+      break;
+    case 'halted':
+      Object.assign(out, {
+        start: on,
+        restart: off('The machine is stopped; start it instead'),
+        pause: off('Only a running machine can be paused'),
+      });
+      break;
+    case 'busy':
+      Object.assign(out, {
+        stop: off('Busy: the machine is changing state'),
+        restart: off('Busy: the machine is changing state'),
+        pause: off('Busy: the machine is changing state'),
+      });
+      break;
+    case 'error':
+      Object.assign(out, { start: on, stop: on, restart: on, pause: off('Only a running machine can be paused') });
+      break;
+    case 'deleting':
+      Object.assign(out, {
+        stop: off('The machine is being deleted'),
+        restart: off('The machine is being deleted'),
+        pause: off('The machine is being deleted'),
+      });
+      break;
+    default:
+      Object.assign(out, { start: on, stop: on, restart: on, pause: off('Only a running machine can be paused') });
+  }
+  return out;
+}
