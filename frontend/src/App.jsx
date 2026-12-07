@@ -1,3 +1,4 @@
+import { accessCloudInit } from './access.js';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   Search, Plus, List, LayoutGrid, Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
@@ -679,7 +680,7 @@ export default function App() {
 
   const create = async ({
     name, template, cls, size, url, sha256, format, cidr, cpus, memory,
-    boot, catalogImage, iso, mode, file, imgKind, os, onProgress,
+    boot, catalogImage, iso, sshKey, mode, file, imgKind, os, onProgress,
   }) => {
     try {
       const kind = (res || data.vms).kind;
@@ -697,6 +698,8 @@ export default function App() {
         }
         if (boot === 'catalog' && catalogImage) body.image = { name: catalogImage };
         if (boot === 'iso' && iso) body.iso = iso;
+        const ci = accessCloudInit(sshKey);
+        if (ci) body.cloud_init = ci;
         await api.createVm(body);
         setSheet(null);
         await load();

@@ -657,3 +657,10 @@
 .ai-mcp-add { flex-wrap: wrap; gap: 8px; }
 .ai-mcp-add input[type="url"], .ai-mcp-add input:not([type]), .ai-mcp-add input[type="password"] { flex: 1 1 140px; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--fill-tertiary); color: inherit; font: inherit; font-size: 13px; }
 .ai-mcp-add label { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+
+/* Create sheet: optional SSH key */
+.create-optional { margin-left: 8px; font-size: 12px; font-weight: 500; color: var(--text-tertiary); letter-spacing: 0; }
+.create-key { width: 100%; resize: vertical; min-height: 72px; padding: 10px 12px; font: 12.5px/1.45 var(--font-mono); color: var(--text-primary); background: var(--fill-tertiary); border: 1px solid var(--hairline-1); border-radius: var(--radius-md); }
+.create-key:focus { outline: none; border-color: var(--apple-blue); box-shadow: var(--focus-ring); }
+.create-key[aria-invalid="true"] { border-color: var(--warning-border, #d97706); }
+.create-key-err { color: var(--warning-text, #d97706); }

@@ -11,6 +11,7 @@ import { Status } from './status.jsx';
 import { api, loginErrorMessage } from './api.js';
 import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
 import { groupFiringAlerts } from './alertGroups.js';
+import { sshKeyError } from './access.js';
 import { PasswordHelp } from './PasswordHelp.jsx';
 import { LogsPanel } from './LogsPanel.jsx';
 
@@ -680,6 +681,8 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const [catalogImage, setCatalogImage] = useState('');
   const [iso, setIso] = useState('');
   const [installSize, setInstallSize] = useState('60Gi');
+  const [sshKey, setSshKey] = useState('');
+  const keyError = sshKeyError(sshKey);
   // Image sheet: upload a file, or import a migrated disk by URL.
   const [mode, setMode] = useState('upload');
   const [file, setFile] = useState(null);
@@ -737,7 +740,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
         sha256,
         format,
         cidr,
-        ...(isVm ? { cpus: preset.cpus, memory: preset.memory, boot, catalogImage, iso } : {}),
+        ...(isVm ? { cpus: preset.cpus, memory: preset.memory, boot, catalogImage, iso, sshKey } : {}),
         ...(isImage ? { mode: isUpload ? 'upload' : 'import', file, imgKind, os: imgOs, onProgress: setProgress } : {}),
       });
     } finally {
@@ -883,6 +886,24 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 onKeyDown={(e) => e.key === 'Enter' && canCreate && submit()}
                 placeholder={suggested}
               />
+
+              <h3 className="create-step">
+                <span>4</span> How will you log in? <small className="create-optional">Optional</small>
+              </h3>
+              <textarea
+                className="create-key"
+                rows={3}
+                value={sshKey}
+                onChange={(e) => setSshKey(e.target.value)}
+                placeholder="Paste an SSH public key: ssh-ed25519 AAAA… you@host"
+                spellCheck={false}
+                aria-label="SSH public key"
+                aria-invalid={Boolean(keyError)}
+                aria-describedby="create-key-hint"
+              />
+              <p id="create-key-hint" className={`ops-hint${keyError ? ' create-key-err' : ''}`} role={keyError ? 'alert' : undefined}>
+                {keyError || 'Cloud images have no password. A key lets you ssh in as the image’s default user; leave it empty to use the console only.'}
+              </p>
             </div>
             <aside className="create-summary">
               <OsBadge name={template} size={64} />
@@ -901,10 +922,12 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                     <dd className="mono">{(boot === 'iso' ? iso : catalogImage) || '—'}</dd>
                   </>
                 )}
+                <dt>Login</dt>
+                <dd>{sshKey.trim() && !keyError ? 'SSH key' : 'Console only'}</dd>
                 <dt>Starts</dt>
                 <dd>Immediately</dd>
               </dl>
-              <button className="btn primary create-go" disabled={!canCreate} onClick={submit}>
+              <button className="btn primary create-go" disabled={!canCreate || Boolean(keyError)} onClick={submit}>
                 Create machine
               </button>
             </aside>
