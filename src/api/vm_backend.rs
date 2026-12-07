@@ -547,6 +547,9 @@ mod kairon {
             os: os_source.as_deref().map(pretty_os),
             cdroms: m.spec.cdroms.iter().map(|c| c.name.clone()).collect(),
             access,
+            backend: m.backend().map(str::to_string),
+            can_fork: Some(m.fork_backend_check().is_ok()),
+            fork_blocker: m.fork_backend_check().err(),
         }
     }
 

@@ -57,6 +57,41 @@ pub fn power_state_for_run_strategy(strategy: &str) -> Option<&'static str> {
 }
 
 impl Machine {
+    /// Hypervisor backend: what the controller reports, else what the spec asks for.
+    pub fn backend(&self) -> Option<&str> {
+        self.status
+            .as_ref()
+            .and_then(|s| s.backend.as_deref())
+            .or_else(|| {
+                self.spec
+                    .runtime
+                    .as_ref()
+                    .and_then(|r| r.backend.as_deref())
+            })
+            .filter(|b| !b.is_empty())
+    }
+
+    /// Fork needs the FluxVM (or sandbox) backend; `Err` carries the reason shown to the user.
+    pub fn fork_backend_check(&self) -> Result<(), String> {
+        let norm: Option<String> = self
+            .backend()
+            .map(|b| b.to_ascii_lowercase().replace(['-', '_'], ""));
+        match norm.as_deref() {
+            Some("fluxvm" | "flux" | "sandbox") => Ok(()),
+            Some("auto") | None => Err(
+                "Needs the FluxVM backend; this machine's backend is not reported as FluxVM"
+                    .to_string(),
+            ),
+            Some(_) => Err(format!(
+                "Needs the FluxVM backend; this machine runs on {}",
+                match self.backend().unwrap_or("").to_ascii_lowercase().as_str() {
+                    "qemu" => "QEMU".to_string(),
+                    other => other.to_string(),
+                }
+            )),
+        }
+    }
+
     pub fn name(&self) -> &str {
         self.metadata.name.as_deref().unwrap_or("")
     }

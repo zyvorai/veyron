@@ -481,6 +481,9 @@ pub struct MachineStatus {
     pub phase: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_name: Option<String>,
+    /// Hypervisor backend the controller actually picked (`qemu`, `flux-vm`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
     #[serde(rename = "runtimeID", default, skip_serializing_if = "Option::is_none")]
     pub runtime_id: Option<String>,
     #[serde(rename = "guestIP", default, skip_serializing_if = "Option::is_none")]
