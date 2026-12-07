@@ -104,6 +104,8 @@ pub mod security;
 pub mod self_healing;
 pub mod setup;
 pub mod slo;
+#[cfg(all(feature = "web", feature = "kairon"))]
+pub mod snapshot_policy;
 pub mod snapshots;
 pub mod soc;
 pub mod storage;
@@ -255,6 +257,7 @@ pub fn all_routes(
         .merge(vm_resize::router(state.clone()))
         .merge(maintenance::router(state.clone()))
         .merge(instance_types::router(state.clone()))
+        .merge(snapshot_policy::router(state.clone()))
         .merge(containers::router(state.clone()))
         .merge(vm_media::router(state.clone()))
         .merge(vm_fork::router(state.clone()))

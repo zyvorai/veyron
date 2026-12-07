@@ -533,6 +533,11 @@ pub(super) async fn list_snapshot_schedules_handler(
         (s.namespace.clone(), s.kube_client.client())
     };
 
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        return kairon_list_schedules(&state, filter_ns, default_ns).await;
+    }
+
     match crate::snapshots::vm_snapshot_schedule::list_schedule_configmaps(client).await {
         Ok(mut cms) => {
             if filter_ns.as_deref() != Some("all") {
@@ -583,6 +588,11 @@ pub(super) async fn create_snapshot_schedule_handler(
         return resp;
     }
 
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        return kairon_create_schedule(&state, &ns, &req).await;
+    }
+
     let client = {
         let s = state.read().await;
         s.kube_client.client()
@@ -622,6 +632,26 @@ pub(super) async fn delete_snapshot_schedule_handler(
         return resp;
     }
 
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        let kube = { state.read().await.kube_client.clone() };
+        match crate::api::kairon_snapshot_schedules::delete(&kube, &ns, &cm_name).await {
+            Ok(true) => {
+                let ctx = req_ctx(
+                    HttpMethod::DELETE,
+                    "/api/v1/snapshot-schedules/:ns/:cm_name",
+                );
+                return ok_json(&ApiResponse::success(
+                    &serde_json::json!({ "message": "Schedule deleted; existing snapshots are kept" }),
+                    &ctx.request_id,
+                ));
+            }
+            // Not a native schedule: fall through to a legacy ConfigMap schedule.
+            Ok(false) => {}
+            Err(e) => return kairon_schedule_err("DELETE_FAILED", &e),
+        }
+    }
+
     let client = {
         let s = state.read().await;
         s.kube_client.client()
@@ -643,6 +673,187 @@ pub(super) async fn delete_snapshot_schedule_handler(
             err_json(status_for_sanitized_error(&msg), "DELETE_FAILED", &msg)
         }
     }
+}
+
+#[cfg(feature = "kairon")]
+fn kairon_schedule_err(code: &str, e: &anyhow::Error) -> (StatusCode, Json<serde_json::Value>) {
+    let msg = sanitize_error(e);
+    let lower = msg.to_lowercase();
+    if lower.contains("(invalid)") {
+        return err_json(400, "INVALID_SCHEDULE", &msg.replace(" (invalid)", ""));
+    }
+    err_json(
+        status_for_sanitized_error(&msg),
+        code,
+        &msg.replace(" (conflict)", ""),
+    )
+}
+
+/// Native `MachineSnapshotSchedule` rows plus any legacy ConfigMap schedules, which
+/// kairon-controller does not run and the legacy tick skips on Kairon, flagged as such.
+#[cfg(feature = "kairon")]
+async fn kairon_list_schedules(
+    state: &SharedState,
+    filter_ns: Option<String>,
+    default_ns: String,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let kube = { state.read().await.kube_client.clone() };
+    let ns = match filter_ns.as_deref() {
+        Some("all") => None,
+        Some(n) => Some(n.to_string()),
+        None => Some(default_ns),
+    };
+    let mut rows = match crate::api::kairon_snapshot_schedules::list(&kube, ns.as_deref()).await {
+        Ok(r) => r,
+        Err(e) => return kairon_schedule_err("LIST_FAILED", &e),
+    };
+    if let Ok(cms) =
+        crate::snapshots::vm_snapshot_schedule::list_schedule_configmaps(kube.client()).await
+    {
+        for cm in cms {
+            if ns.is_some() && cm.metadata.namespace != ns {
+                continue;
+            }
+            let Some(rec) = cm
+                .data
+                .as_ref()
+                .and_then(|d| d.get(crate::snapshots::vm_snapshot_schedule::SCHEDULE_CM_DATA_KEY))
+                .and_then(|raw| {
+                    serde_json::from_str::<
+                        crate::snapshots::vm_snapshot_schedule::SnapshotScheduleRecord,
+                    >(raw)
+                    .ok()
+                })
+            else {
+                continue;
+            };
+            rows.push(serde_json::json!({
+                "name": cm.metadata.name,
+                "namespace": cm.metadata.namespace,
+                "kind": "legacy-configmap",
+                "legacy": true,
+                "vm_name": rec.vm_name,
+                "cron": rec.cron,
+                "enabled": false,
+                "max_snapshots": rec.max_snapshots,
+                "last_run": rec.last_run.map(|t| t.to_rfc3339()),
+                "last_status": "not run on Kairon: recreate it as a native schedule",
+            }));
+        }
+    }
+    let ctx = req_ctx(HttpMethod::GET, "/api/v1/snapshot-schedules");
+    ok_json(&ApiResponse::success(&rows, &ctx.request_id))
+}
+
+#[cfg(feature = "kairon")]
+async fn kairon_create_schedule(
+    state: &SharedState,
+    ns: &str,
+    req: &SnapshotScheduleCreateReq,
+) -> (StatusCode, Json<serde_json::Value>) {
+    use crate::api::kairon_snapshot_schedules as ks;
+    let kube = { state.read().await.kube_client.clone() };
+    let sreq = ks::ScheduleRequest {
+        namespace: Some(ns.to_string()),
+        vm_name: Some(req.vm_name.clone()),
+        cron: Some(req.cron.clone()),
+        max_snapshots: req.max_snapshots,
+        enabled: Some(req.enabled),
+        ..Default::default()
+    };
+    kairon_schedule_created(&kube, ns, &sreq).await
+}
+
+#[cfg(feature = "kairon")]
+async fn kairon_schedule_created(
+    kube: &crate::kube::KubeClient,
+    ns: &str,
+    sreq: &crate::api::kairon_snapshot_schedules::ScheduleRequest,
+) -> (StatusCode, Json<serde_json::Value>) {
+    match crate::api::kairon_snapshot_schedules::create(kube, ns, sreq).await {
+        Ok(c) => {
+            let ctx = req_ctx(HttpMethod::POST, "/api/v1/snapshot-schedules");
+            ok_json(&ApiResponse::success(
+                &serde_json::json!({
+                    "message": "Snapshot schedule created",
+                    "name": c.name,
+                    "namespace": ns,
+                    "warnings": c.warnings,
+                }),
+                &ctx.request_id,
+            ))
+        }
+        Err(e) => kairon_schedule_err("CREATE_FAILED", &e),
+    }
+}
+
+/// `PUT /snapshot-schedules/:ns/:cm_name`: change cadence, retention or pause/resume.
+#[cfg(feature = "kairon")]
+pub(super) async fn update_snapshot_schedule_handler(
+    State(state): State<SharedState>,
+    Path((ns, name)): Path<(String, String)>,
+    Json(req): Json<crate::api::kairon_snapshot_schedules::UpdateRequest>,
+) -> impl IntoResponse {
+    if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
+        return resp;
+    }
+    if !crate::api::vm_backend::is_kairon() {
+        return err_json(
+            501,
+            "NOT_IMPLEMENTED",
+            "editing snapshot schedules needs the Kairon backend; delete and recreate the schedule on KubeVirt",
+        );
+    }
+    let kube = { state.read().await.kube_client.clone() };
+    match crate::api::kairon_snapshot_schedules::update(&kube, &ns, &name, &req).await {
+        Ok(row) => {
+            let ctx = req_ctx(HttpMethod::PUT, "/api/v1/snapshot-schedules/:ns/:cm_name");
+            ok_json(&ApiResponse::success(&row, &ctx.request_id))
+        }
+        Err(e) => kairon_schedule_err("UPDATE_FAILED", &e),
+    }
+}
+
+/// `POST /snapshot-schedules/:ns/:cm_name/run`: snapshot every matching VM on the controller's next tick.
+#[cfg(feature = "kairon")]
+pub(super) async fn run_snapshot_schedule_handler(
+    State(state): State<SharedState>,
+    Path((ns, name)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
+        return resp;
+    }
+    if !crate::api::vm_backend::is_kairon() {
+        return err_json(
+            501,
+            "NOT_IMPLEMENTED",
+            "running a schedule on demand needs the Kairon backend",
+        );
+    }
+    let kube = { state.read().await.kube_client.clone() };
+    match crate::api::kairon_snapshot_schedules::run_now(&kube, &ns, &name).await {
+        Ok(()) => {
+            let ctx = req_ctx(
+                HttpMethod::POST,
+                "/api/v1/snapshot-schedules/:ns/:cm_name/run",
+            );
+            ok_json(&ApiResponse::success(
+                &serde_json::json!({ "message": "Run requested; kairon-controller snapshots every matching VM on its next tick, even if the schedule is paused" }),
+                &ctx.request_id,
+            ))
+        }
+        Err(e) => kairon_schedule_err("RUN_FAILED", &e),
+    }
+}
+
+#[cfg(not(feature = "kairon"))]
+pub(super) async fn update_snapshot_schedule_handler() -> impl IntoResponse {
+    err_json(501, "NOT_IMPLEMENTED", "needs the Kairon backend")
+}
+
+#[cfg(not(feature = "kairon"))]
+pub(super) async fn run_snapshot_schedule_handler() -> impl IntoResponse {
+    err_json(501, "NOT_IMPLEMENTED", "needs the Kairon backend")
 }
 
 // ── Cluster Resources ────────────────────────────────────────

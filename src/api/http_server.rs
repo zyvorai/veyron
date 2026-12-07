@@ -1241,7 +1241,11 @@ pub mod web {
                 )
                 .route(
                     "/api/v1/snapshot-schedules/:ns/:cm_name",
-                    delete(delete_snapshot_schedule_handler),
+                    delete(delete_snapshot_schedule_handler).put(update_snapshot_schedule_handler),
+                )
+                .route(
+                    "/api/v1/snapshot-schedules/:ns/:cm_name/run",
+                    post(run_snapshot_schedule_handler),
                 )
                 // Events
                 .route("/api/v1/events", get(list_events_handler))

@@ -162,6 +162,12 @@ pub async fn upsert_schedule_cm(
 
 /// Periodically invoked from the HTTP server to create snapshots when cron matches (UTC).
 pub async fn snapshot_schedule_tick(client: Client) -> Result<()> {
+    // On Kairon, kairon-controller runs native MachineSnapshotSchedules itself; creating
+    // KubeVirt VirtualMachineSnapshots here would fail on a cluster without that CRD.
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        return Ok(());
+    }
     let cms = list_schedule_configmaps(client.clone()).await?;
 
     let now = Utc::now();

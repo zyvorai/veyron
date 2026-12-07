@@ -19,6 +19,8 @@ pub mod integrations;
 pub mod kairon_guard;
 #[cfg(feature = "kairon")]
 pub mod kairon_ops;
+#[cfg(feature = "kairon")]
+pub mod kairon_snapshot_schedules;
 pub mod key_store;
 pub mod kryton;
 #[cfg(feature = "web")]

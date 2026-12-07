@@ -733,13 +733,22 @@ pub struct MachineSnapshotRestoreStatus {
 pub struct MachineSnapshotScheduleSpec {
     #[serde(default)]
     pub selector: BTreeMap<String, String>,
-    pub interval_seconds: i64,
+    /// Exactly one of `intervalSeconds` (>= 60) or `dailyAt` is set (the CRD enforces it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval_seconds: Option<i64>,
+    /// `HH:MM`, UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume_snapshot_class_name: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suspend: bool,
+    /// Ready snapshots kept per Machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_last: Option<i64>,
+    /// Also prune this schedule's ready snapshots older than this (newest is always kept).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_seconds: Option<i64>,
     #[serde(flatten)]
     pub extra: Extra,
 }
