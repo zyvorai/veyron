@@ -180,3 +180,15 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
 /* Tab strip: keep the active tab clear of the edge fades and the panel edge. */
 .itabs { scroll-padding-inline: 36px; }
 .itabs::after { content: ''; flex: 0 0 28px; }
+
+/* Snapshot capability banner (Snapshots page, Inspector Protection tab) */
+.snap-banner { margin: 0 0 14px; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--surface-1); font-size: 13px; }
+.snap-banner.info { border-color: var(--accent-cyan); }
+.snap-banner.warn { background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning-text); }
+.snap-banner p { margin: 6px 0; line-height: 1.45; }
+.snap-snippet { margin: 10px 0 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--ink); font-size: 12px; line-height: 1.5; overflow-x: auto; white-space: pre; user-select: all; }
+.snap-banner-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.snap-banner-acts small { color: var(--ink-3); }
+.snap-create-note { display: block; margin: 8px 0; }
+.snap-reason { color: var(--warning-text); font-size: 12px; }
+.page-snap-banner { margin: 0 32px 16px; }

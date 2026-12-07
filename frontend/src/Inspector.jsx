@@ -526,7 +526,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
     );
   }
 
-  const infoRows = (res.insp || []).map(([l, k]) => [l, row[k]]);
+  const infoRows = (res.insp || []).filter(([, k]) => k !== 'reason' || row.reason).map(([l, k]) => [l, row[k]]);
   if (res.kind === 'VirtualMachine' && security?.score != null) {
     infoRows.push(['Security score', `${security.score} / 100`]);
     for (const c of security.checks || []) infoRows.push([c.name, `${c.pass ? '✓' : '✗'} ${c.detail || ''}`.trim()]);

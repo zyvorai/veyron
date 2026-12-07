@@ -149,3 +149,36 @@ not relayed.
 file, quiesced-snapshot and eBPF stats checks are skipped when the guest has no agent or the
 map is not pinned. `cargo test` also builds the full router (`full_router_builds_without_overlapping_routes`):
 axum panics on overlapping routes, which otherwise shows up only as a crash loop after deploy.
+
+## Snapshots and restore on Kairon
+
+Veyron picks the mechanism per Machine; the Snapshot button always either works or explains.
+
+| Mechanism | Type in the console | Used when | Restore |
+|---|---|---|---|
+| `MachineSnapshot` (CSI) | Disk (CSI) | The Machine has a PVC-backed volume **and** the cluster has the VolumeSnapshot CRDs, the snapshot-controller, a snapshot-capable CSI driver and a VolumeSnapshotClass | Always a **new** Machine on new claims (`POST /snapshots/:ns/:name/restore` with optional `{"new_name": "..."}`); the original is untouched |
+| FluxVM checkpoint (`savevm`) | Checkpoint (RAM+disk) | Everything else that is Running or Paused on QEMU or Cloud Hypervisor | **In place**: the Machine stops and starts from the checkpoint |
+
+- `POST /snapshots/:ns/:vm/create` (and `POST /snapshots`) never creates an object that cannot succeed. When
+  neither mechanism works it answers `409` (change the Machine's state, for example start it) or `501`
+  (this setup cannot do it, for example Firecracker without CSI) with the plain reason and the fix.
+- `GET /snapshots` and `GET /snapshots/:ns/:vm` list both kinds with `kind` (`disk` | `vm-state`), `type`,
+  `status`, `size`, `created` and, for a failed disk snapshot, `reason`.
+- `GET /storage/snapshot-capabilities[?namespace=all|ns]` returns, for the cluster and per Machine,
+  `csi_snapshots` and `checkpoints` as `{available, reason, missing[]}` (missing items: `VolumeSnapshot CRDs`,
+  `snapshot-controller`, `CSI driver with snapshot support`, `VolumeSnapshotClass`,
+  `Machine has no PVC-backed volume`), the StorageClasses with `snapshot_capable` (local-path is not; Longhorn,
+  Ceph RBD/CephFS CSI, OpenEBS cStor/ZFS/LVM and csi-driver-host-path are), the chosen `mechanism`, and a `fix`
+  with install commands as **text**. Veyron never installs anything.
+- Health check `snapshots` ("Snapshots can be taken") shows the same status and fix text.
+- Checkpoint records are ConfigMaps `veyron-ckpt-<tag>` owned by the Machine. When the kairon-node relay offers
+  `GET /vm-snapshots/{id}` and `DELETE /vm-snapshots/{id}/{tag}` (zyvorai/zyvor-kairon PR 392), listing reads the
+  live FluxVM tags and delete removes the tag on the node. On an older kairon-node, listing falls back to the
+  records and delete removes the record only, with a note that the data stays until the Machine is deleted.
+- Scheduled snapshots are Kairon-native `MachineSnapshotSchedule` objects, which only take disk snapshots.
+  Creating a schedule for a Machine that could never succeed is refused (409) with the reason. Checkpoints cannot
+  be scheduled; the schedules page says so.
+- Create, restore and delete write an audit event (`snapshot.create`, `snapshot.restore`, `snapshot.delete`) to the
+  SOC store with the caller as actor.
+- Checkpoint names are 1-40 lowercase letters, digits and dashes. If the guest agent is enabled and the Machine is
+  Running the console mentions Quiesced snapshot (freeze, snapshot, thaw); otherwise it says nothing.

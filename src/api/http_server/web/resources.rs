@@ -106,6 +106,17 @@ pub(super) async fn list_templates_handler() -> impl IntoResponse {
 
 // ── Snapshot Endpoints ────────────────────────────────────────
 
+/// A refused snapshot answers 409/501 with the plain reason and fix; anything else goes
+/// through the usual sanitizer.
+#[cfg(feature = "kairon")]
+fn snapshot_error(e: &anyhow::Error, code: &str) -> (StatusCode, Json<serde_json::Value>) {
+    if let Some(r) = e.downcast_ref::<crate::api::kairon_ops::SnapshotRefusal>() {
+        return err_json(r.status, "SNAPSHOT_UNAVAILABLE", &r.message());
+    }
+    let msg = sanitize_error(e);
+    err_json(status_for_sanitized_error(&msg), code, &msg)
+}
+
 pub(super) async fn list_snapshots_handler(
     State(state): State<SharedState>,
     Query(query): Query<VmQuery>,
@@ -207,6 +218,7 @@ pub(super) async fn list_vm_snapshots_handler(
 
 pub(super) async fn delete_snapshot_handler(
     State(state): State<SharedState>,
+    auth: Option<axum::Extension<crate::api::auth_context::AuthContext>>,
     Path((ns, name)): Path<(String, String)>,
 ) -> impl IntoResponse {
     if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
@@ -214,9 +226,22 @@ pub(super) async fn delete_snapshot_handler(
     }
     #[cfg(feature = "kairon")]
     if crate::api::vm_backend::is_kairon() {
-        let kube = { state.read().await.kube_client.clone() };
+        let (kube, soc_ns) = {
+            let s = state.read().await;
+            (s.kube_client.clone(), s.namespace.clone())
+        };
+        let actor = auth.map(|a| a.0.subject).unwrap_or_default();
         return match crate::api::kairon_ops::delete_snapshot(&kube, &ns, &name).await {
             Ok(note) => {
+                crate::api::kairon_ops::audit(
+                    &kube,
+                    &soc_ns,
+                    &actor,
+                    "snapshot.delete",
+                    "success",
+                    format!("{ns}/{name}"),
+                )
+                .await;
                 let ctx = req_ctx(HttpMethod::POST, "/api/v1/snapshots/:ns/:name/delete");
                 ok_json(&ApiResponse::success(
                     &serde_json::json!({"message": format!("Snapshot '{}' deleted", name), "note": note}),
@@ -224,12 +249,20 @@ pub(super) async fn delete_snapshot_handler(
                 ))
             }
             Err(e) => {
-                let msg = sanitize_error(&e);
-                err_json(status_for_sanitized_error(&msg), "DELETE_FAILED", &msg)
+                crate::api::kairon_ops::audit(
+                    &kube,
+                    &soc_ns,
+                    &actor,
+                    "snapshot.delete",
+                    "failure",
+                    format!("{ns}/{name}: {e:#}"),
+                )
+                .await;
+                snapshot_error(&e, "DELETE_FAILED")
             }
         };
     }
-    let _ = &state;
+    let _ = (&state, &auth);
 
     match crate::snapshots::SnapshotManager::new(&ns).await {
         Ok(manager) => match manager.delete_snapshot(&name).await {
@@ -384,6 +417,7 @@ pub(super) struct CreateSnapshotRequest {
 
 pub(super) async fn create_snapshot_handler(
     State(state): State<SharedState>,
+    auth: Option<axum::Extension<crate::api::auth_context::AuthContext>>,
     Path((ns, vm)): Path<(String, String)>,
     Json(req): Json<CreateSnapshotRequest>,
 ) -> impl IntoResponse {
@@ -391,33 +425,60 @@ pub(super) async fn create_snapshot_handler(
         return resp;
     }
 
-    let snap_name = req.snapshot_name.unwrap_or_else(|| {
-        let ts = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-        format!("{}-snap-{}", vm, ts)
-    });
     #[cfg(feature = "kairon")]
     if crate::api::vm_backend::is_kairon() {
-        let kube = { state.read().await.kube_client.clone() };
-        return match crate::api::kairon_ops::create_snapshot(&kube, &ns, &vm, &snap_name).await {
+        let (kube, soc_ns) = {
+            let s = state.read().await;
+            (s.kube_client.clone(), s.namespace.clone())
+        };
+        let actor = auth.map(|a| a.0.subject).unwrap_or_default();
+        let requested = req
+            .snapshot_name
+            .as_deref()
+            .filter(|n| !n.trim().is_empty());
+        return match crate::api::kairon_ops::create_snapshot(&kube, &ns, &vm, requested).await {
             Ok(rec) => {
+                crate::api::kairon_ops::audit(
+                    &kube,
+                    &soc_ns,
+                    &actor,
+                    "snapshot.create",
+                    "success",
+                    format!("{} '{}' of {ns}/{vm}", rec.type_label, rec.name),
+                )
+                .await;
                 let ctx = req_ctx(HttpMethod::POST, "/api/v1/snapshots/:ns/:vm/create");
                 ok_json(&ApiResponse::success(
                     &serde_json::json!({
-                        "message": format!("Snapshot '{}' created", snap_name),
+                        "message": format!("{} '{}' created", rec.type_label, rec.name),
                         "name": rec.name,
                         "vm_name": rec.vm_name,
                         "kind": rec.kind,
+                        "type": rec.type_label,
                     }),
                     &ctx.request_id,
                 ))
             }
             Err(e) => {
-                log::error!("Create snapshot '{}/{}' failed: {}", ns, vm, e);
-                let msg = sanitize_error(&e);
-                err_json(status_for_sanitized_error(&msg), "CREATE_FAILED", &msg)
+                log::error!("Create snapshot '{}/{}' failed: {:#}", ns, vm, e);
+                crate::api::kairon_ops::audit(
+                    &kube,
+                    &soc_ns,
+                    &actor,
+                    "snapshot.create",
+                    "failure",
+                    format!("{ns}/{vm}: {e:#}"),
+                )
+                .await;
+                snapshot_error(&e, "CREATE_FAILED")
             }
         };
     }
+    let snap_name = req.snapshot_name.unwrap_or_else(|| {
+        let ts = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+        format!("{}-snap-{}", vm, ts)
+    });
+    let _ = &auth;
     let _ = &state;
 
     match crate::snapshots::SnapshotManager::new(&ns).await {
@@ -451,27 +512,69 @@ pub(super) async fn create_snapshot_handler(
     }
 }
 
+/// Optional body of the restore call: disk snapshots restore into a new Machine.
+#[derive(Deserialize, Default)]
+pub(super) struct RestoreSnapshotRequest {
+    #[serde(default, alias = "name")]
+    new_name: Option<String>,
+}
+
 pub(super) async fn restore_snapshot_handler(
     State(state): State<SharedState>,
+    auth: Option<axum::Extension<crate::api::auth_context::AuthContext>>,
     Path((ns, name)): Path<(String, String)>,
+    body: Option<Json<RestoreSnapshotRequest>>,
 ) -> impl IntoResponse {
     if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
         return resp;
     }
     #[cfg(feature = "kairon")]
     if crate::api::vm_backend::is_kairon() {
-        let kube = { state.read().await.kube_client.clone() };
-        return match crate::api::kairon_ops::restore_snapshot(&kube, &ns, &name).await {
-            Ok(body) => {
+        let (kube, soc_ns) = {
+            let s = state.read().await;
+            (s.kube_client.clone(), s.namespace.clone())
+        };
+        let actor = auth.map(|a| a.0.subject).unwrap_or_default();
+        let new_name = body.and_then(|Json(b)| b.new_name);
+        return match crate::api::kairon_ops::restore_snapshot(
+            &kube,
+            &ns,
+            &name,
+            new_name.as_deref(),
+        )
+        .await
+        {
+            Ok(out) => {
+                crate::api::kairon_ops::audit(
+                    &kube,
+                    &soc_ns,
+                    &actor,
+                    "snapshot.restore",
+                    "success",
+                    format!(
+                        "{ns}/{name}: {}",
+                        out["message"].as_str().unwrap_or("restored")
+                    ),
+                )
+                .await;
                 let ctx = req_ctx(HttpMethod::POST, "/api/v1/snapshots/:ns/:name/restore");
-                ok_json(&ApiResponse::success(&body, &ctx.request_id))
+                ok_json(&ApiResponse::success(&out, &ctx.request_id))
             }
             Err(e) => {
-                let msg = sanitize_error(&e);
-                err_json(status_for_sanitized_error(&msg), "RESTORE_FAILED", &msg)
+                crate::api::kairon_ops::audit(
+                    &kube,
+                    &soc_ns,
+                    &actor,
+                    "snapshot.restore",
+                    "failure",
+                    format!("{ns}/{name}: {e:#}"),
+                )
+                .await;
+                snapshot_error(&e, "RESTORE_FAILED")
             }
         };
     }
+    let _ = (&auth, &body);
     let _ = &state;
 
     match crate::snapshots::restore::RestoreManager::new(&ns).await {

@@ -183,6 +183,8 @@ pub struct Snapshot {
     pub crashing: Vec<CrashPod>,
     /// `None` when the question could not be answered.
     pub kubevirt_present: Option<bool>,
+    /// Cluster-wide disk-snapshot capability; `None` when Kairon is not the backend.
+    pub snapshots: Option<crate::api::snapshot_caps::Capability>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -326,6 +328,18 @@ pub fn evaluate(s: &Snapshot) -> Vec<Check> {
         let fixable = s.crashing.iter().any(|p| p.controlled && !(operator_orphan && p.is_operator()));
         check("crashing", "Nothing keeps stopping and restarting", "fail", format!("These keep stopping and restarting: {}. A restart often clears a one-off problem; if it comes back, send the Veyron logs to support.", names.join(", ")), if fixable { Some("restart-stuck") } else { None })
     });
+
+    // 10. Snapshots
+    if let Some(cap) = &s.snapshots {
+        let (status, text) = crate::api::snapshot_caps::health_line(cap);
+        out.push(check(
+            "snapshots",
+            "Snapshots can be taken",
+            status,
+            text,
+            None,
+        ));
+    }
     out
 }
 
@@ -688,6 +702,11 @@ mod http {
         s.cert = earliest_cert(c).await;
         s.crashing = crashing_pods(c).await;
         s.kubevirt_present = kubevirt_present(c).await;
+        if s.kairon_installed {
+            let facts =
+                crate::api::handlers::snapshot_capabilities::gather_cluster(&c.client).await;
+            s.snapshots = Some(crate::api::snapshot_caps::csi_cluster(&facts));
+        }
         s
     }
 
@@ -967,6 +986,11 @@ mod tests {
             cert: Some(("kairon-console-tls".into(), 200)),
             crashing: vec![],
             kubevirt_present: Some(false),
+            snapshots: Some(crate::api::snapshot_caps::Capability {
+                available: true,
+                reason: String::new(),
+                missing: vec![],
+            }),
         }
     }
 
@@ -977,7 +1001,7 @@ mod tests {
     #[test]
     fn everything_green_when_healthy() {
         let c = evaluate(&healthy());
-        assert_eq!(c.len(), 10);
+        assert_eq!(c.len(), 11);
         for x in &c {
             assert_eq!(x.status, "ok", "{}: {}", x.id, x.plain_english);
             assert!(x.fix.is_none());
@@ -1025,6 +1049,24 @@ mod tests {
         ] {
             assert!(offered_ids.contains(&want), "{want} never offered");
         }
+    }
+
+    #[test]
+    fn snapshots_check_warns_with_the_fix_and_keeps_checkpoints_visible() {
+        let mut s = healthy();
+        s.snapshots = Some(crate::api::snapshot_caps::Capability {
+            available: false,
+            reason: String::new(),
+            missing: vec!["VolumeSnapshot CRDs", "CSI driver with snapshot support"],
+        });
+        let c = evaluate(&s);
+        let x = by(&c, "snapshots");
+        assert_eq!(x.status, "warn");
+        assert!(x.plain_english.contains("VolumeSnapshot CRDs"));
+        assert!(x.plain_english.contains("checkpoints still work"));
+        assert!(x.plain_english.contains("Fix:"));
+        s.snapshots = None;
+        assert!(evaluate(&s).iter().all(|c| c.id != "snapshots"));
     }
 
     #[test]

@@ -429,6 +429,9 @@ export function mapSnapshot(raw, i) {
     size: raw.size || '—',
     age: ageOf(raw),
     status: raw.status || (raw.ready ? 'Ready' : raw.phase || 'Unknown'),
+    kind: raw.kind || '',
+    type: raw.type || (raw.kind === 'vm-state' ? 'Checkpoint (RAM+disk)' : raw.kind === 'disk' ? 'Disk (CSI)' : '—'),
+    created: raw.created || '',
     reason: raw.reason || raw.message || '',
   };
 }
@@ -555,10 +558,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(snapshotName ? { snapshot_name: snapshotName } : {}),
     }),
-  restoreSnapshot: (ns, name) =>
+  snapshotCapabilities: (namespace = 'all') =>
+    request(`/api/v1/storage/snapshot-capabilities?namespace=${encodeURIComponent(namespace)}`).then(unwrap),
+  listVmSnapshots: (ns, vm) =>
+    request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(vm)}`).then(asArray),
+  restoreSnapshot: (ns, name, newName) =>
     request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/restore`, {
       method: 'POST',
-      body: JSON.stringify({}),
+      body: JSON.stringify(newName ? { new_name: newName } : {}),
     }),
   deleteSnapshot: (ns, name) =>
     request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/delete`, {

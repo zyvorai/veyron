@@ -154,6 +154,67 @@ pub async fn create_snapshot(
             ),
         ));
     }
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        let kube = s.kube_client.clone();
+        let soc_ns = s.namespace.clone();
+        drop(s);
+        return match crate::api::kairon_ops::create_snapshot(
+            &kube,
+            &ns,
+            &req.vm_name,
+            req.name.as_deref().filter(|n| !n.trim().is_empty()),
+        )
+        .await
+        {
+            Ok(rec) => {
+                crate::api::kairon_ops::audit(
+                    &kube,
+                    &soc_ns,
+                    "api",
+                    "snapshot.create",
+                    "success",
+                    format!("{} '{}' of {ns}/{}", rec.type_label, rec.name, req.vm_name),
+                )
+                .await;
+                Ok(Json(SnapshotResponse {
+                    id: rec.name.clone(),
+                    name: rec.name,
+                    vm_name: rec.vm_name,
+                    namespace: rec.namespace,
+                    status: rec.status,
+                    ready_to_use: rec.ready,
+                    size_bytes: None,
+                    age: rec.age,
+                    created_at: rec.created.unwrap_or_default(),
+                }))
+            }
+            Err(e) => {
+                let (code, msg) = match e.downcast_ref::<crate::api::kairon_ops::SnapshotRefusal>()
+                {
+                    Some(r) => (
+                        StatusCode::from_u16(r.status).unwrap_or(StatusCode::CONFLICT),
+                        r.message(),
+                    ),
+                    None => {
+                        let m = format!("{e:#}");
+                        let l = m.to_lowercase();
+                        let c = if l.contains("not found") {
+                            StatusCode::NOT_FOUND
+                        } else if l.contains("already exists") || l.contains("(conflict)") {
+                            StatusCode::CONFLICT
+                        } else if l.contains("(invalid)") {
+                            StatusCode::BAD_REQUEST
+                        } else {
+                            StatusCode::INTERNAL_SERVER_ERROR
+                        };
+                        (c, m)
+                    }
+                };
+                Err((code, Json(serde_json::json!({ "error": msg }))))
+            }
+        };
+    }
     let manager = SnapshotManager::from_client(s.client().client(), &ns);
 
     let snapshot_name = req.name.unwrap_or_else(|| {

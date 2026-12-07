@@ -741,7 +741,7 @@ async fn snapshot_vm(client: &KubeClient, ns: &str, name: &str) -> anyhow::Resul
     let snap = format!("{name}-snap-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S"));
     #[cfg(feature = "kairon")]
     if crate::api::vm_backend::is_kairon() {
-        return crate::api::kairon_ops::create_snapshot(client, ns, name, &snap)
+        return crate::api::kairon_ops::create_snapshot(client, ns, name, Some(&snap))
             .await
             .map(|_| ());
     }
