@@ -119,8 +119,9 @@ gateway:
 
 The console then offers **Via gateway** on the SSH/RDP rows. On KubeVirt Veyron creates a
 `TCPRoute` (or a `TLSRoute` matching that SNI, `gateway_route: "tls"`) whose backendRef is the
-VM's expose Service, owned by that Service; on Kairon it sets `spec.access.gateway` on the
-Machine and reads `status.access`. Requires the Gateway API experimental-channel CRDs and a
+VM's expose Service, owned by that Service; on Kairon it merge-patches `spec.access.gateway` on the
+Machine (the Kairon controller owns the route and needs `machineGateway.enabled`) and reads
+`status.access.gateway[]` and the `GatewayReady` condition. Requires the Gateway API experimental-channel CRDs and a
 controller that Accepts the parent Gateway; otherwise the API answers 501/409 with the fix.
 RBAC for `tcproutes`/`tlsroutes`/`httproutes` (and read on `gateways`) is rendered only when enabled.
 

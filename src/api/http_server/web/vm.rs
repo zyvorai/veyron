@@ -458,7 +458,6 @@ async fn with_gateway(
         base["gateway"] = gw::Availability::Disabled.json(&cfg);
         return base;
     }
-    let avail = gw::availability(&kube.client(), &cfg, ns).await;
     #[cfg(feature = "kairon")]
     if crate::api::vm_backend::is_kairon() {
         if let Ok(m) = kube::Api::<crate::kairon::Machine>::namespaced(kube.client(), ns)
@@ -472,9 +471,11 @@ async fn with_gateway(
                 return j;
             }
         }
-        base["gateway"] = avail.json(&cfg);
+        base["gateway"] =
+            serde_json::json!({"available": true, "enabled": true, "parent": cfg.parent_display()});
         return base;
     }
+    let avail = gw::availability(&kube.client(), &cfg, ns).await;
     if let Ok(Some(route)) = gw::get_route(&kube.client(), ns, name, proto).await {
         return gw::gateway_expose_json(base, &route, name, ns, &cfg, &avail);
     }
@@ -515,14 +516,27 @@ async fn kairon_set_gateway(
     use crate::api::gateway as gw;
     use kube::api::{Patch, PatchParams};
     let cfg = gw::GatewayConfig::from_env();
-    if on {
-        let avail = gw::availability(&kube.client(), &cfg, ns).await;
-        if let Some((st, code, msg)) = avail.problem(&cfg) {
-            return gw_problem(st, code, &msg);
-        }
+    // Kairon's controller owns the route and the parent Gateway; Veyron only needs the
+    // opt-in. Not-ready states (CRDs, parent, forwards) come back in GatewayReady.
+    if on && !cfg.enabled {
+        return gw_problem(501, "GATEWAY_DISABLED", gw::DISABLED_MSG);
     }
     let api = kube::Api::<crate::kairon::Machine>::namespaced(kube.client(), ns);
-    let patch = gw::kairon_access_patch(proto, on, gw::hostname(name, ns, &cfg).as_deref());
+    let current = match api.get(name).await {
+        Ok(m) => serde_json::to_value(&m).unwrap_or_default(),
+        Err(e) => {
+            let msg = sanitize_error(&anyhow::Error::from(e));
+            return gw_problem(status_for_sanitized_error(&msg), "EXPOSE_FAILED", &msg);
+        }
+    };
+    let auto_forward = on && !gw::machine_has_forward(&current, proto.guest_port());
+    let patch = gw::kairon_access_patch(
+        proto,
+        on,
+        gw::hostname(name, ns, &cfg).as_deref(),
+        cfg.section_name.as_deref(),
+        auto_forward,
+    );
     let m = match api
         .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
         .await

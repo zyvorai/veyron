@@ -377,16 +377,44 @@ pub fn gateway_expose_json(
 // Kairon: Machine spec.access.gateway / status.access (controller owns the route)
 // ---------------------------------------------------------------------------
 
-/// JSON merge patch that turns one protocol on or off. Only the named protocol and
-/// (when enabling) the hostname are touched, so the sibling protocol is preserved.
-pub fn kairon_access_patch(proto: Proto, on: bool, host: Option<&str>) -> Value {
+/// JSON merge patch that turns one protocol on or off. Only the named protocol (and,
+/// when enabling, hostname / listener / autoForward) is touched, so the sibling
+/// protocol is preserved. Shape per Kairon's machine-gateway-access guide.
+pub fn kairon_access_patch(
+    proto: Proto,
+    on: bool,
+    host: Option<&str>,
+    listener: Option<&str>,
+    auto_forward: bool,
+) -> Value {
     let mut gw = json!({ proto.role(): on });
     if on {
         if let Some(h) = host {
             gw["hostname"] = json!(h);
         }
+        if let Some(l) = listener {
+            gw[format!("{}Listener", proto.role())] = json!(l);
+        }
+        if auto_forward {
+            gw["autoForward"] = json!(true);
+        }
     }
     json!({ "spec": { "access": { "gateway": gw } } })
+}
+
+/// Does the Machine already forward `guest_port` (`spec.network.forwards`)?
+pub fn machine_has_forward(machine: &Value, guest_port: i32) -> bool {
+    machine
+        .pointer("/spec/network/forwards")
+        .and_then(Value::as_array)
+        .is_some_and(|fs| {
+            fs.iter().any(|f| {
+                f.get("guestPort")
+                    .or_else(|| f.get("guest_port"))
+                    .and_then(Value::as_i64)
+                    == Some(guest_port as i64)
+            })
+        })
 }
 
 /// True when the (re-read) Machine still carries `spec.access.gateway`; a CRD without
@@ -398,6 +426,8 @@ pub fn kairon_supports_gateway(machine: &Value) -> bool {
 pub const KAIRON_UNSUPPORTED_MSG: &str = "The installed Kairon Machine CRD has no spec.access.gateway field, so Gateway access cannot be configured. Upgrade Kairon to a release that includes Machine gateway access (docs/guides/machine-gateway-access.md) and re-apply its CRDs.";
 
 /// Map a Machine into the expose JSON, or `None` when `proto` is not gateway-enabled.
+/// `status.access.gateway[]` entries carry `protocol`, `hostname`, `address`, `port`;
+/// the `GatewayReady` and `ForwardsPending` conditions are passed through.
 pub fn kairon_gateway_json(machine: &Value, proto: Proto, cfg: &GatewayConfig) -> Option<Value> {
     let on = machine
         .pointer(&format!("/spec/access/gateway/{}", proto.role()))
@@ -406,36 +436,44 @@ pub fn kairon_gateway_json(machine: &Value, proto: Proto, cfg: &GatewayConfig) -
     if !on {
         return None;
     }
-    let access = machine.pointer("/status/access").unwrap_or(&Value::Null);
-    let node = access.get(proto.role()).unwrap_or(&Value::Null);
-    let host = node
+    let entry = machine
+        .pointer("/status/access/gateway")
+        .and_then(Value::as_array)
+        .and_then(|a| {
+            a.iter()
+                .find(|e| e.get("protocol").and_then(Value::as_str) == Some(proto.role()))
+        })
+        .unwrap_or(&Value::Null);
+    let host = entry
         .get("hostname")
-        .or_else(|| access.get("hostname"))
+        .filter(|h| h.as_str().is_some_and(|s| !s.is_empty()))
+        .or_else(|| entry.get("address"))
         .or_else(|| machine.pointer("/spec/access/gateway/hostname"))
         .cloned()
         .unwrap_or(Value::Null);
-    let port = node
-        .get("port")
-        .cloned()
-        .or_else(|| access.get(format!("{}Port", proto.role())).cloned())
-        .unwrap_or(Value::Null);
-    let ready = machine
+    let conds = machine
         .pointer("/status/conditions")
-        .and_then(|c| condition(c, "GatewayReady"));
+        .unwrap_or(&Value::Null);
+    let ready = condition(conds, "GatewayReady");
+    let mut summary: Vec<Value> = ready.map(condition_summary).into_iter().collect();
+    if let Some(fp) = condition(conds, "ForwardsPending").filter(|c| cond_true(Some(c))) {
+        summary.push(condition_summary(fp));
+    }
     Some(json!({
         "enabled": true,
-        "service_name": Value::Null,
+        "service_name": entry.get("service").cloned().unwrap_or(Value::Null),
         "service_type": "Gateway",
         "type": "Gateway",
         "hostname": host,
-        "port": port,
+        "port": entry.get("port").cloned().unwrap_or(Value::Null),
         "ports": [],
         "route": {
-            "kind": "Kairon",
-            "name": Value::Null,
+            "kind": entry.get("routeKind").cloned().unwrap_or_else(|| json!("Kairon")),
+            "name": entry.get("route").cloned().unwrap_or(Value::Null),
             "accepted": ready.and_then(|c| c.get("status")).cloned().unwrap_or(Value::Null),
-            "resolved_refs": Value::Null,
-            "conditions": ready.map(|c| vec![condition_summary(c)]).unwrap_or_default(),
+            // Kairon folds ResolvedRefs into GatewayReady (RouteNotAccepted).
+            "resolved_refs": ready.and_then(|c| c.get("status")).cloned().unwrap_or(Value::Null),
+            "conditions": summary,
         },
         "gateway": json!({"available": true, "parent": cfg.parent_display()}),
     }))
@@ -725,25 +763,56 @@ mod tests {
 
     #[test]
     fn kairon_patch_and_mapping() {
-        let p = kairon_access_patch(Proto::Ssh, true, Some("vm1.ns.example.com"));
-        assert_eq!(p["spec"]["access"]["gateway"]["ssh"], true);
-        assert!(p["spec"]["access"]["gateway"].get("rdp").is_none());
-        let off = kairon_access_patch(Proto::Rdp, false, Some("x"));
-        assert!(off["spec"]["access"]["gateway"].get("hostname").is_none());
+        let p = kairon_access_patch(
+            Proto::Ssh,
+            true,
+            Some("vm1.ns.example.com"),
+            Some("ssh-vm1"),
+            true,
+        );
+        let g = &p["spec"]["access"]["gateway"];
+        assert_eq!(g["ssh"], true);
+        assert_eq!(g["sshListener"], "ssh-vm1");
+        assert_eq!(g["autoForward"], true);
+        assert!(g.get("rdp").is_none());
+        let off = kairon_access_patch(Proto::Rdp, false, Some("x"), Some("l"), true);
+        assert_eq!(off["spec"]["access"]["gateway"], json!({"rdp": false}));
 
         assert!(!kairon_supports_gateway(&json!({"spec": {}})));
+        assert!(machine_has_forward(
+            &json!({"spec": {"network": {"forwards": [{"hostPort": 20022, "guestPort": 22}]}}}),
+            22
+        ));
+        assert!(!machine_has_forward(&json!({"spec": {}}), 22));
         let m = json!({
             "spec": {"access": {"gateway": {"ssh": true}}},
             "status": {
-                "access": {"hostname": "vm1.ns.example.com", "ssh": {"port": 2222}},
-                "conditions": [{"type": "GatewayReady", "status": "True", "reason": "Ready"}]},
+                "access": {"gateway": [
+                    {"protocol": "rdp", "port": 3390},
+                    {"protocol": "ssh", "hostname": "vm1.ns.example.com", "port": 2222, "routeKind": "TCPRoute", "route": "vm1-gw-ssh"}]},
+                "conditions": [
+                    {"type": "GatewayReady", "status": "True", "reason": "Ready"},
+                    {"type": "ForwardsPending", "status": "True", "reason": "ForwardsDiffer"}]},
         });
         assert!(kairon_supports_gateway(&m));
         let j = kairon_gateway_json(&m, Proto::Ssh, &cfg()).unwrap();
         assert_eq!(j["type"], "Gateway");
         assert_eq!(j["hostname"], "vm1.ns.example.com");
         assert_eq!(j["port"], 2222);
+        assert_eq!(j["route"]["kind"], "TCPRoute");
         assert_eq!(j["route"]["accepted"], "True");
+        assert_eq!(j["route"]["conditions"].as_array().unwrap().len(), 2);
         assert!(kairon_gateway_json(&m, Proto::Rdp, &cfg()).is_none());
+    }
+
+    #[test]
+    fn kairon_not_ready_is_reported_not_faked() {
+        let m = json!({
+            "spec": {"access": {"gateway": {"rdp": true}}},
+            "status": {"conditions": [{"type": "GatewayReady", "status": "False", "reason": "ForwardMissing", "message": "add forward"}]},
+        });
+        let j = kairon_gateway_json(&m, Proto::Rdp, &cfg()).unwrap();
+        assert_eq!(j["route"]["accepted"], "False");
+        assert_eq!(j["route"]["conditions"][0]["reason"], "ForwardMissing");
     }
 }
