@@ -88,6 +88,10 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
 .itabs::-webkit-scrollbar { display: none; }
 .itabs button { flex: 1 0 auto; padding: 0 10px; white-space: nowrap; transition: background 0.2s var(--ease-apple), color 0.2s var(--ease-apple); }
 .itabs button:hover { color: var(--ink); }
+/* Edge fades: only on the side that has more tabs, so a clipped last tab is never silent. */
+.itabs[data-fade-end] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.itabs[data-fade-start] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+.itabs[data-fade-start][data-fade-end] { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 
 /* —— Quiet scrollbars —— */
 * { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
@@ -147,3 +151,20 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
   .vy .sheet, .sheet.sheet--wide { margin: 0 auto; width: calc(100vw - 24px); max-height: none; }
   .create-main { max-height: none; overflow: visible; }
 }
+
+/* —— GitOps export controls: form tokens instead of light native widgets on the dark theme —— */
+.gx-select {
+  height: 32px; padding: 0 30px 0 10px; border-radius: var(--radius-md); background-color: var(--fill-tertiary);
+  border: 1px solid var(--hairline-1); color: var(--text-primary); font: inherit; appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 13px, calc(100% - 11px) 13px; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
+}
+.gx-select option { background: var(--bg-elevated); color: var(--text-primary); }
+.gx-select:focus-visible { outline: none; border-color: var(--apple-blue); box-shadow: var(--focus-ring); }
+.gx-check {
+  appearance: none; -webkit-appearance: none; width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -3px;
+  border-radius: 4px; border: 1px solid var(--hairline-1); background: var(--fill-tertiary); display: inline-grid; place-content: center;
+}
+.gx-check:checked { background: var(--apple-blue); border-color: var(--apple-blue); }
+.gx-check:checked::after { content: ''; width: 8px; height: 4px; border: 2px solid #fff; border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px, -1px); }
+.gx-check:focus-visible { outline: none; box-shadow: var(--focus-ring); }

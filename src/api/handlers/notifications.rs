@@ -58,7 +58,14 @@ async fn list_notifications(
         (s.kube_client.clone(), s.namespace.clone())
     };
     let scope = namespace_scope::resolve_opt(query.namespace.clone(), &default_ns);
-    let events = kube_client.list_events_for_scope(&scope).await;
+    let mut events = kube_client.list_events_for_scope(&scope).await;
+    // Drop Warning events about pods that are gone or healthy again (events outlive pods ~1h).
+    if let Ok(pods) = kube_client.list_all_pods().await {
+        let ready = super::alerts::pod_readiness(&pods);
+        events.retain(|e| {
+            e.type_.as_deref() != Some("Warning") || super::alerts::is_live_warning(e, &ready)
+        });
+    }
 
     // Read-state ConfigMap lives in the API default namespace when viewing cluster-wide.
     let read_cm_ns = if namespace_scope::is_all_namespaces(&scope) {

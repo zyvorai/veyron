@@ -64,7 +64,7 @@ export function MachineExportBand({ showToast }) {
         <button type="button" disabled>
           <b>Namespace</b>
           <span className="why">
-            <select value={ns} onChange={(e) => setNs(e.target.value)} aria-label="Namespace to export">
+            <select className="gx-select" value={ns} onChange={(e) => setNs(e.target.value)} aria-label="Namespace to export">
               {namespaces.map((n) => (
                 <option key={n} value={n}>
                   {n}
@@ -77,7 +77,7 @@ export function MachineExportBand({ showToast }) {
           <b>Keep node pinning</b>
           <span className="why">
             <label>
-              <input type="checkbox" checked={keepNode} onChange={(e) => setKeepNode(e.target.checked)} /> include spec.nodeName
+              <input className="gx-check" type="checkbox" checked={keepNode} onChange={(e) => setKeepNode(e.target.checked)} /> include spec.nodeName
             </label>
           </span>
         </button>

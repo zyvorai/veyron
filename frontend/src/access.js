@@ -27,3 +27,18 @@ export function accessCloudInit(text) {
   if (!keys.length || sshKeyError(text)) return undefined;
   return `#cloud-config\nssh_authorized_keys:\n${keys.map((k) => `  - ${JSON.stringify(k)}`).join('\n')}\n`;
 }
+
+/** Toast text for a created VM that got an SSH port forward (NAT machines), or '' when it did not. */
+export function sshForwardHint(created) {
+  const d = created?.data ?? created;
+  const port = Number(d?.ssh_port);
+  if (!port) return '';
+  const user = d?.ssh_user;
+  return user ? `SSH: ssh -p ${port} ${user}@<node>` : `SSH forwarded on node port ${port}`;
+}
+
+/** The template a new machine starts on: Ubuntu 24.04 when offered, otherwise the first one. */
+export function preferredTemplate(templates) {
+  const list = templates || [];
+  return (list.find((t) => /^ubuntu-?24(\.04)?/i.test(t.name)) || list.find((t) => /ubuntu/i.test(t.name)) || list[0])?.name || '';
+}

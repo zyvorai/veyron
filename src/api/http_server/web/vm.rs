@@ -2898,6 +2898,35 @@ pub(super) async fn create_vm_handler(
         }
     }
 
+    // Kairon NAT machines have no routable guest IP, so SSH needs a creation-time hostfwd.
+    #[cfg(feature = "kairon")]
+    let mut ssh_forward: Option<(u16, Option<String>)> = None;
+    #[cfg(feature = "kairon")]
+    if vm_backend::is_kairon() && wants_auto_ssh_forward(&config) {
+        let kc = { state.read().await.kube_client.client() };
+        match kube::Api::<crate::kairon::Machine>::all(kc)
+            .list(&Default::default())
+            .await
+        {
+            Ok(list) => {
+                let used = crate::api::kairon_ops::used_host_ports(&list.items);
+                if let Some(port) = crate::api::kairon_ops::pick_ssh_host_port(&used) {
+                    let user = config
+                        .cloud_init
+                        .as_ref()
+                        .and_then(|ci| crate::api::kairon_ops::cloud_init_user(&ci.user_data));
+                    config.expose = Some(ssh_forward_expose(port));
+                    ssh_forward = Some((port, user));
+                }
+            }
+            Err(e) => log::warn!(
+                "VM '{}': could not list Machines to pick an SSH forward port: {}",
+                req.name,
+                e
+            ),
+        }
+    }
+
     // GPU attachment: an explicit device list wins; the `gpu` shorthand
     // expands to N identical devices. The converter defaults KVM-hidden on
     // for NVIDIA resources so guest drivers load.
@@ -3066,6 +3095,13 @@ pub(super) async fn create_vm_handler(
                 serde_json::json!({ "applied": false, "skipped": true })
             };
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms");
+            #[cfg(feature = "kairon")]
+            let (ssh_port, ssh_user) = match &ssh_forward {
+                Some((p, u)) => (Some(*p), u.clone()),
+                None => (None, None),
+            };
+            #[cfg(not(feature = "kairon"))]
+            let (ssh_port, ssh_user): (Option<u16>, Option<String>) = (None, None);
             ok_json(&ApiResponse::success(
                 &serde_json::json!({
                     "message": format!("VM '{}' created{}", req.name, if started { " and started" } else { "" }),
@@ -3073,6 +3109,8 @@ pub(super) async fn create_vm_handler(
                     "namespace": ns,
                     "started": started,
                     "internet": internet,
+                    "ssh_port": ssh_port,
+                    "ssh_user": ssh_user,
                 }),
                 &ctx.request_id,
             ))
@@ -3092,6 +3130,66 @@ pub(super) async fn create_vm_handler(
                 err_json(500, "CREATE_FAILED", &msg)
             }
         }
+    }
+}
+
+/// Cloud-init carries SSH keys, the machine is on pod/NAT networking, and nothing already
+/// forwards guest port 22.
+#[cfg(feature = "kairon")]
+fn wants_auto_ssh_forward(config: &crate::config::VMConfig) -> bool {
+    use crate::config::NetworkType;
+    let has_keys = config.cloud_init.as_ref().is_some_and(|ci| {
+        !crate::kairon::converter::parse_cloud_config(&ci.user_data)
+            .ssh_authorized_keys
+            .is_empty()
+    });
+    let nat = config
+        .interfaces
+        .first()
+        .map_or(true, |i| matches!(i.network_type, NetworkType::Pod));
+    let has_forward = config
+        .expose
+        .as_ref()
+        .is_some_and(|e| e.enabled && e.ports.iter().any(|p| p.target_port == 22));
+    has_keys && nat && !has_forward
+}
+
+#[cfg(feature = "kairon")]
+fn ssh_forward_expose(host_port: u16) -> crate::config::VmExposeConfig {
+    crate::config::VmExposeConfig {
+        enabled: true,
+        service_type: "NodePort".to_string(),
+        ports: vec![crate::config::VmExposePort {
+            name: Some("ssh".to_string()),
+            port: 22,
+            target_port: 22,
+            protocol: "TCP".to_string(),
+            node_port: Some(i32::from(host_port)),
+        }],
+    }
+}
+
+#[cfg(all(test, feature = "kairon"))]
+mod ssh_forward_tests {
+    use super::*;
+
+    #[test]
+    fn auto_forward_only_for_nat_with_keys() {
+        let mut c = VMConfigBuilder::new("a")
+            .add_pod_network("default")
+            .cloud_init("#cloud-config\nssh_authorized_keys:\n  - ssh-ed25519 AAA\n")
+            .build();
+        assert!(wants_auto_ssh_forward(&c));
+        c.expose = Some(ssh_forward_expose(2230));
+        assert!(!wants_auto_ssh_forward(&c), "already forwarded");
+        let no_keys = VMConfigBuilder::new("b")
+            .add_pod_network("default")
+            .cloud_init("#cloud-config\npackages: [vim]\n")
+            .build();
+        assert!(!wants_auto_ssh_forward(&no_keys));
+        let e = ssh_forward_expose(2231);
+        assert_eq!(e.ports[0].node_port, Some(2231));
+        assert_eq!(e.ports[0].target_port, 22);
     }
 }
 

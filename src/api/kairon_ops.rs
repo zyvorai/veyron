@@ -539,6 +539,44 @@ fn routable_guest_ip(m: &Machine, ip: &str) -> bool {
     bridged && usable
 }
 
+/// A Machine on QEMU user-mode (SLIRP/NAT) networking, the default when no mode is set.
+pub fn is_nat_machine(m: &Machine) -> bool {
+    m.spec
+        .network
+        .as_ref()
+        .and_then(|n| n.mode.as_deref())
+        .map_or(true, |mode| mode == "user")
+}
+
+/// First SSH host port tried for NAT machines.
+pub const SSH_FORWARD_BASE_PORT: u16 = 2222;
+
+/// Host ports already claimed by any Machine's `spec.network.forwards`. The create request does
+/// not know the node yet, so every Machine counts: a port free cluster-wide is free on the node.
+pub fn used_host_ports(machines: &[Machine]) -> std::collections::BTreeSet<u16> {
+    machines
+        .iter()
+        .filter_map(|m| m.spec.network.as_ref())
+        .flat_map(|n| n.forwards.iter().map(|f| f.host_port))
+        .collect()
+}
+
+/// Lowest port from 2222 upward that is not in `used`.
+pub fn pick_ssh_host_port(used: &std::collections::BTreeSet<u16>) -> Option<u16> {
+    (SSH_FORWARD_BASE_PORT..=u16::MAX).find(|p| !used.contains(p))
+}
+
+/// First login user named in a cloud-config `users:` list, if any.
+pub fn cloud_init_user(user_data: &str) -> Option<String> {
+    let doc: serde_json::Value = serde_yml::from_str(user_data.trim()).ok()?;
+    doc.get("users")?
+        .as_array()?
+        .iter()
+        .filter_map(|u| u.get("name").and_then(|n| n.as_str()))
+        .find(|n| *n != "default")
+        .map(String::from)
+}
+
 pub fn expose_target(m: &Machine, guest_port: u16) -> Result<ExposeTarget> {
     if let Some(f) = m
         .spec
@@ -550,6 +588,12 @@ pub fn expose_target(m: &Machine, guest_port: u16) -> Result<ExposeTarget> {
             node: m.node().unwrap_or_default().to_string(),
             host_port: f.host_port,
         });
+    }
+    if is_nat_machine(m) {
+        bail!(
+            "Machine '{}' uses user-mode (NAT) networking: SSH/RDP is reachable only through a port forward set at creation, and this machine has none for port {guest_port}. Recreate it with an SSH key (the console adds a forward) or use tap/macvtap networking (conflict)",
+            m.name()
+        );
     }
     match m.guest_ip() {
         Some(ip) if routable_guest_ip(m, &ip) => Ok(ExposeTarget::GuestIp(ip)),
@@ -823,6 +867,41 @@ mod tests {
             expose_target(&m, 3389).unwrap(),
             ExposeTarget::GuestIp("10.10.0.7".into())
         );
+    }
+
+    #[test]
+    fn ssh_forward_port_is_deterministic_and_skips_used() {
+        use std::collections::BTreeSet;
+        assert_eq!(pick_ssh_host_port(&BTreeSet::new()), Some(2222));
+        let used: BTreeSet<u16> = [2222, 2223, 2225].into();
+        assert_eq!(pick_ssh_host_port(&used), Some(2224));
+        let mut m = pvc_machine();
+        m.spec.network = Some(NetworkSpec {
+            forwards: vec![PortForward {
+                host_port: 2222,
+                guest_port: 22,
+                protocol: None,
+            }],
+            ..Default::default()
+        });
+        assert_eq!(used_host_ports(&[m]), [2222].into());
+        assert_eq!(
+            cloud_init_user("#cloud-config\nusers:\n  - default\n  - name: ops\n"),
+            Some("ops".into())
+        );
+        assert_eq!(
+            cloud_init_user("#cloud-config\nssh_authorized_keys: [a]\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn nat_machine_without_forward_explains_nat_even_without_guest_ip() {
+        let mut m = pvc_machine();
+        m.spec.network = None;
+        assert!(is_nat_machine(&m));
+        let err = expose_target(&m, 22).unwrap_err().to_string();
+        assert!(err.contains("NAT") && err.ends_with("(conflict)"), "{err}");
     }
 
     #[test]

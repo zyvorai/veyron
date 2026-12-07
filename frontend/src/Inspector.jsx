@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Play, Square, Pause, ArrowLeftRight, Terminal, Camera, Trash2, RefreshCw,
   Activity, Copy, HardDrive, Ban, CheckCircle, Network, Monitor, Zap, Unlink, Sparkles, Disc,
@@ -12,6 +12,44 @@ import { QuotaEditor, LimitRangeEditor } from './QuotaEditor.jsx';
 import { VmResize } from './VmResize.jsx';
 import { VmProtection } from './Protection.jsx';
 import { VmYaml } from './VmYaml.jsx';
+
+/** Tab strip that scrolls sideways when the tabs outgrow the panel, with edge fades hinting at what is cut off. */
+function ITabs({ names, tab, onPick }) {
+  const ref = useRef(null);
+  const [edge, setEdge] = useState({ start: false, end: false });
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const start = el.scrollLeft > 1;
+    const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setEdge((e) => (e.start === start && e.end === end ? e : { start, end }));
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    el?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    measure();
+  }, [tab, names.length, measure]);
+  useEffect(() => {
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [measure]);
+  return (
+    <div
+      ref={ref}
+      className="itabs"
+      role="tablist"
+      data-fade-start={edge.start || undefined}
+      data-fade-end={edge.end || undefined}
+      onScroll={measure}
+    >
+      {names.map((t) => (
+        <button key={t} role="tab" aria-selected={tab === t} onClick={() => onPick(t)}>
+          {t}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export const ACT = {
   start: ['Start', Play],
@@ -517,13 +555,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
           </div>
         </div>
       )}
-      <div className="itabs" role="tablist">
-        {tabNames.map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
-            {t}
-          </button>
-        ))}
-      </div>
+      <ITabs names={tabNames} tab={tab} onPick={setTab} />
       {tab === 'Quota' && isQuota ? (
         <QuotaEditor row={row} onDone={(l) => onOpsDone?.(l)} />
       ) : tab === 'Limits' && isQuota ? (
