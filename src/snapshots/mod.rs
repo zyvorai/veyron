@@ -4,7 +4,6 @@
 // VM Snapshots & Backup System - Production-grade snapshot management
 // This is a critical feature for disaster recovery and VM lifecycle management
 
-pub mod crds;
 pub mod manager;
 pub mod restore;
 pub mod retention;
@@ -12,7 +11,6 @@ pub mod scheduler_lease;
 pub mod types;
 pub mod vm_snapshot_schedule;
 
-pub use crds::{VirtualMachineRestore, VirtualMachineSnapshot};
 pub use manager::SnapshotManager;
 pub use restore::RestoreManager;
 pub use retention::RetentionEnforcer;

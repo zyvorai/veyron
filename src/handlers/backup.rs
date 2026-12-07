@@ -89,7 +89,6 @@ pub async fn handle_backup_create(
 
 pub async fn handle_backup_list(vm: Option<String>, output: String, namespace: &str) -> Result<()> {
     use crate::backup::BackupStatus;
-    use crate::snapshots::crds::VirtualMachineSnapshot;
 
     println!("{}", color::header("Backups"));
     if let Some(v) = &vm {
@@ -97,34 +96,16 @@ pub async fn handle_backup_list(vm: Option<String>, output: String, namespace: &
     }
     println!();
 
-    // Query VirtualMachineSnapshot CRDs (backups are snapshots in KubeVirt)
-    let client = crate::kube::get_client().await?;
+    // Backups are Kairon snapshots (MachineSnapshot and FluxVM checkpoints).
+    let kube = crate::kube::KubeClient::new().await?;
+    let snapshot_list =
+        crate::api::kairon_ops::list_snapshots(&kube, namespace, vm.as_deref())
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to list snapshots: {}", e))?;
 
-    let snapshots_api: kube::api::Api<VirtualMachineSnapshot> =
-        kube::api::Api::namespaced(client, namespace);
-
-    let snapshot_list = snapshots_api
-        .list(&kube::api::ListParams::default())
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to list snapshots: {}", e))?;
-
-    // Convert snapshots to BackupStatus entries
     let backups: Vec<BackupStatus> = snapshot_list
-        .items
         .iter()
-        .filter(|s| {
-            // Filter by VM if specified
-            if let Some(ref vm_name) = vm {
-                s.spec.source.name == *vm_name
-            } else {
-                true
-            }
-        })
-        .map(|s| {
-            let snap_name = s.metadata.name.clone().unwrap_or_default();
-            let vm_name = s.spec.source.name.clone();
-            BackupStatus::new(&vm_name, &snap_name)
-        })
+        .map(|s| BackupStatus::new(&s.vm_name, &s.name))
         .collect();
 
     if backups.is_empty() {

@@ -17,7 +17,6 @@ use crate::api::http_server::web::SharedState;
 #[cfg(feature = "web")]
 use super::namespace_scope::{self, DashboardNamespaceQuery};
 #[cfg(feature = "web")]
-use crate::snapshots::SnapshotManager;
 #[cfg(feature = "web")]
 use kube;
 
@@ -55,86 +54,6 @@ pub struct CreateSnapshotRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RestoreSnapshotRequest {
     pub target_vm: Option<String>,
-}
-
-#[cfg(feature = "web")]
-async fn resolve_snapshot_op_namespace(
-    client: &kube::Client,
-    query_scope: &str,
-    snapshot_id: &str,
-) -> Option<String> {
-    if !namespace_scope::is_all_namespaces(query_scope) {
-        return Some(query_scope.to_string());
-    }
-    for ns in namespace_scope::kubernetes_namespace_names(client).await {
-        let mgr = SnapshotManager::from_client(client.clone(), &ns);
-        if mgr.get_snapshot(snapshot_id).await.is_ok() {
-            return Some(ns);
-        }
-    }
-    None
-}
-
-#[cfg(feature = "web")]
-pub fn router(state: SharedState) -> Router {
-    Router::new()
-        .route("/snapshots", get(list_snapshots).post(create_snapshot))
-        .route("/snapshots/:id", delete(delete_snapshot))
-        .route("/snapshots/:id/restore", post(restore_snapshot))
-        .route("/snapshots/export", get(export_snapshots))
-        .with_state(state)
-}
-
-#[cfg(feature = "web")]
-async fn list_snapshots(
-    State(state): State<SharedState>,
-    Query(q): Query<DashboardNamespaceQuery>,
-) -> Result<Json<Vec<SnapshotResponse>>, (StatusCode, Json<serde_json::Value>)> {
-    let s = state.read().await;
-    let scope = namespace_scope::resolve_opt(q.namespace.clone(), &s.namespace);
-    let client = s.client().client();
-
-    let snapshots = if namespace_scope::is_all_namespaces(&scope) {
-        let mut merged = Vec::new();
-        for ns in namespace_scope::kubernetes_namespace_names(&client).await {
-            let manager = SnapshotManager::from_client(client.clone(), &ns);
-            if let Ok(mut snaps) = manager.list_all_snapshots().await {
-                merged.append(&mut snaps);
-            }
-        }
-        merged
-    } else {
-        let manager = SnapshotManager::from_client(client.clone(), &scope);
-        manager.list_all_snapshots().await.map_err(|e| {
-            log::error!("Failed to list snapshots: {}", e);
-            (
-                StatusCode::BAD_GATEWAY,
-                Json(serde_json::json!({
-                    "error": "KUBERNETES_ERROR",
-                    "message": "Failed to list snapshots from cluster"
-                })),
-            )
-        })?
-    };
-
-    let results: Vec<SnapshotResponse> = snapshots
-        .into_iter()
-        .map(|snap| {
-            let created_at = snap.created_at.map(|t| t.to_rfc3339()).unwrap_or_default();
-            SnapshotResponse {
-                id: snap.name.clone(),
-                name: snap.name,
-                vm_name: snap.vm_name,
-                namespace: snap.namespace,
-                status: snap.status.to_string(),
-                ready_to_use: snap.ready_to_use,
-                size_bytes: snap.size.as_deref().map(crate::utils::parse_memory_bytes),
-                age: fmt_age_from_rfc3339(&created_at),
-                created_at,
-            }
-        })
-        .collect();
-    Ok(Json(results))
 }
 
 #[cfg(feature = "web")]
@@ -215,109 +134,29 @@ pub async fn create_snapshot(
 }
 
 #[cfg(feature = "web")]
-async fn delete_snapshot(
-    State(state): State<SharedState>,
-    Path(id): Path<String>,
-    Query(q): Query<DashboardNamespaceQuery>,
-) -> StatusCode {
-    let s = state.read().await;
-    let client = s.client().client();
-    let scope = namespace_scope::resolve_opt(q.namespace.clone(), &s.namespace);
-    let Some(ns) = resolve_snapshot_op_namespace(&client, &scope, &id).await else {
-        return StatusCode::NOT_FOUND;
-    };
-    let manager = SnapshotManager::from_client(client, &ns);
-
-    match manager.delete_snapshot(&id).await {
-        Ok(_) => StatusCode::OK,
-        Err(_) => StatusCode::NOT_FOUND,
-    }
-}
-
-#[cfg(feature = "web")]
-async fn restore_snapshot(
-    State(state): State<SharedState>,
-    Path(id): Path<String>,
-    Query(q): Query<DashboardNamespaceQuery>,
-    Json(req): Json<RestoreSnapshotRequest>,
-) -> impl IntoResponse {
-    use crate::snapshots::restore::RestoreManager;
-
-    let s = state.read().await;
-    let client = s.client().client();
-    let scope = namespace_scope::resolve_opt(q.namespace.clone(), &s.namespace);
-    let Some(snap_ns) = resolve_snapshot_op_namespace(&client, &scope, &id).await else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let restore_mgr = RestoreManager::from_client(client.clone(), &snap_ns);
-
-    let result = if let Some(target_vm) = req.target_vm {
-        restore_mgr.restore_to_new_vm(&id, &target_vm, false).await
-    } else {
-        // Look up the snapshot to find the original VM name
-        let snap_mgr = SnapshotManager::from_client(client.clone(), &snap_ns);
-        match snap_mgr.get_snapshot(&id).await {
-            Ok(info) => restore_mgr.restore_in_place(&info.vm_name, &id).await,
-            Err(_) => return StatusCode::NOT_FOUND.into_response(),
-        }
-    };
-
-    match result {
-        Ok(_) => StatusCode::OK.into_response(),
-        Err(e) => {
-            log::error!("Failed to restore snapshot '{}': {}", id, e);
-            let msg = e.to_string();
-            let lower = msg.to_lowercase();
-            let status = if lower.contains("is forbidden") || lower.contains("exceeded quota") {
-                StatusCode::FORBIDDEN
-            } else if lower.contains("not found") {
-                StatusCode::NOT_FOUND
-            } else if lower.contains("already exists")
-                || lower.contains("still running")
-                || lower.ends_with("(conflict)")
-            {
-                StatusCode::CONFLICT
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            (status, Json(serde_json::json!({ "error": msg }))).into_response()
-        }
-    }
-}
-
-#[cfg(feature = "web")]
 pub async fn export_snapshots(
     State(state): State<SharedState>,
     Query(q): Query<DashboardNamespaceQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let s = state.read().await;
     let scope = namespace_scope::resolve_opt(q.namespace.clone(), &s.namespace);
-    let client = s.client().client();
+    let kube = s.kube_client.clone();
+    drop(s);
 
-    let snapshots = if namespace_scope::is_all_namespaces(&scope) {
-        let mut merged = Vec::new();
-        for ns in namespace_scope::kubernetes_namespace_names(&client).await {
-            let manager = SnapshotManager::from_client(client.clone(), &ns);
-            if let Ok(mut snaps) = manager.list_all_snapshots().await {
-                merged.append(&mut snaps);
-            }
-        }
-        merged
-    } else {
-        let manager = SnapshotManager::from_client(client, &scope);
-        manager.list_all_snapshots().await.map_err(|e| {
+    let snapshots = crate::api::kairon_ops::list_snapshots(&kube, &scope, None)
+        .await
+        .map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "error": e.to_string() })),
             )
-        })?
-    };
+        })?;
 
     Ok(Json(serde_json::json!({
         "namespace": scope,
         "count": snapshots.len(),
         "snapshots": snapshots,
-        "export_format": "kubevirt_virtualmachinesnapshot_list",
+        "export_format": "kairon_snapshot_list",
     })))
 }
 
