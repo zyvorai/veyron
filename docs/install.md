@@ -91,6 +91,11 @@ Other environment: `KAIRON_VERSION`, `FLUXVM_VERSION`, `K3S_VERSION`, `HELM_VERS
 
 If the public Veyron image is not published yet, the image step fails with a message telling you to use `--build-from-source`.
 
+## Serving through the Setura gateway (optional)
+
+Set `VEYRON_GATEWAY_HOST=veyron.example.com` to also serve the console at that name through Zyvor's Setura gateway.
+Off by default; the port above keeps working. See [setura.md](setura.md).
+
 ## Safe to run again
 
 Every step checks whether it is already done and working, and skips if so. Re-running repairs what is missing and never deletes

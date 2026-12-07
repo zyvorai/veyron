@@ -107,5 +107,11 @@ Machine (the Kairon controller owns the route and needs `machineGateway.enabled`
 controller that Accepts the parent Gateway; otherwise the API answers 501/409 with the fix.
 RBAC for `tcproutes`/`tlsroutes`/`httproutes` (and read on `gateways`) is rendered only when enabled.
 
-VNC and the serial console are never routed through the gateway: they stay behind Veyron's
+VNC and the serial console never get a raw route: they stay behind Veyron's
 authenticated API so every session needs a console ticket and lands in the audit log.
+
+## Console through Setura (opt-in)
+
+Off by default. `console.gateway.enabled=true` with `console.gateway.host` and `console.gateway.tlsSecretName` serves the
+console and API (including console WebSockets) through Zyvor's Setura gateway, with a `BackendTLSPolicy` that verifies
+Veyron's certificate. See [docs/setura.md](../../docs/setura.md).

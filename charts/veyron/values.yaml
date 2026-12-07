@@ -139,7 +139,7 @@ networkPolicy:
 # Opt-in Gateway API integration for SSH / RDP expose ("Via gateway"). Off by default;
 # the existing Service-based expose is unchanged. Requires the Gateway API experimental
 # channel CRDs (TCPRoute / TLSRoute v1alpha2) and a controller that accepts the Gateway.
-# VNC / console is never routed: it stays behind Veyron's authenticated API.
+# VNC / console never gets a raw route: it stays behind Veyron's authenticated API.
 gateway:
   enabled: false
   parentRef:
@@ -148,6 +148,34 @@ gateway:
     sectionName: ""   # listener to attach to (e.g. a TCP listener)
   # Routes advertise <vm>.<ns>.<hostnameSuffix>; required for TLS (SNI) routes.
   hostnameSuffix: ""
+
+# Opt-in: serve the console and API through Setura, Zyvor's Gateway API gateway (docs/setura.md).
+# Off by default; the Service above (NodePort) is unchanged either way. Needs a Setura controller and the
+# standard Gateway API CRDs including BackendTLSPolicy. Not related to gateway.* above (SSH/RDP expose).
+console:
+  gateway:
+    enabled: false
+    host: ""                  # required: DNS name the console is served at (not an IP address)
+    gatewayClassName: setura
+    # true: the chart creates a Gateway in the release namespace. false: attach to an existing one.
+    createGateway: true
+    gatewayName: ""           # default: the release's full name (veyron-api)
+    gatewayNamespace: ""      # existing Gateway only (createGateway=false)
+    sectionName: ""           # existing Gateway only: listener to attach to
+    # kubernetes.io/tls Secret in the release namespace for the HTTPS listener (createGateway=true).
+    tlsSecretName: ""
+    # Without tlsSecretName the chart refuses to render, because sign-in passwords and console sessions
+    # would travel unencrypted. true = serve plain HTTP anyway (labs, or TLS terminated in front).
+    allowPlaintext: false
+    httpsPort: 443            # HTTPS listener port. Setura's own Service exposes 80 and 443 only
+    publicHttpsPort: 0        # port browsers use, for the HTTP->HTTPS redirect (e.g. a NodePort); 0 = httpsPort
+    # With tls.enabled (default) Setura connects to Veyron over HTTPS and verifies its certificate
+    # (BackendTLSPolicy). There is no "skip verification" option.
+    backendTLS:
+      # ConfigMap (key ca.crt) holding what Setura must trust. Empty = the chart creates <fullname>-ca from
+      # the API's certificate (ca.crt of tls.existingSecret if present, else tls.crt).
+      caConfigMapName: ""
+      hostname: ""            # name checked in the certificate; default <fullname>.<namespace>.svc
 
 rbac:
   create: true
