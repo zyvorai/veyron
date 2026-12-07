@@ -372,7 +372,7 @@ pub async fn create_handler(
     }
 
     let client = state.read().await.kube_client.client();
-    let vms: Api<VirtualMachine> = Api::namespaced(client, &ns);
+    let vms: Api<crate::kairon::Machine> = Api::namespaced(client, &ns);
     let mut notes = Vec::new();
     if let Err(e) = label_and_size(&vms, &name, &p).await {
         notes.push(format!("Could not set model labels or disk size: {e}"));
@@ -406,30 +406,13 @@ pub async fn create_handler(
     .into_response()
 }
 
-async fn label_and_size(vms: &Api<VirtualMachine>, name: &str, p: &Plan) -> anyhow::Result<()> {
-    let vm = vms.get(name).await?;
-    let mut volumes = serde_json::to_value(&vm)?
-        .pointer("/spec/template/spec/volumes")
-        .cloned()
-        .unwrap_or(Value::Null);
-    if let Some(arr) = volumes.as_array_mut() {
-        for v in arr.iter_mut() {
-            if v.get("name").and_then(Value::as_str) == Some("datadisk")
-                && v.get("emptyDisk").is_some()
-            {
-                v["emptyDisk"]["capacity"] = json!(p.disk);
-            }
-        }
-    }
-    let mut patch = json!({
+async fn label_and_size(vms: &Api<crate::kairon::Machine>, name: &str, p: &Plan) -> anyhow::Result<()> {
+    let patch = json!({
         "metadata": {
             "labels": {MODEL_LABEL: "true"},
             "annotations": {ANN_RUNTIME: p.runtime, ANN_MODEL: p.model, ANN_SERVED: p.served_name}
         }
     });
-    if volumes.is_array() {
-        patch["spec"] = json!({"template": {"spec": {"volumes": volumes}}});
-    }
     vms.patch(name, &PatchParams::default(), &Patch::Merge(&patch))
         .await?;
     Ok(())
@@ -472,7 +455,7 @@ async fn probe(url: &str) -> Option<Vec<String>> {
 }
 
 async fn model_rows(client: &kube::Client) -> Vec<ModelRow> {
-    let vms: Api<VirtualMachine> = Api::all(client.clone());
+    let vms: Api<crate::kairon::Machine> = Api::all(client.clone());
     let list = vms
         .list(&ListParams::default().labels(&format!("{MODEL_LABEL}=true")))
         .await
@@ -494,11 +477,7 @@ async fn model_rows(client: &kube::Client) -> Vec<ModelRow> {
             let name = vm.metadata.name.clone().unwrap_or_default();
             let ann = vm.metadata.annotations.clone().unwrap_or_default();
             let get = |k: &str| ann.get(k).cloned().unwrap_or_default();
-            let vm_status = vm
-                .status
-                .as_ref()
-                .and_then(|s| s.printable_status.clone())
-                .unwrap_or_default();
+            let vm_status = vm.phase().to_string();
             let ep = endpoint(&ns, &name);
             let status = match (&served, vm_status.as_str()) {
                 (Some(_), _) => "ready",
@@ -545,7 +524,7 @@ pub async fn delete_handler(
         let s = state.read().await;
         (s.kube_client.client(), super::ai_namespace(&s.namespace))
     };
-    let vms: Api<VirtualMachine> = Api::namespaced(client.clone(), &ns);
+    let vms: Api<crate::kairon::Machine> = Api::namespaced(client.clone(), &ns);
     match vms.get_opt(&name).await {
         Ok(Some(vm))
             if vm

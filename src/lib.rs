@@ -692,28 +692,6 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 .await?;
         }
 
-        Commands::HAConfig {
-            vm,
-            enable,
-            disable,
-            priority,
-            eviction_strategy,
-        } => {
-            handlers::backup::handle_ha_config(
-                vm,
-                enable,
-                disable,
-                priority,
-                eviction_strategy,
-                &cli.namespace,
-            )
-            .await?;
-        }
-
-        Commands::HAStatus { vm, output } => {
-            handlers::backup::handle_ha_status(vm, output, &cli.namespace)?;
-        }
-
         Commands::EvacuateNode {
             node,
             reason,
@@ -1443,13 +1421,11 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                     ],
                 ),
                 (
-                    "Migration & HA",
+                    "Migration",
                     vec![
                         "migrate",
                         "migration-status",
                         "migration-list",
-                        "ha-config",
-                        "ha-status",
                         "evacuate-node",
                         "evacuation-status",
                     ],
@@ -1768,14 +1744,6 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         // ========== IMPORT ==========
-        Commands::Import {
-            file,
-            start,
-            dry_run,
-        } => {
-            handlers::vm::handle_import(file, start, dry_run, &cli.namespace).await?;
-        }
-
         // ========== EVENTS, NODES, PODS (TOP-LEVEL) ==========
         Commands::EventsList { limit, output } => {
             handlers::vm::handle_events_list(limit, output, &cli.namespace).await?;

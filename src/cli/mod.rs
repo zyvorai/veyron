@@ -1244,38 +1244,6 @@ pub enum Commands {
         output: String,
     },
 
-    /// Configure VM high availability
-    HAConfig {
-        /// VM name
-        vm: String,
-
-        /// Enable HA
-        #[arg(long)]
-        enable: bool,
-
-        /// Disable HA
-        #[arg(long)]
-        disable: bool,
-
-        /// HA priority (critical, high, normal, low)
-        #[arg(long)]
-        priority: Option<String>,
-
-        /// Eviction strategy (live-migrate, shutdown, none)
-        #[arg(long)]
-        eviction_strategy: Option<String>,
-    },
-
-    /// Show VM HA status
-    HAStatus {
-        /// VM name
-        vm: String,
-
-        /// Output format (yaml, json)
-        #[arg(short, long, default_value = "yaml")]
-        output: String,
-    },
-
     /// Evacuate/drain a node
     EvacuateNode {
         /// Node name
@@ -2856,25 +2824,6 @@ pub enum Commands {
     #[command(name = "clusters-discover")]
     ClustersDiscover,
 
-    // ========== IMPORT ==========
-    /// Import a KubeVirt VirtualMachine YAML (not hypervisor migration — see Transiva)
-    #[command(
-        name = "import",
-        after_help = "Hypervisor migration (VMware/Hyper-V) is provided by Transiva: https://zyvor.dev/zyvor-ai-platform"
-    )]
-    Import {
-        /// Path to YAML/JSON file
-        file: String,
-
-        /// Start the VM after import
-        #[arg(long)]
-        start: bool,
-
-        /// Dry run (don't create, just validate)
-        #[arg(long)]
-        dry_run: bool,
-    },
-
     // ========== EVENTS & NODES (TOP-LEVEL) ==========
     /// List Kubernetes events
     #[command(name = "events")]
@@ -3354,23 +3303,6 @@ mod tests {
         match *cli.command {
             Commands::PodsList { output } => assert_eq!(output, "json"),
             _ => panic!("Expected PodsList"),
-        }
-    }
-
-    #[test]
-    fn test_import_command() {
-        let cli = parse(&["veyron", "import", "vm.yaml", "--start", "--dry-run"]).unwrap();
-        match *cli.command {
-            Commands::Import {
-                ref file,
-                start,
-                dry_run,
-            } => {
-                assert_eq!(file, "vm.yaml");
-                assert!(start);
-                assert!(dry_run);
-            }
-            _ => panic!("Expected Import"),
         }
     }
 

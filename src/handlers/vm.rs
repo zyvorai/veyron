@@ -1854,30 +1854,23 @@ pub async fn handle_doctor(namespace: &str) -> Result<()> {
         }
     };
 
-    // 3. Check KubeVirt CRDs
-    print!("  KubeVirt CRDs ......... ");
+    // 3. Check Kairon CRDs
+    print!("  Kairon Machine CRD .... ");
     if let Some(ref client) = client {
-        let vms: kube::api::Api<crate::kube::types::VirtualMachine> =
+        let machines: kube::api::Api<crate::kairon::Machine> =
             kube::api::Api::namespaced(client.clone(), namespace);
-        match vms.list(&kube::api::ListParams::default().limit(1)).await {
+        match machines
+            .list(&kube::api::ListParams::default().limit(1))
+            .await
+        {
             Ok(_) => println!("{}", color::success("installed")),
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {
-                println!("{}", color::error("NOT FOUND"));
-                println!(
-                    "    {}",
-                    color::muted("KubeVirt does not appear to be installed.")
-                );
-                println!(
-                    "    {}",
-                    color::muted("See: https://kubevirt.io/user-guide/cluster_admin/installation/")
-                );
-                issues += 1;
-            }
             Err(_) => {
                 println!("{}", color::error("NOT FOUND"));
                 println!(
                     "    {}",
-                    color::muted("VirtualMachine CRD not available. Install KubeVirt first.")
+                    color::muted(
+                        "machines.kairon.zyvor.dev is not available. Install kairon-controller and kairon-node."
+                    )
                 );
                 issues += 1;
             }
@@ -2479,85 +2472,6 @@ pub async fn handle_pods_list(output: String, namespace: &str) -> Result<()> {
         ]);
     }
     table.print();
-    Ok(())
-}
-
-pub async fn handle_import(
-    file: String,
-    start: bool,
-    dry_run: bool,
-    namespace: &str,
-) -> Result<()> {
-    use crate::kube;
-    use crate::output::spinner::spinner;
-
-    eprintln!(
-        "{}",
-        color::warning(
-            "Note: Hypervisor-to-KubeVirt migration belongs in Transiva (https://zyvor.dev/zyvor-ai-platform). \
-             This command imports KubeVirt VirtualMachine YAML only."
-        )
-    );
-
-    // Validate file size to prevent resource exhaustion
-    let metadata = std::fs::metadata(&file)
-        .map_err(|e| anyhow::anyhow!("Cannot read file '{}': {}", file, e))?;
-    const MAX_FILE_SIZE: u64 = 10 * 1024 * 1024; // 10 MB
-    if metadata.len() > MAX_FILE_SIZE {
-        anyhow::bail!(
-            "File too large ({} bytes, max {} bytes)",
-            metadata.len(),
-            MAX_FILE_SIZE
-        );
-    }
-
-    let content = std::fs::read_to_string(&file)?;
-    let vm: crate::kube::types::VirtualMachine = if file.ends_with(".json") {
-        serde_json::from_str(&content)
-            .map_err(|e| anyhow::anyhow!("Invalid JSON in '{}': {}", file, e))?
-    } else {
-        serde_yml::from_str(&content)
-            .map_err(|e| anyhow::anyhow!("Invalid YAML in '{}': {}", file, e))?
-    };
-
-    let vm_name = vm.metadata.name.as_deref().unwrap_or("unknown");
-    println!("{}", color::header("Import VM"));
-    println!("  File:      {}", color::value(&file));
-    println!("  VM:        {}", color::vm_name(vm_name));
-    println!("  Namespace: {}", color::value(namespace));
-
-    if dry_run {
-        println!();
-        println!("{}", color::success("Dry run: VM manifest is valid"));
-        println!("{}", serde_yml::to_string(&vm)?);
-        return Ok(());
-    }
-
-    let sp = spinner(&format!("Importing VM '{}'...", vm_name));
-    let client = kube::KubeClient::new().await?;
-
-    let kube_client = client.client();
-    let api: ::kube::api::Api<crate::kube::types::VirtualMachine> =
-        ::kube::api::Api::namespaced(kube_client, namespace);
-    api.create(&::kube::api::PostParams::default(), &vm).await?;
-    sp.finish_and_clear();
-
-    println!(
-        "{}",
-        color::success(&format!("VM '{}' imported successfully", vm_name))
-    );
-
-    if start {
-        client.start_vm(namespace, vm_name).await.map_err(|e| {
-            anyhow::anyhow!(
-                "VM '{}' was imported successfully but failed to start: {}",
-                vm_name,
-                e
-            )
-        })?;
-        println!("{}", color::success(&format!("VM '{}' started", vm_name)));
-    }
-
     Ok(())
 }
 

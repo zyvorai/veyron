@@ -561,8 +561,8 @@ fn split_target(t: &str) -> (String, String) {
 
 /// The PVC behind a VM's first persistent disk, if any.
 async fn root_pvc(client: &kube::Client, ns: &str, vm: &str) -> Option<String> {
-    let v = Api::<crate::kube::types::VirtualMachine>::namespaced(client.clone(), ns)
-        .get(vm)
+    let v = crate::kube::KubeClient::from_client(client.clone())
+        .get_vm(ns, vm)
         .await
         .ok()?;
     let j = serde_json::to_value(&v).ok()?;

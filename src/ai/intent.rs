@@ -458,7 +458,7 @@ pub async fn preflight(client: &kube::Client, spec: &Value, nodes: &[Node]) -> V
     let name = spec["name"].as_str().unwrap_or("");
     let (cpus, mem, _, gpu) = spec_resources(spec);
 
-    let vms: Api<crate::kube::types::VirtualMachine> = Api::namespaced(client.clone(), ns);
+    let vms: Api<crate::kairon::Machine> = Api::namespaced(client.clone(), ns);
     match vms.get_opt(name).await {
         Ok(Some(_)) => out.push(check(
             "name",

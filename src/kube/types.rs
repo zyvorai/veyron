@@ -2,24 +2,35 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use kube::CustomResource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use std::collections::BTreeMap;
 
-/// VirtualMachine custom resource for KubeVirt
-#[derive(CustomResource, Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[kube(
-    group = "kubevirt.io",
-    version = "v1",
-    kind = "VirtualMachine",
-    plural = "virtualmachines",
-    shortname = "vm",
-    shortname = "vms",
-    namespaced
-)]
-#[kube(status = "VirtualMachineStatus")]
+/// Read-only projection of a Kairon Machine in the shape the dashboards consume
+/// (see `kairon::compat`). It is never read from or written to the API server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VirtualMachine {
+    pub metadata: ObjectMeta,
+    pub spec: VirtualMachineSpec,
+    #[serde(default)]
+    pub status: Option<VirtualMachineStatus>,
+}
+
+impl VirtualMachine {
+    pub fn new(name: &str, spec: VirtualMachineSpec) -> Self {
+        Self {
+            metadata: ObjectMeta {
+                name: Some(name.to_string()),
+                ..Default::default()
+            },
+            spec,
+            status: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VirtualMachineSpec {
     pub running: Option<bool>,
@@ -868,18 +879,29 @@ pub struct Condition {
     pub last_transition_time: Option<String>,
 }
 
-/// VirtualMachineInstance - represents a running VM instance in KubeVirt
-#[derive(CustomResource, Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[kube(
-    group = "kubevirt.io",
-    version = "v1",
-    kind = "VirtualMachineInstance",
-    plural = "virtualmachineinstances",
-    shortname = "vmi",
-    shortname = "vmis",
-    namespaced
-)]
-#[kube(status = "VirtualMachineInstanceStatus")]
+/// Read-only projection of a running Kairon Machine (see `kairon::compat`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VirtualMachineInstance {
+    pub metadata: ObjectMeta,
+    pub spec: VmiSpec,
+    #[serde(default)]
+    pub status: Option<VirtualMachineInstanceStatus>,
+}
+
+impl VirtualMachineInstance {
+    pub fn new(name: &str, spec: VmiSpec) -> Self {
+        Self {
+            metadata: ObjectMeta {
+                name: Some(name.to_string()),
+                ..Default::default()
+            },
+            spec,
+            status: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VmiSpec {
     // VMI spec mirrors the template spec - we mainly care about status
@@ -986,57 +1008,6 @@ pub struct MigrationPolicySelectors {
         skip_serializing_if = "Option::is_none"
     )]
     pub vmi_selector: Option<BTreeMap<String, String>>,
-}
-
-/// VirtualMachineInstanceMigration CRD for KubeVirt
-#[derive(CustomResource, Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
-#[kube(
-    group = "kubevirt.io",
-    version = "v1",
-    kind = "VirtualMachineInstanceMigration",
-    plural = "virtualmachineinstancemigrations",
-    shortname = "vmim",
-    namespaced
-)]
-#[kube(status = "VirtualMachineInstanceMigrationStatus")]
-#[serde(rename_all = "camelCase")]
-pub struct VirtualMachineInstanceMigrationSpec {
-    /// Name of the VMI to migrate
-    pub vmi_name: Option<String>,
-    /// Restrict migration targets (e.g. `kubernetes.io/hostname: worker-2`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub added_node_selector: Option<BTreeMap<String, String>>,
-    /// `system-critical`, `user-triggered`, or `system-maintenance`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub priority: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct VirtualMachineInstanceMigrationStatus {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub phase: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub migration_state: Option<MigrationStateInfo>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MigrationStateInfo {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub start_timestamp: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub end_timestamp: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_node: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target_node: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub completed: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub failed: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target_node_address: Option<String>,
 }
 
 #[cfg(test)]

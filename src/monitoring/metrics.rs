@@ -209,13 +209,9 @@ impl MetricsCollector {
 
     /// Create metrics from real K8s VM spec
     async fn create_metrics_from_vm(&self, vm_name: &str) -> Result<VMMetrics> {
-        use crate::kube::types::VirtualMachine;
-
-        let client = crate::kube::get_client().await?;
-
-        let vms: Api<VirtualMachine> = Api::namespaced(client, &self.namespace);
-        let vm = vms
-            .get(vm_name)
+        let kube = crate::kube::KubeClient::new().await?;
+        let vm = kube
+            .get_vm(&self.namespace, vm_name)
             .await
             .with_context(|| format!("Failed to get VM '{}' for metrics", vm_name))?;
 

@@ -5,9 +5,9 @@ use kube::api::{Api, ListParams};
 
 use super::{CopilotAction, CopilotResponse};
 use crate::kube::KubeClient;
-use crate::kube::types::VirtualMachineInstanceMigration;
+use crate::kairon::MachineMigration;
 
-/// Live and recent KubeVirt live migrations.
+/// Live and recent Kairon MachineMigrations.
 pub async fn migration_advisor(client: &KubeClient, scope: &str) -> CopilotResponse {
     let mut r = CopilotResponse::new(
         "Veyron Migration Advisor",
@@ -16,14 +16,14 @@ pub async fn migration_advisor(client: &KubeClient, scope: &str) -> CopilotRespo
     );
 
     let k8s = client.client();
-    let api: Api<VirtualMachineInstanceMigration> = if scope == "all" {
+    let api: Api<MachineMigration> = if scope == "all" {
         Api::all(k8s)
     } else {
         Api::namespaced(k8s, scope)
     };
 
     let Ok(list) = api.list(&ListParams::default()).await else {
-        r.summary = "Could not list VirtualMachineInstanceMigration objects.".into();
+        r.summary = "Could not list MachineMigration objects.".into();
         return r;
     };
 
@@ -39,30 +39,23 @@ pub async fn migration_advisor(client: &KubeClient, scope: &str) -> CopilotRespo
             .unwrap_or("Unknown");
         match phase {
             "Running" | "Pending" => active += 1,
-            "Failed" => failed += 1,
-            "Succeeded" => succeeded += 1,
+            "Failed" | "Cancelled" => failed += 1,
+            "Succeeded" | "Completed" => succeeded += 1,
             _ => {}
         }
 
         if matches!(phase, "Running" | "Pending" | "Failed") {
-            let vmi = mig
-                .spec
-                .vmi_name
-                .as_deref()
-                .or(mig.metadata.name.as_deref())
-                .unwrap_or("?");
+            let vmi = mig.spec.machine_name.as_str();
             let ns = mig.metadata.namespace.as_deref().unwrap_or("default");
             let src = mig
                 .status
                 .as_ref()
-                .and_then(|s| s.migration_state.as_ref())
-                .and_then(|ms| ms.source_node.clone())
+                .and_then(|s| s.source_node.clone())
                 .unwrap_or_else(|| "?".into());
             let dst = mig
                 .status
                 .as_ref()
-                .and_then(|s| s.migration_state.as_ref())
-                .and_then(|ms| ms.target_node.clone())
+                .and_then(|s| s.target_node.clone())
                 .unwrap_or_else(|| "?".into());
             r.evidence
                 .push(format!("{ns}/{vmi}: {phase} ({src} → {dst})"));
@@ -82,7 +75,7 @@ pub async fn migration_advisor(client: &KubeClient, scope: &str) -> CopilotRespo
     } else if active > 0 {
         format!("{active} migration(s) in flight — avoid node drains until complete.")
     } else if failed > 0 {
-        format!("{failed} failed migration(s) — inspect VMIM status and network bandwidth.")
+        format!("{failed} failed migration(s) — inspect MachineMigration status and network bandwidth.")
     } else {
         format!("{succeeded} completed migration(s); none active.")
     };

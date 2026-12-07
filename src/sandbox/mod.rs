@@ -3,20 +3,14 @@
 
 //! Agent sandboxes: short-lived, isolated VMs where AI agents run code.
 //!
-//! - **KubeVirt** (default): a warm pool of small Ubuntu VMs in their own namespace,
-//!   claimed in seconds. Exec and file transfer go over the QEMU guest agent, so a
-//!   sandbox needs no network at all; egress is denied unless the caller asks for it.
-//! - **Kairon** (`--features kairon`, `VEYRON_VM_BACKEND=kairon`): Firecracker
-//!   Machines, forked from a warm parent when `VEYRON_SANDBOX_KAIRON_PARENT` is set.
+//! Sandboxes are Kairon Machines (FluxVM), forked from a warm parent when
+//! `VEYRON_SANDBOX_KAIRON_PARENT` is set, or claimed from a MachinePool.
 //!
 //! Every sandbox has an owner and a TTL. Owners only see their own sandboxes (admins
-//! see all); the leader tick deletes expired ones and keeps the pool topped up.
+//! see all); the leader tick deletes expired ones.
 
-#[cfg(feature = "kairon")]
 pub mod agent;
-#[cfg(feature = "kairon")]
 mod kairon;
-mod kubevirt;
 
 use std::time::Duration;
 
@@ -60,31 +54,12 @@ pub fn namespace() -> String {
         .unwrap_or_else(|| "veyron-sandboxes".into())
 }
 
-pub fn pool_target() -> usize {
-    env_u64("VEYRON_SANDBOX_POOL_SIZE", 1) as usize
-}
-
 pub fn max_per_owner() -> usize {
     env_u64("VEYRON_SANDBOX_MAX_PER_OWNER", 3) as usize
 }
 
 fn max_ttl_minutes() -> u64 {
     env_u64("VEYRON_SANDBOX_MAX_TTL_MINUTES", 24 * 60)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Backend {
-    KubeVirt,
-    #[cfg(feature = "kairon")]
-    Kairon,
-}
-
-fn backend() -> Backend {
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::selected() == crate::api::vm_backend::BackendKind::Kairon {
-        return Backend::Kairon;
-    }
-    Backend::KubeVirt
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -159,11 +134,7 @@ fn new_id() -> String {
 // ── Backend dispatch ───────────────────────────────────────────────
 
 async fn list_all(client: &kube::Client) -> anyhow::Result<Vec<Sandbox>> {
-    match backend() {
-        Backend::KubeVirt => kubevirt::list(client).await,
-        #[cfg(feature = "kairon")]
-        Backend::Kairon => kairon::list(client).await,
-    }
+    kairon::list(client).await
 }
 
 async fn claim(
@@ -174,21 +145,11 @@ async fn claim(
     wait: Duration,
     template: Option<&str>,
 ) -> anyhow::Result<Sandbox> {
-    match backend() {
-        Backend::KubeVirt => kubevirt::claim(client, owner, ttl_minutes, internet, wait).await,
-        #[cfg(feature = "kairon")]
-        Backend::Kairon => {
-            kairon::claim(client, owner, ttl_minutes, internet, wait, template).await
-        }
-    }
+    kairon::claim(client, owner, ttl_minutes, internet, wait, template).await
 }
 
 async fn destroy(client: &kube::Client, sb: &Sandbox) -> anyhow::Result<()> {
-    match backend() {
-        Backend::KubeVirt => kubevirt::destroy(client, sb).await,
-        #[cfg(feature = "kairon")]
-        Backend::Kairon => kairon::destroy(client, sb).await,
-    }
+    kairon::destroy(client, sb).await
 }
 
 async fn exec(
@@ -197,11 +158,7 @@ async fn exec(
     command: &str,
     timeout_secs: u64,
 ) -> anyhow::Result<ExecResult> {
-    let mut r = match backend() {
-        Backend::KubeVirt => kubevirt::exec(client, sb, command, timeout_secs).await?,
-        #[cfg(feature = "kairon")]
-        Backend::Kairon => kairon::exec(client, sb, command, timeout_secs).await?,
-    };
+    let mut r = kairon::exec(client, sb, command, timeout_secs).await?;
     for s in [&mut r.stdout, &mut r.stderr] {
         if s.len() > MAX_OUTPUT_CHARS {
             let cut = crate::ai::registry::char_floor(s, MAX_OUTPUT_CHARS);
@@ -218,37 +175,20 @@ async fn write_file(
     path: &str,
     data: &[u8],
 ) -> anyhow::Result<()> {
-    match backend() {
-        Backend::KubeVirt => kubevirt::write_file(client, sb, path, data).await,
-        #[cfg(feature = "kairon")]
-        Backend::Kairon => kairon::write_file(client, sb, path, data).await,
-    }
+    kairon::write_file(client, sb, path, data).await
 }
 
 async fn read_file(client: &kube::Client, sb: &Sandbox, path: &str) -> anyhow::Result<Vec<u8>> {
-    match backend() {
-        Backend::KubeVirt => kubevirt::read_file(client, sb, path, MAX_FILE_BYTES).await,
-        #[cfg(feature = "kairon")]
-        Backend::Kairon => kairon::read_file(client, sb, path, MAX_FILE_BYTES).await,
-    }
+    kairon::read_file(client, sb, path, MAX_FILE_BYTES).await
 }
 
 pub fn backend_summary() -> Value {
-    match backend() {
-        Backend::KubeVirt => json!({
-            "backend": "kubevirt",
-            "namespace": namespace(),
-            "pool_target": pool_target(),
-            "typical_start": if pool_target() > 0 { "seconds (warm pool)" } else { "1–3 minutes (cold boot)" },
-        }),
-        #[cfg(feature = "kairon")]
-        Backend::Kairon => json!({
-            "backend": "kairon",
-            "namespace": namespace(),
-            "fork_parent": kairon::fork_parent(),
-            "typical_start": if kairon::fork_parent().is_some() { "under a second (fork)" } else { "seconds (Firecracker)" },
-        }),
-    }
+    json!({
+        "backend": "kairon",
+        "namespace": namespace(),
+        "fork_parent": kairon::fork_parent(),
+        "typical_start": if kairon::fork_parent().is_some() { "under a second (fork)" } else { "seconds (Firecracker)" },
+    })
 }
 
 fn valid_path(p: &str) -> Result<String, String> {
@@ -360,12 +300,6 @@ pub async fn op_create(
         if !valid_template_name(t) {
             return Err(OpError(422, format!("invalid template name '{t}'")));
         }
-        if !is_kairon_backend() {
-            return Err(OpError(
-                422,
-                "sandbox templates need the Kairon backend".into(),
-            ));
-        }
     }
     let ttl = req.ttl_minutes.unwrap_or(30).clamp(5, max_ttl_minutes());
     let wait = if req.wait.unwrap_or(true) {
@@ -390,7 +324,7 @@ pub async fn op_exec(
     }
     let mut sb = find(client, role, subject, id).await?;
     #[cfg(feature = "kairon")]
-    if is_kairon_backend() && sb.status == "paused" {
+    if sb.status == "paused" {
         agent::wake(client, &sb)
             .await
             .map_err(|e| OpError(504, e.to_string()))?;
@@ -403,14 +337,9 @@ pub async fn op_exec(
         ));
     }
     #[cfg(feature = "kairon")]
-    let checkpoint = if is_kairon_backend() {
-        agent::checkpoint_before_exec(client, &sb).await
-    } else {
-        None
-    };
+    let checkpoint = agent::checkpoint_before_exec(client, &sb).await;
     let result = exec(client, &sb, command, timeout_secs.clamp(1, 900)).await;
-    #[cfg(feature = "kairon")]
-    if is_kairon_backend() {
+    {
         let (exit_code, duration_ms) = match &result {
             Ok(r) => (Some(r.exit_code), r.duration_ms as u64),
             Err(_) => (None, 0),
@@ -433,34 +362,6 @@ pub async fn op_exec(
     Ok(result?)
 }
 
-fn is_kairon_backend() -> bool {
-    #[cfg(feature = "kairon")]
-    return matches!(backend(), Backend::Kairon);
-    #[cfg(not(feature = "kairon"))]
-    false
-}
-
-/// Agent Lab operations need the Kairon backend (fork, VM-state checkpoints).
-#[cfg(feature = "kairon")]
-fn require_kairon_backend() -> Result<(), OpError> {
-    if is_kairon_backend() {
-        Ok(())
-    } else {
-        Err(OpError(
-            501,
-            "KAIRON_REQUIRED: branching, undo and the run ledger need the Kairon backend".into(),
-        ))
-    }
-}
-
-#[cfg(not(feature = "kairon"))]
-fn require_kairon_backend() -> Result<(), OpError> {
-    Err(OpError(
-        501,
-        "KAIRON_REQUIRED: this build has no Kairon backend".into(),
-    ))
-}
-
 fn max_forks() -> u32 {
     env_u64("VEYRON_SANDBOX_MAX_FORKS", 5).clamp(1, 32) as u32
 }
@@ -480,7 +381,6 @@ pub async fn op_fork(
     id: &str,
     count: u32,
 ) -> Result<Vec<Sandbox>, OpError> {
-    require_kairon_backend()?;
     writer(role)?;
     if count == 0 || count > max_forks() {
         return Err(OpError(
@@ -540,7 +440,6 @@ pub async fn op_pick(
     id: &str,
     keep: &str,
 ) -> Result<Vec<String>, OpError> {
-    require_kairon_backend()?;
     writer(role)?;
     let sb = find(client, role, subject, id).await?;
     // The survivor must be reachable by this caller too.
@@ -577,7 +476,6 @@ pub async fn op_checkpoints(
     subject: &str,
     id: &str,
 ) -> Result<Vec<agent::Checkpoint>, OpError> {
-    require_kairon_backend()?;
     let sb = find(client, role, subject, id).await?;
     agent::checkpoints(client, &sb)
         .await
@@ -592,7 +490,6 @@ pub async fn op_undo(
     id: &str,
     name: Option<&str>,
 ) -> Result<String, OpError> {
-    require_kairon_backend()?;
     writer(role)?;
     let sb = find(client, role, subject, id).await?;
     let restored = agent::undo(client, &sb, name)
@@ -621,7 +518,6 @@ pub async fn op_pin(
     id: &str,
     name: &str,
 ) -> Result<(), OpError> {
-    require_kairon_backend()?;
     writer(role)?;
     let sb = find(client, role, subject, id).await?;
     agent::pin(client, &sb, name)
@@ -649,7 +545,6 @@ pub async fn op_ledger(
     subject: &str,
     id: &str,
 ) -> Result<Value, OpError> {
-    require_kairon_backend()?;
     let sb = find(client, role, subject, id).await?;
     let entries = agent::ledger(client, &sb.id)
         .await
@@ -726,7 +621,7 @@ async fn list_handler(
     let mut summary = backend_summary();
     summary["items"] = json!(items);
     summary["pool"] =
-        json!({"target": pool_target(), "ready": ready_warm, "warming": warm.len() - ready_warm});
+        json!({"target": 0, "ready": ready_warm, "warming": warm.len() - ready_warm});
     summary["limit_per_owner"] = json!(max_per_owner());
     ok(summary)
 }
@@ -1030,7 +925,6 @@ async fn egress_target(
     id: &str,
     write: bool,
 ) -> Result<(kube::Client, Sandbox), OpError> {
-    require_kairon_backend()?;
     if write {
         writer(&auth.role)?;
     }
@@ -1340,25 +1234,6 @@ fn note_use() {
     }
 }
 
-/// The pool only stays warm while sandboxes are in use (or `VEYRON_SANDBOX_POOL_ALWAYS=1`),
-/// so a cluster that never uses them does not pay for an idle VM.
-fn pool_active(live: usize) -> bool {
-    if matches!(
-        std::env::var("VEYRON_SANDBOX_POOL_ALWAYS").as_deref(),
-        Ok("1") | Ok("true")
-    ) {
-        return true;
-    }
-    if live > 0 {
-        return true;
-    }
-    LAST_USE
-        .lock()
-        .ok()
-        .and_then(|g| *g)
-        .is_some_and(|t| t.elapsed() < Duration::from_secs(6 * 3600))
-}
-
 pub fn expired(sb: &Sandbox, now: chrono::DateTime<chrono::Utc>) -> bool {
     chrono::DateTime::parse_from_rfc3339(&sb.expires_at)
         .map(|t| t.with_timezone(&chrono::Utc) <= now)
@@ -1386,13 +1261,7 @@ pub async fn tick(state: &SharedState) {
             live += 1;
         }
     }
-    if backend() == Backend::KubeVirt {
-        let warm = all.iter().filter(|s| s.is_pool()).count();
-        let target = if pool_active(live) { pool_target() } else { 0 };
-        if let Err(e) = kubevirt::reconcile_pool(&client, &all, warm, target).await {
-            log::warn!("sandbox pool: {e}");
-        }
-    }
+    let _ = live;
 }
 
 #[cfg(test)]
