@@ -861,6 +861,32 @@ pub(super) async fn guest_exec_handler(
     };
 }
 
+/// GET /api/v1/platform/guestkit/binary — the GuestKit agent binary guests download at first boot.
+pub(super) async fn guestkit_binary_handler() -> impl IntoResponse {
+    let path = crate::kube::guestkit_client::guestkit_binary_path();
+    match std::fs::read(&path) {
+        Ok(bytes) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "application/octet-stream"),
+                (
+                    axum::http::header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"guestkit\"",
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(e) => err_json(
+            503,
+            "GUESTKIT_BINARY_UNAVAILABLE",
+            &sanitize_error(
+                &anyhow::anyhow!(e).context(format!("read guestkit binary at {}", path.display())),
+            ),
+        )
+        .into_response(),
+    }
+}
+
 pub(super) async fn delete_vm_rdp_expose_handler(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,

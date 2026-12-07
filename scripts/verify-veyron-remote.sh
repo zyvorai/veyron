@@ -174,8 +174,6 @@ check_json_items "GET /api/v1/crds/profiles" "${BASE}/api/v1/crds/profiles"
 check_json_items "GET /api/v1/crds/insights" "${BASE}/api/v1/crds/insights?namespace=all"
 check_json_grep "GET /api/v1/catalog/status" \
     "${BASE}/api/v1/catalog/status" 'embedded_templates'
-check_json_grep "GET /api/v1/images/catalog" \
-    "${BASE}/api/v1/images/catalog?namespace=all" '"images"\s*:\s*\['
 check_json_ok "GET /api/v1/namespaces" "${BASE}/api/v1/namespaces" yes
 check_json_ok "GET /api/v1/nodes" "${BASE}/api/v1/nodes" yes
 check_json_ok "GET /api/v1/storage/classes" "${BASE}/api/v1/storage/classes" yes
@@ -345,8 +343,6 @@ check_json_grep "GET /api/v1/backups" \
     "${BASE}/api/v1/backups?namespace=all" '^\['
 check_json_grep "GET /api/v1/velero/status" \
     "${BASE}/api/v1/velero/status" 'velero_available'
-check_code "GET /api/v1/dr/export" \
-    "${BASE}/api/v1/dr/export?namespace=default&vm_name=nonexistent-vm" "200 404"
 check_html_contains "GET /console (SPA root)" "${BASE}/console" 'id="root"'
 
 echo "  (console SPA — Template Foundry, Cost Explorer, Network Intelligence)"
@@ -443,8 +439,6 @@ if [[ -n "${first_vm}" ]]; then
     check_json_grep "GET /api/v1/vms/:ns/:name/security (${vm_name})" "${vm_base}/security" '"score"'
     check_http_200 "GET /api/v1/vms/:ns/:name/migrations (${vm_name})" "${vm_base}/migrations"
     check_json_grep "GET /api/v1/vms/:ns/:name/guest-filesystem (${vm_name})" "${vm_base}/guest-filesystem" '"available"'
-    check_json_grep "GET /api/v1/vms/:ns/:name/storage/data-disk/defaults (${vm_name})" \
-        "${vm_base}/storage/data-disk/defaults" '"default_size_gi"'
 else
     echo "  ○ per-VM console checks — skipped, no VMs currently exist"
 fi

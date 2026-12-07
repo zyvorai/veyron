@@ -125,9 +125,8 @@ pub async fn yaml_preview(
                     r.recommendations
                         .push("Fix validation errors before applying.".into());
                 } else {
-                    r.recommendations.push(
-                        "Validation passed — review YAML then apply or save as blueprint.".into(),
-                    );
+                    r.recommendations
+                        .push("Validation passed — review the YAML, then apply it.".into());
                 }
             }
             Err(e) => r.summary = format!("YAML serialize error: {e}"),
@@ -140,11 +139,6 @@ pub async fn yaml_preview(
             label: "Apply via Forge VM".into(),
             action: "forge_vm".into(),
             page: Some(template_name.into()),
-        },
-        CopilotAction {
-            label: "Save as Blueprint".into(),
-            action: "save_blueprint".into(),
-            page: None,
         },
         CopilotAction {
             label: "Export GitOps".into(),

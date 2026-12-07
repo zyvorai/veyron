@@ -1,7 +1,7 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! Predictive ops: sample guest disks, VM memory, launcher restarts and node
+//! Predictive ops: sample guest disks, VM memory and node
 //! health every five minutes, fit robust trends, and warn before things break.
 //! Each forecast becomes a `VeyronInsight` and, where there is a clear fix, a
 //! proposal (grow the disk, restart the guest, or cordon and drain the node).
@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use axum::{Json, extract::State, response::IntoResponse, response::Response};
 use futures_util::{StreamExt, stream};
-use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod};
+use k8s_openapi::api::core::v1::{ConfigMap, Node};
 use kube::Api;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams, PostParams};
 use serde::{Deserialize, Serialize};
@@ -46,14 +46,9 @@ pub struct Store {
     #[serde(default)]
     pub mem: Series,
     #[serde(default)]
-    pub restarts: Series,
-    #[serde(default)]
     pub node_ready: Series,
     #[serde(default)]
     pub node_pressure: Series,
-    /// Latest filesystem size per fs key, for disk-grow proposals.
-    #[serde(default)]
-    pub fs_size: BTreeMap<String, u64>,
     /// Forecast key → (RFC3339 time first raised, proposal id).
     #[serde(default)]
     pub alerted: BTreeMap<String, (String, String)>,
@@ -70,7 +65,7 @@ pub struct Store {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ForecastItem {
     pub id: String,
-    /// disk_full | memory_leak | crash_loop | node_degrading
+    /// disk_full | memory_leak | node_degrading
     pub kind: String,
     pub target: String,
     pub title: String,
@@ -325,27 +320,6 @@ pub fn forecast_memory(key: &str, pts: &[(i64, f64)]) -> Option<ForecastItem> {
     })
 }
 
-pub fn forecast_restarts(key: &str, pts: &[(i64, f64)], now: i64) -> Option<ForecastItem> {
-    let cur = pts.last()?.1;
-    let base = pts.iter().find(|(t, _)| now - t <= 6 * 3600)?.1;
-    let delta = cur - base;
-    if delta < 3.0 {
-        return None;
-    }
-    Some(ForecastItem {
-        id: key_id(&format!("restarts|{key}")),
-        kind: "crash_loop".into(),
-        target: key.into(),
-        title: format!("{key} keeps restarting"),
-        detail: format!("Its launcher restarted {delta:.0} times in the last 6 hours."),
-        severity: if delta >= 10.0 { "critical" } else { "warning" }.into(),
-        current: cur,
-        trend_per_hour: round1(delta / 6.0),
-        unit: "restarts".into(),
-        ..Default::default()
-    })
-}
-
 pub fn forecast_node(
     node: &str,
     ready: &[(i64, f64)],
@@ -409,12 +383,6 @@ pub fn forecast_all(store: &Store, now: i64) -> Vec<ForecastItem> {
     let mut out: Vec<ForecastItem> = Vec::new();
     out.extend(store.fs.iter().filter_map(|(k, p)| forecast_disk(k, p)));
     out.extend(store.mem.iter().filter_map(|(k, p)| forecast_memory(k, p)));
-    out.extend(
-        store
-            .restarts
-            .iter()
-            .filter_map(|(k, p)| forecast_restarts(k, p, now)),
-    );
     let empty = Vec::new();
     out.extend(store.node_ready.iter().filter_map(|(n, p)| {
         forecast_node(n, p, store.node_pressure.get(n).unwrap_or(&empty), now)
@@ -475,38 +443,6 @@ async fn sample(state: &SharedState, store: &mut Store) {
         }
     }
 
-    // Launcher restarts.
-    if let Ok(pods) = Api::<Pod>::all(client.clone())
-        .list(&ListParams::default().labels("kubevirt.io=virt-launcher"))
-        .await
-    {
-        let mut per_vm: HashMap<String, i32> = HashMap::new();
-        for p in pods.items {
-            let ns = p.metadata.namespace.clone().unwrap_or_default();
-            if ns == sandbox_ns {
-                continue;
-            }
-            let labels = p.metadata.labels.clone().unwrap_or_default();
-            let Some(vm) = labels
-                .get(crate::kube::VM_NAME_LABEL)
-                .or_else(|| labels.get("kubevirt.io/domain"))
-                .cloned()
-            else {
-                continue;
-            };
-            let n: i32 = p
-                .status
-                .as_ref()
-                .and_then(|s| s.container_statuses.as_ref())
-                .map(|c| c.iter().map(|c| c.restart_count).sum())
-                .unwrap_or(0);
-            *per_vm.entry(format!("{ns}/{vm}")).or_default() += n;
-        }
-        for (k, n) in per_vm {
-            push(&mut store.restarts, k, now, n as f64);
-        }
-    }
-
     // Node readiness and pressure.
     if let Ok(nodes) = Api::<Node>::all(client.clone())
         .list(&ListParams::default())
@@ -539,13 +475,11 @@ async fn sample(state: &SharedState, store: &mut Store) {
     for s in [
         &mut store.fs,
         &mut store.mem,
-        &mut store.restarts,
         &mut store.node_ready,
         &mut store.node_pressure,
     ] {
         prune_series(s, now);
     }
-    store.fs_size.retain(|k, _| store.fs.contains_key(k));
     store.sampled_at = chrono::Utc::now().to_rfc3339();
 }
 
@@ -558,54 +492,13 @@ fn split_target(t: &str) -> (String, String) {
     }
 }
 
-/// The PVC behind a VM's first persistent disk, if any.
-async fn root_pvc(client: &kube::Client, ns: &str, vm: &str) -> Option<String> {
-    let v = crate::kube::KubeClient::from_client(client.clone())
-        .get_vm(ns, vm)
-        .await
-        .ok()?;
-    let j = serde_json::to_value(&v).ok()?;
-    j.pointer("/spec/template/spec/volumes")?
-        .as_array()?
-        .iter()
-        .find_map(|vol| {
-            vol.pointer("/persistentVolumeClaim/claimName")
-                .or_else(|| vol.pointer("/dataVolume/name"))
-                .and_then(|n| n.as_str())
-                .map(str::to_string)
-        })
-}
-
-fn grown_size(bytes: u64) -> String {
-    let gi = (bytes as f64 * 1.5 / (1u64 << 30) as f64).ceil().max(1.0) as u64;
-    format!("{gi}Gi")
-}
-
-async fn propose(ctx: &ToolCtx, item: &ForecastItem, store: &Store) -> (String, Option<String>) {
+async fn propose(ctx: &ToolCtx, item: &ForecastItem) -> (String, Option<String>) {
     let reason = json!(format!("Predicted: {} {}", item.title, item.detail));
     match item.kind.as_str() {
-        "disk_full" => {
-            let (ns, vm) = split_target(&item.target);
-            let fs_key = store
-                .fs
-                .keys()
-                .find(|k| {
-                    k.starts_with(&format!("{}|", item.target))
-                        && key_id(&format!("disk|{k}")) == item.id
-                })
-                .cloned()
-                .unwrap_or_default();
-            let size = store.fs_size.get(&fs_key).copied().unwrap_or(0);
-            match root_pvc(&ctx.kube.client(), &ns, &vm).await {
-                Some(pvc) if size > 0 => {
-                    let new_size = grown_size(size);
-                    let args = json!({"namespace": ns, "vm_name": vm, "disk": pvc, "new_size": new_size, "reason": reason});
-                    let id = submit(ctx, "expand_disk", &args).await;
-                    (format!("Grow disk {pvc} to {new_size}"), id)
-                }
-                _ => ("Free space in the guest, or move data to a larger disk (this disk is not a resizable PVC)".into(), None),
-            }
-        }
+        "disk_full" => (
+            "Free space in the guest, or move data to a larger disk (Veyron cannot grow a Machine disk)".into(),
+            None,
+        ),
         "memory_leak" => {
             let (ns, vm) = split_target(&item.target);
             let id = submit(
@@ -619,10 +512,6 @@ async fn propose(ctx: &ToolCtx, item: &ForecastItem, store: &Store) -> (String, 
                 id,
             )
         }
-        "crash_loop" => (
-            "Open an investigation; restarts usually point at the guest or its storage".into(),
-            None,
-        ),
         "node_degrading" => {
             let id = drain_proposal(ctx, &item.target, &reason).await;
             ("Cordon the node and live-migrate its VMs away".into(), id)
@@ -754,7 +643,7 @@ pub async fn tick(state: &SharedState) {
                 continue;
             }
         }
-        let (fix, pid) = propose(&ctx, item, &store).await;
+        let (fix, pid) = propose(&ctx, item).await;
         item.fix = fix.clone();
         item.proposal_id = pid.unwrap_or_default();
         record_insight(&client, &ns, item, &fix).await;
@@ -785,7 +674,7 @@ pub async fn forecast_handler(State(state): State<SharedState>) -> Response {
         (s.kube_client.client(), super::ai_namespace(&s.namespace))
     };
     let store = load(&client, &ns).await;
-    let series = store.fs.len() + store.mem.len() + store.restarts.len() + store.node_ready.len();
+    let series = store.fs.len() + store.mem.len() + store.node_ready.len();
     let oldest = [&store.fs, &store.mem, &store.node_ready]
         .iter()
         .flat_map(|s| s.values())
@@ -858,10 +747,8 @@ mod tests {
     }
 
     #[test]
-    fn restarts_and_node_flaps() {
+    fn node_flaps() {
         let now = 10 * 3600;
-        let r = vec![(now - 5 * 3600, 2.0), (now, 7.0)];
-        assert_eq!(forecast_restarts("a/b", &r, now).unwrap().current, 7.0);
         let ready = vec![
             (now - 3000, 1.0),
             (now - 2000, 0.0),
@@ -886,11 +773,5 @@ mod tests {
             .count();
         assert_eq!(recent, 73);
         assert!(p.len() < 160, "{}", p.len());
-    }
-
-    #[test]
-    fn grows_by_half_rounded_up() {
-        assert_eq!(grown_size(20 * (1 << 30)), "30Gi");
-        assert_eq!(grown_size(1 << 20), "1Gi");
     }
 }

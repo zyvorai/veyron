@@ -343,20 +343,11 @@ async fn event_bursts(client: &kube::Client) -> Vec<Trigger> {
         }
         let o = &e.involved_object;
         let kind = o.kind.clone().unwrap_or_default();
-        if !matches!(
-            kind.as_str(),
-            "VirtualMachine"
-                | "VirtualMachineInstance"
-                | "Pod"
-                | "Node"
-                | "DataVolume"
-                | "PersistentVolumeClaim"
-        ) {
+        if event_target_kind(&kind).is_none() {
             continue;
         }
         let ns = o.namespace.clone().unwrap_or_default();
-        let oname = o.name.as_deref().unwrap_or_default();
-        if is_sandbox_ns(&ns) || (kind == "Pod" && !oname.starts_with("virt-launcher-")) {
+        if is_sandbox_ns(&ns) {
             continue;
         }
         let entry = counts
@@ -371,18 +362,12 @@ async fn event_bursts(client: &kube::Client) -> Vec<Trigger> {
         .into_iter()
         .filter(|(_, (n, _))| *n >= EVENT_BURST)
         .map(|((kind, ns, name), (n, reason))| {
-            // Map launcher pods and VMIs back to their VM.
-            let (tkind, tname) = match kind.as_str() {
-                "VirtualMachine" | "VirtualMachineInstance" => ("vm", name.clone()),
-                "Pod" if name.starts_with("virt-launcher-") => ("vm", launcher_vm_name(&name)),
-                "Node" => ("node", name.clone()),
-                _ => ("object", name.clone()),
-            };
+            let tkind = event_target_kind(&kind).unwrap_or("object");
             Trigger {
                 target: Target {
                     kind: tkind.into(),
                     namespace: if tkind == "node" { String::new() } else { ns },
-                    name: tname,
+                    name: name.clone(),
                     object_kind: if tkind == "object" {
                         kind.clone()
                     } else {
@@ -399,12 +384,13 @@ async fn event_bursts(client: &kube::Client) -> Vec<Trigger> {
         .collect()
 }
 
-/// `virt-launcher-<vm>-<5 chars>` → `<vm>`.
-pub fn launcher_vm_name(pod: &str) -> String {
-    let rest = pod.trim_start_matches("virt-launcher-");
-    match rest.rsplit_once('-') {
-        Some((vm, suffix)) if suffix.len() == 5 => vm.to_string(),
-        _ => rest.to_string(),
+/// Which incident target a Warning event's object is, or `None` to ignore the event.
+fn event_target_kind(kind: &str) -> Option<&'static str> {
+    match kind {
+        "Machine" => Some("vm"),
+        "Node" => Some("node"),
+        "PersistentVolumeClaim" => Some("object"),
+        _ => None,
     }
 }
 
@@ -483,7 +469,6 @@ pub fn metric_value(m: &BTreeMap<&'static str, f64>, metric: &str) -> Option<f64
         "vm_down" | "vms_not_running" | "vms_down" => "vms_not_running",
         "vmi_failed" | "failed_vmis" => "failed_vmis",
         "node_not_ready" | "nodes_not_ready" => "nodes_not_ready",
-        "pod_restarts" | "restarts" | "launcher_restarts" => "launcher_restarts",
         _ => return None,
     };
     m.get(key).copied()
@@ -526,25 +511,6 @@ async fn cluster_metrics(client: &kube::Client) -> BTreeMap<&'static str, f64> {
             })
             .count();
         m.insert("nodes_not_ready", not_ready as f64);
-    }
-    let pods: Api<k8s_openapi::api::core::v1::Pod> = Api::all(client.clone());
-    if let Ok(l) = pods
-        .list(&ListParams::default().labels("kubevirt.io=virt-launcher"))
-        .await
-    {
-        let max = l
-            .items
-            .iter()
-            .flat_map(|p| {
-                p.status
-                    .as_ref()
-                    .and_then(|s| s.container_statuses.clone())
-                    .unwrap_or_default()
-            })
-            .map(|c| c.restart_count)
-            .max()
-            .unwrap_or(0);
-        m.insert("launcher_restarts", max as f64);
     }
     if let Ok(r) = super::exec::call(
         &ApiRole::ReadOnly,
@@ -648,13 +614,9 @@ pub async fn gather(ctx: &ToolCtx, t: &Trigger) -> Value {
                 .to_string();
             ev.insert("vm".into(), spec);
             ev.insert("events".into(), events);
-            ev.insert("launcher_logs".into(), logs);
+            ev.insert("vm_logs".into(), logs);
             if running {
-                let (doctor, fs) = tokio::join!(
-                    tool(ctx, "guest_doctor", vm.clone()),
-                    tool(ctx, "guest_filesystem", vm.clone()),
-                );
-                ev.insert("guest_doctor".into(), doctor);
+                let fs = tool(ctx, "guest_filesystem", vm.clone()).await;
                 ev.insert("guest_filesystem".into(), fs);
             }
             if !node.is_empty() {
@@ -748,7 +710,6 @@ const FIX_TOOLS: &[&str] = &[
     "set_run_strategy",
     "enable_vm_internet",
     "snapshot_vm",
-    "expand_disk",
     "cordon_node",
     "uncordon_node",
 ];
@@ -799,7 +760,7 @@ async fn analyze_rules(
         let r = crate::copilot::copilot_chat(&ctx.kube, &ctx.scope, &creq).await;
         recs.extend(r.copilot.recommendations.into_iter().take(6));
         let vm = json!({"namespace": t.target.namespace, "vm_name": t.target.name});
-        if t.reason == "VMI Failed" || t.reason == "VM CrashLoopBackOff" {
+        if t.reason == "VMI Failed" {
             fixes.push((
                 "restart_vm".to_string(),
                 vm,
@@ -818,10 +779,6 @@ async fn analyze_rules(
             "No node has enough free CPU: lower the VM's CPUs or add a node.",
         ),
         (
-            "devices.kubevirt.io/kvm",
-            "A node lacks KVM: check /dev/kvm and virt-handler on that node.",
-        ),
-        (
             "FailedAttachVolume",
             "A volume failed to attach: check the PVC, StorageClass and CSI driver.",
         ),
@@ -831,11 +788,11 @@ async fn analyze_rules(
         ),
         (
             "ErrImagePull",
-            "The container disk image cannot be pulled: check the image name and registry access.",
+            "The boot image cannot be pulled: check the image name and registry access.",
         ),
         (
             "OOMKilled",
-            "The launcher was OOM-killed: raise the VM's memory overhead or limits.",
+            "Something was OOM-killed: check the node's free memory and the VM's size.",
         ),
         (
             "DiskPressure",
@@ -1249,9 +1206,12 @@ mod tests {
     }
 
     #[test]
-    fn launcher_pod_maps_to_vm() {
-        assert_eq!(launcher_vm_name("virt-launcher-web-1-abcde"), "web-1");
-        assert_eq!(launcher_vm_name("virt-launcher-db"), "db");
+    fn warning_events_on_machines_are_incidents() {
+        assert_eq!(event_target_kind("Machine"), Some("vm"));
+        assert_eq!(event_target_kind("VirtualMachine"), None);
+        assert_eq!(event_target_kind("Pod"), None);
+        let m = BTreeMap::from([("nodes_not_ready", 1.0)]);
+        assert_eq!(metric_value(&m, "launcher_restarts"), None);
     }
 
     #[test]

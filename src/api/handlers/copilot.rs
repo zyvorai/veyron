@@ -14,15 +14,15 @@ use axum::{
 use crate::api::http_server::web::SharedState;
 #[cfg(feature = "web")]
 use crate::copilot::{
-    BlueprintSaveRequest, BlueprintSaveResponse, CopilotAskRequest, CopilotChatRequest,
-    CopilotResponse, GitOpsExportRequest, GitOpsExportResponse, YamlBuildRequest, alert_advisor,
-    backup_advisor, catalog_advisor, cilium_advisor, compliance_advisor, copilot_ask, copilot_chat,
-    cost_advisor, cost_advisor_vm, drift_advisor, export_gitops, finalize_copilot,
-    forecast_advisor, gitops_advisor, guest_filesystem_report, guest_inspector,
-    integrations_advisor, migration_advisor, network_lens, node_advisor, observability_advisor,
-    performance_advisor, quota_advisor, recommend_template, save_blueprint, scheduling_explainer,
-    scheduling_fleet_advisor, security_sentinel, security_sentinel_fleet, slo_advisor,
-    status_snapshot, storage_doctor, velero_dr_advisor, vm_doctor, yaml_preview,
+    CopilotAskRequest, CopilotChatRequest, CopilotResponse, GitOpsExportRequest,
+    GitOpsExportResponse, YamlBuildRequest, alert_advisor, backup_advisor, catalog_advisor,
+    cilium_advisor, compliance_advisor, copilot_ask, copilot_chat, cost_advisor, cost_advisor_vm,
+    drift_advisor, export_gitops, finalize_copilot, forecast_advisor, gitops_advisor,
+    guest_filesystem_report, guest_inspector, integrations_advisor, migration_advisor,
+    network_lens, node_advisor, observability_advisor, performance_advisor, quota_advisor,
+    recommend_template, scheduling_explainer, scheduling_fleet_advisor, security_sentinel,
+    security_sentinel_fleet, slo_advisor, status_snapshot, storage_doctor, velero_dr_advisor,
+    vm_doctor, yaml_preview,
 };
 
 #[cfg(feature = "web")]
@@ -70,10 +70,6 @@ pub fn router(state: SharedState) -> Router {
         .route(
             "/experience/copilot/yaml/preview",
             post(copilot_yaml_handler),
-        )
-        .route(
-            "/experience/copilot/blueprint/save",
-            post(copilot_blueprint_save_handler),
         )
         .route(
             "/experience/copilot/gitops/export",
@@ -581,26 +577,6 @@ async fn copilot_yaml_handler(
     let scope =
         namespace_scope::resolve_opt(body.namespace.clone().or(q.namespace.clone()), &default_ns);
     Json(finalize_copilot(yaml_preview(&client, &scope, body).await).await)
-}
-
-#[cfg(feature = "web")]
-async fn copilot_blueprint_save_handler(
-    State(state): State<SharedState>,
-    Query(q): Query<DashboardNamespaceQuery>,
-    Json(body): Json<BlueprintSaveRequest>,
-) -> Result<Json<BlueprintSaveResponse>, (axum::http::StatusCode, String)> {
-    let (client, default_ns) = {
-        let s = state.read().await;
-        (s.kube_client.clone(), s.namespace.clone())
-    };
-    let scope = namespace_scope::resolve_opt(
-        body.build.namespace.clone().or(q.namespace.clone()),
-        &default_ns,
-    );
-    save_blueprint(&client, &scope, body)
-        .await
-        .map(Json)
-        .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e))
 }
 
 #[cfg(feature = "web")]

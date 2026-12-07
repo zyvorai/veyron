@@ -1161,6 +1161,11 @@ pub mod web {
                     get(vm_network_summary_handler),
                 )
                 .route("/api/v1/vms/:ns/:name/guest/exec", post(guest_exec_handler))
+                // Fetched by guest cloud-init (see `templates::guestkit_binary_urls`).
+                .route(
+                    "/api/v1/platform/guestkit/binary",
+                    get(guestkit_binary_handler),
+                )
                 .route(
                     "/api/v1/vms/:ns/:name",
                     axum::routing::put(update_vm_handler),
@@ -2179,6 +2184,29 @@ pub mod web {
                 .expect("router never errors")
                 .status()
                 .as_u16()
+        }
+
+        /// Guest cloud-init downloads this binary, so the route must stay registered.
+        #[tokio::test]
+        async fn guestkit_binary_route_is_served() {
+            let path = "/api/v1/platform/guestkit/binary";
+            let status = status_via_router(Some("k-admin"), Method::GET, path).await;
+            assert!(status == 200 || status == 503, "{status}");
+        }
+
+        /// Nothing reconciles these CRDs any more, so writes must not report success.
+        #[tokio::test]
+        async fn writes_without_a_controller_are_501() {
+            for (method, path) in [
+                (Method::POST, "/api/v1/crds/veyronvms"),
+                (Method::POST, "/api/v1/crds/blueprints"),
+                (Method::PUT, "/api/v1/crds/blueprints/default/b"),
+                (Method::POST, "/api/v1/crds/actions"),
+                (Method::POST, "/api/v1/crds/actions/default/a/approve"),
+            ] {
+                let status = status_via_router(Some("k-admin"), method, path).await;
+                assert_eq!(status, 501, "{path}");
+            }
         }
 
         /// `/soc/audit` is a read-role route: no credential is 401, a read-only key gets past
