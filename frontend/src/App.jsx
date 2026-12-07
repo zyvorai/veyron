@@ -9,6 +9,7 @@ import {
 } from './api.js';
 import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb, pageGroup } from './resources.js';
 import { useResources } from './useResources.js';
+import { createBody, scheduleAction } from './snapshotSchedules.js';
 import { Table } from './Table.jsx';
 import { Inspector, ACT } from './Inspector.jsx';
 import { Mission, ConsoleHub, SettingsPage, ConsoleSheet, NewSheet, Login } from './pages.jsx';
@@ -343,17 +344,19 @@ export default function App() {
     const target = window.prompt(`Snapshot which VM? (namespace/name)\n\n${vmNames.slice(0, 12).join('\n')}`, vmNames[0] || '');
     if (!target) return;
     const [ns, vm] = target.includes('/') ? target.trim().split('/') : ['default', target.trim()];
-    const cron = window.prompt('Cron schedule (UTC)', '0 2 * * *');
-    if (!cron) return;
-    const keep = window.prompt('Keep how many snapshots? (0 keeps all)', '7');
+    const when = window.prompt('When? (UTC) e.g. "daily 02:00", "every 6h", or a cron like "0 2 * * *"', 'daily 02:00');
+    if (!when) return;
+    const keep = window.prompt('Keep how many snapshots per VM? (0 = no count limit)', '7');
     if (keep == null) return;
+    const days = window.prompt('Also delete snapshots older than how many days? (0 = never)', '0');
+    if (days == null) return;
+    const built = createBody({ ns, vm, cadenceText: when, keep, days });
+    if (built.error) {
+      showToast(built.error, true);
+      return;
+    }
     try {
-      await api.createSnapshotSchedule({
-        namespace: ns,
-        vm_name: vm,
-        cron: cron.trim(),
-        max_snapshots: Math.max(0, parseInt(keep, 10) || 0),
-      });
+      await api.createSnapshotSchedule(built.body);
       await load();
       showToast(`Schedule for ${vm} created`);
     } catch (e) {
@@ -647,12 +650,16 @@ export default function App() {
         showToast('Use Atlas snapshot actions from the snapshots table below, or Ceph snap in VM Ops', true);
         return;
       } else if (page === 'schedules') {
-        if (a !== 'delete') {
+        const sched = scheduleAction(a);
+        if (sched) {
+          for (const t of targets) await api.snapshotScheduleAction(t.ns, t.name, sched);
+        } else if (a !== 'delete') {
           showToast(`Unsupported schedule action: ${a}`, true);
           return;
+        } else {
+          if (!window.confirm(`Delete ${targets.length} snapshot schedule(s)? Existing snapshots are kept.`)) return;
+          for (const t of targets) await api.deleteSnapshotSchedule(t.ns, t.name);
         }
-        if (!window.confirm(`Delete ${targets.length} snapshot schedule(s)? Existing snapshots are kept.`)) return;
-        for (const t of targets) await api.deleteSnapshotSchedule(t.ns, t.name);
       } else if (page === 'orphans') {
         if (a !== 'reclaim') {
           showToast(`Unsupported volume action: ${a}`, true);

@@ -964,6 +964,12 @@ export const api = {
     request('/api/v1/snapshot-schedules', { method: 'POST', body: JSON.stringify(body) }),
   deleteSnapshotSchedule: (ns, name) =>
     request(`/api/v1/snapshot-schedules/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  snapshotScheduleAction: (ns, name, { method, suffix = '', body }) =>
+    request(`/api/v1/snapshot-schedules/${encodeURIComponent(ns)}/${encodeURIComponent(name)}${suffix}`, {
+      method,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }),
+  vmSnapshotPolicy: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/snapshot-policy`)),
   ciliumStatus: async () => unwrap(await request('/api/v1/cilium/status')) || {},
   ciliumPolicies: async () => listOf(await request('/api/v1/cilium/policies?namespace=all'), 'policies'),
   ciliumFlows: async () => unwrap(await request('/api/v1/cilium/flows?namespace=all')) || {},
@@ -1460,16 +1466,19 @@ export function mapOrphan(raw, i) {
 }
 
 export function mapSchedule(raw, i) {
+  const legacy = raw.legacy === true;
   return {
     id: `${raw.namespace || ''}/${raw.name || i}`,
     name: raw.name || `schedule-${i}`,
-    status: raw.enabled === false ? 'Disabled' : 'Enabled',
+    status: legacy ? 'Legacy' : raw.enabled === false ? 'Paused' : 'Enabled',
     ns: raw.namespace || 'default',
-    vm: raw.vm_name || '—',
+    vm: raw.vm_name || (raw.selector ? Object.entries(raw.selector).map(([k, v]) => `${k}=${v}`).join(', ') : '—'),
     cron: raw.cron || '—',
     prefix: raw.snapshot_prefix || '—',
-    keep: raw.max_snapshots ? raw.max_snapshots : 'all',
-    lastRun: relTime(raw.last_run),
+    keep: [raw.max_snapshots ? `last ${raw.max_snapshots}` : '', raw.retention_days ? `${raw.retention_days}d` : ''].filter(Boolean).join(' / ') || 'all',
+    lastRun: raw.last_run ? relTime(raw.last_run) : legacy ? '—' : raw.last_status || '—',
+    lastStatus: raw.last_error || raw.last_status || '—',
+    nextRun: raw.next_run ? relTime(raw.next_run) : '—',
   };
 }
 

@@ -10,6 +10,7 @@ import { VmGuest, VmDisks, VmRelay } from './VmExtras.jsx';
 import { VmNetworkAccess } from './NetworkAccess.jsx';
 import { QuotaEditor, LimitRangeEditor } from './QuotaEditor.jsx';
 import { VmResize } from './VmResize.jsx';
+import { VmProtection } from './Protection.jsx';
 
 export const ACT = {
   start: ['Start', Play],
@@ -461,7 +462,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
   const isQuota = res.kind === 'Quota';
   const tabNames = isQuota
     ? ['Info', ...(normRole(role) === 'admin' ? ['Quota', 'Limits'] : [])]
-    : isVm ? ['Info', 'Events', 'Guest', 'Network', ...(canMutate(role) ? ['Ops'] : [])] : ['Info', 'Events'];
+    : isVm ? ['Info', 'Events', 'Guest', 'Network', 'Protection', ...(canMutate(role) ? ['Ops'] : [])] : ['Info', 'Events'];
   const acts = resolveActs(res, row).filter((a) => canAct(role, a));
   const primary = acts.slice(0, 4);
   const more = acts.slice(4);
@@ -532,6 +533,8 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
         <VmGuest row={row} />
       ) : tab === 'Network' && isVm ? (
         <VmNetworkAccess row={row} />
+      ) : tab === 'Protection' && isVm ? (
+        <VmProtection row={row} canWrite={canMutate(role)} />
       ) : (
         <div className="form">
           {(tab === 'Events' ? eventRows : infoRows).map(([l, v], i) => (
