@@ -1092,7 +1092,6 @@ pub mod web {
                 // Batch must be before parameterized :ns/:name routes to avoid ambiguity
                 .route("/api/v1/vms/batch", post(batch_vm_handler))
                 .route("/api/v1/vms/:ns/:name", get(get_vm_handler))
-                .route("/api/v1/vms/:ns/:name/drift", get(get_vm_drift_handler))
                 .route("/api/v1/vms/:ns/:name", delete(delete_vm_handler))
                 // Templates
                 .route("/api/v1/templates", get(list_templates_handler))
@@ -1130,14 +1129,6 @@ pub mod web {
                 .route(
                     "/api/v1/vms/:ns/:name/volumes/hotplug",
                     post(vm_hotplug_volume_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/storage/data-disk/defaults",
-                    get(vm_data_disk_defaults_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/storage/data-disk",
-                    post(vm_add_data_disk_handler),
                 )
                 .route(
                     "/api/v1/vms/:ns/:name/volumes/hotremove",

@@ -37,7 +37,6 @@ pub fn router(state: SharedState) -> Router {
         .route("/operators", get(list_operators))
         .route("/platform/versions", get(platform_versions))
         .route("/platform/capabilities", get(platform_capabilities))
-        .route("/platform/upgrade", axum::routing::post(platform_upgrade))
         .with_state(state)
 }
 
@@ -52,48 +51,10 @@ async fn platform_capabilities(State(state): State<SharedState>) -> Json<serde_j
 
     let client = { state.read().await.kube_client.client().clone() };
 
-    // KubeVirt CR → feature gates.
-    let kv_ar = ApiResource::from_gvk(&GroupVersionKind::gvk("kubevirt.io", "v1", "KubeVirt"));
-    let kv: Api<DynamicObject> = Api::namespaced_with(client.clone(), "kubevirt", &kv_ar);
-    let kv_obj = kv.get_opt("kubevirt").await.ok().flatten();
-    let gates: Vec<String> = kv_obj
-        .as_ref()
-        .and_then(|o| o.data.get("spec"))
-        .and_then(|s| s.get("configuration"))
-        .and_then(|c| c.get("developerConfiguration"))
-        .and_then(|d| d.get("featureGates"))
-        .and_then(|g| g.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-    let has = |g: &str| gates.iter().any(|x| x == g);
-    let kv_version = kv_obj
-        .as_ref()
-        .and_then(|o| o.data.get("status"))
-        .and_then(|s| {
-            s.get("observedKubeVirtVersion")
-                .or_else(|| s.get("operatorVersion"))
-        })
-        .and_then(|v| v.as_str())
-        .map(String::from);
-
-    // KubeVirt backend storage for persistent TPM/EFI state (Windows 11, BitLocker).
-    let vm_state_storage_class = kv_obj
-        .as_ref()
-        .and_then(|o| o.data.get("spec"))
-        .and_then(|s| s.get("configuration"))
-        .and_then(|c| c.get("vmStateStorageClass"))
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-
     // Component presence. NOTE: a servable API type is NOT the same as a usable
     // component — an installed-but-empty snapshot CRD would greenlight a cluster
     // that cannot actually snapshot anything. Only use this for control-plane CRs
-    // (CDI, Velero); capability claims below are gated on real *objects*.
+    // (Kairon, Velero); capability claims below are gated on real *objects*.
     let crd_exists = |group: &str, version: &str, kind: &str| {
         let ar = ApiResource::from_gvk(&GroupVersionKind::gvk(group, version, kind));
         let cl = client.clone();
@@ -104,7 +65,7 @@ async fn platform_capabilities(State(state): State<SharedState>) -> Json<serde_j
                 .is_ok()
         }
     };
-    let cdi_present = crd_exists("cdi.kubevirt.io", "v1beta1", "CDI").await;
+    let kairon_present = crd_exists("kairon.zyvor.dev", "v1beta1", "Machine").await;
     let velero_present = crd_exists("velero.io", "v1", "Backup").await;
     // Same "API type servable != usable" trap the comment above already
     // calls out for snapshots (see snapshots_usable) — velero_present alone
@@ -197,26 +158,10 @@ async fn platform_capabilities(State(state): State<SharedState>) -> Json<serde_j
         })
     });
 
-    // --- Nodes: count + hardware virtualization actually exposed to KubeVirt. ---
+    // --- Nodes ---
     let node_api: Api<Node> = Api::all(client.clone());
     let nodes = node_api.list(&Default::default()).await.ok();
     let node_count = nodes.as_ref().map(|l| l.items.len()).unwrap_or(0);
-    let kvm_nodes = nodes
-        .as_ref()
-        .map(|l| {
-            l.items
-                .iter()
-                .filter(|n| {
-                    n.status
-                        .as_ref()
-                        .and_then(|s| s.allocatable.as_ref())
-                        .and_then(|a| a.get(KVM_DEVICE_RESOURCE))
-                        .map(|q| q.0 != "0")
-                        .unwrap_or(false)
-                })
-                .count()
-        })
-        .unwrap_or(0);
 
     // --- GPUs: device-plugin extended resources actually advertised by nodes. ---
     use crate::kube::gpu_inventory::{GpuResourceKind, node_gpu_resources};
@@ -237,78 +182,33 @@ async fn platform_capabilities(State(state): State<SharedState>) -> Json<serde_j
             }
         }
     }
-    // KubeVirt only hands a device to a VM when the KubeVirt CR permits it.
-    let permitted_host_devices = kv_obj
-        .as_ref()
-        .and_then(|o| o.data.get("spec"))
-        .and_then(|s| s.get("configuration"))
-        .and_then(|c| c.get("permittedHostDevices"))
-        .cloned();
-    let permitted_pci = permitted_host_devices
-        .as_ref()
-        .and_then(|p| p.get("pciHostDevices"))
-        .and_then(|v| v.as_array())
-        .map(|a| a.len())
-        .unwrap_or(0);
-    let permitted_mdev = permitted_host_devices
-        .as_ref()
-        .and_then(|p| p.get("mediatedDevices"))
-        .and_then(|v| v.as_array())
-        .map(|a| a.len())
-        .unwrap_or(0);
     let gpu_allocatable_total: i64 = gpu_resource_totals.values().sum();
-    // Passthrough is usable once a node advertises a GPU resource AND KubeVirt
-    // permits handing it to VMs (built-in plugin ⇒ pciHostDevices entries;
-    // external device plugins set externalResourceProvider instead).
-    let gpu_passthrough = gpu_allocatable_total > 0 && (permitted_pci > 0 || permitted_mdev > 0);
-    let vgpu = vgpu_resource_present && permitted_mdev > 0;
-    // Upstream KubeVirt (≤1.8) cannot live-migrate mdev VMIs, so this is never
-    // auto-derived: it requires vGPU resources present AND the operator's
-    // explicit attestation that the stack was verified (Phase 2).
-    let vgpu_live_migration =
-        vgpu && crate::kube::migration_guard::ClusterMigrationCaps::from_env().vgpu_live_migration;
+    // Kairon hands GPUs to Machines through DRA ResourceClaims (`spec.deviceClaims`).
+    let gpu_passthrough = gpu_allocatable_total > 0;
+    let _ = vgpu_resource_present;
 
     // --- Derived, first-class capability flags ---
     // Live migration needs somewhere to migrate *to* and shared RWX storage.
     let live_migration = node_count >= 2 && rwx_capable;
-    // The golden-image workflow needs CDI (clone/import) and non-node-local storage.
-    let windows_golden_images = cdi_present && shared_storage_class_present;
 
     Json(serde_json::json!({
-        "kubevirt_version": kv_version,
-        "feature_gates": gates,
+        "engine": "kairon",
+        "live_migration": live_migration,
+        "machine_backups": velero_functional || snapshots_usable,
+        "machine_fork": kairon_present,
+        "gpu_passthrough": gpu_passthrough,
+        "persistent_tpm_efi": kairon_present,
         "day2_ops": {
-            // Live CPU/memory hotplug needs the VM live-update rollout feature.
-            "cpu_memory_live_hotplug": has("VMLiveUpdateFeatures"),
-            // Storage-class disk migration needs the volumes update strategy.
-            "storage_class_migration": has("VolumesUpdateStrategy") || has("VolumeMigration"),
-            // Snapshots need an actual VolumeSnapshotClass object, not just the CRD.
             "snapshots": snapshots_usable,
             "velero_backups": velero_functional,
-            "cdi_import_convert": cdi_present,
             "live_migration": live_migration,
-            "windows_golden_images": windows_golden_images,
-            // Persistent TPM/EFI state (Windows 11, BitLocker) needs backend storage.
-            "persistent_tpm_efi": has("VMPersistentState") && vm_state_storage_class.is_some(),
-            // GPU passthrough needs a node-advertised GPU resource plus a
-            // KubeVirt permittedHostDevices entry; vGPU additionally needs
-            // mediated devices. Live migration of passthrough VMs is never
-            // possible — only vGPU VMs can move (Phase 2, license-gated).
             "gpu_passthrough": gpu_passthrough,
-            "vgpu": vgpu,
-            "vgpu_live_migration": vgpu_live_migration,
-            // These are unconditional (plain API/subresource calls).
-            "node_cordon": true, "run_strategy": true, "bulk_actions": true,
-            "drift_remediation": true, "self_healing": true, "guest_ops_if_agent": true
+            "node_cordon": true, "bulk_actions": true,
+            "self_healing": true, "guest_ops_if_agent": true
         },
-        "gpus": {
-            "resource_totals": gpu_resource_totals,
-            "permitted_pci_host_devices": permitted_pci,
-            "permitted_mediated_devices": permitted_mdev,
-            "host_devices_feature_gate": has("HostDevices"),
-        },
+        "gpus": { "resource_totals": gpu_resource_totals },
         "components": {
-            "cdi": cdi_present, "velero": velero_present,
+            "kairon": kairon_present, "velero": velero_present,
             "volume_snapshot_class": snapshot_class_crd_present
         },
         "storage": {
@@ -318,15 +218,13 @@ async fn platform_capabilities(State(state): State<SharedState>) -> Json<serde_j
             "shared_storage_class_present": shared_storage_class_present,
             "rwx_capable": rwx_capable,
             "volume_snapshot_classes": volume_snapshot_classes,
-            "snapshot_drivers_matched": snapshot_drivers_matched,
-            "vm_state_storage_class": vm_state_storage_class
+            "snapshot_drivers_matched": snapshot_drivers_matched
         },
         "nodes": {
             "count": node_count,
-            "kvm_capable": kvm_nodes,
             "gpu_capable": gpu_nodes
         },
-        "note": "guest ops (patch/reclaim/app-consistent) additionally require a guest agent (GuestKit/QGA) in the VM image"
+        "note": "guest ops (patch/reclaim/app-consistent) additionally require a guest agent in the VM image"
     }))
 }
 
@@ -334,152 +232,57 @@ async fn platform_capabilities(State(state): State<SharedState>) -> Json<serde_j
 #[cfg(feature = "web")]
 const DEFAULT_SC_ANNOTATION: &str = "storageclass.kubernetes.io/is-default-class";
 
-/// KubeVirt advertises hardware virtualization as an extended node resource.
-#[cfg(feature = "web")]
-const KVM_DEVICE_RESOURCE: &str = "devices.kubevirt.io/kvm";
-
 /// StorageClass provisioner classification lives in `kube::storage_caps` so the
 /// migration eligibility guard shares the exact same notion of "migratable".
 #[cfg(feature = "web")]
 use crate::kube::storage_caps::{is_node_local_provisioner, is_rwx_capable_provisioner};
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct PlatformUpgradeRequest {
-    /// `kubevirt` or `cdi`.
-    pub component: String,
-    /// Target image tag, e.g. `"v1.9.0"`.
-    pub image_tag: String,
-    /// Dry run unless explicitly false — reports the planned change without patching.
-    #[serde(default = "default_true")]
-    pub dry_run: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-/// Trigger a KubeVirt or CDI upgrade by patching the operator CR's `spec.imageTag`.
-/// Admin-gated (/platform/* is admin) and **dry run by default** — the operator
-/// then performs the rollout. This is the guarded execution counterpart to
-/// `GET /platform/versions`.
-#[cfg(feature = "web")]
-async fn platform_upgrade(
-    State(state): State<SharedState>,
-    Json(req): Json<PlatformUpgradeRequest>,
-) -> axum::response::Response {
-    use axum::response::IntoResponse;
-    use kube::api::{Api, ApiResource, DynamicObject, Patch, PatchParams};
-    use kube::core::GroupVersionKind;
-
-    let (gvk, ns, name): (GroupVersionKind, Option<&str>, &str) = match req.component.as_str() {
-        "kubevirt" => (
-            GroupVersionKind::gvk("kubevirt.io", "v1", "KubeVirt"),
-            Some("kubevirt"),
-            "kubevirt",
-        ),
-        "cdi" => (
-            GroupVersionKind::gvk("cdi.kubevirt.io", "v1beta1", "CDI"),
-            None,
-            "cdi",
-        ),
-        other => {
-            return (
-                axum::http::StatusCode::BAD_REQUEST,
-                format!("unknown component '{other}' (expected kubevirt|cdi)"),
-            )
-                .into_response();
-        }
-    };
-    if req.image_tag.trim().is_empty() {
-        return (
-            axum::http::StatusCode::BAD_REQUEST,
-            "image_tag is required".to_string(),
-        )
-            .into_response();
-    }
-
-    let client = { state.read().await.kube_client.client().clone() };
-    let ar = ApiResource::from_gvk(&gvk);
-    let api: Api<DynamicObject> = match ns {
-        Some(n) => Api::namespaced_with(client, n, &ar),
-        None => Api::all_with(client, &ar),
-    };
-    let current = api.get_opt(name).await.ok().flatten();
-    let current_tag = current
-        .as_ref()
-        .and_then(|o| o.data.get("spec"))
-        .and_then(|s| s.get("imageTag"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    if req.dry_run {
-        return Json(serde_json::json!({
-            "dry_run": true, "component": req.component,
-            "current_image_tag": current_tag, "target_image_tag": req.image_tag,
-            "note": "pass dry_run=false to apply — the operator then rolls out the upgrade"
-        }))
-        .into_response();
-    }
-
-    let patch = serde_json::json!({ "spec": { "imageTag": req.image_tag } });
-    match api
-        .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
-        .await
-    {
-        Ok(_) => Json(serde_json::json!({
-            "ok": true, "component": req.component,
-            "from": current_tag, "to": req.image_tag,
-            "note": "imageTag patched — operator is rolling out the upgrade"
-        }))
-        .into_response(),
-        Err(e) => (
-            axum::http::StatusCode::BAD_GATEWAY,
-            format!("upgrade patch failed: {e}"),
-        )
-            .into_response(),
-    }
-}
-
-/// Read the installed KubeVirt and CDI versions from their operator CRs so an
-/// operator can see what platform layer is running (basis for upgrade decisions).
-/// Read-only — actual version rollout is a deliberately separate, guarded action.
+/// Installed Kairon platform versions, read from the kairon-controller Deployment and the
+/// kairon-node DaemonSet image tags. Read-only.
 #[cfg(feature = "web")]
 async fn platform_versions(State(state): State<SharedState>) -> Json<serde_json::Value> {
-    use kube::api::{Api, ApiResource, DynamicObject};
-    use kube::core::GroupVersionKind;
+    use k8s_openapi::api::apps::v1::{DaemonSet, Deployment};
+    use kube::api::{Api, ListParams};
 
     let client = { state.read().await.kube_client.client().clone() };
-
-    // KubeVirt CR: kubevirt.io/v1 KubeVirt "kubevirt" in ns "kubevirt".
-    let kv_ar = ApiResource::from_gvk(&GroupVersionKind::gvk("kubevirt.io", "v1", "KubeVirt"));
-    let kv: Api<DynamicObject> = Api::namespaced_with(client.clone(), "kubevirt", &kv_ar);
-    let kubevirt = kv.get_opt("kubevirt").await.ok().flatten().map(|o| {
-        let st = o.data.get("status").cloned().unwrap_or_default();
-        serde_json::json!({
-            "operatorVersion": st.get("operatorVersion"),
-            "observedVersion": st.get("observedKubeVirtVersion"),
-            "targetVersion": st.get("targetKubeVirtVersion"),
-            "phase": st.get("phase"),
+    let deployments: Api<Deployment> = Api::all(client.clone());
+    let daemonsets: Api<DaemonSet> = Api::all(client);
+    let tag_of = |containers: Option<&Vec<k8s_openapi::api::core::v1::Container>>| {
+        containers
+            .and_then(|c| c.first())
+            .and_then(|c| c.image.as_deref())
+            .and_then(extract_image_tag)
+    };
+    let controller = deployments
+        .list(&ListParams::default())
+        .await
+        .ok()
+        .and_then(|l| {
+            l.items.into_iter().find(|d| {
+                d.metadata
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| n.contains("kairon-controller"))
+            })
         })
-    });
-
-    // CDI CR: cdi.kubevirt.io/v1beta1 CDI "cdi" (cluster-scoped).
-    let cdi_ar = ApiResource::from_gvk(&GroupVersionKind::gvk("cdi.kubevirt.io", "v1beta1", "CDI"));
-    let cdi_api: Api<DynamicObject> = Api::all_with(client, &cdi_ar);
-    let cdi = cdi_api.get_opt("cdi").await.ok().flatten().map(|o| {
-        let st = o.data.get("status").cloned().unwrap_or_default();
-        serde_json::json!({
-            "operatorVersion": st.get("operatorVersion"),
-            "observedVersion": st.get("observedVersion"),
-            "targetVersion": st.get("targetVersion"),
-            "phase": st.get("phase"),
+        .and_then(|d| tag_of(d.spec?.template.spec.as_ref().map(|s| &s.containers)));
+    let node = daemonsets
+        .list(&ListParams::default())
+        .await
+        .ok()
+        .and_then(|l| {
+            l.items.into_iter().find(|d| {
+                d.metadata
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| n.contains("kairon-node"))
+            })
         })
-    });
-
+        .and_then(|d| tag_of(d.spec?.template.spec.as_ref().map(|s| &s.containers)));
     Json(serde_json::json!({
-        "kubevirt": kubevirt,
-        "cdi": cdi,
-        "note": "installed platform versions; upgrade rollout is a separate guarded operation"
+        "kairon": controller.clone().or_else(|| node.clone()),
+        "kairon_controller": controller,
+        "kairon_node": node,
     }))
 }
 
