@@ -29,7 +29,7 @@ export function PremiumLoginShell({
   }, []);
   const host = typeof window !== 'undefined' ? window.location.host || window.location.hostname : '';
   return (
-    <div className="login-shell" data-theme="dark" data-testid="premium-login-shell">
+    <div className="login-shell" data-testid="premium-login-shell">
       <div className="login-aurora" aria-hidden="true">
         <i /><i /><i />
       </div>

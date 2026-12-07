@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, Bell, Sun, Moon, Plus, Menu, X, LogOut, Settings, Sparkles } from 'lucide-react';
+import { Search, Bell, Sun, Moon, Monitor, Plus, Menu, X, LogOut, Settings, Sparkles } from 'lucide-react';
 import { NAV, RES_META, CHAPTER_ICONS, pageLabel } from './resources.js';
 import zyvorLogomark from './assets/zyvor-logomark.svg';
+import { nextTheme } from './theme.js';
 import { VeyronMark } from './VeyronMark.jsx';
 
 const OPEN_DELAY_MS = 120;
@@ -13,7 +14,7 @@ export function ZyvorMark({ size = 22 }) {
 
 /** apple.com-style global navigation: frosted bar, hover mega-menus, mobile sheet. */
 export function GlobalNav({
-  page, go, data, theme, onToggleTheme, onSearch, onAi, onBell, alerts, healthOk, loading, canCreate, onCreate, user, onLogout,
+  page, go, data, theme, onToggleTheme, onSetTheme, onSearch, onAi, onBell, alerts, healthOk, loading, canCreate, onCreate, user, onLogout,
 }) {
   const [openGroup, setOpenGroup] = useState(null);
   const [mobile, setMobile] = useState(false);
@@ -150,9 +151,10 @@ export function GlobalNav({
             type="button"
             className="gn-icon gn-theme"
             onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={`Theme: ${theme}. Click for ${nextTheme(theme)}.`}
+            aria-label={`Theme: ${theme}. Switch to ${nextTheme(theme)}`}
           >
-            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            {theme === 'dark' ? <Moon size={15} /> : theme === 'light' ? <Sun size={15} /> : <Monitor size={15} />}
           </button>
           {canCreate && (
             <button type="button" className="gn-new" onClick={onCreate}>
@@ -192,16 +194,16 @@ export function GlobalNav({
                 <div className="gn-account-row">
                   <span>Appearance</span>
                   <div className="gn-seg" role="group" aria-label="Theme">
-                    {['light', 'dark'].map((t) => (
+                    {[['dark', Moon, 'Dark'], ['light', Sun, 'Light'], ['system', Monitor, 'Auto']].map(([t, I, label]) => (
                       <button
                         key={t}
                         type="button"
                         role="menuitemradio"
                         aria-checked={theme === t}
-                        onClick={() => theme !== t && onToggleTheme()}
+                        onClick={() => onSetTheme(t)}
                       >
-                        {t === 'light' ? <Sun size={13} /> : <Moon size={13} />}
-                        {t === 'light' ? 'Light' : 'Dark'}
+                        <I size={13} />
+                        {label}
                       </button>
                     ))}
                   </div>

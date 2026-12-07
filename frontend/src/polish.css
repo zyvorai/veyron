@@ -1,0 +1,149 @@
+/* Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+   SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+
+   Console polish layer: apple.com-lite type (large, light, tight), hairlines, calm
+   surfaces, one focus language and reduced-motion support. Colours come only from the
+   tokens in styles.css (both themes); loaded last so it refines, never redefines. */
+
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; background: #000; }
+html[data-theme="light"] { background: #fff; }
+body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"; }
+
+/* —— Display type: large, light, tight —— */
+.res-hero h2,
+.apple-chapter h2,
+.story .apple-chapter h2,
+.specs b,
+.pulse-value,
+.res-metrics b,
+.empty b,
+.hp-sum h2,
+.size-opt b {
+  font-weight: var(--fw-display);
+  letter-spacing: var(--track-display);
+}
+.pulse-value small, .specs b small { font-weight: 300; }
+.localnav-title { font-weight: 500; letter-spacing: -0.015em; }
+.gn-mega-label, .gn-sheet button, .tile b, .apple-tile b { font-weight: 500; }
+.apple-chapter .kicker, .res-hero .kicker { letter-spacing: 0.08em; text-transform: uppercase; font-size: 11.5px; font-weight: 600; }
+.eyebrow, .sw-eyebrow, .login-shell .eyebrow { letter-spacing: 0.12em; font-weight: 600; }
+
+/* —— Frosted shell —— */
+.gn-inner, .localnav {
+  -webkit-backdrop-filter: saturate(180%) blur(24px); backdrop-filter: saturate(180%) blur(24px);
+}
+.gn-brand { gap: 10px; font-weight: 500; letter-spacing: -0.015em; border-radius: var(--radius-sm); }
+.gn-brand .veyron-mark { filter: drop-shadow(0 1px 6px color-mix(in srgb, var(--apple-blue) 35%, transparent)); transition: transform 0.4s var(--ease-apple); }
+.gn-brand:hover .veyron-mark { transform: scale(1.06); }
+.gn-links button.active { font-weight: 500; }
+.gn-icon { transition: background 0.2s var(--ease-apple), color 0.2s var(--ease-apple), transform 0.16s var(--ease-apple); }
+.gn-icon:active { transform: scale(0.92); }
+.gn-theme svg { transition: transform 0.4s var(--ease-apple); }
+.gn-theme:hover svg { transform: rotate(18deg); }
+
+/* —— One focus language —— */
+.vy :focus-visible { outline: 2px solid var(--apple-blue); outline-offset: 2px; }
+.vy :focus:not(:focus-visible) { outline: none; }
+.vy input:focus-visible, .vy select:focus-visible, .vy textarea:focus-visible { outline: none; border-color: var(--apple-blue); box-shadow: var(--focus-ring); }
+.vy .gn-links button:focus-visible { outline-offset: -6px; border-radius: var(--radius-sm); }
+[data-theme="dark"] .vy :focus-visible { outline-color: var(--accent); }
+
+/* —— Surfaces: hairline cards, calm hover —— */
+.table-card, .gcard, .sbox, .mt-card, .hc, .sw-card, .ai-proposal, .ai-inv, .spark div {
+  border-color: var(--hairline-1);
+}
+.table-card { border-radius: var(--radius-xl); }
+.vy .gcard { transition: transform 0.28s var(--ease-apple), box-shadow 0.28s var(--ease-apple), border-color 0.28s var(--ease-apple); }
+.vy .gcard:hover { border-color: var(--border); }
+.vt thead th { font-weight: 500; letter-spacing: 0.01em; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.vt td { border-bottom-color: var(--hairline-1); }
+.vt tbody tr { transition: background 0.15s var(--ease-apple); }
+.vt .name { font-weight: 500; }
+.st { gap: 8px; font-size: 13.5px; }
+.st i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent); }
+.meter { height: 4px; }
+
+/* —— Inputs —— */
+.vy input:not([type="checkbox"]):not([type="radio"]), .vy select, .vy textarea { transition: border-color 0.2s var(--ease-apple), box-shadow 0.2s var(--ease-apple), background 0.2s var(--ease-apple); }
+.vy input::placeholder, .vy textarea::placeholder { color: var(--text-tertiary); opacity: 1; }
+
+/* —— Overlays: frosted scrim, soft sheets —— */
+.scrim { background: color-mix(in srgb, var(--bg-page) 55%, transparent); -webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%); }
+[data-theme="dark"] .scrim { background: rgba(0, 0, 0, 0.55); }
+.insp-scrim.on, .ai-scrim.on, .gn-scrim.on { background: color-mix(in srgb, var(--bg-page) 40%, transparent); }
+.sheet, .insp-slide, .ai-drawer { box-shadow: var(--shadow-3), 0 0 0 0.5px var(--hairline-1); }
+.toast { box-shadow: var(--shadow-2); font-weight: 500; }
+.toast.err { color: var(--danger); background: color-mix(in srgb, var(--danger-bg) 100%, var(--bg-elevated)); }
+.mt-modal { background: color-mix(in srgb, var(--bg-page) 55%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+[data-theme="dark"] .mt-modal { background: rgba(0, 0, 0, 0.55); }
+
+/* —— Create sheet chips —— */
+.vy .os-opt, .vy .size-opt { border-color: var(--hairline-1); background: var(--fill-tertiary); }
+.vy .os-opt:hover, .vy .size-opt:hover { background: var(--hover-fill-strong); }
+.vy .os-opt[aria-pressed="true"], .vy .size-opt[aria-pressed="true"] { background: color-mix(in srgb, var(--apple-blue) 8%, var(--bg-elevated)); }
+
+/* —— Tabs (inspector) —— */
+.itabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.itabs::-webkit-scrollbar { display: none; }
+.itabs button { flex: 1 0 auto; padding: 0 10px; white-space: nowrap; transition: background 0.2s var(--ease-apple), color 0.2s var(--ease-apple); }
+.itabs button:hover { color: var(--ink); }
+
+/* —— Quiet scrollbars —— */
+* { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-strong); background-clip: content-box; border: 3px solid transparent; }
+
+/* —— Layout safety: never a horizontal page scrollbar —— */
+.vy, .stage { overflow-x: hidden; }
+.res-page, .list, .chapter-page, .settings, .hub-page { min-width: 0; }
+
+/* —— Reduced motion: every animation and transition, everywhere —— */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important; scroll-behavior: auto !important;
+  }
+  .reveal { opacity: 1; transform: none; }
+  .fh-orbit, .fh-ring, .fh-link { animation: none !important; }
+}
+
+/* —— Inspector tabs: content never stretches to fill the panel —— */
+.yaml-tab, .ops, .form, .prot { align-content: start; }
+.yaml-acts, .ops-acts { align-items: center; align-content: flex-start; }
+
+/* —— Selected / focused row: a calm tint with an accent edge, not a solid fill —— */
+.vt tbody tr[aria-selected="true"] td { background: var(--sel); }
+.vt tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--apple-blue); }
+.vt tbody tr.focus td { background: var(--sel); color: var(--ink); }
+.vt tbody tr.focus td:first-child { box-shadow: inset 3px 0 0 var(--apple-blue); }
+.vt tbody tr.focus td .dim, .vt tbody tr.focus td .st { color: var(--ink-2); }
+
+/* —— Protection tab —— */
+.prot-row > span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; overflow: visible; }
+.prot-row small { color: var(--ink-3); font-size: 12px; }
+.form .ops-hint { display: block; margin-top: 12px; }
+.frow .mono { white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
+.mt-card .btn + .btn, .mt-card button + button { margin-left: 8px; }
+
+/* —— Account menu: the three-way theme control gets its own row —— */
+.gn-account-row { flex-direction: column; align-items: stretch; gap: 8px; }
+.gn-seg { display: flex; }
+.gn-seg button { flex: 1; justify-content: center; padding: 5px 9px; }
+.gn-seg button:focus-visible { outline: 2px solid var(--apple-blue); outline-offset: 1px; }
+.gn-seg button[aria-checked='true'] { box-shadow: var(--shadow-1), 0 0 0 0.5px var(--hairline-1); }
+
+/* —— Native controls follow the theme —— */
+.vy select { appearance: none; -webkit-appearance: none; padding-right: 30px; background-color: var(--fill-tertiary);
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-tertiary) 50%), linear-gradient(135deg, var(--text-tertiary) 50%, transparent 50%);
+  background-position: calc(100% - 17px) 55%, calc(100% - 12px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
+.vy input[type="checkbox"], .vy input[type="radio"] { accent-color: var(--apple-blue); }
+.rows b { font-weight: 500; }
+
+/* —— Sheets on phones: scroll the whole sheet, never clip its header —— */
+@media (max-width: 720px) {
+  .scrim { align-items: flex-start; overflow: auto; padding: 12px 0; }
+  .vy .sheet, .sheet.sheet--wide { margin: 0 auto; width: calc(100vw - 24px); max-height: none; }
+  .create-main { max-height: none; overflow: visible; }
+}

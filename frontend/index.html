@@ -10,10 +10,11 @@
       (function () {
         var t = '';
         try { t = localStorage.getItem('veyron_console_theme') || ''; } catch (e) {}
-        if (t !== 'light') t = 'dark';
-        document.documentElement.setAttribute('data-theme', t);
+        if (t !== 'light' && t !== 'system') t = 'dark';
+        var dark = t === 'dark' || (t === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
         var m = document.querySelector('meta[name="theme-color"]');
-        if (m) m.setAttribute('content', t === 'dark' ? '#000000' : '#ffffff');
+        if (m) m.setAttribute('content', dark ? '#000000' : '#ffffff');
       })();
     </script>
   </head>

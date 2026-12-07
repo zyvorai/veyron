@@ -38,7 +38,7 @@ export function VmProtection({ row, canWrite }) {
     <div className="form">
       {err && <div className="ops-err">{err}</div>}
       {msg && <div className="frow"><span>{msg}</span></div>}
-      <div className="frow">
+      <div className="frow prot-row">
         <label>Protection</label>
         <span><span className={`badge-pill ${st.tone}`}>{st.label}</span> <small>{st.detail}</small></span>
       </div>
@@ -63,7 +63,7 @@ export function VmProtection({ row, canWrite }) {
           <button className="btn sm secondary" onClick={restore}>Restore latest</button>
         </div>
       )}
-      {policy && !policy.protected && !err && <small>Create one from the Snapshot schedules page.</small>}
+      {policy && !policy.protected && !err && <small className="ops-hint">Create one from the Snapshot schedules page.</small>}
     </div>
   );
 }

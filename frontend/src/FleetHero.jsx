@@ -59,16 +59,16 @@ export function FleetHero({ hosts, vms, onVm, onHost }) {
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Live fleet diagram">
         <defs>
           <radialGradient id="fhGlow" cx="50%" cy="40%" r="60%">
-            <stop offset="0" stopColor="#2997ff" stopOpacity="0.28" />
-            <stop offset="1" stopColor="#2997ff" stopOpacity="0" />
+            <stop offset="0" style={{ stopColor: "var(--hero-accent)" }} stopOpacity="0.28" />
+            <stop offset="1" style={{ stopColor: "var(--hero-accent)" }} stopOpacity="0" />
           </radialGradient>
           <linearGradient id="fhCard" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="rgba(255,255,255,0.14)" />
-            <stop offset="1" stopColor="rgba(255,255,255,0.04)" />
+            <stop offset="0" style={{ stopColor: "var(--hero-card-a)" }} />
+            <stop offset="1" style={{ stopColor: "var(--hero-card-b)" }} />
           </linearGradient>
           <linearGradient id="fhLink" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#2997ff" stopOpacity="0.9" />
-            <stop offset="1" stopColor="#64d2ff" stopOpacity="0.35" />
+            <stop offset="0" style={{ stopColor: "var(--hero-accent)" }} stopOpacity="0.9" />
+            <stop offset="1" style={{ stopColor: "var(--hero-accent-2)" }} stopOpacity="0.35" />
           </linearGradient>
           <filter id="fhBlur" x="-50%" y="-50%" width="200%" height="200%">
             <feGaussianBlur stdDeviation="6" />
@@ -95,9 +95,9 @@ export function FleetHero({ hosts, vms, onVm, onHost }) {
         ))}
 
         <g className="fh-ctrl" transform={`translate(${ctrl.x},${ctrl.y})`}>
-          <circle r="34" fill="#2997ff" opacity="0.25" filter="url(#fhBlur)" />
-          <rect x="-92" y="-24" width="184" height="48" rx="24" fill="url(#fhCard)" stroke="rgba(255,255,255,0.22)" />
-          <circle cx="-66" cy="0" r="9" fill="#2997ff" className="fh-beat" />
+          <circle r="34" fill="var(--hero-accent)" opacity="0.25" filter="url(#fhBlur)" />
+          <rect x="-92" y="-24" width="184" height="48" rx="24" fill="url(#fhCard)" stroke="var(--hero-edge)" />
+          <circle cx="-66" cy="0" r="9" fill="var(--hero-accent)" className="fh-beat" />
           <text x="-48" y="-3" className="fh-t1">Veyron</text>
           <text x="-48" y="12" className="fh-t2">control plane</text>
         </g>
@@ -110,8 +110,8 @@ export function FleetHero({ hosts, vms, onVm, onHost }) {
           const dur = 38 + hi * 7;
           return (
             <g key={l.host.name} transform={`translate(${l.x},${l.y})`}>
-              <circle r={r + 14} fill="none" stroke="rgba(255,255,255,0.08)" />
-              <circle r={r + 14} fill="none" stroke="rgba(41,151,255,0.35)" strokeDasharray="2 10" className="fh-ring" />
+              <circle r={r + 14} fill="none" stroke="var(--hero-ring)" />
+              <circle r={r + 14} fill="none" stroke="var(--hero-accent)" strokeOpacity="0.35" strokeDasharray="2 10" className="fh-ring" />
               <g className="fh-orbit" style={{ animationDuration: `${dur}s` }}>
                 {dots.map((v, i) => {
                   const a = (i / Math.max(1, dots.length)) * Math.PI * 2;
@@ -128,7 +128,7 @@ export function FleetHero({ hosts, vms, onVm, onHost }) {
                       onMouseLeave={() => setHover(null)}
                     >
                       <circle r="9" fill={color} opacity="0.22" className="fh-halo" />
-                      <circle r="5" fill={color} stroke="rgba(0,0,0,0.35)" strokeWidth="0.5" />
+                      <circle r="5" fill={color} stroke="var(--hero-dot-edge)" strokeWidth="0.5" />
                     </g>
                   );
                 })}
@@ -144,7 +144,7 @@ export function FleetHero({ hosts, vms, onVm, onHost }) {
                   height={r * 1.24}
                   rx="16"
                   fill="url(#fhCard)"
-                  stroke={warn ? 'rgba(255,159,10,0.7)' : 'rgba(255,255,255,0.22)'}
+                  stroke={warn ? 'var(--accent-amber)' : 'var(--hero-edge)'}
                 />
                 <text y={-r * 0.18} className="fh-host-name" textAnchor="middle">
                   {trunc(l.host.name, 14)}
@@ -155,12 +155,12 @@ export function FleetHero({ hosts, vms, onVm, onHost }) {
                 </text>
                 {!l.host.synthetic && (
                   <g transform={`translate(${-r * 0.6},${r * 0.32})`}>
-                    <rect width={r * 1.2} height="5" rx="2.5" fill="rgba(255,255,255,0.14)" />
+                    <rect width={r * 1.2} height="5" rx="2.5" fill="var(--hero-track)" />
                     <rect
                       width={Math.max(3, (r * 1.2 * Math.min(100, Number(l.host.cpu) || 0)) / 100)}
                       height="5"
                       rx="2.5"
-                      fill={Number(l.host.cpu) > 85 ? '#ff9f0a' : '#2997ff'}
+                      fill={Number(l.host.cpu) > 85 ? 'var(--accent-amber)' : 'var(--hero-accent)'}
                     />
                   </g>
                 )}
@@ -170,7 +170,7 @@ export function FleetHero({ hosts, vms, onVm, onHost }) {
         })}
 
         <g transform={`translate(${W / 2},${H - 28})`}>
-          <rect x="-170" y="-16" width="340" height="32" rx="16" fill="url(#fhCard)" stroke="rgba(255,255,255,0.16)" />
+          <rect x="-170" y="-16" width="340" height="32" rx="16" fill="url(#fhCard)" stroke="var(--hero-edge)" />
           <text x="0" y="5" textAnchor="middle" className="fh-t2">
             storage · network · snapshots
           </text>

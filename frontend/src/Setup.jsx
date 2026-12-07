@@ -1,5 +1,7 @@
+import { applyTheme, readThemePref } from './theme.js';
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, ArrowLeft, Check, AlertTriangle, XCircle, RefreshCw } from 'lucide-react';
+import { VeyronMark } from './VeyronMark.jsx';
 import { setupApi } from './api.js';
 import { plain } from './glossary.js';
 import {
@@ -54,7 +56,7 @@ export function SetupWizard({ onFinished }) {
   const [test, setTest] = useState(null);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', 'dark');
+    applyTheme(readThemePref());
   }, []);
 
   const refresh = useCallback(async () => {
@@ -188,6 +190,7 @@ export function SetupWizard({ onFinished }) {
     <main className="sw-shell" aria-label="Veyron setup">
       <div className="sw-card">
         <div className="sw-top">
+          <div className="sw-brand"><VeyronMark size={28} title="" /><span>Veyron</span></div>
           <p className="sw-eyebrow">Veyron setup</p>
           <ol className="sw-steps" aria-label="Setup steps">
             {STEPS.map((s, i) => (
