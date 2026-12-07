@@ -429,6 +429,7 @@ export function mapSnapshot(raw, i) {
     size: raw.size || '—',
     age: ageOf(raw),
     status: raw.status || (raw.ready ? 'Ready' : raw.phase || 'Unknown'),
+    reason: raw.reason || raw.message || '',
   };
 }
 

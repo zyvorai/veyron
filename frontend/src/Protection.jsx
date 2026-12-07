@@ -3,6 +3,12 @@ import { api } from './api.js';
 import { retentionLabel, protectionState } from './snapshotSchedules.js';
 import { askConfirm } from './Dialogs.jsx';
 
+/** "name · Failed: reason" for a recent snapshot; a failed one is never shown as ready or pending. */
+export function snapshotLine(s) {
+  const state = s.ready ? 'ready' : s.phase || 'pending';
+  return `${s.name} · ${state}${s.reason && !s.ready ? `: ${s.reason}` : ''}`;
+}
+
 /** Inspector tab: snapshot schedules covering a VM, recent snapshots, restore latest. */
 export function VmProtection({ row, canWrite }) {
   const ns = row.ns || 'default';
@@ -55,7 +61,7 @@ export function VmProtection({ row, canWrite }) {
       {(policy?.recent_snapshots || []).map((s) => (
         <div className="frow" key={s.name}>
           <label>{s.schedule ? 'Scheduled' : 'Manual'}</label>
-          <span className="mono">{s.name} · {s.ready ? 'ready' : s.phase || 'pending'}</span>
+          <span className="mono">{snapshotLine(s)}</span>
         </div>
       ))}
       {canWrite && policy?.latest_ready_snapshot && (

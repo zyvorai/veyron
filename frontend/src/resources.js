@@ -233,6 +233,7 @@ export const RES_META = {
       ['Machine', 'vm'],
       ['Size', 'size'],
       ['Taken', 'age'],
+      ['Reason', 'reason'],
     ],
     acts: ['restore', 'delete'],
   },
