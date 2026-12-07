@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api.js';
 import { retentionLabel, protectionState } from './snapshotSchedules.js';
+import { askConfirm } from './Dialogs.jsx';
 
 /** Inspector tab: snapshot schedules covering a VM, recent snapshots, restore latest. */
 export function VmProtection({ row, canWrite }) {
@@ -24,7 +25,7 @@ export function VmProtection({ row, canWrite }) {
 
   const restore = async () => {
     if (!policy?.latest_ready_snapshot) return;
-    if (!window.confirm(`Restore ${row.name} from ${policy.latest_ready_snapshot}? A disk snapshot restores into new volumes and a new VM; the original stays.`)) return;
+    if (!(await askConfirm({ title: 'Please confirm', message: `Restore ${row.name} from ${policy.latest_ready_snapshot}? A disk snapshot restores into new volumes and a new VM; the original stays.`, confirmLabel: 'Restore' }))) return;
     try {
       await api.restoreSnapshot(ns, policy.latest_ready_snapshot);
       setMsg(`Restore of ${policy.latest_ready_snapshot} started.`);

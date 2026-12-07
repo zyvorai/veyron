@@ -770,3 +770,23 @@ table.vt { width: 100%; border-collapse: collapse; font-size: 14px; user-select:
 .yaml-ln.del { background: var(--danger-bg); }
 .yaml-gap { padding: 0 8px; color: var(--ink-3); }
 .yaml-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* In-app dialogs (Dialogs.jsx): replace native prompt/confirm/alert. */
+.dlg-scrim { z-index: 90; padding: 16px; }
+.dlg {
+  width: min(440px, 100%); max-height: calc(100vh - 32px); overflow: auto; border-radius: var(--radius-2xl);
+  background: var(--bg-elevated); border: 1px solid var(--hairline-1); box-shadow: var(--shadow-3);
+  color: var(--text-primary); animation: fadeIn 0.2s var(--ease-apple);
+}
+.dlg-body { padding: 20px var(--space-md) 8px; display: grid; gap: 12px; }
+.dlg-title { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.dlg-msg { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dlg-field { display: grid; gap: 4px; font-size: 12px; color: var(--ink-3); }
+.dlg-field input {
+  height: var(--hit-min); padding: 0 12px; border-radius: var(--radius-md); background: var(--fill-tertiary);
+  border: 1px solid var(--hairline-1); color: var(--text-primary); font: inherit; font-size: 14px; width: 100%; box-sizing: border-box;
+}
+.dlg-field input[aria-invalid="true"] { border-color: var(--danger); }
+.dlg-err { color: var(--danger); font-size: 12px; }
+.dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px var(--space-md); }
+@media (max-width: 520px) { .dlg-foot .btn { flex: 1; } }

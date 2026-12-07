@@ -6,6 +6,7 @@ import {
 import { Table } from './Table.jsx';
 import { PageHero } from './PageHero.jsx';
 import { MachineExportBand } from './GitopsExport.jsx';
+import { askConfirm, askText } from './Dialogs.jsx';
 
 /** Loads every source independently so one slow or failing endpoint never blanks the page. */
 export function useSources(sources) {
@@ -185,7 +186,7 @@ export function CostsPage({ user, showToast }) {
           type="button"
           className="btn sm secondary"
           onClick={async () => {
-            if (!window.confirm(`Delete budget ${b.name}?`)) return;
+            if (!(await askConfirm({ title: 'Please confirm', message: `Delete budget ${b.name}?`, confirmLabel: 'Delete', danger: true }))) return;
             if (await run(showToast, () => api.deleteBudget(b.name), `Budget ${b.name} deleted`)) s.reload();
           }}
         >
@@ -690,7 +691,7 @@ export function HuntingPage({ user, showToast }) {
                 type="button"
                 className="btn sm secondary"
                 onClick={async () => {
-                  if (!window.confirm(`Trigger playbook ${p.name}? It calls its webhook now.`)) return;
+                  if (!(await askConfirm({ title: 'Please confirm', message: `Trigger playbook ${p.name}? It calls its webhook now.`, confirmLabel: 'Run' }))) return;
                   await run(showToast, () => api.triggerSocPlaybook(p.id, p.event_type), `Playbook ${p.name} triggered`);
                 }}
               >
@@ -791,7 +792,7 @@ export function UsersPage({ user, showToast }) {
             type="button"
             className="btn sm secondary"
             onClick={async () => {
-              const pw = window.prompt(`New password for ${row.name} (8+ characters)`);
+              const pw = await askText({ title: 'Set password', message: `New password for ${row.name} (8+ characters)`, type: 'password', confirmLabel: 'Set password' });
               if (!pw) return;
               if (pw.length < 8) {
                 showToast('Password needs at least 8 characters', true);
@@ -807,7 +808,7 @@ export function UsersPage({ user, showToast }) {
               type="button"
               className="btn sm secondary"
               onClick={async () => {
-                if (!window.confirm(`Delete user ${row.name}? They are signed out at once.`)) return;
+                if (!(await askConfirm({ title: 'Please confirm', message: `Delete user ${row.name}? They are signed out at once.`, confirmLabel: 'Delete', danger: true }))) return;
                 if (await run(showToast, () => api.deleteUser(row.name), `User ${row.name} deleted`)) s.reload();
               }}
             >
@@ -985,7 +986,7 @@ export function GitopsPage({ user, showToast }) {
               type="button"
               className="btn sm secondary"
               onClick={async () => {
-                if (!window.confirm('Write every embedded template and profile to the cluster catalog now?')) return;
+                if (!(await askConfirm({ title: 'Please confirm', message: 'Write every embedded template and profile to the cluster catalog now?', confirmLabel: 'Write' }))) return;
                 if (await run(showToast, () => api.catalogSync(), 'Catalog synced')) s.reload();
               }}
             >

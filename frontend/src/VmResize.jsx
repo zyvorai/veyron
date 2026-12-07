@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Maximize2 } from 'lucide-react';
 import { api } from './api.js';
 import { previewResize, resizeBody } from './resize.js';
+import { askConfirm } from './Dialogs.jsx';
 
 const errText = (e) => (e?.status === 501 ? 'Resize needs the Kairon backend.' : e?.message || String(e));
 
@@ -42,7 +43,7 @@ export function VmResize({ row, onDone }) {
     const msg = preview.restart
       ? `Resize ${name}? It will be stopped, resized and started again.`
       : `Resize ${name} live?`;
-    if (!window.confirm(msg)) return;
+    if (!(await askConfirm({ title: 'Please confirm', message: msg, confirmLabel: 'OK' }))) return;
     setBusy(true);
     setErr('');
     setDone(null);

@@ -5,6 +5,7 @@ import { api, relTime } from './api.js';
 import { Shell, Specs, Band, Note, DataTable, useSources, run, titleCase } from './insights.jsx';
 import { ProposalCard } from './ProposalCard.jsx';
 import { Md } from './Assistant.jsx';
+import { askConfirm } from './Dialogs.jsx';
 
 const isAdmin = (u) => u?.role === 'admin';
 const canWrite = (u) => u?.role === 'admin' || u?.role === 'write';
@@ -847,7 +848,7 @@ export function ModelsPage({ user, showToast }) {
               type="button"
               className="btn sm secondary"
               onClick={async () => {
-                if (!window.confirm(`Delete model ${m.name} and its VM?`)) return;
+                if (!(await askConfirm({ title: 'Please confirm', message: `Delete model ${m.name} and its VM?`, confirmLabel: 'Delete', danger: true }))) return;
                 if (await run(showToast, () => api.deleteModel(m.namespace, m.name), `Deleted ${m.name}`)) s.reload();
               }}
             >

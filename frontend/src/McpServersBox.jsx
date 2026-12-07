@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plug, Trash2, Loader2 } from 'lucide-react';
 import { api } from './api.js';
 import { Status } from './status.jsx';
+import { askConfirm } from './Dialogs.jsx';
 
 const FIELDS = ['name', 'url', 'enabled', 'allow_write', 'read_only_tools', 'tls_verify', 'description'];
 const strip = (s) => Object.fromEntries(FIELDS.filter((k) => s[k] !== undefined).map((k) => [k, s[k]]));
@@ -91,7 +92,10 @@ export function McpServersBox() {
                 className="btn sm secondary"
                 aria-label={`Remove ${s.name}`}
                 disabled={busy}
-                onClick={() => window.confirm(`Remove MCP server ${s.name}?`) && save(servers.filter((x) => x.name !== s.name).map(strip))}
+                onClick={async () => {
+                  if (!(await askConfirm({ title: 'Please confirm', message: `Remove MCP server ${s.name}?`, confirmLabel: 'Remove', danger: true }))) return;
+                  save(servers.filter((x) => x.name !== s.name).map(strip));
+                }}
               >
                 <Trash2 size={13} />
               </button>
