@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Console: destructive actions always ask first.** Deleting disks, catalog images, backups, pods,
+  networks, templates, sandboxes and the like (and restoring a backup or removing access rules)
+  now needs a confirmation; bulk dialogs name the count.
+- Console: Migrate no longer reports "done" for a request Kairon then blocks; power actions show
+  progress and cannot be sent twice; the inspector More menu closes on outside click and Escape;
+  Health no longer rewrites component names; the create sheet shows the checkpoints-only notice;
+  instance-type machines no longer read 0 vCPU / 0 GiB while Pending; the Images page shows upload
+  sizes and no longer scores images as unhealthy.
+
 ### Removed
 
 - **KubeVirt and CDI support.** Veyron is Kairon-only: VMs are Kairon `Machine`s on the FluxVM

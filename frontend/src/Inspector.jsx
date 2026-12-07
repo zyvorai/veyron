@@ -18,6 +18,8 @@ import {
   gatewayActive, gatewayAvailable, gatewayExposeBody, gatewayLabel, gatewayProblem,
 } from './gatewayAccess.js';
 import { POWER_ACTIONS, vmActions } from './vmActions.js';
+import { watchDismiss } from './dismiss.js';
+import { confirmDestroy } from './destructive.js';
 import { askConfirm } from './Dialogs.jsx';
 
 /** Tab strip that scrolls sideways when the tabs outgrow the panel, with edge fades hinting at what is cut off. */
@@ -106,7 +108,7 @@ function resolveActs(res, row) {
   };
   acts.sort(byPrefer);
   if (res.kind === 'VirtualMachine') {
-    const va = vmActions(row.status, { deleting: row.deleting });
+    const va = vmActions(row.baseStatus || row.status, { deleting: row.deleting });
     return acts.filter((a) => !POWER_ACTIONS.includes(a) || va[a]?.visible);
   }
   acts = acts.map((a) => {
@@ -172,6 +174,23 @@ function VmOps({ row, onDone }) {
     }
   };
 
+  const remove = async (label, title, message, call) => {
+    setErr('');
+    try {
+      const ok = await confirmDestroy({ title, message, confirmLabel: 'Turn off' }, async (d) => {
+        setBusy(label);
+        await call(d);
+      });
+      if (!ok) return;
+      await refresh();
+      onDone?.(label);
+    } catch (e) {
+      setErr(e.message || String(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
   const sshOn = !!(expose?.enabled || expose?.service);
   const rdpOn = !!(rdp?.enabled || rdp?.service);
   const sshFwd = forwardPort(expose) !== null;
@@ -199,17 +218,15 @@ function VmOps({ row, onDone }) {
             className="btn sm secondary"
             disabled={!!busy}
             onClick={() =>
-              run(
-                sshOn ? 'SSH off' : 'SSH on',
-                () =>
-                  sshOn
-                    ? api.deleteExpose(ns, name)
-                    : api.putExpose(ns, name, {
-                        enabled: true,
-                        service_type: 'ClusterIP',
-                        ports: [{ port: 22, target_port: 22 }],
-                      }),
-              )
+              sshOn
+                ? remove('SSH off', `Disable SSH for ${name}?`, 'The SSH service is removed and open sessions through it drop.', (d) => d.deleteExpose(ns, name))
+                : run('SSH on', () =>
+                    api.putExpose(ns, name, {
+                      enabled: true,
+                      service_type: 'ClusterIP',
+                      ports: [{ port: 22, target_port: 22 }],
+                    }),
+                  )
             }
           >
             {busy === 'SSH on' || busy === 'SSH off' ? '…' : sshOn ? 'Disable' : 'Enable'}
@@ -240,16 +257,14 @@ function VmOps({ row, onDone }) {
             className="btn sm secondary"
             disabled={!!busy}
             onClick={() =>
-              run(
-                rdpOn ? 'RDP off' : 'RDP on',
-                () =>
-                  rdpOn
-                    ? api.deleteRdpExpose(ns, name)
-                    : api.putRdpExpose(ns, name, {
-                        enabled: true,
-                        service_type: 'ClusterIP',
-                      }),
-              )
+              rdpOn
+                ? remove('RDP off', `Disable RDP for ${name}?`, 'The RDP service is removed and open sessions through it drop.', (d) => d.deleteRdpExpose(ns, name))
+                : run('RDP on', () =>
+                    api.putRdpExpose(ns, name, {
+                      enabled: true,
+                      service_type: 'ClusterIP',
+                    }),
+                  )
             }
           >
             {busy.startsWith('RDP') ? '…' : rdpOn ? 'Disable' : 'Enable'}
@@ -275,10 +290,9 @@ function VmOps({ row, onDone }) {
             className="btn sm secondary"
             disabled={!!busy}
             onClick={() =>
-              run(
-                inetOn ? 'Internet off' : 'Internet on',
-                () => (inetOn ? api.deleteInternet(ns, name) : api.putInternet(ns, name)),
-              )
+              inetOn
+                ? remove('Internet off', `Revoke internet access for ${name}?`, 'The internet allow rule is removed from this machine.', (d) => d.deleteInternet(ns, name))
+                : run('Internet on', () => api.putInternet(ns, name))
             }
           >
             {busy.startsWith('Internet') ? '…' : inetOn ? 'Revoke' : 'Allow'}
@@ -295,7 +309,7 @@ function VmOps({ row, onDone }) {
           <button
             className="btn sm secondary"
             disabled={!!busy}
-            onClick={() => run('Disable RDP guest', () => api.disableRdpGuest(ns, name))}
+            onClick={() => remove('Disable RDP guest', `Disable RDP inside ${name}?`, 'Remote Desktop is turned off in the guest and RDP sessions drop.', (d) => d.disableRdpGuest(ns, name))}
           >
             Disable RDP in guest
           </button>
@@ -412,6 +426,8 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
   const [loadingExtra, setLoadingExtra] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [hist, setHist] = useState({ cpu: [], mem: [] });
+  const moreRef = useRef(null);
+  useEffect(() => (moreOpen ? watchDismiss(document, () => moreRef.current, () => setMoreOpen(false)) : undefined), [moreOpen]);
 
   useEffect(() => {
     setTab('Info');
@@ -502,10 +518,11 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
     ? ['Info', ...(normRole(role) === 'admin' ? ['Quota', 'Limits'] : [])]
     : isVm ? ['Info', 'Events', 'Guest', 'Network', 'Protection', ...(canMutate(role) ? ['YAML', 'Ops'] : [])] : ['Info', 'Events'];
   const acts = resolveActs(res, row).filter((a) => canAct(role, a));
-  const vmAct = isVm ? vmActions(row.status, { deleting: row.deleting }) : null;
+  const vmAct = isVm ? vmActions(row.baseStatus || row.status, { deleting: row.deleting, pending: row.powerOp }) : null;
   const actState = (a) => {
     const st = vmAct?.[a];
     if (st) return st;
+    if (isVm && a === 'migrate' && row.powerOp) return { enabled: false, why: `${row.powerOp} wait for it to finish` };
     if (isVm && a === 'delete' && row.deleting) return { enabled: false, why: 'Already being deleted' };
     return { enabled: true, why: '' };
   };
@@ -606,8 +623,8 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
           );
         })}
         {more.length > 0 && (
-          <div className="insp-more">
-            <button className="btn" onClick={() => setMoreOpen((o) => !o)}>
+          <div className="insp-more" ref={moreRef}>
+            <button className="btn" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
               More
             </button>
             {moreOpen && (

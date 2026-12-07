@@ -83,7 +83,7 @@ const LOADERS = {
     ]);
     const pending = (captures || []).filter((c) => c.phase !== 'Succeeded').map(mapCapture);
     return {
-      rows: (catalog || []).map(mapMachineImage),
+      rows: (catalog || []).map((m, i) => mapMachineImage(m, i, store || [])),
       extra: { title: 'Uploads', cols: UPLOAD_COLS, rows: [...pending, ...(store || []).map(mapStoredImage)] },
     };
   },
@@ -204,9 +204,11 @@ export function useResources({ enabled, page }) {
     if (!loader || inFlight.current.has(key) || !getToken()) return;
     inFlight.current.add(key);
     setPending((n) => n + 1);
+    // When the request went out: callers waiting for a change ignore lists older than their request.
+    const fetchedAt = Date.now();
     try {
       const { rows, extra, meta } = await loader();
-      setData((prev) => ({ ...prev, [key]: { ...prev[key], rows, ...(extra ? { extra } : {}), ...(meta ? { meta } : {}) } }));
+      setData((prev) => ({ ...prev, [key]: { ...prev[key], rows, fetchedAt, ...(extra ? { extra } : {}), ...(meta ? { meta } : {}) } }));
       setErrors((prev) => {
         if (!(key in prev)) return prev;
         const next = { ...prev };
@@ -294,6 +296,7 @@ export function useResources({ enabled, page }) {
   return {
     data,
     podSummary,
+    reload: loadKey,
     includeCompleted,
     setIncludeCompleted,
     errors,

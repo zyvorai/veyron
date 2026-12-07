@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asArray, loginErrorMessage, mapNode, mapVm, parseCount, parseMemGi, relTime, tidyEventMessage, unwrap } from '../api.js';
+import { asArray, loginErrorMessage, mapMachineImage, mapNode, mapVm, parseCount, parseMemGi, relTime, tidyEventMessage, unwrap } from '../api.js';
 
 describe('unwrap / asArray', () => {
   it('unwraps the success envelope', () => {
@@ -71,5 +71,17 @@ describe('loginErrorMessage', () => {
     expect(loginErrorMessage(Object.assign(new Error('Invalid credentials'), { status: 401 }))).toBe('Wrong username or password.');
     expect(loginErrorMessage(Object.assign(new TypeError('Failed to fetch'), { network: true }))).toMatch(/Could not reach Veyron/);
     expect(loginErrorMessage(Object.assign(new Error('Bad gateway'), { status: 502 }))).toMatch(/Could not reach Veyron/);
+  });
+});
+
+describe('unknown sizes and image sizes', () => {
+  it('shows a dash, not 0, while a machine has no size yet', () => {
+    expect(mapVm({ name: 'p', status: 'Pending', cpu: '0', memory: 'N/A' }, 0)).toMatchObject({ cpu: '—', ram: '—' });
+  });
+
+  it('takes a catalog image size from the upload that backs it', () => {
+    const stored = [{ name: 'a.qcow2', digest: 'sha256:abc', size: 2 * 1024 ** 3 }];
+    expect(mapMachineImage({ name: 'a', digest: 'sha256:abc' }, 0, stored).size).toMatch(/2(\.0)? ?Gi?B/);
+    expect(mapMachineImage({ name: 'b', digest: 'sha256:zzz' }, 0, stored).size).toBe('—');
   });
 });

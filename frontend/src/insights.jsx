@@ -4,6 +4,7 @@ import {
   api, money, relTime, tidyEventMessage, mapRole, mapBinding, mapUser, mapCiliumPolicy,
 } from './api.js';
 import { Table } from './Table.jsx';
+import { confirmDestroy, deletePrompt } from './destructive.js';
 import { PageHero } from './PageHero.jsx';
 import { MachineExportBand } from './GitopsExport.jsx';
 import { askConfirm, askText } from './Dialogs.jsx';
@@ -190,8 +191,9 @@ export function CostsPage({ user, showToast }) {
           type="button"
           className="btn sm secondary"
           onClick={async () => {
-            if (!(await askConfirm({ title: 'Please confirm', message: `Delete budget ${b.name}?`, confirmLabel: 'Delete', danger: true }))) return;
-            if (await run(showToast, () => api.deleteBudget(b.name), `Budget ${b.name} deleted`)) s.reload();
+            await confirmDestroy(deletePrompt('budget', [b]), async (d) => {
+              if (await run(showToast, () => d.deleteBudget(b.name), `Budget ${b.name} deleted`)) s.reload();
+            });
           }}
         >
           <Trash2 size={12} /> Delete
@@ -840,8 +842,9 @@ export function UsersPage({ user, showToast }) {
               type="button"
               className="btn sm secondary"
               onClick={async () => {
-                if (!(await askConfirm({ title: 'Please confirm', message: `Delete user ${row.name}? They are signed out at once.`, confirmLabel: 'Delete', danger: true }))) return;
-                if (await run(showToast, () => api.deleteUser(row.name), `User ${row.name} deleted`)) s.reload();
+                await confirmDestroy(deletePrompt('user', [row], { note: 'They are signed out at once.' }), async (d) => {
+                  if (await run(showToast, () => d.deleteUser(row.name), `User ${row.name} deleted`)) s.reload();
+                });
               }}
             >
               <Trash2 size={12} /> Delete
