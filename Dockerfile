@@ -12,9 +12,6 @@ RUN npm run build
 
 FROM docker.io/library/rust:1.94-slim-bookworm AS builder
 
-# Deploy/package scripts and CI pass KUBEVIRT_VERSION from scripts/cluster/versions.env;
-# this default only applies to a bare `docker build`.
-
 # Additive cargo features on top of the default set (e.g. "trial" for the time-limited
 # client tarball — see package-binary-remote.sh --trial). Empty for every normal build,
 # including in-cluster deploy-remote.sh/deploy-all-remote.sh images.
