@@ -219,6 +219,8 @@ mod routes {
         }
     }
 
+    // The Err is the ready-to-send HTTP response; boxing it would only add noise at the call sites.
+    #[allow(clippy::result_large_err)]
     async fn api_for(state: &SharedState, ns: &str, name: &str) -> Result<Api<Machine>, Response> {
         if !valid_k8s_name(ns) || !valid_k8s_name(name) {
             return Err(err(StatusCode::BAD_REQUEST, "invalid namespace or name"));

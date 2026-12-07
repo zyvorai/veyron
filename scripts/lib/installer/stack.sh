@@ -30,7 +30,7 @@ apply_k3s() {
     INSTALL_K3S_VERSION="${K3S_VERSION}" INSTALL_K3S_EXEC="server --disable traefik --disable servicelb" \
         run sh "${d}/k3s-install.sh" || return 1
     rm -rf "${d}"
-    export PATH="/usr/local/bin:${PATH}"
+    export PATH="${ROOT}/usr/local/bin:${PATH}"
     poll 60 _k3s_ready
 }
 

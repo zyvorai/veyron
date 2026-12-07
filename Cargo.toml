@@ -64,10 +64,8 @@ include_dir = "0.7"
 ratatui = "0.28"
 crossterm = "0.28"
 colored = "3.1"
-miette = { version = "7.0", features = ["fancy"] }
 toml = "0.8"
 dirs = "5.0"
-rustyline = "17.0"
 
 # Web dashboard dependencies
 axum = { version = "0.7", features = ["ws"], optional = true }

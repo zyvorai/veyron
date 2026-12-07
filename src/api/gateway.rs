@@ -164,6 +164,8 @@ pub fn service_owner_ref(svc_name: &str, svc_uid: &str) -> Value {
 }
 
 /// Build the TCPRoute / TLSRoute for one expose. Pure.
+// Flat inputs of one small builder; a params struct would only move the same eight fields.
+#[allow(clippy::too_many_arguments)]
 pub fn build_route(
     kind: RouteKind,
     ns: &str,
