@@ -175,6 +175,12 @@ pub fn default_allow_internet() -> bool {
 }
 
 impl VMConfig {
+    /// Record an explicit "start it or not" choice. It replaces any `run_strategy`, so the
+    /// machine is created in the requested power state.
+    pub fn set_start(&mut self, start: bool) {
+        self.run_strategy = Some(if start { "Always" } else { "Halted" }.to_string());
+    }
+
     /// First meaningful blank/data disk size for UI defaults (skips container/CDROM `0` sizes).
     pub fn default_disk_size_label(&self) -> String {
         self.disks

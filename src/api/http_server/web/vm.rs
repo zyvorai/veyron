@@ -1060,7 +1060,7 @@ pub(super) async fn clone_vm_handler(
     }
     let client = { state.read().await.kube_client.clone() };
     match VmBackend::for_client(&client)
-        .clone_vm(&ns, &name, &req.new_name)
+        .clone_vm(&ns, &name, &req.new_name, None)
         .await
     {
         Ok(_) => {
@@ -1557,6 +1557,7 @@ pub(super) struct CreateVmRequest {
     memory: Option<String>,
     disk_size: Option<String>,
     cloud_init: Option<String>,
+    /// `false` creates the machine stopped; `true` or omitted creates it running.
     start: Option<bool>,
     /// `nocloud` (default) or `configdrive` for `cloudInitConfigDrive` + Cloudbase-Init.
     #[serde(default)]
@@ -1935,6 +1936,10 @@ pub(super) async fn create_vm_handler(
     }
 
     let mut config = builder.build();
+    // Set at creation: a machine stopped afterwards would already have booted.
+    if let Some(start) = req.start {
+        config.set_start(start);
+    }
 
     if let Some(it_name) = req.instance_type.as_deref().filter(|s| !s.is_empty()) {
         let kc = { state.read().await.kube_client.client() };
@@ -2267,12 +2272,9 @@ pub(super) async fn create_vm_handler(
     let backend = VmBackend::for_client(&client);
     match backend.create(&config).await {
         Ok(_) => {
-            // Auto-start if requested
-            let started = if req.start.unwrap_or(false) {
-                backend.start(ns, &req.name).await.is_ok()
-            } else {
-                false
-            };
+            // Whether the machine was created powered on; the guest boots asynchronously.
+            let started =
+                crate::kairon::initial_power_state(&config) == crate::kairon::POWER_RUNNING;
             let internet = serde_json::json!({ "applied": false, "skipped": true });
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms");
             let (ssh_port, ssh_user) = match &ssh_forward {

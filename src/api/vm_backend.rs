@@ -101,8 +101,15 @@ impl VmBackend {
         kairon::pause(&self.0, ns, name, false).await
     }
 
-    pub async fn clone_vm(&self, ns: &str, name: &str, new_name: &str) -> Result<()> {
-        kairon::clone(&self.0, ns, name, new_name).await
+    /// `start: None` leaves the clone with the source's power state.
+    pub async fn clone_vm(
+        &self,
+        ns: &str,
+        name: &str,
+        new_name: &str,
+        start: Option<bool>,
+    ) -> Result<()> {
+        kairon::clone(&self.0, ns, name, new_name, start).await
     }
 
     /// Run strategy (`Always|Manual|Halted|RerunOnFailure`) mapped onto `spec.powerState`.
@@ -562,9 +569,19 @@ mod kairon {
     /// A clone boots a fresh copy of the source's image and settings. Machines that
     /// boot from or attach PVCs are refused: sharing a volume between two VMs
     /// corrupts it, and copying it needs a snapshot restore into a new claim.
-    pub(super) async fn clone(c: &KubeClient, ns: &str, name: &str, new_name: &str) -> Result<()> {
+    pub(super) async fn clone(
+        c: &KubeClient,
+        ns: &str,
+        name: &str,
+        new_name: &str,
+        start: Option<bool>,
+    ) -> Result<()> {
         let src = api(c, Some(ns)).get(name).await?;
-        let m = clone_machine(&src, new_name)?;
+        let mut m = clone_machine(&src, new_name)?;
+        if let Some(start) = start {
+            let state = if start { POWER_RUNNING } else { POWER_STOPPED };
+            m.spec.power_state = Some(state.to_string());
+        }
         api(c, Some(ns))
             .create(&PostParams::default(), &m)
             .await

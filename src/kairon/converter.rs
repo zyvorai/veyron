@@ -15,6 +15,16 @@ use crate::config::{
 use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 
+/// `spec.powerState` a Machine built from `config` is created with: its `run_strategy`,
+/// else `Running`.
+pub fn initial_power_state(config: &VMConfig) -> &'static str {
+    config
+        .run_strategy
+        .as_deref()
+        .and_then(crate::kairon::power_state_for_run_strategy)
+        .unwrap_or(crate::kairon::POWER_RUNNING)
+}
+
 /// Convert a [`VMConfig`] to a Kairon `Machine` custom resource.
 pub fn machine_from_config(config: &VMConfig) -> Result<Machine> {
     if config.name.trim().is_empty() {
@@ -115,14 +125,7 @@ pub fn machine_from_config(config: &VMConfig) -> Result<Machine> {
         console: false,
     });
 
-    spec.power_state = Some(
-        config
-            .run_strategy
-            .as_deref()
-            .and_then(crate::kairon::power_state_for_run_strategy)
-            .unwrap_or(crate::kairon::POWER_RUNNING)
-            .to_string(),
-    );
+    spec.power_state = Some(initial_power_state(config).to_string());
 
     let mut machine = Machine::new(&config.name, spec);
     machine.metadata.namespace = Some(config.namespace.clone());
@@ -683,6 +686,26 @@ mod tests {
         cfg.run_strategy = Some("Halted".into());
         let m = machine_from_config(&cfg).unwrap();
         assert_eq!(m.spec.power_state.as_deref(), Some("Stopped"));
+    }
+
+    #[test]
+    fn explicit_start_choice_wins_over_run_strategy() {
+        for (strategy, start, want) in [
+            (None, false, "Stopped"),
+            (None, true, "Running"),
+            (Some("Always"), false, "Stopped"),
+            (Some("Halted"), true, "Running"),
+        ] {
+            let mut cfg = VMConfigBuilder::new("x").memory("1Gi").build();
+            cfg.run_strategy = strategy.map(String::from);
+            cfg.set_start(start);
+            let m = machine_from_config(&cfg).unwrap();
+            assert_eq!(
+                m.spec.power_state.as_deref(),
+                Some(want),
+                "{strategy:?} start={start}"
+            );
+        }
     }
 
     #[test]

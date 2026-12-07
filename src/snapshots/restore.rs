@@ -30,9 +30,16 @@ impl RestoreManager {
         }
     }
 
-    async fn run(&self, snapshot: &str, new_name: Option<&str>, vm: &str) -> Result<RestoreInfo> {
+    async fn run(
+        &self,
+        snapshot: &str,
+        new_name: Option<&str>,
+        vm: &str,
+        start: bool,
+    ) -> Result<RestoreInfo> {
         let r =
-            kairon_ops::restore_snapshot(&self.client, &self.namespace, snapshot, new_name).await?;
+            kairon_ops::restore_snapshot(&self.client, &self.namespace, snapshot, new_name, start)
+                .await?;
         let target = r
             .get("restored_vm")
             .and_then(|v| v.as_str())
@@ -50,19 +57,24 @@ impl RestoreManager {
         })
     }
 
-    /// Restore into a new Machine. `_start` is accepted for CLI compatibility; Kairon starts the
-    /// restored Machine with the source's power state.
+    /// Restore into a new Machine, created stopped unless `start`. A checkpoint restores in
+    /// place and resumes regardless.
     pub async fn restore_to_new_vm(
         &self,
         snapshot: &str,
         target_vm: &str,
-        _start: bool,
+        start: bool,
     ) -> Result<RestoreInfo> {
-        self.run(snapshot, Some(target_vm), target_vm).await
+        self.run(snapshot, Some(target_vm), target_vm, start).await
     }
 
     /// Checkpoints restore in place; disk snapshots restore into a `-restored-` Machine.
-    pub async fn restore_in_place(&self, vm_name: &str, snapshot: &str) -> Result<RestoreInfo> {
-        self.run(snapshot, None, vm_name).await
+    pub async fn restore_in_place(
+        &self,
+        vm_name: &str,
+        snapshot: &str,
+        start: bool,
+    ) -> Result<RestoreInfo> {
+        self.run(snapshot, None, vm_name, start).await
     }
 }

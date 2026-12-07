@@ -24,7 +24,7 @@ use crate::kairon::relay::{ExecRequest, RelayTarget, VmCheckpoint};
 use crate::kairon::{
     LABEL_MANAGED_BY, Machine, MachineBackup, MachineBackupRestore, MachineBackupRestoreSpec,
     MachineBackupSpec, MachineSnapshot, MachineSnapshotRestore, MachineSnapshotRestoreSpec,
-    MachineSnapshotSpec, POWER_RUNNING,
+    MachineSnapshotSpec, POWER_RUNNING, POWER_STOPPED,
 };
 use crate::kube::KubeClient;
 use anyhow::{Context, Result, anyhow, bail};
@@ -428,6 +428,7 @@ pub fn restored_machine(
     src: &Machine,
     new_name: &str,
     restored: &BTreeMap<String, String>,
+    start: bool,
 ) -> Result<Machine> {
     let boot = src
         .spec
@@ -443,7 +444,8 @@ pub fn restored_machine(
     }
     let mut spec = src.spec.clone();
     spec.node_name = None;
-    spec.power_state = Some(POWER_RUNNING.to_string());
+    let power = if start { POWER_RUNNING } else { POWER_STOPPED };
+    spec.power_state = Some(power.to_string());
     spec.disks.clear();
     spec.volumes.retain(|v| restored.contains_key(&v.name));
     for v in &mut spec.volumes {
@@ -479,11 +481,13 @@ fn valid_machine_name(n: &str) -> bool {
 
 /// Restores a checkpoint in place (the Machine stops and starts from it) or a disk snapshot
 /// into new claims and a new Machine named `new_name` (default `<vm>-restored-<stamp>`).
+/// `start: false` creates that new Machine stopped; a checkpoint restore ignores it.
 pub async fn restore_snapshot(
     c: &KubeClient,
     ns: &str,
     name: &str,
     new_name: Option<&str>,
+    start: bool,
 ) -> Result<serde_json::Value> {
     let machines = Api::<Machine>::namespaced(c.client(), ns);
     if let Some(cm) = configmaps(c, Some(ns))
@@ -565,7 +569,7 @@ pub async fn restore_snapshot(
             .with_context(|| format!("restoring volume {}", vs.volume_name))?;
         claims.insert(vs.volume_name.clone(), claim);
     }
-    let m = restored_machine(&src, &new_name, &claims)?;
+    let m = restored_machine(&src, &new_name, &claims, start)?;
     machines
         .create(&PostParams::default(), &m)
         .await
@@ -1455,7 +1459,10 @@ mod tests {
     #[test]
     fn restored_machine_never_shares_source_claims() {
         let claims = BTreeMap::from([("root".to_string(), "db-restored-root".to_string())]);
-        let m = restored_machine(&pvc_machine(), "db-restored", &claims).unwrap();
+        let stopped = restored_machine(&pvc_machine(), "db-restored", &claims, false).unwrap();
+        assert_eq!(stopped.spec.power_state.as_deref(), Some(POWER_STOPPED));
+        let m = restored_machine(&pvc_machine(), "db-restored", &claims, true).unwrap();
+        assert_eq!(m.spec.power_state.as_deref(), Some(POWER_RUNNING));
         assert_eq!(m.spec.volumes.len(), 1);
         assert_eq!(m.spec.volumes[0].claim_name, "db-restored-root");
         assert!(m.spec.disks.is_empty());
@@ -1468,7 +1475,7 @@ mod tests {
     #[test]
     fn restore_requires_boot_volume() {
         let claims = BTreeMap::from([("share".to_string(), "x".to_string())]);
-        assert!(restored_machine(&pvc_machine(), "db-restored", &claims).is_err());
+        assert!(restored_machine(&pvc_machine(), "db-restored", &claims, true).is_err());
     }
 
     #[test]

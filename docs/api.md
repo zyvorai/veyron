@@ -272,7 +272,7 @@ Quote it when reporting a problem so the request can be found in the proxy and s
 | Login | 30 attempts per 5 minutes per client IP and 10 per IP and username (`429 RATE_LIMITED`) |
 | Request timeout | 30 s for ordinary routes (`VEYRON_HTTP_REQUEST_TIMEOUT_SECS`); the VNC, serial, tunnel and `/ws/metrics` WebSockets, the long-running AI routes (`/ai/chat*`, `/ai/search`, `/ai/investigations/run`, ...), `/mcp`, `/sandboxes*` and the image-store transfer routes are exempt |
 | JSON bodies | 10 MiB. Image-store uploads stream and are not subject to it; they have their own cap, `VEYRON_IMAGE_STORE_MAX_BYTES` (default 64 GiB, `0` = unlimited): `413 UPLOAD_TOO_LARGE`, and the partial file is removed |
-| `POST /vms` | `cpus` must be 1-256 (`400 INVALID_CPUS`); `gpu.count` at most 16 (`400 INVALID_GPU`) |
+| `POST /vms` | `start: false` creates the VM stopped (it never boots); `true` or omitted creates it running, and the response `started` says which. `cpus` must be 1-256 (`400 INVALID_CPUS`); `gpu.count` at most 16 (`400 INVALID_GPU`) |
 | Guest exec | `timeout_seconds` is capped at 3600 |
 | `/ws/metrics` | At most `VEYRON_WS_METRICS_MAX` concurrent streams (default 64); further upgrades answer `503`. A `readonly` key may open one |
 

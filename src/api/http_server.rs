@@ -2266,6 +2266,94 @@ pub mod web {
             assert_eq!(resp.status().as_u16(), 400);
         }
 
+        /// `POST /vms` against a fake API server: the response data, and every Machine write
+        /// as `(method, body)`.
+        async fn create_vm_via_router(
+            body: &str,
+        ) -> (serde_json::Value, Vec<(Method, serde_json::Value)>) {
+            use axum::body::Body;
+            use tower::ServiceExt;
+            let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let seen = writes.clone();
+            let svc = tower::service_fn(move |req: axum::http::Request<kube::client::Body>| {
+                let seen = seen.clone();
+                async move {
+                    let method = req.method().clone();
+                    let machine_write =
+                        method != Method::GET && req.uri().path().contains("/machines");
+                    let (status, reply) = if machine_write {
+                        let bytes = req.into_body().collect_bytes().await.expect("body");
+                        let sent = serde_json::from_slice(&bytes).expect("json body");
+                        seen.lock().unwrap().push((method, sent));
+                        (200, bytes.to_vec())
+                    } else if req.uri().path() == "/api/v1/namespaces/default" {
+                        // Tenant admission reads the namespace; no quota annotations here.
+                        let ns = serde_json::json!({
+                            "apiVersion": "v1", "kind": "Namespace",
+                            "metadata": {"name": "default"}
+                        });
+                        (200, serde_json::to_vec(&ns).unwrap())
+                    } else {
+                        let missing = serde_json::json!({
+                            "kind": "Status", "apiVersion": "v1", "status": "Failure",
+                            "reason": "NotFound", "message": "not found", "code": 404
+                        });
+                        (404, serde_json::to_vec(&missing).unwrap())
+                    };
+                    Ok::<_, std::convert::Infallible>(
+                        axum::http::Response::builder()
+                            .status(status)
+                            .body(kube::client::Body::from(reply))
+                            .unwrap(),
+                    )
+                }
+            });
+            let mut st = WebState::for_router_test();
+            st.api_key = Some("k-primary".into());
+            st.kube_client =
+                crate::kube::KubeClient::from_client(kube::Client::new(svc, "default"));
+            let app = build_router(std::sync::Arc::new(tokio::sync::RwLock::new(st)));
+            let req = axum::http::Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/vms")
+                .header("x-api-key", "k-primary")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .expect("request");
+            let resp = app.oneshot(req).await.expect("router never errors");
+            let status = resp.status();
+            let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+                .await
+                .expect("response body");
+            let json: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+            assert_eq!(status.as_u16(), 200, "{json}");
+            let writes = writes.lock().unwrap().clone();
+            (json["data"].clone(), writes)
+        }
+
+        /// The machine is born in the requested power state: one create and no later patch.
+        #[tokio::test]
+        async fn create_honours_the_start_flag() {
+            for (start, power, started) in [
+                (r#","start":false"#, "Stopped", false),
+                (r#","start":true"#, "Running", true),
+                ("", "Running", true),
+            ] {
+                let body = format!(r#"{{"name":"s1"{start}}}"#);
+                let (data, writes) = create_vm_via_router(&body).await;
+                assert_eq!(writes.len(), 1, "{body}: {writes:?}");
+                assert_eq!(writes[0].0, Method::POST, "{body}");
+                assert_eq!(writes[0].1["spec"]["powerState"], power, "{body}");
+                assert_eq!(data["started"], started, "{body}");
+                let message = if started {
+                    "VM 's1' created and started"
+                } else {
+                    "VM 's1' created"
+                };
+                assert_eq!(data["message"], message, "{body}");
+            }
+        }
+
         /// `cpus` is validated before anything touches the cluster: 0 and absurd values are a
         /// plain 400 even against an unreachable API server.
         #[tokio::test]

@@ -418,8 +418,14 @@ pub(super) async fn restore_snapshot_handler(
     };
     let actor = auth.map(|a| a.0.subject).unwrap_or_default();
     let new_name = body.and_then(|Json(b)| b.new_name);
-    return match crate::api::kairon_ops::restore_snapshot(&kube, &ns, &name, new_name.as_deref())
-        .await
+    return match crate::api::kairon_ops::restore_snapshot(
+        &kube,
+        &ns,
+        &name,
+        new_name.as_deref(),
+        true,
+    )
+    .await
     {
         Ok(out) => {
             crate::api::kairon_ops::audit(
