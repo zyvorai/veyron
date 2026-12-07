@@ -1164,18 +1164,6 @@ pub mod web {
                 )
                 .route("/api/v1/vms/:ns/:name/guest/exec", post(guest_exec_handler))
                 .route(
-                    "/api/v1/vms/:ns/:name/guest/agent",
-                    get(guest_agent_status_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/agent/deploy",
-                    post(guest_agent_deploy_handler),
-                )
-                .route(
-                    "/api/v1/platform/guestkit/binary",
-                    get(guestkit_binary_handler),
-                )
-                .route(
                     "/api/v1/vms/:ns/:name",
                     axum::routing::put(update_vm_handler),
                 )

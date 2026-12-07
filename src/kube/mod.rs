@@ -745,16 +745,6 @@ impl KubeClient {
         }
     }
 
-    /// Read bundled GuestKit musl binary for cloud-init / platform endpoint.
-    pub fn guestkit_binary_bytes() -> Result<Vec<u8>> {
-        std::fs::read(guestkit_client::guestkit_binary_path()).with_context(|| {
-            format!(
-                "read guestkit binary at {}",
-                guestkit_client::guestkit_binary_path().display()
-            )
-        })
-    }
-
     /// Cordon (`schedulable=false`) or uncordon a node by patching
     /// `spec.unschedulable`. Cordon is the first step of node evacuation so new
     /// VMs don't land on a node being drained.

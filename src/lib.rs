@@ -5,14 +5,14 @@
 //!
 //! Craft VMs for KubeVirt with Rust power.
 //!
-//! Veyron provides a CLI and library for managing KubeVirt virtual machines
+//! Veyron provides a CLI and library for managing Kairon virtual machines (Machines on FluxVM)
 //! on Kubernetes clusters. It handles VM configuration, template management,
 //! snapshots, backups, monitoring, and more.
 //!
 //! ## Quick Start (Library Usage)
 //!
 //! ```
-//! use veyron::{VMConfigBuilder, vm_config_to_kubevirt, to_yaml};
+//! use veyron::{VMConfigBuilder, machine_from_config, to_yaml};
 //!
 //! // Build a VM configuration
 //! let config = VMConfigBuilder::new("web-server")
@@ -24,8 +24,8 @@
 //!     .label("app", "nginx")
 //!     .build();
 //!
-//! // Convert to KubeVirt manifest
-//! let vm = vm_config_to_kubevirt(&config).unwrap();
+//! // Convert to a Kairon Machine manifest
+//! let machine = machine_from_config(&config).unwrap();
 //!
 //! // Serialize to YAML
 //! let yaml = to_yaml(&config).unwrap();
@@ -114,7 +114,7 @@ pub mod topology;
 
 // Convenience re-exports for public API
 pub use config::{VMConfig, VMConfigBuilder};
-pub use kube::converter::vm_config_to_kubevirt;
+pub use kairon::machine_from_config;
 pub use output::{OutputFormat, format_output, to_json, to_yaml};
 pub use utils::{
     VeyronError, format_bytes, generate_id, parse_cpu_nanocores, parse_memory_bytes,
@@ -324,7 +324,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             disk_size,
             output,
             format,
-            kubevirt,
+            machine,
         } => {
             handlers::vm::handle_generate(
                 name,
@@ -335,7 +335,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 disk_size,
                 output,
                 format,
-                kubevirt,
+                machine,
                 &cli.namespace,
             )?;
         }
@@ -393,9 +393,9 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Export {
             name,
             output,
-            kubevirt,
+            machine,
         } => {
-            handlers::vm::handle_export(name, output, kubevirt, &cli.namespace).await?;
+            handlers::vm::handle_export(name, output, machine, &cli.namespace).await?;
         }
 
         Commands::Wizard { name } => {
@@ -1594,10 +1594,6 @@ pub async fn run(mut cli: Cli) -> Result<()> {
 
         Commands::Doctor => {
             handlers::vm::handle_doctor(&cli.namespace).await?;
-        }
-
-        Commands::Agent { command } => {
-            handlers::agent::handle_agent(command, &cli.namespace).await?;
         }
 
         Commands::AuthUser { command } => {
