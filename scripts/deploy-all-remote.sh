@@ -519,6 +519,12 @@ if [ "${DEPLOY_WITH_OIDC}" = true ]; then
     deploy_ssh "${REMOTE}" "${K8S_CMD} -n ${NAMESPACE} create secret generic veyron-oidc ${OIDC_LITERALS}" 2>&1
 fi
 
+# Link Veyron to Kairon's node relay (snapshots, consoles, exec, logs). Without this Secret those calls answer 503
+# "kairon-node relay is not configured". When Kairon is installed with its console token and the operator has not
+# made a veyron-kairon Secret, build it from kairon-console-token. Kairon's relay is HTTPS with a private CA by
+# default, so TLS verification is off here (lab); put the CA in the Secret for production.
+deploy_ssh "${REMOTE}" "if ! ${K8S_CMD} -n ${NAMESPACE} get secret veyron-kairon >/dev/null 2>&1 && ${K8S_CMD} -n kairon-system get secret kairon-console-token >/dev/null 2>&1; then echo 'Linking Veyron to the Kairon node relay (Secret veyron-kairon)'; kc_token=\$(${K8S_CMD} -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d); ${K8S_CMD} -n ${NAMESPACE} create secret generic veyron-kairon --from-literal=VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' --from-literal=VEYRON_KAIRON_NODE_TLS_INSECURE=1 --from-literal=KAIRON_NODE_CONSOLE_TOKEN=\"\$kc_token\"; fi" 2>&1
+
 # Apply Veyron API deployment
 deploy_ssh "${REMOTE}" "sed 's#image: docker.io/library/veyron:.*#image: ${VEYRON_IMAGE}#' ${DEPLOY_DIR}/deploy/k8s.yaml | ${K8S_CMD} apply -f -" 2>&1
 
