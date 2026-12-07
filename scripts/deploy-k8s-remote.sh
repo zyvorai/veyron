@@ -4,9 +4,8 @@
 # ============================================================================
 # Rsync source, build binary, build container image, deploy to K8s.
 # No systemd — pure Kubernetes deployment.
-# The API is served with HTTPS (self-signed cert via initContainer openssl).
-# To use your own cert: create a TLS Secret in veyron-system and patch the
-# Deployment to mount it at /certs (tls.crt, tls.key) instead of the generated pair.
+# The API is served with HTTPS using the self-signed cert in Secret veyron-tls, created once and kept across deploys.
+# To use your own cert: replace that Secret (tls.crt, tls.key) and restart the API; see docs/install.md.
 #
 # Usage:
 #   ./scripts/deploy-k8s-remote.sh <host> [user]
@@ -717,7 +716,7 @@ echo "  ${COLOR_BOLD}URLs${COLOR_RESET}"
 echo "    API:        https://${HOST}:${DISPLAY_NODE_PORT}/api/v1/health"
 echo "    Health:     https://${HOST}:${DISPLAY_NODE_PORT}/api/v1/health"
 echo ""
-echo "  ${COLOR_DIM}TLS:${COLOR_RESET} self-signed init-container cert (browser warning) unless you mount a Secret at /certs."
+echo "  ${COLOR_DIM}TLS:${COLOR_RESET} self-signed cert kept in Secret veyron-tls (browser warning once; replace the Secret to use your own)."
 echo "  ${COLOR_DIM}Dashboard login:${COLOR_RESET} user admin; read the password on the remote with:"
 echo "    ${K} -n ${NS} get secret veyron-api-key -o jsonpath='{.data.admin-password}' | base64 -d; echo"
 echo "  ${COLOR_DIM}API key:${COLOR_RESET} same command with {.data.api-key}"

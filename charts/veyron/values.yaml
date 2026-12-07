@@ -31,8 +31,13 @@ api:
 
 tls:
   enabled: true
+  # Used when existingSecret is empty: the chart creates a self-signed certificate ONCE (Secret <release>-tls) and reuses
+  # it on every upgrade and pod restart. Delete that Secret and upgrade to rotate it.
   autoGenerate: true
+  # Name of your own kubernetes.io/tls Secret (keys tls.crt, tls.key) in the release namespace. Wins over autoGenerate.
   existingSecret: ""
+  # Extra names / IPs for the generated certificate (e.g. the node IP you browse to).
+  extraSANs: []
 
 auth:
   # Empty = a random value on the first install, kept in the Secret across upgrades.

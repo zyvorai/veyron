@@ -293,6 +293,10 @@ assert_eq "code is stored in Secret veyron-setup-code" "$(sed -n 's/^code=//p' "
 assert_eq "setup code starts unused" "$(sed -n 's/^used=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-setup-code")" "false"
 assert_file "veyron-kairon link Secret created" "${FAKE_STATE}/secrets/veyron-system/veyron-kairon"
 assert_contains "link points at the node relay" "$(cat "${FAKE_STATE}/secrets/veyron-system/veyron-kairon")" "VEYRON_KAIRON_NODE_URL=https://{node_ip}:8090"
+assert_file "TLS Secret veyron-tls created" "${FAKE_STATE}/secrets/veyron-system/veyron-tls"
+TLS_SUM="$(cksum <"${FAKE_STATE}/secrets/veyron-system/veyron-tls")"
+assert_match "TLS Secret holds a certificate and key" "$(cat "${FAKE_STATE}/secrets/veyron-system/veyron-tls")" "tls.crt=.+"
+assert_absent "log never contains the TLS key" "$(cat "${LOG}")" "$(sed -n 's/^tls.key=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-tls")"
 assert_nofile "operator skipped without KubeVirt" "${FAKE_STATE}/applied_operator"
 assert_contains "k3s pinned, no traefik/servicelb" "$(cat "${FAKE_STATE}/calls.log")" "k3s-install v1.35.6+k3s1 | server --disable traefik --disable servicelb"
 assert_contains "kairon: dashboard and console on" "$(cat "${FAKE_STATE}/calls.log")" "console.vmSocketDir=/var/lib/fluxvm/instances"
@@ -330,6 +334,7 @@ assert_eq "no package install" "$(calls 'apt-get install')" 0
 assert_eq "no apparmor reload" "$(calls 'apparmor_parser')" 0
 assert_eq "apparmor profile untouched" "$(cksum <"${AA}")" "${AA_SUM}"
 assert_eq "no podman build" "$(calls 'podman build')" 0
+assert_eq "TLS Secret not regenerated on re-run" "$(cksum <"${FAKE_STATE}/secrets/veyron-system/veyron-tls")" "${TLS_SUM}"
 assert_eq "one setup-code secret, not recreated" "$(grep -c '^code=' "${FAKE_STATE}/secrets/veyron-system/veyron-setup-code")" 1
 
 echo "repair on re-run (never destroys)"

@@ -174,6 +174,41 @@ stringData:
   admin-password: "$(random_secret 24)"
 SECRET
     fi
+    # The API's self-signed certificate lives in a Secret so it is created once and survives restarts and upgrades
+    # (a new cert on every pod start made browsers warn again after every upgrade). Never overwritten.
+    _secret_exists veyron-tls || _create_tls_secret || return 1
+}
+
+# Create Secret veyron-tls (kubernetes.io/tls): EC prime256v1, 10 years, valid for the in-cluster names, localhost
+# and this server's address. Key material goes in by stdin only and the temp dir is removed.
+_create_tls_secret() {
+    local d addr san crt key
+    have openssl || { STEP_HINT="openssl is needed to create the HTTPS certificate."; return 1; }
+    d="$(mktemp -d)" || return 1
+    addr="$(server_address)"
+    case "${addr}" in
+        *[!0-9.]*) san="DNS:${addr}" ;;
+        *) san="IP:${addr}" ;;
+    esac
+    _log "creating Secret veyron-tls for ${addr} (key not logged)"
+    if ! openssl req -x509 -nodes -days 3650 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+            -keyout "${d}/tls.key" -out "${d}/tls.crt" -subj "/CN=veyron/O=veyron" \
+            -addext "subjectAltName=DNS:veyron-api,DNS:veyron-api.${NAMESPACE}.svc,DNS:localhost,IP:127.0.0.1,${san}" \
+            >>"${LOG_FILE}" 2>&1; then
+        rm -rf "${d}"; return 1
+    fi
+    crt="$(base64 <"${d}/tls.crt" | tr -d '\n')"; key="$(base64 <"${d}/tls.key" | tr -d '\n')"
+    rm -rf "${d}"
+    kc -n "${NAMESPACE}" create -f - >>"${LOG_FILE}" 2>&1 <<SECRET
+apiVersion: v1
+kind: Secret
+metadata:
+  name: veyron-tls
+type: kubernetes.io/tls
+data:
+  tls.crt: "${crt}"
+  tls.key: "${key}"
+SECRET
 }
 
 # Link Veyron to Kairon's node relay (consoles, exec, logs, snapshots). Lab setup: the relay is HTTPS with a private
