@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 use veyron::blueprints::BLUEPRINTS;
-use veyron::config::{DiskSource, NetworkType, VMConfig, VMConfigBuilder, validate_vm_config};
+use veyron::config::{VMConfig, VMConfigBuilder, validate_vm_config};
 use veyron::output::{to_json, to_yaml};
 use veyron::profiles::PROFILES;
 use veyron::storage::{AccessMode, PvcSpec, format_bytes, parse_size_to_bytes};
