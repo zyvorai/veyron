@@ -138,7 +138,7 @@ pub async fn undo(client: &kube::Client, sb: &Sandbox, name: Option<&str>) -> Re
             .map(|c| c.name.clone())
             .ok_or_else(|| anyhow::anyhow!("sandbox {} has no checkpoints yet", sb.id))?,
     };
-    kairon_ops::restore_snapshot(&kc(client), &sb.namespace, &target, None).await?;
+    kairon_ops::restore_snapshot(&kc(client), &sb.namespace, &target, None, true).await?;
     Ok(target)
 }
 

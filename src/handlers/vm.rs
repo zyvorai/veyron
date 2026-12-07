@@ -618,11 +618,16 @@ pub async fn handle_create(
                         color::success(&format!("VM '{}' created successfully", name))
                     );
                     println!("  Namespace: {}", color::namespace(&config.namespace));
-                    println!(
-                        "  Status: {} (use '{}' to start)",
-                        color::vm_status("Stopped"),
-                        color::command(&format!("veyron start {}", name))
-                    );
+                    let state = crate::kairon::initial_power_state(&config);
+                    if state == crate::kairon::POWER_RUNNING {
+                        println!("  Power: {}", color::vm_status(state));
+                    } else {
+                        println!(
+                            "  Power: {} (use '{}' to start)",
+                            color::vm_status(state),
+                            color::command(&format!("veyron start {}", name))
+                        );
+                    }
                 }
                 Err(e) => {
                     sp.finish_and_clear();
@@ -1269,9 +1274,10 @@ async fn clone_with(
     namespace: &str,
     source: &str,
     target: &str,
+    start: bool,
 ) -> Result<()> {
     crate::api::vm_backend::VmBackend::for_client(client)
-        .clone_vm(namespace, source, target)
+        .clone_vm(namespace, source, target, Some(start))
         .await
 }
 
@@ -1300,7 +1306,8 @@ pub async fn handle_clone(
     let client = kube::KubeClient::new().await?;
 
     // Same path as the API: refuses Machines with PVCs instead of silently dropping them.
-    clone_with(&client, namespace, &source, &target).await?;
+    // Without --start the clone is created stopped, even if the source is running.
+    clone_with(&client, namespace, &source, &target, start).await?;
     sp.finish_and_clear();
     println!(
         "{}",
@@ -1308,14 +1315,6 @@ pub async fn handle_clone(
     );
 
     if start {
-        println!("{}", color::info(&format!("Starting VM '{}'...", target)));
-        client.start_vm(namespace, &target).await.map_err(|e| {
-            anyhow!(
-                "VM '{}' was cloned successfully but failed to start: {}",
-                target,
-                e
-            )
-        })?;
         println!("{}", color::success(&format!("VM '{}' started", target)));
     }
     Ok(())
@@ -1569,6 +1568,7 @@ pub async fn handle_wizard(name: Option<String>, namespace: &str) -> Result<()> 
         disk.size = disk_size;
     }
 
+    config.set_start(start_vm);
     validate_vm_config(&config)?;
 
     let client = kube::KubeClient::new().await?;
@@ -1579,13 +1579,6 @@ pub async fn handle_wizard(name: Option<String>, namespace: &str) -> Result<()> 
     );
 
     if start_vm {
-        client.start_vm(namespace, &vm_name).await.map_err(|e| {
-            anyhow!(
-                "VM '{}' was created successfully but failed to start: {}",
-                vm_name,
-                e
-            )
-        })?;
         println!("{}", color::success(&format!("VM '{}' started", vm_name)));
     }
     Ok(())
@@ -2747,11 +2740,52 @@ mod tests {
             )))
         });
         let client = crate::kube::KubeClient::from_client(::kube::Client::new(svc, "prod"));
-        let err = clone_with(&client, "prod", "db", "db2").await.unwrap_err();
+        let err = clone_with(&client, "prod", "db", "db2", false)
+            .await
+            .unwrap_err();
         assert!(
             format!("{err:#}").contains("PersistentVolumeClaims"),
             "{err:#}"
         );
+    }
+
+    #[tokio::test]
+    async fn clone_is_created_in_the_requested_power_state() {
+        use axum::http::{Method, Request, Response};
+        for (start, want) in [(false, "Stopped"), (true, "Running")] {
+            let posted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let seen = posted.clone();
+            let svc = tower::service_fn(move |req: Request<::kube::client::Body>| {
+                let seen = seen.clone();
+                async move {
+                    let machine = if req.method() == Method::GET {
+                        let mut m = pvc_machine();
+                        m["spec"] = serde_json::json!({
+                            "image": {}, "resources": {"cpu": "2", "memory": "4Gi"},
+                            "powerState": "Running"
+                        });
+                        serde_json::to_vec(&m).unwrap()
+                    } else {
+                        assert_eq!(req.method(), Method::POST, "no write after creation");
+                        let body = req.into_body().collect_bytes().await.unwrap();
+                        seen.lock()
+                            .unwrap()
+                            .push(serde_json::from_slice::<serde_json::Value>(&body).unwrap());
+                        body.to_vec()
+                    };
+                    Ok::<_, std::convert::Infallible>(Response::new(::kube::client::Body::from(
+                        machine,
+                    )))
+                }
+            });
+            let client = crate::kube::KubeClient::from_client(::kube::Client::new(svc, "prod"));
+            clone_with(&client, "prod", "db", "db2", start)
+                .await
+                .unwrap();
+            let posted = posted.lock().unwrap();
+            assert_eq!(posted.len(), 1);
+            assert_eq!(posted[0]["spec"]["powerState"], want, "start={start}");
+        }
     }
 
     /// Helper to build a minimal VirtualMachine for testing vm_to_config

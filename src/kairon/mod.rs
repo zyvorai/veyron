@@ -23,7 +23,9 @@ pub mod instance_types;
 pub mod maintenance;
 pub mod rebalance;
 pub mod resize;
-pub use converter::{machine_from_config, parse_cloud_config, resolve_container_disk_image};
+pub use converter::{
+    initial_power_state, machine_from_config, parse_cloud_config, resolve_container_disk_image,
+};
 pub use types::*;
 
 pub const GROUP: &str = "kairon.zyvor.dev";

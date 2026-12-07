@@ -462,7 +462,8 @@ pub async fn handle_deploy(
             config.labels.insert(k.clone(), v.clone());
         }
 
-        // Create the VM
+        // Create the VM; without --start it is created stopped.
+        config.set_start(start);
         match client.create_vm(&config).await {
             Ok(_) => {
                 println!(
@@ -475,23 +476,12 @@ pub async fn handle_deploy(
                     "{}",
                     cli::error(&format!("Failed to create VM '{}': {}", vm_name, e))
                 );
-                continue; // Skip start attempt for failed VM
+                continue;
             }
         }
 
-        // Start if requested
         if start {
-            match client.start_vm(&namespace, &vm_name).await {
-                Ok(_) => {
-                    println!("{}", cli::success(&format!("VM '{}' started", vm_name)));
-                }
-                Err(e) => {
-                    println!(
-                        "{}",
-                        cli::error(&format!("Failed to start VM '{}': {}", vm_name, e))
-                    );
-                }
-            }
+            println!("{}", cli::success(&format!("VM '{}' started", vm_name)));
         }
 
         println!();

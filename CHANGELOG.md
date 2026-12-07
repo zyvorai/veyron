@@ -19,6 +19,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`start: false` on `POST /vms` was ignored** and the VM booted. It is now created stopped, which also covers the
+  console's template "clone", AI and MCP create proposals, and model servers (labelled before their first boot).
+  `started` and `message` now say whether the VM was created running, so a request that omits `start` reports
+  `started: true` (it always booted).
+- **CLI: leaving out `--start` booted the VM anyway.** `clone`, `deploy`, `snapshot-restore` and `backup-restore`
+  now create the new VM stopped unless `--start` is given, and `wizard` does when you answer "No". A checkpoint
+  restore still resumes the VM in place. `create` has no such flag and still boots; it no longer prints `Stopped`.
 - **Network access: a bulk change needs an explicit selection.** With nothing selected the console
   used to target every VM shown. VMs are now ticked individually or with "Select all shown",
   hidden selections block the change until shown or unselected, and a preview is discarded when

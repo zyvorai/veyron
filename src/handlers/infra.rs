@@ -276,7 +276,7 @@ pub async fn handle_snapshot_restore(
         );
         println!();
 
-        match manager.restore_in_place(vm_name, &snapshot).await {
+        match manager.restore_in_place(vm_name, &snapshot, start).await {
             Ok(restore) => {
                 println!("{} Restore started", color::success("✓"));
                 println!("  Restore name: {}", restore.name);

@@ -1442,7 +1442,10 @@ impl InteractiveApp {
             .info(format!("Restoring '{}' from snapshot...", vm_name));
 
         match crate::snapshots::restore::RestoreManager::new(&self.state.namespace).await {
-            Ok(manager) => match manager.restore_in_place(&vm_name, snapshot_name).await {
+            Ok(manager) => match manager
+                .restore_in_place(&vm_name, snapshot_name, true)
+                .await
+            {
                 Ok(_) => {
                     self.state
                         .record_activity("♻ ", &vm_name, "restored from snapshot");

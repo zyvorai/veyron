@@ -536,7 +536,7 @@ pub async fn handle_recovery_execute(plan: String, dry_run: bool, namespace: &st
                 snap.vm_name, snap.name
             );
             match restore_manager
-                .restore_in_place(&snap.vm_name, &snap.name)
+                .restore_in_place(&snap.vm_name, &snap.name, true)
                 .await
             {
                 Ok(info) => {
