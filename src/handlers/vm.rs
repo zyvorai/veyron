@@ -601,8 +601,8 @@ pub async fn handle_create(
 
     if dry_run {
         println!("# Dry run - VM manifest:");
-        let kubevirt_vm = kube::vm_config_to_kubevirt(&config)?;
-        let output = format_output(&kubevirt_vm, format)?;
+        let machine = crate::kairon::machine_from_config(&config)?;
+        let output = format_output(&machine, format)?;
         println!("{}", output);
     } else {
         log::info!("Creating VM: {}", name);
@@ -1034,37 +1034,6 @@ pub async fn handle_resize(
     Ok(())
 }
 
-pub async fn handle_console(name: String, namespace: &str) -> Result<()> {
-    use std::process::Command;
-
-    println!("Attaching to console of VM '{}'...", name);
-    println!("(Use Ctrl+] to detach)");
-    println!();
-
-    // Use virtctl (KubeVirt CLI) to connect to the console
-    // This is the standard way to access VM consoles in KubeVirt
-    let status = Command::new("virtctl")
-        .args(["console", &name, "-n", namespace])
-        .status();
-
-    match status {
-        Ok(exit) if exit.success() => Ok(()),
-        Ok(exit) => Err(anyhow::anyhow!(
-            "Console session ended with exit code: {}",
-            exit.code().unwrap_or(-1)
-        )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("Error: 'virtctl' not found in PATH.");
-            eprintln!();
-            eprintln!("Install virtctl to use the console command:");
-            eprintln!("  kubectl krew install virt");
-            eprintln!("  # or download from: https://github.com/kubevirt/kubevirt/releases");
-            Err(anyhow::anyhow!("virtctl is required for console access"))
-        }
-        Err(e) => Err(anyhow::anyhow!("Failed to launch virtctl: {}", e)),
-    }
-}
-
 pub async fn handle_ssh(name: String, user: String, namespace: &str) -> Result<()> {
     use crate::kube::KubeClient;
 
@@ -1086,23 +1055,9 @@ pub async fn handle_ssh(name: String, user: String, namespace: &str) -> Result<(
                         Err(e) => Err(anyhow::anyhow!("Failed to launch ssh: {}", e)),
                     }
                 }
-                None => {
-                    // Fallback to virtctl ssh
-                    println!("No IP found, trying virtctl ssh...");
-                    let status = std::process::Command::new("virtctl")
-                        .args(["ssh", "--user", &user, &name, "-n", namespace])
-                        .status();
-                    match status {
-                        Ok(exit) if exit.success() => Ok(()),
-                        Ok(_) => Err(anyhow::anyhow!(
-                            "SSH session failed. Ensure the VM is running and SSH is enabled."
-                        )),
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(anyhow::anyhow!(
-                            "Neither direct SSH (no IP available) nor virtctl found. Install virtctl for SSH access."
-                        )),
-                        Err(e) => Err(anyhow::anyhow!("Failed to launch virtctl: {}", e)),
-                    }
-                }
+                None => Err(anyhow::anyhow!(
+                    "No IP found for VM '{name}'. Ensure the Machine is running and has a guest IP."
+                )),
             }
         }
         Err(e) => Err(anyhow::anyhow!(
@@ -1112,72 +1067,19 @@ pub async fn handle_ssh(name: String, user: String, namespace: &str) -> Result<(
     }
 }
 
-pub async fn handle_vnc(name: String, namespace: &str) -> Result<()> {
-    println!("Opening VNC console for VM '{}'...", name);
-    let status = std::process::Command::new("virtctl")
-        .args(["vnc", &name, "-n", namespace])
-        .status();
-    match status {
-        Ok(exit) if exit.success() => Ok(()),
-        Ok(exit) => Err(anyhow::anyhow!(
-            "VNC session ended with exit code: {}",
-            exit.code().unwrap_or(-1)
-        )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("Error: 'virtctl' not found in PATH.");
-            eprintln!("Install virtctl for VNC access:");
-            eprintln!("  kubectl krew install virt");
-            Err(anyhow::anyhow!("virtctl is required for VNC access"))
-        }
-        Err(e) => Err(anyhow::anyhow!("Failed to launch virtctl: {}", e)),
-    }
-}
-
 pub async fn handle_logs(name: String, follow: bool, tail: u32, namespace: &str) -> Result<()> {
     use crate::kube::KubeClient;
 
     println!("Fetching logs for VM '{}'...", name);
     println!();
 
-    // Find the virt-launcher pod for this VM
+    // Runtime log of the Machine's FluxVM instance, read through the node relay.
     let client = KubeClient::new().await?;
-    let k8s_client = client.client();
-
-    use k8s_openapi::api::core::v1::Pod;
-    let pods_api: kube::api::Api<Pod> = kube::api::Api::namespaced(k8s_client, namespace);
-    let lp = kube::api::ListParams::default().labels(&format!("kubevirt.io/vm={}", name));
-
-    let pod_list = pods_api
-        .list(&lp)
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to list pods: {}", e))?;
-
-    let pod = pod_list.items.first().ok_or_else(|| {
-        anyhow::anyhow!(
-            "No virt-launcher pod found for VM '{}'. Is the VM running?",
-            name
-        )
-    })?;
-    let pod_name = pod.metadata.name.as_deref().unwrap_or_default();
-
-    // Use kubectl logs for streaming
-    let tail_str = tail.to_string();
-    let mut args = vec!["logs", pod_name, "-n", namespace, "--tail", &tail_str];
     if follow {
-        args.push("-f");
+        eprintln!("--follow is not supported on Kairon; printing the current log.");
     }
-
-    let status = std::process::Command::new("kubectl")
-        .args(&args)
-        .status()
-        .map_err(|e| anyhow::anyhow!("Failed to launch kubectl: {}", e))?;
-
-    if !status.success() {
-        return Err(anyhow::anyhow!(
-            "kubectl logs exited with code: {}",
-            status.code().unwrap_or(-1)
-        ));
-    }
+    let logs = crate::api::kairon_ops::runtime_logs(&client, namespace, &name, tail).await?;
+    println!("{logs}");
     Ok(())
 }
 
@@ -1191,7 +1093,7 @@ pub fn handle_generate(
     disk_size: Option<String>,
     output: Option<String>,
     format: String,
-    kubevirt: bool,
+    machine: bool,
     namespace: &str,
 ) -> Result<()> {
     use crate::kube;
@@ -1212,10 +1114,10 @@ pub fn handle_generate(
     let output_format = OutputFormat::parse_format(&format)
         .ok_or_else(|| anyhow!("Invalid output format: {}", format))?;
 
-    let manifest = if kubevirt {
-        // Convert to KubeVirt VirtualMachine CRD
-        let kubevirt_vm = kube::vm_config_to_kubevirt(&config)?;
-        format_output(&kubevirt_vm, output_format)?
+    let manifest = if machine {
+        // Convert to a Kairon Machine manifest
+        let machine = crate::kairon::machine_from_config(&config)?;
+        format_output(&machine, output_format)?
     } else {
         // Output VMConfig format
         format_output(&config, output_format)?
@@ -1384,11 +1286,6 @@ pub async fn handle_clone(
     let mut config = vm_to_config(&source_vm, namespace);
     config.name = target.clone();
 
-    // Update the kubevirt.io/vm label to the new name
-    config
-        .labels
-        .insert("kubevirt.io/vm".to_string(), target.clone());
-
     // Create the cloned VM
     client.create_vm(&config).await?;
     sp.finish_and_clear();
@@ -1521,10 +1418,10 @@ pub async fn handle_resources(
 pub async fn handle_export(
     name: String,
     output: Option<String>,
-    kubevirt: bool,
+    machine: bool,
     namespace: &str,
 ) -> Result<()> {
-    if !kubevirt {
+    if !machine {
         eprintln!(
             "Note: Cross-hypervisor export belongs in Transiva (https://zyvor.dev/zyvor-ai-platform). \
              Exporting Veyron VMConfig YAML for GitOps only."
@@ -1537,10 +1434,10 @@ pub async fn handle_export(
     let client = kube::KubeClient::new().await?;
     let vm = client.get_vm(namespace, &name).await?;
 
-    let manifest = if kubevirt {
+    let manifest = if machine {
         output::to_yaml(&vm)?
     } else {
-        // Convert KubeVirt VM to VMConfig format
+        // Convert the Machine projection to VMConfig format
         let config = vm_to_config(&vm, namespace);
         output::to_yaml(&config)?
     };

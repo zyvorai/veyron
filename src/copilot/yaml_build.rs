@@ -5,7 +5,7 @@ use super::{CopilotAction, CopilotResponse, ValidationItem};
 use crate::config::VMConfig;
 use crate::config::VMConfigBuilder;
 use crate::kube::KubeClient;
-use crate::kube::vm_config_to_kubevirt;
+use crate::kairon::machine_from_config;
 use crate::output::to_yaml;
 use crate::templates::TEMPLATES;
 use serde::{Deserialize, Serialize};
@@ -113,7 +113,7 @@ pub async fn yaml_preview(
     let validation = validate_against_cluster(client, &req, &config.memory.size, namespace).await;
     r.validation = Some(validation.clone());
 
-    match vm_config_to_kubevirt(&config) {
+    match machine_from_config(&config) {
         Ok(vm) => match to_yaml(&vm) {
             Ok(yaml) => {
                 r.yaml_preview = Some(yaml);
@@ -132,7 +132,7 @@ pub async fn yaml_preview(
             }
             Err(e) => r.summary = format!("YAML serialize error: {e}"),
         },
-        Err(e) => r.summary = format!("Could not build KubeVirt VM: {e}"),
+        Err(e) => r.summary = format!("Could not build Machine: {e}"),
     }
 
     r.actions = vec![

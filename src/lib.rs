@@ -299,16 +299,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::vm::handle_cordon(node, true).await?;
         }
 
-        Commands::Console { name } => {
-            handlers::vm::handle_console(name, &cli.namespace).await?;
-        }
-
         Commands::Ssh { name, user } => {
             handlers::vm::handle_ssh(name, user, &cli.namespace).await?;
-        }
-
-        Commands::Vnc { name } => {
-            handlers::vm::handle_vnc(name, &cli.namespace).await?;
         }
 
         Commands::Logs { name, follow, tail } => {
@@ -1350,9 +1342,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                         "pause",
                         "unpause",
                         "resize",
-                        "console",
                         "ssh",
-                        "vnc",
                         "logs",
                         "status",
                         "clone",

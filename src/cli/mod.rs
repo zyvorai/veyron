@@ -466,12 +466,6 @@ pub enum Commands {
         node: String,
     },
 
-    /// Attach to a VM's serial console
-    Console {
-        /// VM name
-        name: String,
-    },
-
     /// SSH into a running VM
     Ssh {
         /// VM name
@@ -479,12 +473,6 @@ pub enum Commands {
         /// SSH user (default: root)
         #[arg(long, default_value = "root")]
         user: String,
-    },
-
-    /// Open VNC console for a VM
-    Vnc {
-        /// VM name
-        name: String,
     },
 
     /// Stream logs from a VM's virt-launcher pod

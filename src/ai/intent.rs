@@ -443,7 +443,7 @@ pub fn yaml(spec: &Value) -> Option<String> {
             })
             .collect();
     }
-    let vm = crate::kube::converter::vm_config_to_kubevirt(&cfg).ok()?;
+    let vm = crate::kairon::machine_from_config(&cfg).ok()?;
     serde_yml::to_string(&vm).ok()
 }
 
