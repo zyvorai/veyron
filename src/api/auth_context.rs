@@ -154,6 +154,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path == "/api/v1/gitops/sync" || path == "/api/v1/catalog/sync" {
         return ApiRole::Admin;
     }
+    // Quotas and limit ranges decide what a project may run: Admin, like tenants.
+    if path.starts_with("/api/v1/quotas") || path.starts_with("/api/v1/limit-ranges") {
+        return ApiRole::Admin;
+    }
     if path.starts_with("/api/v1/tenants") {
         return ApiRole::Admin;
     }
@@ -228,6 +232,27 @@ pub fn query_token_allowed(path: &str, is_ws_upgrade: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quota_and_limit_range_writes_are_admin_only() {
+        for p in [
+            "/api/v1/quotas/ns",
+            "/api/v1/veyron/quotas/ns/q",
+            "/api/v1/limit-ranges/ns/x",
+        ] {
+            for m in [Method::POST, Method::PUT, Method::DELETE] {
+                assert_eq!(min_role_for_route(&m, p), ApiRole::Admin, "{m} {p}");
+            }
+        }
+        assert_eq!(
+            min_role_for_route(&Method::GET, "/api/v1/quotas"),
+            ApiRole::ReadOnly
+        );
+        assert_eq!(
+            min_role_for_route(&Method::GET, "/api/v1/limit-ranges"),
+            ApiRole::ReadOnly
+        );
+    }
+
     #[test]
     fn manifest_export_needs_write() {
         for p in [

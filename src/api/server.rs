@@ -401,7 +401,12 @@ pub fn default_endpoints() -> Vec<Endpoint> {
         .with_auth(),
         // Snapshots
         Endpoint::new("GET", "/api/v1/snapshots/:ns/:vm", "List VM snapshots"),
-        Endpoint::new("POST", "/api/v1/snapshots/:ns/:vm/create", "Create VM snapshot").with_auth(),
+        Endpoint::new(
+            "POST",
+            "/api/v1/snapshots/:ns/:vm/create",
+            "Create VM snapshot",
+        )
+        .with_auth(),
         Endpoint::new(
             "POST",
             "/api/v1/snapshots/:id/restore",

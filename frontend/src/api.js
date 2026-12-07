@@ -900,6 +900,15 @@ export const api = {
   listHelmReleases: async () => listOf(await request('/api/v1/helm/releases?namespace=all'), 'releases'),
   listNamespaces: async () => listOf(await request('/api/v1/namespaces'), 'namespaces'),
   listQuotas: async () => listOf(await request('/api/v1/quotas?namespace=all'), 'quotas'),
+  createQuota: (ns, body) => request(`/api/v1/quotas/${encodeURIComponent(ns)}`, { method: 'POST', body: JSON.stringify(body) }),
+  updateQuota: (ns, name, body) =>
+    request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  listLimitRanges: async (ns) => listOf(await request(`/api/v1/limit-ranges?namespace=${encodeURIComponent(ns)}`), 'limit_ranges'),
+  createLimitRange: (ns, body) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}`, { method: 'POST', body: JSON.stringify(body) }),
+  updateLimitRange: (ns, name, body) =>
+    request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   gitopsStatus: async () => unwrap(await request('/api/v1/gitops/status?namespace=all')) || {},
   gitopsSync: (body = { force: false, dry_run: true }) =>
     request('/api/v1/gitops/sync', { method: 'POST', body: JSON.stringify(body) }).then(unwrap),
@@ -1392,6 +1401,10 @@ export function mapQuota(raw, i) {
     cpu: pair(raw.cpu_used, raw.cpu_limit),
     memory: pair(raw.memory_used, raw.memory_limit),
     vms: raw.vm_limit != null ? `${raw.vm_count ?? 0} / ${raw.vm_limit}` : '—',
+    hard: raw.hard || {},
+    used: raw.used || {},
+    tenant: !!raw.tenant_managed,
+    usageSource: raw.usage_source || '',
   };
 }
 

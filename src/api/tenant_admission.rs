@@ -51,7 +51,7 @@ fn q(v: &Value, path: &str, cpu: bool) -> Result<u64> {
         .ok_or_else(|| anyhow!("resource sizing unresolved at {path}"))?;
     quantity(s, cpu).map_err(|e| anyhow!(e))
 }
-fn object_size(v: &Value, kairon: bool) -> Result<Capacity> {
+pub(crate) fn object_size(v: &Value, kairon: bool) -> Result<Capacity> {
     if kairon {
         let cpu = q(
             v,

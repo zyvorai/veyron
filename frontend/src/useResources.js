@@ -149,7 +149,14 @@ const LOADERS = {
         return { id: name, name };
       }),
     ]);
-    return { rows: rows.map(mapQuota), extra };
+    // Projects without a quota still get a row, so one can be created from the Inspector.
+    const mapped = rows.map(mapQuota);
+    const have = new Set(mapped.map((r) => r.ns));
+    const bare = (extra || [])
+      .map((e) => e.name)
+      .filter((n) => n && !have.has(n) && !n.startsWith('kube-'))
+      .map((n) => ({ id: `${n}/-`, name: '(no quota)', ns: n, cpu: '—', memory: '—', vms: '—', hard: {}, used: {}, tenant: false, noQuota: true }));
+    return { rows: [...mapped, ...bare], extra };
   },
   crds: async () => {
     const [rows, extra] = await Promise.all([

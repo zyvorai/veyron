@@ -707,3 +707,14 @@ table.vt { width: 100%; border-collapse: collapse; font-size: 14px; user-select:
 .plan-inbox-main b { font-size:13px; overflow-wrap:anywhere; }
 .plan-inbox-main small, .plan-inbox-note { color:var(--soft, #8e8e93); font-size:12px; }
 .plan-inbox-note { display:block; margin-top:8px; }
+
+/* Quota editor */
+.quota-ed .frow input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--hairline-1); background: var(--fill-tertiary); color: var(--text-primary); font-size: 12px; }
+.quota-ed .frow input:focus { outline: none; border-color: var(--accent); }
+.quota-ed .frow input[aria-invalid='true'] { border-color: var(--danger); }
+.qbars { display: grid; gap: 8px; margin-bottom: 6px; }
+.qbar { display: grid; grid-template-columns: 90px 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
+.qtrack { height: 6px; border-radius: 3px; background: var(--fill-tertiary); overflow: hidden; }
+.qtrack i { display: block; height: 100%; background: var(--accent); }
+.qbar[data-level='warn'] .qtrack i { background: var(--orange); }
+.qbar[data-level='full'] .qtrack i { background: var(--danger); }

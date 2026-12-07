@@ -62,8 +62,6 @@ pub mod ingress;
 pub mod integrations;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod kairon_ext;
-#[cfg(all(feature = "web", feature = "kairon"))]
-pub mod vm_resize;
 pub mod kryton;
 pub mod logs;
 #[cfg(all(feature = "web", feature = "kairon"))]
@@ -89,6 +87,7 @@ pub mod operators;
 pub mod paqtra;
 pub mod performance;
 pub mod pods;
+pub mod quota_edit;
 pub mod quotas;
 pub mod rbac;
 pub mod rdp;
@@ -113,6 +112,8 @@ pub mod vm_fork;
 pub mod vm_manifest;
 #[cfg(feature = "kairon")]
 pub mod vm_media;
+#[cfg(all(feature = "web", feature = "kairon"))]
+pub mod vm_resize;
 pub mod vmis;
 pub mod webhooks;
 pub mod windows;
@@ -177,6 +178,7 @@ pub fn all_routes(
         .merge(clones::router(state.clone()))
         .merge(rbac::router(state.clone()))
         .merge(quotas::router(state.clone()))
+        .merge(quota_edit::router(state.clone()))
         .merge(network_policies::router(state.clone()))
         .merge(workloads::router(state.clone()))
         .merge(ingress::router(state.clone()))
