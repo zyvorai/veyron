@@ -31,8 +31,8 @@ impl RestoreManager {
     }
 
     async fn run(&self, snapshot: &str, new_name: Option<&str>, vm: &str) -> Result<RestoreInfo> {
-        let r = kairon_ops::restore_snapshot(&self.client, &self.namespace, snapshot, new_name)
-            .await?;
+        let r =
+            kairon_ops::restore_snapshot(&self.client, &self.namespace, snapshot, new_name).await?;
         let target = r
             .get("restored_vm")
             .and_then(|v| v.as_str())

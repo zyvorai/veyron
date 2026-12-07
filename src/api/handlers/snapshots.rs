@@ -102,8 +102,7 @@ pub async fn create_snapshot(
             }))
         }
         Err(e) => {
-            let (code, msg) = match e.downcast_ref::<crate::api::kairon_ops::SnapshotRefusal>()
-            {
+            let (code, msg) = match e.downcast_ref::<crate::api::kairon_ops::SnapshotRefusal>() {
                 Some(r) => (
                     StatusCode::from_u16(r.status).unwrap_or(StatusCode::CONFLICT),
                     r.message(),

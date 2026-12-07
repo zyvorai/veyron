@@ -98,10 +98,9 @@ pub async fn handle_backup_list(vm: Option<String>, output: String, namespace: &
 
     // Backups are Kairon snapshots (MachineSnapshot and FluxVM checkpoints).
     let kube = crate::kube::KubeClient::new().await?;
-    let snapshot_list =
-        crate::api::kairon_ops::list_snapshots(&kube, namespace, vm.as_deref())
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to list snapshots: {}", e))?;
+    let snapshot_list = crate::api::kairon_ops::list_snapshots(&kube, namespace, vm.as_deref())
+        .await
+        .map_err(|e| anyhow::anyhow!("Failed to list snapshots: {}", e))?;
 
     let backups: Vec<BackupStatus> = snapshot_list
         .iter()
@@ -634,7 +633,10 @@ pub async fn handle_migrate(
         // Create a Kairon MachineMigration through the backend.
         let kube = crate::kube::KubeClient::new().await?;
         let mut req = crate::api::vm_backend::MigrateRequest::default();
-        if let Some(tn) = target_node.as_ref().filter(|t| !t.is_empty() && *t != "auto-select") {
+        if let Some(tn) = target_node
+            .as_ref()
+            .filter(|t| !t.is_empty() && *t != "auto-select")
+        {
             req.target_node = Some(tn.clone());
         }
         match request.migration_type {
@@ -881,9 +883,9 @@ pub async fn handle_migration_list(
             };
 
             let completed = matches!(
-                    m.status.as_ref().and_then(|s| s.phase.as_deref()),
-                    Some("Succeeded" | "Completed")
-                );
+                m.status.as_ref().and_then(|s| s.phase.as_deref()),
+                Some("Succeeded" | "Completed")
+            );
 
             status.progress_percent = if completed {
                 100

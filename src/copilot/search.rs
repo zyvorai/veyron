@@ -194,8 +194,7 @@ async fn image_rows(client: &KubeClient) -> Vec<(String, String, String)> {
         .await
         .map(|l| l.items)
         .unwrap_or_default();
-    list
-        .iter()
+    list.iter()
         .map(|m| {
             let j = crate::api::handlers::machine_images::catalog_json(m);
             let field = |k: &str| j[k].as_str().unwrap_or("").to_string();

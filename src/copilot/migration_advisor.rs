@@ -4,8 +4,8 @@
 use kube::api::{Api, ListParams};
 
 use super::{CopilotAction, CopilotResponse};
-use crate::kube::KubeClient;
 use crate::kairon::MachineMigration;
+use crate::kube::KubeClient;
 
 /// Live and recent Kairon MachineMigrations.
 pub async fn migration_advisor(client: &KubeClient, scope: &str) -> CopilotResponse {
@@ -75,7 +75,9 @@ pub async fn migration_advisor(client: &KubeClient, scope: &str) -> CopilotRespo
     } else if active > 0 {
         format!("{active} migration(s) in flight — avoid node drains until complete.")
     } else if failed > 0 {
-        format!("{failed} failed migration(s) — inspect MachineMigration status and network bandwidth.")
+        format!(
+            "{failed} failed migration(s) — inspect MachineMigration status and network bandwidth."
+        )
     } else {
         format!("{succeeded} completed migration(s); none active.")
     };

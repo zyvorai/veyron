@@ -439,12 +439,11 @@ async fn compute_compliance_statuses(
         }
     };
 
-    let api: kube::api::Api<crate::kairon::Machine> =
-        if namespace_scope::is_all_namespaces(scope) {
-            kube::api::Api::all(kube.clone())
-        } else {
-            kube::api::Api::namespaced(kube.clone(), scope)
-        };
+    let api: kube::api::Api<crate::kairon::Machine> = if namespace_scope::is_all_namespaces(scope) {
+        kube::api::Api::all(kube.clone())
+    } else {
+        kube::api::Api::namespaced(kube.clone(), scope)
+    };
     let machines = match api.list(&kube::api::ListParams::default()).await {
         Ok(l) => l.items,
         Err(e) => {
@@ -627,5 +626,4 @@ mod tests {
         assert_eq!(f.len() as u32, s.failing_controls);
         assert_eq!(f[0].control_id, "resource-limits");
     }
-
 }

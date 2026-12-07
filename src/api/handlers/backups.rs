@@ -59,9 +59,6 @@ async fn list_backups(
     State(state): State<SharedState>,
     Query(query): Query<BackupQuery>,
 ) -> Result<Json<Vec<BackupResponse>>, StatusCode> {
-    
-    
-
     let s = state.read().await;
     let scope = query
         .namespace
@@ -119,9 +116,6 @@ async fn create_backup(
 
 #[cfg(feature = "web")]
 async fn restore_backup(State(state): State<SharedState>, Path(id): Path<String>) -> StatusCode {
-    
-    
-
     let s = state.read().await;
     return match crate::api::kairon_ops::restore_backup(s.client(), &s.namespace, &id).await {
         Ok(_) => StatusCode::OK,
@@ -137,8 +131,6 @@ async fn delete_backup(
     State(state): State<SharedState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    
-
     let s = state.read().await;
     let ns = s.namespace.clone();
     return match crate::api::kairon_ops::delete_backup(s.client(), &ns, &id).await {

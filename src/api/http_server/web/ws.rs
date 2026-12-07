@@ -118,9 +118,7 @@ pub(super) async fn vnc_websocket_handler(
     match kairon_relay_upstream(&client, &ns, &name, "console").await {
         Ok(upstream) => ws
             .protocols(["binary"])
-            .on_upgrade(move |socket| {
-                relay_ws_proxy(socket, ns, name, upstream, "VNC")
-            })
+            .on_upgrade(move |socket| relay_ws_proxy(socket, ns, name, upstream, "VNC"))
             .into_response(),
         Err(resp) => resp.into_response(),
     }
@@ -135,9 +133,7 @@ pub(super) async fn serial_websocket_handler(
     match kairon_relay_upstream(&client, &ns, &name, "text-console").await {
         Ok(upstream) => ws
             .protocols(["binary"])
-            .on_upgrade(move |socket| {
-                relay_ws_proxy(socket, ns, name, upstream, "serial console")
-            })
+            .on_upgrade(move |socket| relay_ws_proxy(socket, ns, name, upstream, "serial console"))
             .into_response(),
         Err(resp) => resp.into_response(),
     }
@@ -172,13 +168,7 @@ pub(super) async fn tunnel_websocket_handler(
             }
             ws.protocols(["binary"])
                 .on_upgrade(move |socket| {
-                    relay_ws_proxy(
-                        socket,
-                        ns,
-                        name,
-                        Upstream { url, token },
-                        "TCP tunnel",
-                    )
+                    relay_ws_proxy(socket, ns, name, Upstream { url, token }, "TCP tunnel")
                 })
                 .into_response()
         }

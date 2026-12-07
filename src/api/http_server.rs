@@ -14,9 +14,7 @@ pub mod web {
         CloudInitDelivery, DiskSource, VMConfigBuilder, VmExposeConfig, VmExposePort,
     };
     use crate::copilot::{self, AiMode};
-    use crate::kube::{
-        KubeClient, vm_expose_service_name, vm_internet, vm_rdp,
-    };
+    use crate::kube::{KubeClient, vm_expose_service_name, vm_internet, vm_rdp};
     use crate::profiles::PROFILES;
     use crate::templates::TEMPLATES;
     use axum::{
@@ -1771,11 +1769,9 @@ pub mod web {
 
         if lower.contains("could not find the requested resource")
             || lower.contains("doesn't have a resource type")
-            || (lower.contains("kubevirt.io")
-                && lower.contains("could not find")
-                && !lower.contains("virtualmachine"))
+            || (lower.contains("kairon.zyvor.dev") && lower.contains("could not find"))
         {
-            return "KubeVirt API unavailable — install KubeVirt (VirtualMachine CRDs must exist on this cluster)"
+            return "Kairon API unavailable — install kairon-controller (Machine CRDs must exist on this cluster)"
                 .to_string();
         }
 

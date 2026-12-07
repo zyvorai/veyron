@@ -270,8 +270,7 @@ pub(super) async fn get_vm_expose_handler(
         s.kube_client.clone()
     };
 
-    let body = match crate::api::kairon_ops::machine_forward_json(&client, &ns, &name, 22).await
-    {
+    let body = match crate::api::kairon_ops::machine_forward_json(&client, &ns, &name, 22).await {
         Some(b) => b,
         None => vm_expose_status_json(
             client
@@ -329,14 +328,8 @@ pub(super) async fn put_vm_expose_handler(
         }
     } else {
         if req.via_gateway {
-            return kairon_set_gateway(
-                &client,
-                &ns,
-                &name,
-                crate::api::gateway::Proto::Ssh,
-                true,
-            )
-            .await;
+            return kairon_set_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, true)
+                .await;
         }
         return kairon_put_ssh_expose(&client, &ns, &name, req).await;
     }
@@ -721,14 +714,8 @@ pub(super) async fn put_vm_rdp_expose_handler(
             req.node_port.unwrap_or(0)
         };
         if req.via_gateway {
-            return kairon_set_gateway(
-                &kube,
-                &ns,
-                &name,
-                crate::api::gateway::Proto::Rdp,
-                true,
-            )
-            .await;
+            return kairon_set_gateway(&kube, &ns, &name, crate::api::gateway::Proto::Rdp, true)
+                .await;
         }
         return kairon_put_rdp_expose(&kube, &ns, &name, svc_type, node_port).await;
     }
@@ -872,16 +859,6 @@ pub(super) async fn guest_exec_handler(
         }
         Err(e) => err_json(500, "GUEST_EXEC_FAILED", &sanitize_error(&e)),
     };
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct AgentDeployRequest {
-    #[serde(default)]
-    spawn: bool,
-    os: Option<String>,
-    bundle_url: Option<String>,
-    iso: Option<String>,
 }
 
 pub(super) async fn delete_vm_rdp_expose_handler(
@@ -1256,7 +1233,10 @@ pub(super) async fn vm_volume_status_handler(
         return resp;
     }
     let client = { state.read().await.kube_client.clone() };
-    match VmBackend::for_client(&client).volume_status(&ns, &name).await {
+    match VmBackend::for_client(&client)
+        .volume_status(&ns, &name)
+        .await
+    {
         Ok(v) => {
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/volumes/status");
             ok_json(&ApiResponse::success(&v, &ctx.request_id))
@@ -1944,12 +1924,6 @@ pub(super) async fn create_vm_handler(
         {
             return err_json(code, "INVALID_INSTANCE_TYPE", &msg);
         }
-        } else {
-        return err_json(
-            501,
-            "INSTANCE_TYPE_UNSUPPORTED",
-            "instance_type needs the Kairon backend",
-        );
     }
 
     // Kairon: remember the template (package presets depend on the OS) and carry the requested

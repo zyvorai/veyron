@@ -958,9 +958,7 @@ pub async fn handle_hotplug(
     client
         .hotplug_vm_resources(namespace, &name, sockets, memory.as_deref())
         .await?;
-    println!(
-        "Hotplug requested for VM '{name}' (the controller applies it live when it can)"
-    );
+    println!("Hotplug requested for VM '{name}' (the controller applies it live when it can)");
     Ok(())
 }
 
@@ -1039,27 +1037,25 @@ pub async fn handle_ssh(name: String, user: String, namespace: &str) -> Result<(
 
     // First try to get the VM's IP address
     match KubeClient::new().await {
-        Ok(client) => {
-            match client.get_vm_ip(namespace, &name).await? {
-                Some(ip) => {
-                    println!("Connecting to VM '{}' at {}...", name, ip);
-                    let status = std::process::Command::new("ssh")
-                        .args([&format!("{}@{}", user, ip)])
-                        .status();
-                    match status {
-                        Ok(exit) if exit.success() => Ok(()),
-                        Ok(exit) => Err(anyhow::anyhow!(
-                            "SSH session ended with exit code: {}",
-                            exit.code().unwrap_or(-1)
-                        )),
-                        Err(e) => Err(anyhow::anyhow!("Failed to launch ssh: {}", e)),
-                    }
+        Ok(client) => match client.get_vm_ip(namespace, &name).await? {
+            Some(ip) => {
+                println!("Connecting to VM '{}' at {}...", name, ip);
+                let status = std::process::Command::new("ssh")
+                    .args([&format!("{}@{}", user, ip)])
+                    .status();
+                match status {
+                    Ok(exit) if exit.success() => Ok(()),
+                    Ok(exit) => Err(anyhow::anyhow!(
+                        "SSH session ended with exit code: {}",
+                        exit.code().unwrap_or(-1)
+                    )),
+                    Err(e) => Err(anyhow::anyhow!("Failed to launch ssh: {}", e)),
                 }
-                None => Err(anyhow::anyhow!(
-                    "No IP found for VM '{name}'. Ensure the Machine is running and has a guest IP."
-                )),
             }
-        }
+            None => Err(anyhow::anyhow!(
+                "No IP found for VM '{name}'. Ensure the Machine is running and has a guest IP."
+            )),
+        },
         Err(e) => Err(anyhow::anyhow!(
             "Failed to connect to Kubernetes cluster: {}",
             e
@@ -1096,7 +1092,6 @@ pub fn handle_generate(
     machine: bool,
     namespace: &str,
 ) -> Result<()> {
-    use crate::kube;
     use std::fs;
 
     let mut config = load_or_create_config(&name, namespace, template, from_file)?;

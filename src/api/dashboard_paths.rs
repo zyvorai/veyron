@@ -228,7 +228,7 @@ mod tests {
             "/api/v1/snapshot-schedules",
             "/api/v1/tenants",
             "/api/v1/network/nads",
-                    "/api/v1/velero/status",
+            "/api/v1/velero/status",
             "/api/v1/backups",
             "/api/v1/crds/templates",
             "/api/v1/crds/profiles",

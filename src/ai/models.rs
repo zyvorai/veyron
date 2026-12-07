@@ -405,7 +405,11 @@ pub async fn create_handler(
     .into_response()
 }
 
-async fn label_and_size(vms: &Api<crate::kairon::Machine>, name: &str, p: &Plan) -> anyhow::Result<()> {
+async fn label_and_size(
+    vms: &Api<crate::kairon::Machine>,
+    name: &str,
+    p: &Plan,
+) -> anyhow::Result<()> {
     let patch = json!({
         "metadata": {
             "labels": {MODEL_LABEL: "true"},

@@ -191,9 +191,7 @@ async fn file_put(
     return match crate::api::kairon_ops::put_file(&kube, &ns, &name, &req.path, &data, req.mode)
         .await
     {
-        Ok(()) => {
-            Json(serde_json::json!({"path": req.path, "bytes": data.len()})).into_response()
-        }
+        Ok(()) => Json(serde_json::json!({"path": req.path, "bytes": data.len()})).into_response(),
         Err(e) => (relay_status(&e), format!("put file: {e:#}")).into_response(),
     };
 }

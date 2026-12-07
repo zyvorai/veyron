@@ -649,10 +649,21 @@ mod kairon {
         Ok(())
     }
 
-    pub(super) async fn detach_disk(c: &KubeClient, ns: &str, name: &str, disk: &str) -> Result<()> {
+    pub(super) async fn detach_disk(
+        c: &KubeClient,
+        ns: &str,
+        name: &str,
+        disk: &str,
+    ) -> Result<()> {
         let api = api(c, Some(ns));
         let m = api.get(name).await?;
-        let disks: Vec<_> = m.spec.disks.iter().filter(|d| d.name != disk).cloned().collect();
+        let disks: Vec<_> = m
+            .spec
+            .disks
+            .iter()
+            .filter(|d| d.name != disk)
+            .cloned()
+            .collect();
         if disks.len() == m.spec.disks.len() {
             anyhow::bail!("disk '{disk}' is not a hot-attached data disk of this machine");
         }

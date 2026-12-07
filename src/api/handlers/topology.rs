@@ -95,8 +95,6 @@ async fn get_topology_map(
     State(state): State<SharedState>,
     Query(query): Query<TopologyQuery>,
 ) -> Json<TopologyMap> {
-    
-
     let s = state.read().await;
 
     let mut nodes = Vec::new();

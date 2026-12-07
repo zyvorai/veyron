@@ -602,8 +602,7 @@ async fn list_handler(
         .collect();
     let mut summary = backend_summary();
     summary["items"] = json!(items);
-    summary["pool"] =
-        json!({"target": 0, "ready": ready_warm, "warming": warm.len() - ready_warm});
+    summary["pool"] = json!({"target": 0, "ready": ready_warm, "warming": warm.len() - ready_warm});
     summary["limit_per_owner"] = json!(max_per_owner());
     ok(summary)
 }
@@ -1084,12 +1083,10 @@ pub async fn invoke_tool(ctx: &ToolCtx, name: &str, args: &Value) -> ToolOutput 
             }
         }
         "sandbox_undo" => {
-            {
-                let ck = s_arg(args, "checkpoint").filter(|c| !c.is_empty());
-                match op_undo(&client, &ctx.role, &ctx.subject, id, ck).await {
-                    Ok(restored) => out(true, json!({"restored": restored})),
-                    Err(e) => fail(e),
-                }
+            let ck = s_arg(args, "checkpoint").filter(|c| !c.is_empty());
+            match op_undo(&client, &ctx.role, &ctx.subject, id, ck).await {
+                Ok(restored) => out(true, json!({"restored": restored})),
+                Err(e) => fail(e),
             }
         }
         "sandbox_exec" => {

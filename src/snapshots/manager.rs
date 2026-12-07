@@ -4,8 +4,8 @@
 //! Snapshot manager over Kairon: `MachineSnapshot` (disk) and FluxVM checkpoints (RAM+disk),
 //! driven through `api::kairon_ops`.
 
-use super::types::{SnapshotInfo, SnapshotStatus};
 use super::SnapshotConfig;
+use super::types::{SnapshotInfo, SnapshotStatus};
 use crate::api::kairon_ops::{self, SnapshotRecord};
 use crate::kube::KubeClient;
 use anyhow::{Result, anyhow};

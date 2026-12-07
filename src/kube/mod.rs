@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 pub mod api_key_store;
-pub mod converter;
 pub mod gpu_inventory;
 pub mod guest_filesystem;
 pub mod guest_os;
@@ -33,7 +32,6 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-pub use converter::vm_config_to_kubevirt;
 pub use status::{ResourceSummary, VMStatus};
 pub use types::*;
 
@@ -327,7 +325,12 @@ impl KubeClient {
             .await
     }
 
-    pub async fn set_run_strategy(&self, namespace: &str, name: &str, strategy: &str) -> Result<()> {
+    pub async fn set_run_strategy(
+        &self,
+        namespace: &str,
+        name: &str,
+        strategy: &str,
+    ) -> Result<()> {
         crate::api::vm_backend::VmBackend::for_client(self)
             .set_run_strategy(namespace, name, strategy)
             .await
@@ -362,9 +365,11 @@ impl KubeClient {
     }
 
     async fn machine(&self, namespace: &str, name: &str) -> Result<crate::kairon::Machine> {
-        Ok(Api::<crate::kairon::Machine>::namespaced(self.client.clone(), namespace)
-            .get(name)
-            .await?)
+        Ok(
+            Api::<crate::kairon::Machine>::namespaced(self.client.clone(), namespace)
+                .get(name)
+                .await?,
+        )
     }
 
     /// Whether the Machine is running.
@@ -547,9 +552,8 @@ impl KubeClient {
     pub async fn get_vmi(&self, namespace: &str, name: &str) -> Result<VirtualMachineInstance> {
         let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
         let m = api.get(name).await?;
-        crate::kairon::compat::machine_as_vmi(&m).ok_or_else(|| {
-            anyhow::anyhow!("Machine {namespace}/{name} is not running on a node")
-        })
+        crate::kairon::compat::machine_as_vmi(&m)
+            .ok_or_else(|| anyhow::anyhow!("Machine {namespace}/{name} is not running on a node"))
     }
 
     /// Create a PVC for a VM disk
@@ -882,7 +886,6 @@ impl KubeClient {
     }
 
     // ── RDP masquerade port auto-patch ────────────────────────────────────────
-
 }
 
 /// Apply `ZEUS_OS_KUBEVIRT_DISK_IMAGE_REGISTRY` to mirror quay.io/* images to a private prefix.
@@ -965,23 +968,6 @@ fn truncate_k8s_dns_subdomain(mut s: String, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_vm_conversion() {
-        use crate::config::VMConfigBuilder;
-        use crate::kube::converter::vm_config_to_kubevirt;
-
-        let config = VMConfigBuilder::new("test")
-            .namespace("default")
-            .cpu(2, 1, 1)
-            .memory("4Gi")
-            .add_blank_disk("rootdisk", "20Gi", 1)
-            .add_pod_network("default")
-            .build();
-
-        let vm = vm_config_to_kubevirt(&config).unwrap();
-        assert_eq!(vm.metadata.name, Some("test".to_string()));
-    }
 
     #[test]
     fn rewrite_broken_quay_containerdisks() {

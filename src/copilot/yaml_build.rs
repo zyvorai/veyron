@@ -4,8 +4,8 @@
 use super::{CopilotAction, CopilotResponse, ValidationItem};
 use crate::config::VMConfig;
 use crate::config::VMConfigBuilder;
-use crate::kube::KubeClient;
 use crate::kairon::machine_from_config;
+use crate::kube::KubeClient;
 use crate::output::to_yaml;
 use crate::templates::TEMPLATES;
 use serde::{Deserialize, Serialize};

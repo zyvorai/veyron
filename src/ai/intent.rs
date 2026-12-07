@@ -889,7 +889,7 @@ mod tests {
         assert!(cost(&s)["monthly"].as_f64().unwrap() > 0.0);
         if TEMPLATES.exists("ubuntu-24.04") {
             let y = yaml(&s).unwrap();
-            assert!(y.contains("VirtualMachine"));
+            assert!(y.contains("Machine"));
         }
     }
 }

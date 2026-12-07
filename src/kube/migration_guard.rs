@@ -112,6 +112,12 @@ mod tests {
         let e = evaluate_machine(&machine("Running", true));
         assert!(!e.eligible);
         assert_eq!(e.blockers[0].code, "DEVICE_CLAIMS_NOT_MIGRATABLE");
-        assert!(e.blockers[0].suggestion.as_deref().unwrap().contains("cold"));
+        assert!(
+            e.blockers[0]
+                .suggestion
+                .as_deref()
+                .unwrap()
+                .contains("cold")
+        );
     }
 }
