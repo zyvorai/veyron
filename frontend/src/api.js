@@ -1273,8 +1273,10 @@ export function listOf(j, key) {
 const titleCase = (s) => String(s || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
 export function money(v, currency = 'USD') {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return '—';
+  const raw = Number(v);
+  if (!Number.isFinite(raw)) return '—';
+  // -0 and tiny negatives (-0.001) would print as "-$0.00"
+  const n = Math.abs(raw) < 0.005 ? 0 : raw;
   return n.toLocaleString(undefined, {
     style: 'currency',
     currency,

@@ -125,3 +125,11 @@ describe('mapSnapshot status', () => {
     expect(mapSnapshot({ name: 's' }, 0).status).toBe('Unknown');
   });
 });
+
+describe('money', () => {
+  it('never prints a negative zero', () => {
+    expect(money(-0)).not.toContain('-');
+    expect(money(-0.001)).not.toContain('-');
+    expect(money(-12.5)).toContain('-');
+  });
+});
