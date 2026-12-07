@@ -62,6 +62,7 @@ pub mod ingress;
 pub mod integrations;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod kairon_ext;
+pub mod instance_types;
 pub mod kryton;
 pub mod logs;
 #[cfg(all(feature = "web", feature = "kairon"))]
@@ -249,6 +250,7 @@ pub fn all_routes(
         .merge(kairon_ext::router(state.clone()))
         .merge(vm_resize::router(state.clone()))
         .merge(maintenance::router(state.clone()))
+        .merge(instance_types::router(state.clone()))
         .merge(containers::router(state.clone()))
         .merge(vm_media::router(state.clone()))
         .merge(vm_fork::router(state.clone()))

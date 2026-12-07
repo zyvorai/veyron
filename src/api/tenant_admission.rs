@@ -127,7 +127,29 @@ fn object_size(v: &Value, kairon: bool) -> Result<Capacity> {
     }
 }
 fn config_size(c: &VMConfig) -> Result<Capacity> {
-    if c.instancetype.is_some() || !c.host_devices.is_empty() {
+    // A Kairon instance-type create leaves sizing to the controller, but Veyron resolved the
+    // type when it built the request and recorded the size so the quota check can count it.
+    let resolved = c
+        .annotations
+        .get(crate::kairon::instance_types::ANN_RESOLVED_SIZE)
+        .and_then(|a| serde_json::from_str::<crate::kairon::MachineResources>(a).ok());
+    let type_sized = c.instancetype.is_some() && resolved.is_some();
+    if type_sized && c.memory.size.is_empty() && c.host_devices.is_empty() {
+        if let Some(r) = resolved {
+            let cpu = r.max_cpu.as_deref().unwrap_or(&r.cpu);
+            let mem = r.max_memory.as_deref().unwrap_or(&r.memory);
+            let cap = Capacity {
+                cpu_millis: quantity(cpu, true).map_err(|e| anyhow!(e))?,
+                memory_bytes: quantity(mem, false).map_err(|e| anyhow!(e))?,
+                gpu: c.gpus.len() as u64,
+            };
+            if cap.cpu_millis == 0 || cap.memory_bytes == 0 {
+                bail!("positive CPU and memory required");
+            }
+            return Ok(cap);
+        }
+    }
+    if (c.instancetype.is_some() && !type_sized) || !c.host_devices.is_empty() {
         bail!("managed tenant quotas require explicit sizing and no unclassified host devices");
     }
     let cpu = u64::from(c.cpu.cores)
@@ -291,6 +313,48 @@ pub async fn reserve(client: &KubeClient, config: &VMConfig) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn typed_config(memory: &str, resolved: Option<&str>) -> VMConfig {
+        let mut c = VMConfig {
+            name: "vm".into(),
+            ..Default::default()
+        };
+        c.instancetype = Some(crate::config::VmMatcherRef {
+            name: "u1.large".into(),
+            kind: None,
+            infer_from_volume: None,
+        });
+        c.memory.size = memory.into();
+        if let Some(r) = resolved {
+            c.annotations.insert(
+                crate::kairon::instance_types::ANN_RESOLVED_SIZE.into(),
+                r.into(),
+            );
+        }
+        c
+    }
+
+    #[test]
+    fn instance_type_create_counts_the_resolved_ceiling() {
+        let r = r#"{"cpu":"2","memory":"8Gi","maxCpu":"8","maxMemory":"32Gi"}"#;
+        let cap = config_size(&typed_config("", Some(r))).unwrap();
+        assert_eq!(cap.cpu_millis, 8000);
+        assert_eq!(cap.memory_bytes, 32 << 30);
+    }
+
+    #[test]
+    fn instance_type_without_resolved_size_is_still_refused() {
+        assert!(config_size(&typed_config("", None)).is_err());
+    }
+
+    #[test]
+    fn explicit_size_with_instance_type_uses_the_explicit_size() {
+        let r = r#"{"cpu":"2","memory":"8Gi"}"#;
+        let cap = config_size(&typed_config("4Gi", Some(r))).unwrap();
+        assert_eq!(cap.memory_bytes, 4 << 30);
+        assert_eq!(cap.cpu_millis, 1000);
+    }
+
     #[test]
     fn quota_checks_gpu_and_vm_count() {
         let r = Capacity {

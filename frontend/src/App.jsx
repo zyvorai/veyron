@@ -1,5 +1,6 @@
 import { accessCloudInit } from './access.js';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
+import { sizeFields } from './instanceTypes.js';
 import {
   Search, Plus, List, LayoutGrid, Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
 } from 'lucide-react';
@@ -690,7 +691,7 @@ export default function App() {
   };
 
   const create = async ({
-    name, template, cls, size, url, sha256, format, cidr, cpus, memory,
+    name, template, cls, size, url, sha256, format, cidr, cpus, memory, instanceType,
     boot, catalogImage, iso, sshKey, mode, file, imgKind, os, onProgress,
   }) => {
     try {
@@ -702,8 +703,7 @@ export default function App() {
           namespace: 'default',
           start: true,
         };
-        if (cpus) body.cpus = cpus;
-        if (memory) body.memory = memory;
+        Object.assign(body, sizeFields({ instanceType, cpus, memory }));
         if (size && size !== '10 Gi' && size !== '10Gi') {
           body.disk_size = String(size).replace(/\s+/g, '');
         }

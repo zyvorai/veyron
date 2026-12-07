@@ -18,6 +18,7 @@ import { LogsPanel } from './LogsPanel.jsx';
 const VncConsole = lazy(() => import('./VncConsole.jsx').then((m) => ({ default: m.VncConsole })));
 import { PageHero } from './PageHero.jsx';
 import { FleetHero } from './FleetHero.jsx';
+import { groupSeries, sizeNote } from './instanceTypes.js';
 import { Reveal, useSeries, PulseFigure, OsBadge, osInfo, EmptyArt } from './story.jsx';
 
 const HOT_PCT = 90;
@@ -669,6 +670,9 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const [name, setName] = useState('');
   const [template, setTemplate] = useState(initialTemplate || pickable[0]?.name || '');
   const [sizeId, setSizeId] = useState('M');
+  // Kairon instance types (null until loaded or when the backend has none); '' = the S/M/L presets.
+  const [types, setTypes] = useState(null);
+  const [instanceType, setInstanceType] = useState('');
   const [cls, setCls] = useState(storageClasses?.[0]?.name || '');
   const [size, setSize] = useState(res.kind === 'Image' ? '20Gi' : '10Gi');
   const [url, setUrl] = useState('');
@@ -700,6 +704,19 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
       live = false;
     };
   }, [isVm, res.kind]);
+  useEffect(() => {
+    if (!isVm) return undefined;
+    let live = true;
+    api
+      .listInstanceTypes('default')
+      .then((r) => live && setTypes(r?.items?.length ? r.items : null))
+      .catch(() => live && setTypes(null));
+    return () => {
+      live = false;
+    };
+  }, [isVm]);
+  const typeSeries = groupSeries(types);
+  const chosenType = (types || []).find((t) => t.name === instanceType);
   const diskImages = (catalog || []).filter((m) => m.kind !== 'iso' && !m.deprecated);
   const isoImages = (catalog || []).filter((m) => m.kind === 'iso' && !m.deprecated);
   const preset = SIZES.find((s) => s.id === sizeId);
@@ -740,7 +757,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
         sha256,
         format,
         cidr,
-        ...(isVm ? { cpus: preset.cpus, memory: preset.memory, boot, catalogImage, iso, sshKey } : {}),
+        ...(isVm ? { ...(chosenType ? { instanceType } : { cpus: preset.cpus, memory: preset.memory }), boot, catalogImage, iso, sshKey } : {}),
         ...(isImage ? { mode: isUpload ? 'upload' : 'import', file, imgKind, os: imgOs, onProgress: setProgress } : {}),
       });
     } finally {
@@ -778,6 +795,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                   if (spec.name) setName(spec.name);
                   const cpus = spec.cpus || 0;
                   setSizeId(cpus >= 8 ? 'L' : cpus >= 4 ? 'M' : 'S');
+                  setInstanceType('');
                 }}
               />
 
@@ -867,13 +885,42 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
               </h3>
               <div className="size-pick">
                 {SIZES.map((s) => (
-                  <button key={s.id} type="button" className="size-opt" aria-pressed={sizeId === s.id} onClick={() => setSizeId(s.id)}>
+                  <button
+                    key={s.id}
+                    type="button"
+                    className="size-opt"
+                    aria-pressed={!chosenType && sizeId === s.id}
+                    onClick={() => {
+                      setSizeId(s.id);
+                      setInstanceType('');
+                    }}
+                  >
                     <b>{s.id}</b>
                     <span>{s.label}</span>
                     <small>{s.note}</small>
                   </button>
                 ))}
               </div>
+              {typeSeries.map((g) => (
+                <div key={g.id} className="size-series">
+                  <small className="ops-hint">{g.label}</small>
+                  <div className="size-pick">
+                    {g.items.map((t) => (
+                      <button
+                        key={t.name}
+                        type="button"
+                        className="size-opt"
+                        aria-pressed={instanceType === t.name}
+                        title={t.installed ? t.name : `${t.name} (installed on first use)`}
+                        onClick={() => setInstanceType(instanceType === t.name ? '' : t.name)}
+                      >
+                        <b>{t.name.includes('.') ? t.name.split('.')[1] : t.name}</b>
+                        <small>{sizeNote(t.cpus, t.memory)}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
 
               <h3 className="create-step">
                 <span>3</span> Name it
