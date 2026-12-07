@@ -263,7 +263,7 @@ pub async fn bootstrap_dashboard_admin(client: &KubeClient, namespace: &str) {
         return;
     }
 
-    let jwt_secret = std::env::var("VEYRON_JWT_SECRET").unwrap_or_default();
+    let jwt_secret = super::session_key::signing_secret().unwrap_or_default();
     let jwt_issuer = std::env::var("VEYRON_JWT_ISSUER").unwrap_or_default();
     if jwt_secret.trim().is_empty() || jwt_issuer.trim().is_empty() {
         log::warn!(
@@ -299,7 +299,7 @@ pub async fn bootstrap_dashboard_admin(client: &KubeClient, namespace: &str) {
             ),
             Err(e) => log::error!("dashboard login bootstrap failed creating '{username}': {e}"),
         },
-        Ok(Some(_)) if sync => match client
+        Ok(Some(existing)) if sync && sync_needed(&existing, &password) => match client
             .set_user_password(namespace, &username, &password)
             .await
         {
@@ -313,6 +313,12 @@ pub async fn bootstrap_dashboard_admin(client: &KubeClient, namespace: &str) {
         }
         Err(e) => log::warn!("dashboard login bootstrap: could not read users: {e}"),
     }
+}
+
+/// Bootstrap sync resets the password, which bumps `token_version` and signs every admin out.
+/// Skip it when the stored hash already matches so a plain API restart keeps sessions alive.
+fn sync_needed(existing: &UserAccount, password: &str) -> bool {
+    !verify_password(password, &existing.password_hash)
 }
 
 fn decode_users(secret: &Secret) -> Vec<UserAccount> {
@@ -339,6 +345,14 @@ fn decode_users(secret: &Secret) -> Vec<UserAccount> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bootstrap_sync_only_when_password_differs() {
+        let mut a = acct("admin", 3);
+        a.password_hash = hash_password("correct-horse").unwrap();
+        assert!(!sync_needed(&a, "correct-horse"));
+        assert!(sync_needed(&a, "another-pass"));
+    }
 
     fn acct(name: &str, tv: u64) -> UserAccount {
         UserAccount {

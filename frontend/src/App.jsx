@@ -59,6 +59,7 @@ import { Assistant } from './Assistant.jsx';
 import { EmptyArt, OsBadge, Reveal } from './story.jsx';
 import { useFocusTrap } from './a11y.js';
 import { askConfirm, askText, askForm, DialogProvider } from './Dialogs.jsx';
+import { quotaHero } from './quotaMath.js';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
 
@@ -109,7 +110,8 @@ const PAGE_METRICS = {
     [count((r) => r.status === 'deployed'), 'deployed'],
     [count((r) => !/deployed|superseded/.test(r.status)), 'need a look', true],
   ],
-  quotas: (rows) => [[rows.length, 'quotas']],
+  // Namespaces without a ResourceQuota get a placeholder row; only real quota objects count.
+  quotas: (rows) => quotaHero(rows),
   crds: (rows, count) => [
     [rows.length, 'definitions'],
     [count((r) => r.count > 0), 'in use'],

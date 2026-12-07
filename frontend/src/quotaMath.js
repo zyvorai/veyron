@@ -143,3 +143,12 @@ export function validateLrForm(form) {
   }
   return errs;
 }
+
+/** Hero numbers for the quotas page: placeholder rows for namespaces without a quota are not quotas. */
+export function quotaHero(rows = []) {
+  const bare = rows.filter((r) => r.noQuota).length;
+  return [
+    [rows.length - bare, 'quotas'],
+    [bare, 'namespaces without a quota'],
+  ];
+}

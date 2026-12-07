@@ -1,0 +1,36 @@
+{{- if .Values.rbac.create }}
+# Lets the API persist its console session signing key (Secret veyron-session-key) so admin
+# sessions survive restarts. `get` is limited to that one name; `create` cannot be name-scoped in
+# Kubernetes RBAC. Rotate by deleting the Secret and restarting the API.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "veyron.fullname" . }}-session-key
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "veyron.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["veyron-session-key"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "veyron.fullname" . }}-session-key
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "veyron.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "veyron.fullname" . }}-session-key
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "veyron.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

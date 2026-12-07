@@ -1424,6 +1424,21 @@ export function mapHelmRelease(raw, i) {
   };
 }
 
+// One VM count per namespace: the ResourceQuota's effective `used` count (the same figure the
+// Quota tab draws its bar from) wins over the separately listed `vm_count`.
+const VM_COUNT_KEYS = [
+  'count/machines.kairon.zyvor.dev',
+  'count/virtualmachines.kubevirt.io',
+  'count/vms.kubevirt.io',
+  'count/virtualmachineinstances.kubevirt.io',
+];
+export function quotaVmCount(raw) {
+  const used = raw.used || {};
+  const k = VM_COUNT_KEYS.find((key) => used[key] != null);
+  const n = k ? Number.parseInt(used[k], 10) : NaN;
+  return Number.isNaN(n) ? raw.vm_count ?? 0 : Math.max(n, raw.vm_count ?? 0);
+}
+
 export function mapQuota(raw, i) {
   const pair = (used, limit) => (limit ? `${used || '0'} / ${limit}` : '—');
   return {
@@ -1432,7 +1447,7 @@ export function mapQuota(raw, i) {
     ns: raw.namespace || '—',
     cpu: pair(raw.cpu_used, raw.cpu_limit),
     memory: pair(raw.memory_used, raw.memory_limit),
-    vms: raw.vm_limit != null ? `${raw.vm_count ?? 0} / ${raw.vm_limit}` : '—',
+    vms: raw.vm_limit != null ? `${quotaVmCount(raw)} / ${raw.vm_limit}` : '—',
     hard: raw.hard || {},
     used: raw.used || {},
     tenant: !!raw.tenant_managed,

@@ -52,6 +52,23 @@ pub fn vm_limit_of(hard: &std::collections::BTreeMap<String, String>) -> Option<
     .and_then(|v| v.parse::<u32>().ok())
 }
 
+/// One VM count per namespace: the Machine/VM-derived count in the effective `used` map (the figure
+/// the Quota tab bars show) and the separately listed objects can disagree when the synthesized
+/// listing drops items; the larger is the real one.
+pub fn vm_count_of(used: &std::collections::BTreeMap<String, String>, listed: u32) -> u32 {
+    let counted = [
+        "count/machines.kairon.zyvor.dev",
+        "count/virtualmachines.kubevirt.io",
+        "count/vms.kubevirt.io",
+        "count/virtualmachineinstances.kubevirt.io",
+    ]
+    .iter()
+    .find_map(|k| used.get(*k))
+    .and_then(|v| v.parse::<u32>().ok())
+    .unwrap_or(0);
+    counted.max(listed)
+}
+
 pub fn first_of(m: &std::collections::BTreeMap<String, String>, keys: &[&str]) -> String {
     keys.iter()
         .find_map(|k| m.get(*k))
@@ -154,7 +171,7 @@ async fn list_quotas(
             QuotaResponse {
                 name: q.metadata.name.clone().unwrap_or_default(),
                 vm_limit: vm_limit_of(&hard),
-                vm_count: vm_counts.get(&ns).copied().unwrap_or(0),
+                vm_count: vm_count_of(&used, vm_counts.get(&ns).copied().unwrap_or(0)),
                 cpu_limit: first_of(&hard, &["limits.cpu", "cpu", "requests.cpu"]),
                 cpu_used: first_of(&used, &["limits.cpu", "cpu", "requests.cpu"]),
                 memory_limit: first_of(&hard, &["limits.memory", "memory", "requests.memory"]),
@@ -201,6 +218,14 @@ mod tests {
             ])),
             Some(9)
         );
+    }
+
+    #[test]
+    fn vm_count_agrees_with_effective_usage() {
+        let used = m(&[("count/machines.kairon.zyvor.dev", "3")]);
+        assert_eq!(vm_count_of(&used, 0), 3);
+        assert_eq!(vm_count_of(&used, 5), 5);
+        assert_eq!(vm_count_of(&m(&[]), 2), 2);
     }
 
     #[test]

@@ -387,7 +387,7 @@ pub mod web {
         }
 
         fn verify_jwt(&self, token: &str) -> Option<(ApiRole, serde_json::Value)> {
-            let secret = std::env::var("VEYRON_JWT_SECRET").ok()?;
+            let secret = crate::kube::session_key::signing_secret()?;
             let expected_issuer = std::env::var("VEYRON_JWT_ISSUER").ok()?;
             if secret.is_empty() || expected_issuer.is_empty() {
                 return None;
@@ -443,8 +443,8 @@ pub mod web {
             ttl_secs: i64,
             token_version: u64,
         ) -> Result<String, String> {
-            let secret = std::env::var("VEYRON_JWT_SECRET")
-                .map_err(|_| "VEYRON_JWT_SECRET is not configured".to_string())?;
+            let secret = crate::kube::session_key::signing_secret()
+                .ok_or_else(|| "VEYRON_JWT_SECRET is not configured".to_string())?;
             let issuer = std::env::var("VEYRON_JWT_ISSUER")
                 .map_err(|_| "VEYRON_JWT_ISSUER is not configured".to_string())?;
             if secret.is_empty() || issuer.is_empty() {
@@ -1392,6 +1392,7 @@ pub mod web {
         {
             let kube = { state.read().await.kube_client.clone() };
             crate::api::vm_backend::resolve(&kube.client()).await;
+            crate::kube::session_key::init(&kube, &namespace).await;
             crate::kube::user_store::bootstrap_dashboard_admin(&kube, &namespace).await;
         }
         {
