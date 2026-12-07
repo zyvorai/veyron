@@ -1,0 +1,79 @@
+# Install Veyron on a bare server
+
+One command turns a fresh server into a working Veyron VM platform. You do not need to know Kubernetes, FluxVM or Kairon.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install.sh | sudo bash
+```
+
+Supported servers: Ubuntu 24.04 or 26.04, Debian 12 or 13, 64-bit Intel/AMD, with virtualization switched on, at least
+8 GB of memory (16 GB or more recommended) and 40 GB of free disk. The server must reach github.com and ghcr.io.
+
+When it finishes it prints two things:
+
+```
+  Open:  https://<server-ip>:30151/console
+  Setup code:  4F7K-92QD
+```
+
+Open the address (the browser warns about the certificate; that is expected on a new server) and enter the setup code in
+the setup wizard. Nothing else is printed: no passwords or tokens.
+
+## What it does
+
+1. **Checks the server** and explains each problem in plain words with what to do, for example "Virtualization is switched
+   off in the BIOS; turn on Intel VT-x or AMD-V". Nothing is changed if a check fails.
+2. **Fixes known host problems**: installs podman, curl, acl and git; adds the AppArmor rules Ubuntu 26.04's Rust coreutils need
+   for FluxVM (zyvor-fluxvm PR #1037); gives the console user access to VM sockets (`setfacl` for UID 65532 on
+   `/var/lib/fluxvm/instances` plus a `fluxvm.service.d` drop-in with `UMask=0002`); writes the short image-name setting
+   `/etc/containers/registries.conf.d/10-docker-io.conf`; creates `/var/lib/kairon-node/image-cache` owned by 65532.
+3. **Installs, in order**: k3s (pinned in `scripts/cluster/versions.env`, without traefik and servicelb, so ports 80 and 443 stay free),
+   Helm (checksum verified), FluxVM (the official installer, `FLUXVM_VERSION`), Kairon (latest release of the public chart
+   `oci://ghcr.io/zyvorai/charts/kairon`; dashboard and console on, `console.vmSocketDir=/var/lib/fluxvm/instances`), then Veyron.
+4. **Links them**: creates the `veyron-kairon` Secret from `kairon-system/kairon-console-token`
+   (`https://{node_ip}:8090`, TLS verification off, which is fine for a lab; the same as `scripts/deploy-all-remote.sh`).
+   The Veyron operator is installed **only** if KubeVirt CRDs exist; without them it crash-loops.
+5. **Waits for health**, then prints the address and the setup code.
+
+## Options
+
+| Option | Meaning |
+|---|---|
+| `--check` | Only check the server and the installation. Changes nothing. Exit code 0 = healthy. |
+| `--uninstall` | Remove Veyron and Kairon, and FluxVM and the cluster if this installer put them there. Needs `--yes` or a typed confirmation. Machine disks under `/var/lib/fluxvm` and `/var/lib/kairon-node` are kept. |
+| `--build-from-source` | Build the Veyron image on this server with podman (about 45 minutes, about 12 GB of memory plus swap). |
+| `--version X` / `VEYRON_VERSION` | Veyron version. Default: the version in `Cargo.toml`. |
+| `--image REF` / `VEYRON_IMAGE` | Image to run. Default `ghcr.io/zyvorai/veyron:<version>`. Operator image: `VEYRON_OPERATOR_IMAGE`. |
+| `--port N` / `VEYRON_NODE_PORT` | Public port, 30000-32767. Default 30151. |
+| `--address HOST` / `VEYRON_ADDRESS` | Address to print instead of the detected IP. |
+| `--yes`, `--force` | No questions; continue despite failed checks (not recommended). |
+
+Other environment: `KAIRON_VERSION`, `FLUXVM_VERSION`, `K3S_VERSION`, `HELM_VERSION`, `VEYRON_INSTALL_REF` (source to fetch when run through `curl`).
+
+If the public Veyron image is not published yet, the image step fails with a message telling you to use `--build-from-source`.
+
+## Safe to run again
+
+Every step checks whether it is already done and working, and skips if so. Re-running repairs what is missing and never deletes
+data: existing Secrets (keys, setup code) are kept, Helm releases are not upgraded behind your back, volumes are untouched.
+Progress is recorded in `/var/lib/veyron-installer/state`; the real state of the server is always re-checked, so a stale file never
+causes a skip. A failed run says what went wrong; fix it and run the same command again. Everything is logged to
+`/var/log/veyron-install.log` (the log never contains the setup code, keys or tokens).
+
+## For the setup wizard: the setup code Secret
+
+The installer creates one Secret per install, kept on re-runs:
+
+| | |
+|---|---|
+| Name / namespace | `veyron-setup-code` in `veyron-system` (label `app.kubernetes.io/managed-by=veyron-installer`) |
+| `code` | 8 characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, grouped `XXXX-XXXX` (compare case-insensitively, ignore the dash) |
+| `created-at` | UTC time, RFC 3339 |
+| `used` | `"false"`. The wizard sets it to `"true"` when setup completes; the code is then no longer valid and the installer stops printing it. |
+
+## Tests
+
+`bash scripts/tests/install.test.sh` runs the installer against fake `k3s`, `helm`, `curl`, `systemctl`, `apt-get`, `podman`
+and a fake root directory: preflight failures, a fresh install, idempotent re-run, repair, resume after failure, `--check`,
+`--uninstall`, flag parsing and the `curl | bash` bootstrap. It runs in `make scripts-lint` and CI. It checks the installer's logic, not that the real
+k3s, FluxVM and Kairon installs work; that needs a clean machine.
