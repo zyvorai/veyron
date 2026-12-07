@@ -6,26 +6,7 @@ pub mod converter;
 pub mod gpu_inventory;
 pub mod guest_filesystem;
 pub mod guest_os;
-#[cfg(feature = "web")]
-pub mod guest_prometheus;
-pub mod guest_runtime;
 pub mod guestkit_client;
-#[cfg(not(feature = "web"))]
-pub mod guest_prometheus {
-    use super::guest_filesystem::GuestFilesystemMount;
-    use super::types::VirtualMachine;
-    use kube::Client;
-
-    pub async fn prometheus_storage_mounts_for_vm(
-        _client: &Client,
-        _prom_base: &str,
-        _namespace: &str,
-        _vm_name: &str,
-        _vm: &VirtualMachine,
-    ) -> (Vec<GuestFilesystemMount>, Vec<String>) {
-        (Vec::new(), Vec::new())
-    }
-}
 pub mod kubevirt_subresources;
 pub mod migration_guard;
 pub mod session_key;
@@ -33,11 +14,8 @@ pub mod status;
 pub mod storage_caps;
 pub mod types;
 pub mod user_store;
-pub mod vm_data_disk;
 pub mod vm_internet;
-pub mod vm_multus;
 pub mod vm_rdp;
-pub mod vm_ssh;
 pub mod windows_rdp;
 
 use crate::config::{VMConfig, VmExposeConfig};
@@ -233,11 +211,6 @@ impl KubeClient {
     /// Get a clone of the underlying kube::Client
     pub fn client(&self) -> Client {
         self.client.clone()
-    }
-
-    /// Get API handle for VirtualMachines in a namespace
-    fn vm_api(&self, namespace: &str) -> Api<VirtualMachine> {
-        Api::namespaced(self.client.clone(), namespace)
     }
 
     /// Get API handle for PVCs in a namespace
