@@ -236,7 +236,8 @@ pub fn all_routes(
         .merge(netra::router(state.clone()))
         .merge(paqtra::router(state.clone()))
         .merge(gryvia::router(state.clone()));
-    let router = router
+    
+    router
         .merge(imports::router(state.clone()))
         .merge(import_mappings::router(state.clone()))
         .merge(import_plans::router(state.clone()))
@@ -253,6 +254,5 @@ pub fn all_routes(
         .merge(containers::router(state.clone()))
         .merge(vm_media::router(state.clone()))
         .merge(vm_fork::router(state.clone()))
-        .merge(agent_sessions::router(state.clone()));
-    router
+        .merge(agent_sessions::router(state.clone()))
 }

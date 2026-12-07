@@ -121,7 +121,7 @@ pub async fn upsert_schedule_cm(
 pub async fn snapshot_schedule_tick(_client: Client) -> Result<()> {
     // On Kairon, kairon-controller runs native MachineSnapshotSchedules itself; creating
     // KubeVirt VirtualMachineSnapshots here would fail on a cluster without that CRD.
-    return Ok(());
+    Ok(())
 }
 
 #[cfg(test)]

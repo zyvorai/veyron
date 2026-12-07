@@ -194,7 +194,7 @@ async fn image_rows(client: &KubeClient) -> Vec<(String, String, String)> {
         .await
         .map(|l| l.items)
         .unwrap_or_default();
-    return list
+    list
         .iter()
         .map(|m| {
             let j = crate::api::handlers::machine_images::catalog_json(m);
@@ -216,7 +216,7 @@ async fn image_rows(client: &KubeClient) -> Vec<(String, String, String)> {
                 ),
             )
         })
-        .collect();
+        .collect()
 }
 
 /// Run the search. `scope` is a namespace or `"all"`; a `ns:` filter narrows it.

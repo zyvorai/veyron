@@ -878,7 +878,7 @@ pub fn is_nat_machine(m: &Machine) -> bool {
         .network
         .as_ref()
         .and_then(|n| n.mode.as_deref())
-        .map_or(true, |mode| mode == "user")
+        .is_none_or(|mode| mode == "user")
 }
 
 /// First SSH host port tried for NAT machines.

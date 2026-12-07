@@ -73,12 +73,12 @@ async fn list_backups(
             log::error!("failed to list backups: {e}");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
-    return Ok(Json(
+    Ok(Json(
         items
             .into_iter()
             .filter_map(|v| serde_json::from_value(v).ok())
             .collect(),
-    ));
+    ))
 }
 
 #[cfg(feature = "web")]

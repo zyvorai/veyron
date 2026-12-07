@@ -150,7 +150,7 @@ async fn get_topology_map(
     {
         append_machines(&mut nodes, &mut edges, &vms);
     }
-    return Json(TopologyMap { nodes, edges });
+    Json(TopologyMap { nodes, edges })
 }
 
 #[cfg(test)]

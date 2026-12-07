@@ -170,7 +170,7 @@ async fn with_gateway(
     }
     base["gateway"] =
         serde_json::json!({"available": true, "enabled": true, "parent": cfg.parent_display()});
-    return base;
+    base
 }
 
 /// Kairon: is gateway access currently on for this protocol?
@@ -285,7 +285,7 @@ pub(super) async fn get_vm_expose_handler(
     };
     let body = with_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, body).await;
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/expose");
-    return ok_json(&ApiResponse::success(&body, &ctx.request_id));
+    ok_json(&ApiResponse::success(&body, &ctx.request_id))
 }
 
 pub(super) async fn put_vm_expose_handler(
@@ -646,7 +646,7 @@ pub(super) async fn get_vm_rdp_expose_handler(
     let body = kairon_rdp_status(&kube, &ns, &name).await;
     let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/rdp-expose");
-    return ok_json(&ApiResponse::success(&body, &ctx.request_id));
+    ok_json(&ApiResponse::success(&body, &ctx.request_id))
 }
 
 pub(super) async fn put_vm_rdp_expose_handler(
@@ -795,7 +795,7 @@ pub(super) async fn guest_filesystem_handler(
     };
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/guest-filesystem");
     // Kairon has no KubeVirt VMI to ask; the KubeVirt lookup would only answer "Resource not found".
-    return ok_json(&ApiResponse::success(
+    ok_json(&ApiResponse::success(
         &serde_json::json!({
             "available": false,
             "filesystems": [],
@@ -803,7 +803,7 @@ pub(super) async fn guest_filesystem_handler(
             "reason": "Needs the guest agent",
         }),
         &ctx.request_id,
-    ));
+    ))
 }
 
 pub(super) async fn guest_runtime_status_handler(
@@ -2388,7 +2388,7 @@ fn wants_auto_ssh_forward(config: &crate::config::VMConfig) -> bool {
     let nat = config
         .interfaces
         .first()
-        .map_or(true, |i| matches!(i.network_type, NetworkType::Pod));
+        .is_none_or(|i| matches!(i.network_type, NetworkType::Pod));
     let has_forward = config
         .expose
         .as_ref()

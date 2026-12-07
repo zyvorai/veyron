@@ -399,8 +399,8 @@ impl KubeClient {
     pub async fn get_vm(&self, namespace: &str, name: &str) -> Result<VirtualMachine> {
         let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
         let m = api.get(name).await?;
-        return crate::kairon::compat::machine_as_vm(&m)
-            .ok_or_else(|| anyhow::anyhow!("Machine {namespace}/{name} could not be read"));
+        crate::kairon::compat::machine_as_vm(&m)
+            .ok_or_else(|| anyhow::anyhow!("Machine {namespace}/{name} could not be read"))
     }
 
     /// Creates or updates a `Service` whose selector targets the **virt-launcher pod**
@@ -547,9 +547,9 @@ impl KubeClient {
     pub async fn get_vmi(&self, namespace: &str, name: &str) -> Result<VirtualMachineInstance> {
         let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
         let m = api.get(name).await?;
-        return crate::kairon::compat::machine_as_vmi(&m).ok_or_else(|| {
+        crate::kairon::compat::machine_as_vmi(&m).ok_or_else(|| {
             anyhow::anyhow!("Machine {namespace}/{name} is not running on a node")
-        });
+        })
     }
 
     /// Create a PVC for a VM disk

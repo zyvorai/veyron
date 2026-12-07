@@ -108,10 +108,10 @@ async fn compute_cost_entries(
 
     // Kairon: workloads are `Machine`s, not KubeVirt VirtualMachines, so price those.
     let machines = list_machines_for_cost(s.client(), scope).await;
-    return (
+    (
         cost_entries_from_machines(&machines.0, &machines.1),
         VmrogueFeatureContext::costs_list(),
-    );
+    )
 }
 
 /// Machines in scope plus the custom instance types needed to size those that name one.

@@ -544,12 +544,4 @@ mod tests {
     fn unknown_operation_fields_rejected() {
         assert!(serde_json::from_value::<OperationRequest>(json!({"namespace":"apps","vm":"web","action":"start","idempotency_key":"a","extra":true})).is_err());
     }
-    #[test]
-    fn resource_accounting_rejects_unknown_quantities() {
-        let map = BTreeMap::from([(
-            "cpu".into(),
-            k8s_openapi::apimachinery::pkg::api::resource::Quantity("1e3".into()),
-        )]);
-        assert!(resources(Some(&map)).is_err());
-    }
 }

@@ -200,7 +200,7 @@ async fn get_vm_metrics(
         .get(&metrics_ns, &vm)
         .await
         .ok();
-    return Json(detail.as_ref().and_then(|d| machine_usage(&vm, d)));
+    Json(detail.as_ref().and_then(|d| machine_usage(&vm, d)))
 }
 
 /// CPU and memory percentages from a Kairon Machine's `status.resourceUsage` and its requested memory, or None when
