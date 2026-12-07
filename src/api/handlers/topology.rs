@@ -96,7 +96,7 @@ async fn get_topology_map(
     State(state): State<SharedState>,
     Query(query): Query<TopologyQuery>,
 ) -> Json<TopologyMap> {
-    use kube::api::{Api, ListParams};
+    
 
     let s = state.read().await;
 

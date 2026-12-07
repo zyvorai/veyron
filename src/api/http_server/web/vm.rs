@@ -4,7 +4,7 @@
 // VM handlers: list/get, expose (SSH/RDP/internet), guest agent, power, migrate, volumes, create/delete.
 
 use super::*;
-use crate::api::vm_backend::{self, BackendKind, VmBackend};
+use crate::api::vm_backend::{self, VmBackend};
 
 #[derive(Deserialize)]
 pub struct VmQuery {
@@ -15,84 +15,6 @@ pub struct VmQuery {
     /// Agent sandbox VMs are left out unless asked for (or their namespace is listed).
     #[serde(default)]
     pub include_sandboxes: bool,
-}
-
-/// First guest IP + node name from VMI status (VMI name matches VM name in KubeVirt).
-pub(super) async fn vmi_ip_node_index(
-    client: &KubeClient,
-    scope_ns: &str,
-) -> HashMap<(String, String), (Option<String>, Option<String>, bool)> {
-    let vmis = if scope_ns == "all" {
-        client.list_all_vmis().await.unwrap_or_default()
-    } else {
-        client.list_vmis(scope_ns).await.unwrap_or_default()
-    };
-    let mut m = HashMap::with_capacity(vmis.len());
-    for vmi in vmis {
-        let ns = vmi.metadata.namespace.clone().unwrap_or_default();
-        let name = vmi.metadata.name.clone().unwrap_or_default();
-        if ns.is_empty() || name.is_empty() {
-            continue;
-        }
-        let ip = vmi.status.as_ref().and_then(|s| {
-            s.interfaces.iter().find_map(|iface| {
-                iface
-                    .ip_address
-                    .as_ref()
-                    .filter(|ip| !ip.is_empty())
-                    .cloned()
-            })
-        });
-        let node = vmi.status.as_ref().and_then(|s| s.node_name.clone());
-        let agent_connected = vmi.status.as_ref().is_some_and(|s| {
-            s.conditions.iter().any(|c| {
-                c.type_.as_deref() == Some("AgentConnected") && c.status.as_deref() == Some("True")
-            })
-        });
-        m.insert((ns, name), (ip, node, agent_connected));
-    }
-    m
-}
-
-pub(super) async fn vrvm_drift_index(
-    kube_client: &crate::kube::KubeClient,
-    scope_ns: &str,
-) -> std::collections::HashMap<(String, String), (bool, Option<String>)> {
-    use crate::api::handlers::namespace_scope;
-    use crate::operator_crds::VeyronVM;
-    use std::collections::HashMap;
-
-    let mut index = HashMap::new();
-    let client = kube_client.client();
-    let Ok(list) = namespace_scope::list_namespaced_resource::<VeyronVM>(&client, scope_ns).await
-    else {
-        return index;
-    };
-
-    for vm in list {
-        let ns = vm
-            .metadata
-            .namespace
-            .clone()
-            .unwrap_or_else(|| "default".to_string());
-        let name = vm.metadata.name.clone().unwrap_or_default();
-        if name.is_empty() {
-            continue;
-        }
-        let drift = vm
-            .status
-            .as_ref()
-            .map(|s| s.drift_detected)
-            .unwrap_or(false);
-        let message = vm.status.as_ref().and_then(|s| s.drift_message.clone());
-        index.insert((ns.clone(), name.clone()), (drift, message.clone()));
-        if let Some(kv) = vm.status.as_ref().and_then(|s| s.kubevirt_vm_name.clone()) {
-            if kv != name {
-                index.insert((ns, kv), (drift, message));
-            }
-        }
-    }
-    index
 }
 
 pub(super) async fn list_vms_handler(
@@ -221,89 +143,6 @@ fn gateway_enabled() -> bool {
 
 fn gw_problem(status: u16, code: &str, msg: &str) -> GwResp {
     err_json(status, code, msg)
-}
-
-/// Validate the request and the cluster before any side effect.
-async fn gateway_preflight(
-    kube: &KubeClient,
-    ns: &str,
-    route_kind: Option<&str>,
-) -> Result<
-    (
-        crate::api::gateway::GatewayConfig,
-        crate::api::gateway::Availability,
-        crate::api::gateway::RouteKind,
-    ),
-    GwResp,
-> {
-    use crate::api::gateway as gw;
-    let cfg = gw::GatewayConfig::from_env();
-    let kind =
-        gw::RouteKind::parse(route_kind).map_err(|m| gw_problem(400, "INVALID_REQUEST", &m))?;
-    if kind == gw::RouteKind::Tls && cfg.enabled && cfg.hostname_suffix.is_none() {
-        return Err(gw_problem(
-            400,
-            "GATEWAY_HOSTNAME_SUFFIX_MISSING",
-            "a TLS route needs gateway.hostnameSuffix (SNI <vm>.<ns>.<suffix>); set it in the chart values",
-        ));
-    }
-    let avail = gw::availability(&kube.client(), &cfg, ns).await;
-    if let Some((st, code, msg)) = avail.problem(&cfg) {
-        return Err(gw_problem(st, code, &msg));
-    }
-    Ok((cfg, avail, kind))
-}
-
-/// KubeVirt: create the route to the (already existing) expose Service.
-#[allow(clippy::too_many_arguments)]
-async fn gateway_attach_route(
-    kube: &KubeClient,
-    ns: &str,
-    vm: &str,
-    proto: crate::api::gateway::Proto,
-    svc_name: &str,
-    svc_port: i32,
-    kind: crate::api::gateway::RouteKind,
-    cfg: &crate::api::gateway::GatewayConfig,
-) -> Result<serde_json::Value, GwResp> {
-    use crate::api::gateway as gw;
-    let svc = kube::Api::<k8s_openapi::api::core::v1::Service>::namespaced(kube.client(), ns)
-        .get(svc_name)
-        .await
-        .map_err(|e| {
-            gw_problem(
-                500,
-                "INTERNAL_ERROR",
-                &sanitize_error(&anyhow::Error::from(e)),
-            )
-        })?;
-    let owner = svc
-        .metadata
-        .uid
-        .as_deref()
-        .map(|uid| gw::service_owner_ref(svc_name, uid));
-    // A kind switch (tcp <-> tls) must not leave the old route behind.
-    let _ = gw::delete_routes(&kube.client(), ns, vm, proto).await;
-    let route = gw::build_route(kind, ns, vm, proto, svc_name, svc_port, cfg, owner)
-        .map_err(|m| gw_problem(400, "INVALID_REQUEST", &m))?;
-    gw::apply_route(&kube.client(), ns, kind, &route)
-        .await
-        .map_err(|e| {
-            gw_problem(
-                status_for_sanitized_error(&sanitize_error(&e)),
-                "GATEWAY_ROUTE_FAILED",
-                &sanitize_error(&e),
-            )
-        })?;
-    log::info!(
-        "audit: gateway route {} {}/{} proto={} parent={}",
-        kind.kind(),
-        ns,
-        vm,
-        proto.role(),
-        cfg.parent_display()
-    );
-    Ok(route)
 }
 
 /// Add the `gateway` availability block to an expose body, and when this VM has a
@@ -955,7 +794,7 @@ pub(super) async fn guest_filesystem_handler(
     if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
         return resp;
     }
-    let kube = {
+    let _kube = {
         let s = state.read().await;
         s.kube_client.clone()
     };
@@ -2252,7 +2091,7 @@ pub(super) async fn create_vm_handler(
         if img.name.is_empty() {
             return err_json(400, "INVALID_IMAGE", "image.name cannot be empty");
         }
-        let img_ns = img
+        let _img_ns = img
             .namespace
             .clone()
             .unwrap_or_else(|| DEFAULT_IMAGE_NAMESPACE.to_string());

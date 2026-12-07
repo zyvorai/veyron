@@ -129,7 +129,7 @@ pub(super) async fn list_snapshots_handler(
             .unwrap_or_else(|| s.namespace.clone())
     };
 
-    let client = {
+    let _client = {
         let s = state.read().await;
         s.kube_client.client()
     };
@@ -484,7 +484,7 @@ pub(super) async fn list_snapshot_schedules_handler(
     Query(q): Query<SnapshotScheduleQuery>,
 ) -> impl IntoResponse {
     let filter_ns = q.namespace.clone();
-    let (default_ns, client) = {
+    let (default_ns, _client) = {
         let s = state.read().await;
         (s.namespace.clone(), s.kube_client.client())
     };

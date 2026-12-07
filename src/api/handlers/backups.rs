@@ -59,8 +59,8 @@ async fn list_backups(
     State(state): State<SharedState>,
     Query(query): Query<BackupQuery>,
 ) -> Result<Json<Vec<BackupResponse>>, StatusCode> {
-    use crate::snapshots::crds::VirtualMachineSnapshot;
-    use kube::api::{Api, ListParams};
+    
+    
 
     let s = state.read().await;
     let scope = query
@@ -86,10 +86,10 @@ async fn create_backup(
     State(state): State<SharedState>,
     Json(req): Json<CreateBackupRequest>,
 ) -> Result<Json<BackupResponse>, StatusCode> {
-    use crate::snapshots::{SnapshotConfig, SnapshotManager};
+    use crate::snapshots::SnapshotManager;
 
     let s = state.read().await;
-    let manager = SnapshotManager::from_client(s.client().client(), &s.namespace);
+    let _manager = SnapshotManager::from_client(s.client().client(), &s.namespace);
 
     let snapshot_name = req.name.unwrap_or_else(|| {
         format!(
@@ -119,8 +119,8 @@ async fn create_backup(
 
 #[cfg(feature = "web")]
 async fn restore_backup(State(state): State<SharedState>, Path(id): Path<String>) -> StatusCode {
-    use crate::snapshots::SnapshotManager;
-    use crate::snapshots::restore::RestoreManager;
+    
+    
 
     let s = state.read().await;
     return match crate::api::kairon_ops::restore_backup(s.client(), &s.namespace, &id).await {
@@ -137,7 +137,7 @@ async fn delete_backup(
     State(state): State<SharedState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    use crate::snapshots::SnapshotManager;
+    
 
     let s = state.read().await;
     let ns = s.namespace.clone();
@@ -160,55 +160,5 @@ fn backup_error_status(e: &anyhow::Error) -> StatusCode {
         StatusCode::CONFLICT
     } else {
         StatusCode::INTERNAL_SERVER_ERROR
-    }
-}
-
-#[cfg(feature = "web")]
-fn snapshot_to_backup(snapshot: crate::snapshots::crds::VirtualMachineSnapshot) -> BackupResponse {
-    let created_at = snapshot
-        .status
-        .as_ref()
-        .and_then(|s| s.creation_time.clone())
-        .or_else(|| {
-            snapshot
-                .metadata
-                .creation_timestamp
-                .as_ref()
-                .map(|t| t.0.to_rfc3339())
-        })
-        .unwrap_or_default();
-
-    let ready_to_use = snapshot
-        .status
-        .as_ref()
-        .and_then(|s| s.ready_to_use)
-        .unwrap_or(false);
-
-    let status = snapshot
-        .status
-        .as_ref()
-        .and_then(|s| s.phase.clone())
-        .unwrap_or_else(|| "Unknown".to_string());
-
-    let vm_name = snapshot
-        .metadata
-        .labels
-        .as_ref()
-        .and_then(|labels| labels.get("veyron.io/vm"))
-        .cloned()
-        .unwrap_or_else(|| snapshot.spec.source.name.clone());
-
-    BackupResponse {
-        id: snapshot.metadata.name.clone().unwrap_or_default(),
-        name: snapshot.metadata.name.unwrap_or_default(),
-        vm_name,
-        namespace: snapshot.metadata.namespace.unwrap_or_default(),
-        backup_type: "snapshot".to_string(),
-        status,
-        size_bytes: None,
-        compressed: false,
-        encrypted: false,
-        created_at: created_at.clone(),
-        completed_at: ready_to_use.then_some(created_at),
     }
 }

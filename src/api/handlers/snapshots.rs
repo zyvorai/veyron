@@ -17,7 +17,7 @@ use crate::api::http_server::web::SharedState;
 #[cfg(feature = "web")]
 use super::namespace_scope::{self, DashboardNamespaceQuery};
 #[cfg(feature = "web")]
-use crate::snapshots::{SnapshotConfig, SnapshotManager};
+use crate::snapshots::SnapshotManager;
 #[cfg(feature = "web")]
 use kube;
 

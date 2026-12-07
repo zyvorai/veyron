@@ -15,7 +15,7 @@ pub mod web {
     };
     use crate::copilot::{self, AiMode};
     use crate::kube::{
-        KubeClient, MigrateVmOptions, vm_expose_service_name, vm_internet, vm_rdp, windows_rdp,
+        KubeClient, vm_expose_service_name, vm_internet, vm_rdp,
     };
     use crate::profiles::PROFILES;
     use crate::templates::TEMPLATES;
@@ -33,7 +33,7 @@ pub mod web {
         routing::{delete, get, post, put},
     };
     use include_dir::{Dir, include_dir};
-    use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Service};
+    use k8s_openapi::api::core::v1::Service;
     use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
     use serde::{Deserialize, Serialize};
     use std::borrow::Cow;

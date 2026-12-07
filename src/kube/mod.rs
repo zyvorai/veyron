@@ -40,11 +40,10 @@ pub mod vm_rdp;
 pub mod vm_ssh;
 pub mod windows_rdp;
 
-use crate::config::{CloudInitDelivery, VMConfig, VmExposeConfig};
-use crate::utils::VeyronError;
+use crate::config::{VMConfig, VmExposeConfig};
 use anyhow::{Context, Result};
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
-use k8s_openapi::api::core::v1::{Secret, Service, ServicePort, ServiceSpec};
+use k8s_openapi::api::core::v1::{Service, ServicePort, ServiceSpec};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kube::{
@@ -573,70 +572,6 @@ impl KubeClient {
         }
     }
 
-    async fn delete_secret_ignore(&self, namespace: &str, name: &str) {
-        let secrets: Api<Secret> = Api::namespaced(self.client.clone(), namespace);
-        match secrets.get(name).await {
-            Ok(s) => {
-                let managed = s
-                    .metadata
-                    .labels
-                    .as_ref()
-                    .and_then(|l| l.get("veyron.io/managed-by"))
-                    .map(|v| v.as_str())
-                    == Some("veyron");
-                if !managed {
-                    log::debug!(
-                        "skip delete Secret {}: not labeled veyron.io/managed-by=veyron",
-                        name
-                    );
-                    return;
-                }
-            }
-            Err(kube::Error::Api(ae)) if ae.code == 404 => return,
-            Err(e) => {
-                log::debug!("Secret get {} before delete: {}", name, e);
-                return;
-            }
-        }
-        match secrets.delete(name, &DeleteParams::default()).await {
-            Ok(_) => {}
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {}
-            Err(e) => log::debug!("Secret delete {}: {}", name, e),
-        }
-    }
-
-    async fn delete_service_ignore(&self, namespace: &str, name: &str) {
-        let svcs: Api<Service> = Api::namespaced(self.client.clone(), namespace);
-        match svcs.get(name).await {
-            Ok(s) => {
-                let managed = s
-                    .metadata
-                    .labels
-                    .as_ref()
-                    .and_then(|l| l.get("veyron.io/managed-by"))
-                    .map(|v| v.as_str())
-                    == Some("veyron");
-                if !managed {
-                    log::debug!(
-                        "skip delete Service {}: not labeled veyron.io/managed-by=veyron",
-                        name
-                    );
-                    return;
-                }
-            }
-            Err(kube::Error::Api(ae)) if ae.code == 404 => return,
-            Err(e) => {
-                log::debug!("Service get {} before delete: {}", name, e);
-                return;
-            }
-        }
-        match svcs.delete(name, &DeleteParams::default()).await {
-            Ok(_) => {}
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {}
-            Err(e) => log::debug!("Service delete {}: {}", name, e),
-        }
-    }
-
     /// Get the VirtualMachineInstance (running instance) for a VM
     pub async fn get_vmi(&self, namespace: &str, name: &str) -> Result<VirtualMachineInstance> {
         let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
@@ -1038,54 +973,6 @@ fn rewrite_broken_container_disk(image: &str) -> String {
         return "quay.io/containerdisks/almalinux:9".to_string();
     }
     image.to_string()
-}
-
-/// Check whether a virtio-win-cd volume is already in the VM JSON (by disk name).
-fn virtio_cd_already_in_vm(vm_json: &serde_json::Value) -> bool {
-    vm_json
-        .pointer("/spec/template/spec/volumes")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .any(|v| v.get("name").and_then(|n| n.as_str()) == Some("virtio-win-cd"))
-        })
-        .unwrap_or(false)
-}
-
-/// Inject a virtio-win SATA CD-ROM backed by a containerDisk into the VM JSON spec.
-fn inject_virtio_container_disk(vm_json: &mut serde_json::Value, image: &str) {
-    let disk_entry = json!({
-        "name": "virtio-win-cd",
-        "cdrom": { "bus": "sata", "readonly": true }
-    });
-    let vol_entry = json!({
-        "name": "virtio-win-cd",
-        "containerDisk": { "image": image, "imagePullPolicy": "IfNotPresent" }
-    });
-
-    if let Some(disks) = vm_json
-        .pointer_mut("/spec/template/spec/domain/devices/disks")
-        .and_then(|v| v.as_array_mut())
-    {
-        if !disks
-            .iter()
-            .any(|d| d.get("name").and_then(|n| n.as_str()) == Some("virtio-win-cd"))
-        {
-            disks.push(disk_entry);
-        }
-    }
-
-    if let Some(vols) = vm_json
-        .pointer_mut("/spec/template/spec/volumes")
-        .and_then(|v| v.as_array_mut())
-    {
-        if !vols
-            .iter()
-            .any(|v| v.get("name").and_then(|n| n.as_str()) == Some("virtio-win-cd"))
-        {
-            vols.push(vol_entry);
-        }
-    }
 }
 
 fn pod_is_running(p: &k8s_openapi::api::core::v1::Pod) -> bool {

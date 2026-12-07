@@ -691,7 +691,7 @@ pub fn is_unhealthy_status(status: &str) -> bool {
 }
 
 async fn blocker_for(client: &KubeClient, s: &PlanStep) -> Option<String> {
-    use crate::api::vm_backend::{BackendKind, VmBackend};
+    use crate::api::vm_backend::VmBackend;
     if s.kind != "vm" {
         return None;
     }
@@ -742,7 +742,7 @@ async fn run_step(
     s: &PlanStep,
     cooldown: Option<(&[Plan], &str)>,
 ) -> anyhow::Result<()> {
-    use crate::api::vm_backend::{BackendKind, MigrateRequest, VmBackend};
+    use crate::api::vm_backend::{MigrateRequest, VmBackend};
     if let Some(b) = blocker_for(client, s).await {
         anyhow::bail!(b);
     }
