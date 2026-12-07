@@ -2,7 +2,7 @@
 # Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 # SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 #
-# Host-level virtualization preflight for a KubeVirt node. The API-level gate
+# Host-level virtualization preflight for a Kairon/FluxVM node. The API-level gate
 # (preflight-veyron-remote.sh) can only see what Kubernetes reports; this checks
 # the things that make a node capable of running VMs at all.
 #
@@ -38,7 +38,7 @@ ok()   { printf "  ${G}✔${N} %s\n" "$*"; }
 warn() { printf "  ${Y}!${N} %s\n" "$*"; }
 bad()  { printf "  ${R}✘${N} %s\n" "$*"; FAILED=1; }
 
-echo "KubeVirt node preflight → $(hostname)"
+echo "Kairon/FluxVM node preflight → $(hostname)"
 printf '%s\n' "────────────────────────────────────────────────"
 
 # 1) Hardware virtualization extensions (Intel VT-x / AMD-V).
@@ -49,7 +49,7 @@ else
   bad "No vmx/svm CPU flags — hardware virtualization is off (check BIOS) or this is a nested guest without it"
 fi
 
-# 2) The three device nodes KubeVirt's own install checks require.
+# 2) The three device nodes FluxVM needs.
 for dev in /dev/kvm /dev/vhost-net /dev/net/tun; do
   if [[ -e "${dev}" ]]; then
     ok "${dev} present"
@@ -59,7 +59,7 @@ for dev in /dev/kvm /dev/vhost-net /dev/net/tun; do
 done
 # Present-but-unreadable is a distinct (and common) failure.
 if [[ -e /dev/kvm && ! -r /dev/kvm && "$(id -u)" != "0" ]]; then
-  warn "/dev/kvm not readable by $(id -un) — fine if virt-handler runs privileged, check if VMs fail to start"
+  warn "/dev/kvm not readable by $(id -un) — fine if kairon-node runs privileged, check if VMs fail to start"
 fi
 
 # 3) Kernel modules.
@@ -74,10 +74,10 @@ done
 # 4) libvirt's own validator — the authoritative check. Advisory when absent.
 if command -v virt-host-validate >/dev/null 2>&1; then
   echo "  virt-host-validate qemu:"
-  # Only the checks that actually gate KubeVirt; the cgroup/IOMMU ones are noisy.
+  # Only the checks that actually gate VM start; the cgroup/IOMMU ones are noisy.
   if virt-host-validate qemu 2>/dev/null | grep -E 'hardware virtualization|/dev/kvm|/dev/vhost-net|/dev/net/tun' | sed 's/^/    /'; then :; fi
   if virt-host-validate qemu 2>/dev/null | grep -E 'hardware virtualization|/dev/kvm' | grep -qi fail; then
-    bad "virt-host-validate reports a FAIL on a KubeVirt-critical check"
+    bad "virt-host-validate reports a FAIL on a virtualization-critical check"
   fi
 else
   warn "virt-host-validate not installed (apt-get install -y libvirt-clients) — skipping authoritative check"
@@ -137,7 +137,7 @@ if [[ "${GPU_PREFLIGHT}" == "1" ]]; then
       case "${drv}" in
         vfio-pci) ok "${addr} bound to vfio-pci" ;;
         nouveau|nvidia) warn "${addr} bound to ${drv} — run prepare-gpu-node.sh --apply and reboot to hand it to vfio-pci" ;;
-        none) warn "${addr} has no driver (acceptable pre-KubeVirt; vfio-pci will claim it if configured)" ;;
+        none) warn "${addr} has no driver (acceptable before VMs run; vfio-pci will claim it if configured)" ;;
         *) warn "${addr} bound to unexpected driver '${drv}'" ;;
       esac
     done <<< "${NVIDIA_FUNCS}"
@@ -165,7 +165,7 @@ fi
 
 printf '%s\n' "────────────────────────────────────────────────"
 if [[ "${FAILED}" == "1" ]]; then
-  printf "${R}✘ Node is NOT ready to run KubeVirt VMs.${N}\n"
+  printf "${R}✘ Node is NOT ready to run FluxVM machines.${N}\n"
   exit 1
 fi
 printf "${G}✔ Node preflight passed.${N}\n"

@@ -34,7 +34,6 @@ const KEEP_HOURS: i64 = 48;
 const FULL_RES_HOURS: i64 = 6;
 const BUCKET_SECS: i64 = 1800;
 const MAX_SERIES: usize = 300;
-const FS_PER_TICK: usize = 20;
 const MEM_PER_TICK: usize = 100;
 const REALERT_HOURS: i64 = 12;
 
@@ -441,74 +440,21 @@ async fn sample(state: &SharedState, store: &mut Store) {
     let now = chrono::Utc::now().timestamp();
     let sandbox_ns = crate::sandbox::namespace();
 
-    let vmis: Vec<(String, String)> =
-        Api::<crate::kube::types::VirtualMachineInstance>::all(client.clone())
-            .list(&ListParams::default())
-            .await
-            .map(|l| {
-                l.items
-                    .into_iter()
-                    .filter(|v| {
-                        v.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Running")
-                    })
-                    .filter_map(|v| Some((v.metadata.namespace?, v.metadata.name?)))
-                    .filter(|(ns, _)| *ns != sandbox_ns)
-                    .collect()
-            })
-            .unwrap_or_default();
+    let vmis: Vec<(String, String)> = kube
+        .list_all_vmis()
+        .await
+        .map(|l| {
+            l.into_iter()
+                .filter(|v| v.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Running"))
+                .filter_map(|v| Some((v.metadata.namespace?, v.metadata.name?)))
+                .filter(|(ns, _)| *ns != sandbox_ns)
+                .collect()
+        })
+        .unwrap_or_default();
 
-    // Guest filesystems: a rotating slice of VMs per tick (each read is a guest exec).
-    if !vmis.is_empty() {
-        let start = store.fs_offset % vmis.len();
-        let slice: Vec<(String, String)> = vmis
-            .iter()
-            .cycle()
-            .skip(start)
-            .take(FS_PER_TICK.min(vmis.len()))
-            .cloned()
-            .collect();
-        store.fs_offset = (start + slice.len()) % vmis.len();
-        let readings: Vec<_> = stream::iter(slice)
-            .map(|(ns, vm)| {
-                let kube = kube.clone();
-                async move {
-                    let r = tokio::time::timeout(
-                        Duration::from_secs(20),
-                        kube.guest_filesystem_metrics(&ns, &vm),
-                    )
-                    .await;
-                    (ns, vm, r)
-                }
-            })
-            .buffer_unordered(5)
-            .collect()
-            .await;
-        let mut prom = false;
-        for (ns, vm, r) in readings {
-            let Ok(Ok(resp)) = r else { continue };
-            let mounts = if resp.mounts.is_empty() {
-                &resp.prometheus_mounts
-            } else {
-                &resp.mounts
-            };
-            prom |= resp.mounts.is_empty() && !resp.prometheus_mounts.is_empty();
-            for m in mounts.iter().filter(|m| m.size_bytes > 0) {
-                let key = format!("{ns}/{vm}|{}", m.mount);
-                push(
-                    &mut store.fs,
-                    key.clone(),
-                    now,
-                    m.used_bytes as f64 / m.size_bytes as f64,
-                );
-                store.fs_size.insert(key, m.size_bytes);
-            }
-        }
-        store.source = if prom {
-            "prometheus".into()
-        } else {
-            "guest-agent".into()
-        };
-    }
+    // Guest filesystem fill forecasts need a guest-agent filesystem reading, which Kairon does
+    // not expose yet; `store.fs` stays empty until it does.
+    store.source = "none".into();
 
     // VM memory from the metrics pipeline.
     let mems: Vec<_> = stream::iter(vmis.iter().take(MEM_PER_TICK).cloned())
@@ -614,8 +560,8 @@ fn split_target(t: &str) -> (String, String) {
 
 /// The PVC behind a VM's first persistent disk, if any.
 async fn root_pvc(client: &kube::Client, ns: &str, vm: &str) -> Option<String> {
-    let v = Api::<crate::kube::types::VirtualMachine>::namespaced(client.clone(), ns)
-        .get(vm)
+    let v = crate::kube::KubeClient::from_client(client.clone())
+        .get_vm(ns, vm)
         .await
         .ok()?;
     let j = serde_json::to_value(&v).ok()?;
@@ -702,29 +648,19 @@ async fn drain_proposal(ctx: &ToolCtx, node: &str, reason: &Value) -> Option<Str
             .await
             .ok()?;
     let client = ctx.kube.client();
-    let vmis = Api::<crate::kube::types::VirtualMachineInstance>::all(client.clone())
+    let machines = Api::<crate::kairon::Machine>::all(client.clone())
         .list(&ListParams::default())
         .await
         .ok()?;
-    let caps = crate::kube::migration_guard::ClusterMigrationCaps::from_env();
     let mut skipped = Vec::new();
-    for vmi in vmis
+    for m in machines
         .items
         .iter()
-        .filter(|v| v.status.as_ref().and_then(|s| s.node_name.as_deref()) == Some(node))
+        .filter(|m| m.node() == Some(node))
         .take(10)
     {
-        let (Some(ns), Some(name)) = (vmi.metadata.namespace.clone(), vmi.metadata.name.clone())
-        else {
-            continue;
-        };
-        let Ok(vm) = Api::<crate::kube::types::VirtualMachine>::namespaced(client.clone(), &ns)
-            .get(&name)
-            .await
-        else {
-            continue;
-        };
-        if !crate::kube::migration_guard::evaluate_eligibility(&vm, Some(vmi), caps).eligible {
+        let (ns, name) = (m.namespace().to_string(), m.name().to_string());
+        if !crate::kube::migration_guard::evaluate_machine(m).eligible {
             skipped.push(format!("{ns}/{name}"));
             continue;
         }

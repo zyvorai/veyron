@@ -140,23 +140,23 @@ SCRIPTS — Kubernetes cluster (once per cluster; needs admin kubeconfig)
 --------------------------------------------------------------------------------
 
 === install-cluster.sh ===
-  Bootstrap Cilium, KubeVirt, CDI (product-specific flags — see CLUSTER_SETUP.txt).
+  Bootstrap Cilium and metrics-server (product-specific flags — see CLUSTER_SETUP.txt).
 
   export KUBECONFIG=/path/to/admin/kubeconfig
   ./install-cluster.sh
   ./install-cluster.sh --help
 
-  Skip flags (examples): PRODUCT_SKIP_CDI=1  PRODUCT_SKIP_KUBEVIRT=1
+  Skip flags (examples): PRODUCT_SKIP_CILIUM=1  PRODUCT_SKIP_METRICS_SERVER=1
   See CLUSTER_SETUP.txt for full list.
 
 === apply-cluster-network.sh ===
-  Cilium egress / network bootstrap for virt-launcher and platform pods.
+  Cilium egress / network bootstrap for platform pods.
 
   ./apply-cluster-network.sh
   VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP=1 ./apply-cluster-network.sh   (skip)
 
 === test-cluster.sh ===
-  Verify kubectl, KubeVirt, CDI, and API reachability.
+  Verify kubectl, Kairon, and API reachability.
 
   ./test-cluster.sh
   ./test-cluster.sh --help

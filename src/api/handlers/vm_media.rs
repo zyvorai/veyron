@@ -35,13 +35,6 @@ async fn eject_cdrom(
     State(state): State<SharedState>,
     Path((ns, vm, cdrom)): Path<(String, String, String)>,
 ) -> Reply {
-    if !crate::api::vm_backend::is_kairon() {
-        return Err(fail(
-            StatusCode::NOT_IMPLEMENTED,
-            "KAIRON_REQUIRED",
-            "install media is a Kairon Machine feature; KubeVirt VMs keep their cdrom disks in spec",
-        ));
-    }
     let client = { state.read().await.client().client() };
     let api = Api::<Machine>::namespaced(client, &ns);
     let internal = |e: kube::Error| fail(StatusCode::BAD_GATEWAY, "EJECT_FAILED", e.to_string());

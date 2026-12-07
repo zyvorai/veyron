@@ -32,7 +32,7 @@ async fn serve(State(mock): State<Mock>, req: Request) -> Response {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
     if method == Method::GET && path == "/api/v1/namespaces/tenant-test" {
-        return Json(json!({"apiVersion":"v1","kind":"Namespace","metadata":{"name":"tenant-test","labels":{"veyron.io/tenant":"test","veyron.io/vm-backend":veyron::api::vm_backend::selected().as_str()}}})).into_response();
+        return Json(json!({"apiVersion":"v1","kind":"Namespace","metadata":{"name":"tenant-test","labels":{"veyron.io/tenant":"test","veyron.io/vm-backend":veyron::api::vm_backend::BACKEND}}})).into_response();
     }
     if method == Method::GET && path.ends_with("/resourcequotas/tenant-quota") {
         return Json(json!({"apiVersion":"v1","kind":"ResourceQuota","metadata":{"name":"tenant-quota"},"spec":{"hard":{"limits.cpu":"10","limits.memory":"64Gi","requests.nvidia.com/gpu":"0","count/virtualmachines.kubevirt.io":"1","count/machines.kairon.zyvor.dev":"1"}}})).into_response();

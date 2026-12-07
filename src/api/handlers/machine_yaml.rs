@@ -223,12 +223,6 @@ mod routes {
         if !valid_k8s_name(ns) || !valid_k8s_name(name) {
             return Err(err(StatusCode::BAD_REQUEST, "invalid namespace or name"));
         }
-        if !crate::api::vm_backend::is_kairon() {
-            return Err(err(
-                StatusCode::NOT_IMPLEMENTED,
-                "YAML editing is implemented for Kairon Machines only; the KubeVirt backend has no server-side dry-run path here",
-            ));
-        }
         let c = state.read().await.kube_client.client();
         Ok(Api::namespaced(c, ns))
     }

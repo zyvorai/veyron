@@ -711,7 +711,6 @@ mod http {
     }
 
     async fn probe_relay(c: &Ctx, nodes: &[NodeFacts]) -> RelayProbe {
-        #[cfg(feature = "kairon")]
         {
             if !crate::kairon::relay::relay_configured() {
                 return RelayProbe::NotConfigured;
@@ -729,11 +728,6 @@ mod http {
                 Ok(Err(e)) => RelayProbe::Failed(format!("{e:#}").chars().take(160).collect()),
                 Err(_) => RelayProbe::Failed("timed out".into()),
             }
-        }
-        #[cfg(not(feature = "kairon"))]
-        {
-            let _ = (c, nodes);
-            RelayProbe::NotConfigured
         }
     }
 

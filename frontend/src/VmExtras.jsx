@@ -37,34 +37,11 @@ function Report({ data }) {
   });
 }
 
-/** Issues/checks lists from doctor or fix-plan, whichever key the guest runtime used. */
-function issuesOf(d) {
-  if (!d || typeof d !== 'object') return [];
-  const list = d.findings || d.issues || d.checks || d.steps || d.actions || [];
-  return Array.isArray(list) ? list : [];
-}
-
-function IssueList({ items }) {
-  return items.slice(0, 12).map((it, i) => {
-    const text = typeof it === 'string' ? it : it.title || it.name || it.message || it.description || it.summary || JSON.stringify(it);
-    const sev = typeof it === 'object' ? it.severity || it.status || (it.pass === false ? 'fail' : it.pass ? 'pass' : '') : '';
-    return (
-      <div className="ops-row" key={i}>
-        <span>{text}</span>
-        {sev && <small className="mono">{String(sev)}</small>}
-      </div>
-    );
-  });
-}
-
 export function VmGuest({ row }) {
   const ns = row.ns || 'default';
   const name = row.name;
   const [status, setStatus] = useState(null);
   const [fs, setFs] = useState(null);
-  const [reports, setReports] = useState({});
-  const [plan, setPlan] = useState(null);
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [statusErr, setStatusErr] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -74,8 +51,6 @@ export function VmGuest({ row }) {
     setStatus(null);
     setStatusErr(null);
     setFs(null);
-    setReports({});
-    setPlan(null);
     setErr('');
     (async () => {
       let stErr = null;
@@ -90,19 +65,6 @@ export function VmGuest({ row }) {
       setStatusErr(stErr);
       setStatus(st || {});
       setFs(f);
-      if (!(st?.connected || st?.guest_agent_connected)) return;
-      const keys = ['doctor', 'metrics', 'migrateScore', 'evidence'];
-      const fns = [api.guestDoctor, api.guestMetrics, api.guestMigrateScore, api.guestEvidence];
-      await Promise.all(
-        keys.map(async (k, i) => {
-          try {
-            const v = await fns[i](ns, name);
-            if (!cancelled) setReports((r) => ({ ...r, [k]: { v } }));
-          } catch (e) {
-            if (!cancelled) setReports((r) => ({ ...r, [k]: { err: e.message || String(e) } }));
-          }
-        }),
-      );
     })();
     return () => {
       cancelled = true;
@@ -112,7 +74,6 @@ export function VmGuest({ row }) {
   if (!status) return <div className="ops"><small className="ops-hint">Checking the guest runtime…</small></div>;
   const vm = guestViewModel(status, row, statusErr);
   const connected = vm.connected;
-  const block = (k) => reports[k];
 
   return (
     <div className="ops">
@@ -161,58 +122,9 @@ export function VmGuest({ row }) {
         )}
       </div>
 
-      {connected && (
-        <>
-          <div className="ops-block">
-            <h4>
-              <Stethoscope size={13} /> Doctor
-            </h4>
-            {block('doctor')?.err ? (
-              <div className="ops-err">{block('doctor').err}</div>
-            ) : block('doctor') ? (
-              issuesOf(block('doctor').v).length ? <IssueList items={issuesOf(block('doctor').v)} /> : <Report data={block('doctor').v} />
-            ) : (
-              <small className="ops-hint">Running checks…</small>
-            )}
-            <div className="ops-acts" style={{ marginTop: 8 }}>
-              <button
-                className="btn sm secondary"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setErr('');
-                  try {
-                    setPlan(await api.guestFixPlan(ns, name));
-                  } catch (e) {
-                    setErr(e.message || String(e));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                <Wrench size={12} /> {busy ? 'Planning…' : 'Build fix plan'}
-              </button>
-            </div>
-            {plan && (issuesOf(plan).length ? <IssueList items={issuesOf(plan)} /> : <Report data={plan} />)}
-          </div>
-          {[
-            ['metrics', 'Guest metrics'],
-            ['migrateScore', 'Migration readiness'],
-            ['evidence', 'Evidence'],
-          ].map(([k, title]) => (
-            <div className="ops-block" key={k}>
-              <h4>{title}</h4>
-              {block(k)?.err ? (
-                <div className="ops-err">{block(k).err}</div>
-              ) : block(k) ? (
-                <Report data={block(k).v} />
-              ) : (
-                <small className="ops-hint">Loading…</small>
-              )}
-            </div>
-          ))}
-        </>
-      )}
+      <div className="ops-block">
+        <small className="ops-hint">Guest doctor, evidence and metrics are not available on Kairon; use Run command to inspect the guest.</small>
+      </div>
     </div>
   );
 }
@@ -223,12 +135,9 @@ export function VmDisks({ row, onDone }) {
   const name = row.name;
   const [volumes, setVolumes] = useState(null);
   const [migrations, setMigrations] = useState(null);
-  const [defaults, setDefaults] = useState(null);
-  const [disk, setDisk] = useState({ size: '', sc: '', bus: '' });
   const [attach, setAttach] = useState({ volume: '', pvc: '' });
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
-  const [note, setNote] = useState('');
 
   const refresh = async () => {
     const [v, m] = await Promise.all([
@@ -243,14 +152,10 @@ export function VmDisks({ row, onDone }) {
     let cancelled = false;
     setVolumes(null);
     setMigrations(null);
-    setNote('');
     setErr('');
     (async () => {
       await refresh();
-      const d = await api.dataDiskDefaults(ns, name).catch(() => null);
-      if (cancelled || !d) return;
-      setDefaults(d);
-      setDisk({ size: String(d.default_size_gi || 10), sc: d.storage_class || d.storage_classes?.[0] || '', bus: d.suggested_bus || 'virtio' });
+      if (cancelled) return;
     })();
     return () => {
       cancelled = true;
@@ -306,57 +211,6 @@ export function VmDisks({ row, onDone }) {
           ))
         ) : (
           <small className="ops-hint">{row.status === 'Running' ? 'No volume status reported.' : 'Disk status appears once the VM runs.'}</small>
-        )}
-        {defaults && (
-          <>
-            <small className="ops-hint" style={{ marginTop: 12 }}>
-              Add a new blank data disk ({defaults.suggested_disk_name}, formatted {defaults.suggested_filesystem || 'by you'}
-              {defaults.suggested_mount_path ? ` at ${defaults.suggested_mount_path}` : ''}).
-            </small>
-            <div className="ops-fields">
-              <label>
-                Size (GiB)
-                <input value={disk.size} onChange={(e) => setDisk({ ...disk, size: e.target.value })} inputMode="numeric" />
-              </label>
-              <label>
-                Storage class
-                <select value={disk.sc} onChange={(e) => setDisk({ ...disk, sc: e.target.value })}>
-                  {(defaults.storage_classes || []).map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <button
-              className="btn sm primary"
-              disabled={!!busy}
-              onClick={async () => {
-                const size = parseInt(disk.size, 10);
-                if (!(size > 0)) {
-                  setErr('Disk size must be a whole number of GiB');
-                  return;
-                }
-                if (!(await askConfirm({ title: 'Please confirm', message: `Create a ${size} GiB ${disk.sc} disk and attach it to ${name}?`, confirmLabel: 'Create' }))) return;
-                run('Add data disk', async () => {
-                  const r = await api.addDataDisk(ns, name, {
-                    size_gi: size,
-                    storage_class: disk.sc || undefined,
-                    bus: disk.bus || undefined,
-                    disk_name: defaults.suggested_disk_name,
-                    pvc_name: defaults.suggested_pvc_name,
-                    mount_path: defaults.suggested_mount_path || undefined,
-                    filesystem: defaults.suggested_filesystem || undefined,
-                  });
-                  setNote(r?.guest_init?.summary || r?.message || 'Disk added.');
-                });
-              }}
-            >
-              {busy === 'Add data disk' ? 'Adding…' : 'Add data disk'}
-            </button>
-            {note && <small className="ops-hint" style={{ marginTop: 8 }}>{note}</small>}
-          </>
         )}
         <small className="ops-hint" style={{ marginTop: 12 }}>Hot-plug an existing claim into the running VM.</small>
         <div className="ops-fields">

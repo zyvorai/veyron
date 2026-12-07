@@ -1,12 +1,12 @@
 # Kairon-first audit
 
-Veyron grew up on KubeVirt. Kairon is now the VM engine (default backend), so every read of a
-KubeVirt object (`VirtualMachine`, `VirtualMachineInstance`, `VirtualMachineInstanceMigration`,
-CDI `DataVolume`, `virt-launcher` pods, `virt-handler`) either shows zeros on a Kairon install or
-must be converted. Owner decision: KubeVirt support is to be removed entirely; this audit
-classifies each touchpoint as **converted** (done in this change), **delete** (KubeVirt-only,
-to be removed in the removal stage) or **left** (still reads KubeVirt, listed with its Kairon
-equivalent).
+Veyron grew up on KubeVirt. KubeVirt and CDI support has been removed (branch
+`refactor/remove-kubevirt`): Veyron is Kairon-only (Kairon control plane `kairon.zyvor.dev`
+Machines on the FluxVM runtime). This page is the historical record of the audit that classified
+each KubeVirt touchpoint (`VirtualMachine`, `VirtualMachineInstance`,
+`VirtualMachineInstanceMigration`, CDI `DataVolume`, `virt-launcher` pods, `virt-handler`) as
+**converted** (done in the earlier change), **delete** or **left**. Rows marked "removed in
+refactor/remove-kubevirt" were the KubeVirt-only ones.
 
 Scope counted: 104 files in `src/api/handlers`, 62 Rust files that call a KubeVirt accessor
 (`list_vms_for_scope`, `list_vms`, `list_all_vms`, `get_vm`, `list_vmis*`, `get_vmi`), ~35 more
@@ -37,24 +37,23 @@ the projection; they go through `vm_backend::VmBackend`.
 | copilot advisors (node, forecast, gitops, performance, backup, security sentinel, cilium, compliance, briefing, cost, scheduling, SLO, search, storage doctor, velero DR, doctor, guest inspector, network lens), soc collect/detections/asm, copilot dispatch | `list_vms_for_scope` / `get_vm` | yes (accessor) | converted |
 | tenant_admission, handlers/vm.rs (CLI list/get), handlers/gitops, observability | `list_vms`/`list_all_vms`/`get_vm` | yes (accessor) | converted (read-only) |
 | VM list, topology, namespaces, costs, quotas, compliance, guest fs, snapshots, migrations list | Machines | yes (earlier PRs) | done |
-| handlers/migrations (create/cancel VMIM) | `VirtualMachineInstanceMigration` | create/cancel: no | delete; Kairon uses `MachineMigration` via `VmBackend::migrate` / `cancel_migration` |
-| copilot/migration_advisor | VMIM list | no | delete or rewrite on `MachineMigration` |
-| ai/predictive `drain_proposal`, ai/policy, ai/models, ai/intent (`Api<VirtualMachine>` get/patch) | KubeVirt VM objects | no | left: writes/patches need Machine equivalents (`VmBackend`) |
-| ai/incidents + predictive launcher-pod restart signals (`kubevirt.io=virt-launcher`) | virt-launcher pods | no (empty on Kairon, no pod per VM) | delete; Kairon equivalent: Machine `status.conditions` and kairon-node health |
-| handlers/backups (VirtualMachineSnapshot, non-Kairon branch) | KubeVirt snapshots | Kairon branch exists | delete KubeVirt branch |
-| handlers/dr (`Api<VirtualMachine>` at 250, 338), backup/verify, handlers/backup.rs | KubeVirt VM objects | partial | left: DR restore targets |
-| handlers/images, machine_images, import_* | CDI DataVolume | Kairon branch (MachineImage) | delete CDI branch |
-| handlers/gpus, kube/gpu_inventory, vGPU | KubeVirt hostDevices | no | delete; Kairon equivalent: DRA `deviceClaims` |
-| handlers/guest_ops, windows, vm_rdp, vm_internet, vm_data_disk, guestkit_client | virt-launcher pod exec/selector | Kairon relay paths exist | delete pod-exec path |
-| handlers/logs, feature_context, opencost (virt-launcher pod joins) | virt-launcher pods | no | delete / rewrite on Machine labels |
-| sandbox/kubevirt.rs | KubeVirt sandboxes | Kairon sandbox exists | delete |
-| snapshots (crds, restore, manager, types), operator_crds, multi_cluster, config/*, kube/converter, kube/types | KubeVirt CRD types and converters | n/a | delete with the KubeVirt arm |
+| handlers/migrations (create/cancel VMIM) | `VirtualMachineInstanceMigration` | create/cancel: no | delete; Kairon uses `MachineMigration` via `VmBackend::migrate` / `cancel_migration` (removed in refactor/remove-kubevirt) |
+| copilot/migration_advisor | VMIM list | no | delete or rewrite on `MachineMigration` (removed in refactor/remove-kubevirt) |
+| ai/predictive `drain_proposal`, ai/policy, ai/models, ai/intent (`Api<VirtualMachine>` get/patch) | KubeVirt VM objects | no | left: writes/patches need Machine equivalents (`VmBackend`) (removed in refactor/remove-kubevirt) |
+| ai/incidents + predictive launcher-pod restart signals (`kubevirt.io=virt-launcher`) | virt-launcher pods | no (empty on Kairon, no pod per VM) | delete; Kairon equivalent: Machine `status.conditions` and kairon-node health (removed in refactor/remove-kubevirt) |
+| handlers/backups (VirtualMachineSnapshot, non-Kairon branch) | KubeVirt snapshots | Kairon branch exists | delete KubeVirt branch (removed in refactor/remove-kubevirt) |
+| handlers/dr (`Api<VirtualMachine>` at 250, 338), backup/verify, handlers/backup.rs | KubeVirt VM objects | partial | left: DR restore targets (removed in refactor/remove-kubevirt) |
+| handlers/images, machine_images, import_* | CDI DataVolume | Kairon branch (MachineImage) | delete CDI branch (removed in refactor/remove-kubevirt) |
+| handlers/gpus, kube/gpu_inventory, vGPU | KubeVirt hostDevices | no | delete; Kairon equivalent: DRA `deviceClaims` (removed in refactor/remove-kubevirt) |
+| handlers/guest_ops, windows, vm_rdp, vm_internet, vm_data_disk, guestkit_client | virt-launcher pod exec/selector | Kairon relay paths exist | delete pod-exec path (removed in refactor/remove-kubevirt) |
+| handlers/logs, feature_context, opencost (virt-launcher pod joins) | virt-launcher pods | no | delete / rewrite on Machine labels (removed in refactor/remove-kubevirt) |
+| sandbox/kubevirt.rs | KubeVirt sandboxes | Kairon sandbox exists | delete (removed in refactor/remove-kubevirt) |
+| snapshots (crds, restore, manager, types), operator_crds, multi_cluster, config/*, kube/converter, kube/types | KubeVirt CRD types and converters | n/a | delete with the KubeVirt arm (removed in refactor/remove-kubevirt) |
 | MCP tools (`src/mcp`) | go through `ToolCtx.kube` -> accessors above | yes | converted |
 
-## Not changed in this change (removal stage)
+## Removal stage
 
-Everything marked "delete" or "left" above, the `kairon` cargo feature (213 `cfg` sites), the
-`BackendKind::KubeVirt` arm and `VEYRON_VM_BACKEND=kubevirt`, the Go operator
-(`operator/`), chart RBAC/CRD/values, `deploy/`, `scripts/` KubeVirt install and preflight
-steps, `examples/windows-kubevirt-gitops`, and docs. These need a dedicated, reviewable PR:
-the touch set is ~1400 `kubevirt` mentions in ~200 files.
+Everything marked "delete" or "left" above was removed in `refactor/remove-kubevirt`, together
+with the `BackendKind::KubeVirt` arm and `VEYRON_VM_BACKEND=kubevirt`, the KubeVirt install and
+preflight steps, and the KubeVirt docs and monitoring rules. The rows still describe the state
+before removal.

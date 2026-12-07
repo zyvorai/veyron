@@ -5,14 +5,14 @@
 //!
 //! Craft VMs for KubeVirt with Rust power.
 //!
-//! Veyron provides a CLI and library for managing KubeVirt virtual machines
+//! Veyron provides a CLI and library for managing Kairon virtual machines (Machines on FluxVM)
 //! on Kubernetes clusters. It handles VM configuration, template management,
 //! snapshots, backups, monitoring, and more.
 //!
 //! ## Quick Start (Library Usage)
 //!
 //! ```
-//! use veyron::{VMConfigBuilder, vm_config_to_kubevirt, to_yaml};
+//! use veyron::{VMConfigBuilder, machine_from_config, to_yaml};
 //!
 //! // Build a VM configuration
 //! let config = VMConfigBuilder::new("web-server")
@@ -24,8 +24,8 @@
 //!     .label("app", "nginx")
 //!     .build();
 //!
-//! // Convert to KubeVirt manifest
-//! let vm = vm_config_to_kubevirt(&config).unwrap();
+//! // Convert to a Kairon Machine manifest
+//! let machine = machine_from_config(&config).unwrap();
 //!
 //! // Serialize to YAML
 //! let yaml = to_yaml(&config).unwrap();
@@ -88,7 +88,6 @@ pub mod sandbox;
 pub mod operator_crds;
 
 // Kairon VM platform CRDs (kairon.zyvor.dev)
-#[cfg(feature = "kairon")]
 pub mod kairon;
 
 // Features ported from v9s
@@ -115,7 +114,7 @@ pub mod topology;
 
 // Convenience re-exports for public API
 pub use config::{VMConfig, VMConfigBuilder};
-pub use kube::converter::vm_config_to_kubevirt;
+pub use kairon::machine_from_config;
 pub use output::{OutputFormat, format_output, to_json, to_yaml};
 pub use utils::{
     VeyronError, format_bytes, generate_id, parse_cpu_nanocores, parse_memory_bytes,
@@ -268,18 +267,6 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::vm::handle_unpause(name, &cli.namespace).await?;
         }
 
-        Commands::GuestFreeze { name } => {
-            handlers::vm::handle_guest_freeze(name, &cli.namespace).await?;
-        }
-
-        Commands::GuestUnfreeze { name } => {
-            handlers::vm::handle_guest_unfreeze(name, &cli.namespace).await?;
-        }
-
-        Commands::GuestSoftreboot { name } => {
-            handlers::vm::handle_guest_softreboot(name, &cli.namespace).await?;
-        }
-
         Commands::VolumeAdd {
             name,
             volume_name,
@@ -312,36 +299,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::vm::handle_cordon(node, true).await?;
         }
 
-        Commands::Console { name } => {
-            handlers::vm::handle_console(name, &cli.namespace).await?;
-        }
-
         Commands::Ssh { name, user } => {
             handlers::vm::handle_ssh(name, user, &cli.namespace).await?;
-        }
-
-        Commands::SshKeyInject {
-            name,
-            public_key_file,
-            public_key,
-            guest_user,
-            secret_name,
-            config_drive,
-        } => {
-            handlers::vm::handle_ssh_key_inject(
-                name,
-                &cli.namespace,
-                public_key_file,
-                public_key,
-                guest_user,
-                secret_name,
-                config_drive,
-            )
-            .await?;
-        }
-
-        Commands::Vnc { name } => {
-            handlers::vm::handle_vnc(name, &cli.namespace).await?;
         }
 
         Commands::Logs { name, follow, tail } => {
@@ -357,7 +316,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             disk_size,
             output,
             format,
-            kubevirt,
+            machine,
         } => {
             handlers::vm::handle_generate(
                 name,
@@ -368,7 +327,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 disk_size,
                 output,
                 format,
-                kubevirt,
+                machine,
                 &cli.namespace,
             )?;
         }
@@ -426,9 +385,9 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Export {
             name,
             output,
-            kubevirt,
+            machine,
         } => {
-            handlers::vm::handle_export(name, output, kubevirt, &cli.namespace).await?;
+            handlers::vm::handle_export(name, output, machine, &cli.namespace).await?;
         }
 
         Commands::Wizard { name } => {
@@ -722,28 +681,6 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         } => {
             handlers::backup::handle_migration_list(all_namespaces, state, output, &cli.namespace)
                 .await?;
-        }
-
-        Commands::HAConfig {
-            vm,
-            enable,
-            disable,
-            priority,
-            eviction_strategy,
-        } => {
-            handlers::backup::handle_ha_config(
-                vm,
-                enable,
-                disable,
-                priority,
-                eviction_strategy,
-                &cli.namespace,
-            )
-            .await?;
-        }
-
-        Commands::HAStatus { vm, output } => {
-            handlers::backup::handle_ha_status(vm, output, &cli.namespace)?;
         }
 
         Commands::EvacuateNode {
@@ -1405,9 +1342,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                         "pause",
                         "unpause",
                         "resize",
-                        "console",
                         "ssh",
-                        "vnc",
                         "logs",
                         "status",
                         "clone",
@@ -1475,13 +1410,11 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                     ],
                 ),
                 (
-                    "Migration & HA",
+                    "Migration",
                     vec![
                         "migrate",
                         "migration-status",
                         "migration-list",
-                        "ha-config",
-                        "ha-status",
                         "evacuate-node",
                         "evacuation-status",
                     ],
@@ -1653,10 +1586,6 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::vm::handle_doctor(&cli.namespace).await?;
         }
 
-        Commands::Agent { command } => {
-            handlers::agent::handle_agent(command, &cli.namespace).await?;
-        }
-
         Commands::AuthUser { command } => {
             handlers::users::handle_auth_user(command, &cli.namespace).await?;
         }
@@ -1800,14 +1729,6 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         // ========== IMPORT ==========
-        Commands::Import {
-            file,
-            start,
-            dry_run,
-        } => {
-            handlers::vm::handle_import(file, start, dry_run, &cli.namespace).await?;
-        }
-
         // ========== EVENTS, NODES, PODS (TOP-LEVEL) ==========
         Commands::EventsList { limit, output } => {
             handlers::vm::handle_events_list(limit, output, &cli.namespace).await?;

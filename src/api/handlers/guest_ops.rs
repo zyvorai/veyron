@@ -57,37 +57,10 @@ async fn vm_logs(
 ) -> impl IntoResponse {
     let tail = q.tail.unwrap_or(500).min(10_000);
     let kube = { state.read().await.kube_client.clone() };
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        return match crate::api::kairon_ops::runtime_logs(&kube, &ns, &name, tail).await {
-            Ok(text) => (StatusCode::OK, text).into_response(),
-            Err(e) => (StatusCode::BAD_GATEWAY, format!("runtime logs: {e:#}")).into_response(),
-        };
-    }
-    use k8s_openapi::api::core::v1::Pod;
-    use kube::api::{Api, ListParams, LogParams};
-    let pods: Api<Pod> = Api::namespaced(kube.client(), &ns);
-    let lp = ListParams::default().labels(&format!("{}={name}", crate::kube::VM_NAME_LABEL));
-    let pod = match pods.list(&lp).await {
-        Ok(list) => list.items.into_iter().find_map(|p| p.metadata.name),
-        Err(e) => return (StatusCode::BAD_GATEWAY, format!("list pods: {e}")).into_response(),
-    };
-    let Some(pod) = pod else {
-        return (
-            StatusCode::NOT_FOUND,
-            format!("VM '{name}' has no virt-launcher pod (is it running?)"),
-        )
-            .into_response();
-    };
-    let params = LogParams {
-        container: Some("compute".to_string()),
-        tail_lines: Some(i64::from(tail)),
-        ..Default::default()
-    };
-    match pods.logs(&pod, &params).await {
+    return match crate::api::kairon_ops::runtime_logs(&kube, &ns, &name, tail).await {
         Ok(text) => (StatusCode::OK, text).into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, format!("pod logs: {e}")).into_response(),
-    }
+        Err(e) => (StatusCode::BAD_GATEWAY, format!("runtime logs: {e:#}")).into_response(),
+    };
 }
 
 /// Run a `/bin/sh -c "<script>"` in the guest via GuestKit.
@@ -99,11 +72,7 @@ async fn guest_sh(
     script: &str,
 ) -> anyhow::Result<serde_json::Value> {
     let params = serde_json::json!({ "path": "/bin/sh", "arg": ["-c", script] });
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        return crate::api::kairon_ops::guest_exec(kube, ns, name, &params).await;
-    }
-    kube.guest_exec_via_guestkit(ns, name, params).await
+    return crate::api::kairon_ops::guest_exec(kube, ns, name, &params).await;
 }
 
 #[cfg(feature = "web")]
@@ -113,17 +82,9 @@ async fn pre_patch_snapshot(
     name: &str,
     snap_name: &str,
 ) -> anyhow::Result<()> {
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        return crate::api::kairon_ops::create_snapshot(kube, ns, name, Some(snap_name))
-            .await
-            .map(|_| ());
-    }
-    let _ = kube;
-    let mgr = crate::snapshots::SnapshotManager::new(ns).await?;
-    let cfg = crate::snapshots::SnapshotConfig::new(name, snap_name)
-        .with_description("pre-patch snapshot");
-    mgr.create_snapshot(&cfg).await.map(|_| ())
+    return crate::api::kairon_ops::create_snapshot(kube, ns, name, Some(snap_name))
+        .await
+        .map(|_| ());
 }
 
 #[cfg(feature = "web")]
@@ -160,33 +121,8 @@ async fn guest_patch(
     // structured packages.updates + packages.install RPCs instead.
     let result = if let Some(script) = req.command.as_deref() {
         guest_sh(&kube, &ns, &name, script).await
-    } else if crate::api::vm_backend::is_kairon() {
-        guest_sh(&kube, &ns, &name, QGA_PATCH_SCRIPT).await
     } else {
-        match kube.guest_packages_updates(&ns, &name).await {
-            Ok(updates) => {
-                let packages: Vec<String> = updates
-                    .get("packages")
-                    .and_then(|p| p.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_str().map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if packages.is_empty() {
-                    Ok(serde_json::json!({ "message": "no updates available", "updates": updates }))
-                } else {
-                    kube.guest_packages_install(
-                        &ns,
-                        &name,
-                        serde_json::json!({ "packages": packages }),
-                    )
-                    .await
-                }
-            }
-            Err(e) => Err(e),
-        }
+        guest_sh(&kube, &ns, &name, QGA_PATCH_SCRIPT).await
     };
     match result {
         Ok(result) => (
@@ -202,22 +138,14 @@ async fn guest_patch(
 }
 
 /// Thin-provisioning reclaim: `fstrim -av` in the guest returns freed space to
-/// the underlying (thin) storage. Uses GuestKit's structured `storageTrim` RPC
-/// — NOT shell exec (`guest_sh`/`guestkit.exec`), which GuestKit's default
-/// policy disables ("capability denied: shell exec disabled by policy"),
-/// making the previous implementation permanently non-functional.
+/// the underlying (thin) storage, run through the node relay.
 #[cfg(feature = "web")]
 async fn disk_reclaim(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
 ) -> impl IntoResponse {
     let kube = { state.read().await.kube_client.clone() };
-    let result = if crate::api::vm_backend::is_kairon() {
-        guest_sh(&kube, &ns, &name, "fstrim -av").await
-    } else {
-        kube.guest_storage_trim(&ns, &name, serde_json::json!({}))
-            .await
-    };
+    let result = guest_sh(&kube, &ns, &name, "fstrim -av").await;
     match result {
         Ok(result) => (
             StatusCode::OK,
@@ -249,34 +177,23 @@ async fn file_put(
     Path((ns, name)): Path<(String, String)>,
     Json(req): Json<FilePutRequest>,
 ) -> impl IntoResponse {
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        use base64::Engine as _;
-        if !req.path.starts_with('/') {
-            return (StatusCode::BAD_REQUEST, "path must be absolute").into_response();
-        }
-        let data = match base64::engine::general_purpose::STANDARD.decode(&req.content_base64) {
-            Ok(d) => d,
-            Err(e) => {
-                return (StatusCode::BAD_REQUEST, format!("content_base64: {e}")).into_response();
-            }
-        };
-        let kube = { state.read().await.kube_client.clone() };
-        return match crate::api::kairon_ops::put_file(&kube, &ns, &name, &req.path, &data, req.mode)
-            .await
-        {
-            Ok(()) => {
-                Json(serde_json::json!({"path": req.path, "bytes": data.len()})).into_response()
-            }
-            Err(e) => (relay_status(&e), format!("put file: {e:#}")).into_response(),
-        };
+    use base64::Engine as _;
+    if !req.path.starts_with('/') {
+        return (StatusCode::BAD_REQUEST, "path must be absolute").into_response();
     }
-    let _ = (&state, &ns, &name, &req);
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        "guest file transfer requires the Kairon backend",
-    )
-        .into_response()
+    let data = match base64::engine::general_purpose::STANDARD.decode(&req.content_base64) {
+        Ok(d) => d,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, format!("content_base64: {e}")).into_response();
+        }
+    };
+    let kube = { state.read().await.kube_client.clone() };
+    return match crate::api::kairon_ops::put_file(&kube, &ns, &name, &req.path, &data, req.mode)
+        .await
+    {
+        Ok(()) => Json(serde_json::json!({"path": req.path, "bytes": data.len()})).into_response(),
+        Err(e) => (relay_status(&e), format!("put file: {e:#}")).into_response(),
+    };
 }
 
 #[cfg(feature = "web")]
@@ -285,31 +202,22 @@ async fn file_get(
     Path((ns, name)): Path<(String, String)>,
     Json(req): Json<FileGetRequest>,
 ) -> impl IntoResponse {
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        use base64::Engine as _;
-        let kube = { state.read().await.kube_client.clone() };
-        return match crate::api::kairon_ops::get_file(&kube, &ns, &name, &req.path).await {
-            Ok((data, mode)) => Json(serde_json::json!({
-                "path": req.path,
-                "mode": mode,
-                "bytes": data.len(),
-                "content_base64": base64::engine::general_purpose::STANDARD.encode(&data),
-            }))
-            .into_response(),
-            Err(e) => (relay_status(&e), format!("get file: {e:#}")).into_response(),
-        };
-    }
-    let _ = (&state, &ns, &name, &req);
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        "guest file transfer requires the Kairon backend",
-    )
-        .into_response()
+    use base64::Engine as _;
+    let kube = { state.read().await.kube_client.clone() };
+    return match crate::api::kairon_ops::get_file(&kube, &ns, &name, &req.path).await {
+        Ok((data, mode)) => Json(serde_json::json!({
+            "path": req.path,
+            "mode": mode,
+            "bytes": data.len(),
+            "content_base64": base64::engine::general_purpose::STANDARD.encode(&data),
+        }))
+        .into_response(),
+        Err(e) => (relay_status(&e), format!("get file: {e:#}")).into_response(),
+    };
 }
 
 /// A missing Machine is a 404; anything else on the relay path is a bad gateway.
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 fn relay_status(e: &anyhow::Error) -> StatusCode {
     let msg = format!("{e:#}");
     if msg.contains("NotFound") || msg.contains("not found") {

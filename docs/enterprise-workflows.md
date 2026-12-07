@@ -13,7 +13,7 @@ important, what it deliberately does not do. Authentication and roles are those 
 | Tenant admission | VM count, CPU, memory, GPU reservations across API replicas | Veyron `VmBackend::create` only; namespace quotas, not tenant-wide aggregates |
 | Tenant authorization | Opt-in subject-to-namespace policy, fail closed, route allowlist | Scoped users cannot use broad cluster, AI/MCP, console, guest-exec, hotplug, raw create routes |
 | Blueprint | Dependency graph validation, deterministic topological order, aggregate sizing | No VM creation, health-gated deployment, rollback or TTL cleanup |
-| Placement | Live KubeVirt Node/Pod request accounting, headroom, labels, exclusion, taints | Kairon rejected until reservation accounting exists; no scheduler reservation or CPU/NUMA/CSI proof |
+| Placement | Node/Pod request accounting, headroom, labels, exclusion, taints | Kairon rejected until reservation accounting exists; no scheduler reservation or CPU/NUMA/CSI proof |
 | Maintenance | Capacity-aware evacuation plan with sequential destination reservations | Caller-supplied evidence; no cordon, drain or migration execution |
 | VMware migration | Conversion, VirtIO, boot, network/storage, fencing and application evidence checks | No h2kvm conversion or cutover execution |
 | GPU | Device, IOMMU, driver, license and isolation evidence; reject whole-GPU live migration | No hardware probes, device assignment or driver installation |
@@ -92,10 +92,9 @@ Namespace labels alone do not create authorization; configure the policy.
 
 ## VM quota reservations
 
-Managed namespaces also carry `veyron.io/vm-backend=kubevirt` or `kairon`.
+Managed namespaces carry the `veyron.io/vm-backend=kairon` label.
 Admission and bootstrap reject missing/mismatched backend labels; inspect existing
-VM inventory before backfilling labels on older namespaces. Do not mix backend
-objects inside a managed namespace. Namespace bootstrap checks ownership before
+VM inventory before backfilling labels on older namespaces. Namespace bootstrap checks ownership before
 adopting an existing namespace and
 uses the selected backend's object quota key. It reconciles the `tenant-quota`
 ResourceQuota with CPU, memory, VM count and GPU requests. Deployment/Helm/remote manifests include ResourceQuota write
@@ -145,10 +144,10 @@ npm --prefix frontend test
 npm --prefix frontend run lint
 npm --prefix frontend run build
 cargo fmt --package veyron -- --check
-RUST_MIN_STACK=8388608 cargo test --features kairon
+RUST_MIN_STACK=8388608 cargo test
 cargo check --no-default-features
 cargo clippy --all-targets -- -D warnings
-cargo clippy --features kairon --all-targets -- -D warnings
+cargo clippy --all-targets -- -D warnings
 make scripts-lint
 ```
 

@@ -22,7 +22,7 @@ Children are ordinary Machines carrying the annotation
 Errors: `422 INVALID_COUNT` / `INVALID_NAME_PREFIX`, `404 NOT_FOUND`,
 `409 FORK_BLOCKED` (not Running, has volumes/disks/device claims, qemu or
 cloud-hypervisor backend, no node yet), `409 FORK_LIMIT`,
-`501 KAIRON_REQUIRED` on KubeVirt.
+`501 KAIRON_REQUIRED` when the engine can't fork.
 
 ## Limits
 

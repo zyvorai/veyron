@@ -3,8 +3,7 @@
 # Migrate VMs from VMware, Hyper-V and Azure
 
 Existing VMs move to Kairon in two steps: [h2kvm](https://github.com/zyvorai/h2kvm) fixes and
-converts the guest offline, then Veyron boots the disk as a Kairon `Machine`. No KubeVirt, no CDI
-and no PVC upload are involved.
+converts the guest offline, then Veyron boots the disk as a Kairon `Machine`. No PVC upload is involved.
 
 ```
 vSphere / ESXi / Azure / disk file

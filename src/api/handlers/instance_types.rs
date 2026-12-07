@@ -61,12 +61,6 @@ fn kube_err(e: kube::Error) -> Response {
 }
 
 async fn kairon_client(state: &SharedState) -> Result<kube::Client, Response> {
-    if !crate::api::vm_backend::is_kairon() {
-        return Err(err(
-            StatusCode::NOT_IMPLEMENTED,
-            "instance types need the Kairon backend",
-        ));
-    }
     Ok(state.read().await.kube_client.client())
 }
 

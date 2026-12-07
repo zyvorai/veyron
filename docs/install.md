@@ -72,7 +72,6 @@ exists it is updated. If you installed with `curl | bash`, the script is also at
    `oci://ghcr.io/zyvorai/charts/kairon`; dashboard and console on, `console.vmSocketDir=/var/lib/fluxvm/instances`), then Veyron.
 4. **Links them**: creates the `veyron-kairon` Secret from `kairon-system/kairon-console-token`
    (`https://{node_ip}:8090`, TLS verification off, which is fine for a lab; the same as `scripts/deploy-all-remote.sh`).
-   The Veyron operator is installed **only** if KubeVirt CRDs exist; without them it crash-loops.
 5. **Waits for health**, then prints the address, the admin sign-in (password once, also saved in `/root/veyron-admin-credentials.txt`) and the setup code.
 
 ## Options

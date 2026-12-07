@@ -293,15 +293,7 @@ fn fail(status: StatusCode, code: &str, message: impl Into<String>) -> (StatusCo
 type Reply = Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)>;
 
 fn require_kairon() -> Result<(), (StatusCode, Json<Value>)> {
-    if crate::api::vm_backend::is_kairon() {
-        Ok(())
-    } else {
-        Err(fail(
-            StatusCode::NOT_IMPLEMENTED,
-            "KAIRON_REQUIRED",
-            "VM imports land on Kairon Machines; unset VEYRON_VM_BACKEND or set it to kairon",
-        ))
-    }
+    Ok(())
 }
 
 async fn create_import(

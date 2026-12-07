@@ -298,10 +298,9 @@ pub async fn dry_run(client: &kube::Client, policy: &Value) -> Value {
         .get("selector")
         .cloned()
         .and_then(|s| serde_json::from_value(s).ok());
-    let vms = Api::<crate::kube::types::VirtualMachine>::all(client.clone())
-        .list(&ListParams::default())
+    let vms = crate::kube::KubeClient::from_client(client.clone())
+        .list_all_vms()
         .await
-        .map(|l| l.items)
         .unwrap_or_default();
     let f = facts(client).await;
     let sandbox_ns = crate::sandbox::namespace();

@@ -30,7 +30,7 @@ What actually happened.
 - **Rust Version**: (run `rustc --version`)
 - **veyron Version**: (run `veyron --version`)
 - **Kubernetes Version**: (run `kubectl version`)
-- **KubeVirt Version**: (if applicable)
+- **Kairon Version**: (if applicable)
 
 ## Configuration
 

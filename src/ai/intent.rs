@@ -443,7 +443,7 @@ pub fn yaml(spec: &Value) -> Option<String> {
             })
             .collect();
     }
-    let vm = crate::kube::converter::vm_config_to_kubevirt(&cfg).ok()?;
+    let vm = crate::kairon::machine_from_config(&cfg).ok()?;
     serde_yml::to_string(&vm).ok()
 }
 
@@ -458,7 +458,7 @@ pub async fn preflight(client: &kube::Client, spec: &Value, nodes: &[Node]) -> V
     let name = spec["name"].as_str().unwrap_or("");
     let (cpus, mem, _, gpu) = spec_resources(spec);
 
-    let vms: Api<crate::kube::types::VirtualMachine> = Api::namespaced(client.clone(), ns);
+    let vms: Api<crate::kairon::Machine> = Api::namespaced(client.clone(), ns);
     match vms.get_opt(name).await {
         Ok(Some(_)) => out.push(check(
             "name",
@@ -889,7 +889,7 @@ mod tests {
         assert!(cost(&s)["monthly"].as_f64().unwrap() > 0.0);
         if TEMPLATES.exists("ubuntu-24.04") {
             let y = yaml(&s).unwrap();
-            assert!(y.contains("VirtualMachine"));
+            assert!(y.contains("Machine"));
         }
     }
 }

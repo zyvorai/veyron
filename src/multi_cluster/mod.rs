@@ -312,12 +312,13 @@ impl MultiClusterManager {
         }
 
         // List VMs and sum requested cpu/memory of running VMs
-        let vms: kube::Api<crate::kube::types::VirtualMachine> = kube::Api::all(client);
-        let vm_list = vms.list(&kube::api::ListParams::default()).await?;
-        let vm_count = vm_list.items.len();
+        let vm_items = crate::kube::KubeClient::from_client(client)
+            .list_all_vms()
+            .await?;
+        let vm_count = vm_items.len();
         let mut req_cpu: f64 = 0.0;
         let mut req_mem: f64 = 0.0;
-        for vm in &vm_list.items {
+        for vm in &vm_items {
             let running = vm
                 .status
                 .as_ref()

@@ -132,7 +132,7 @@ else
         fi
 
         # ---- ONLINE snapshot round-trip ----
-        # KubeVirt fsfreezes the guest FS for an online (running-VM) snapshot via
+        # An online (running-VM) snapshot fsfreezes the guest FS via
         # the guest agent, producing an application-consistent image. This exercises
         # the GuestKit fsfreeze QGA path — earlier GuestKit returned a malformed
         # freeze-status reply and wedged online snapshots InProgress.

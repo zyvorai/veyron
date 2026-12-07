@@ -5,7 +5,7 @@
 #
 # stack.sh — k3s, Helm, FluxVM, Kairon and Veyron, and the links between them. verify_X / apply_X pairs for the step
 # runner in common.sh. Needs these set by install.sh: REPO_DIR, NAMESPACE, NODE_PORT, VEYRON_VERSION, VEYRON_IMAGE,
-# VEYRON_OPERATOR_IMAGE, BUILD_FROM_SOURCE, KAIRON_VERSION, FLUXVM_VERSION, K3S_VERSION, HELM_VERSION.
+# BUILD_FROM_SOURCE, KAIRON_VERSION, FLUXVM_VERSION, K3S_VERSION, HELM_VERSION.
 
 FLUXVM_INSTALL_URL="${FLUXVM_INSTALL_URL:-https://zyvorai.github.io/zyvor-fluxvm/install.sh}"
 K3S_INSTALL_URL="${K3S_INSTALL_URL:-https://get.k3s.io}"
@@ -16,8 +16,6 @@ FLUXVM_READY_URL="${FLUXVM_READY_URL:-http://127.0.0.1:7788/readyz}"
 DEFAULT_KAIRON_VERSION="0.10.11"
 
 _tmpdir() { mktemp -d "${TMPDIR:-/tmp}/veyron-install.XXXXXX"; }
-
-kubevirt_present() { kc get crd virtualmachines.kubevirt.io >/dev/null 2>&1; }
 
 # ---------------------------------------------------------------- k3s (the cluster; internal detail)
 verify_k3s() {
@@ -103,14 +101,12 @@ apply_kairon() {
 # ---------------------------------------------------------------- Veyron image (download, or build here)
 _image_present() { k3s ctr -n k8s.io images ls -q 2>/dev/null | grep -qxF "$1"; }
 verify_veyron_image() {
-    _image_present "${VEYRON_IMAGE}" || return 1
-    if kubevirt_present; then _image_present "${VEYRON_OPERATOR_IMAGE}" || return 1; fi
-    return 0
+    _image_present "${VEYRON_IMAGE}"
 }
 _import_image() { podman save "$1" | k3s ctr -n k8s.io images import - >>"${LOG_FILE}" 2>&1; }
 _guestkit_ref() { sed -n 's/^[[:space:]]*GUESTKIT_REF:[[:space:]]*\([0-9a-f]*\).*/\1/p' "${REPO_DIR}/.github/workflows/ci.yml" | head -n1; }
 _build_images() {
-    local mem_mib ref virt
+    local mem_mib ref
     mem_mib="$(awk '/^(MemTotal|SwapTotal):/{s+=$2} END{print int(s/1024)}' "${MEMINFO}" 2>/dev/null)"
     if [ "${mem_mib:-0}" -lt 10000 ]; then
         warn "Building needs about 12 GB of memory (including swap); this server has $((${mem_mib:-0} / 1024)) GB. The build may stop part-way."
@@ -122,13 +118,8 @@ _build_images() {
         run git clone https://github.com/zyvorai/zyvor-guestkit.git "${REPO_DIR}/guestkit" || return 1
         [ -n "${ref}" ] && { run git -C "${REPO_DIR}/guestkit" checkout "${ref}" || return 1; }
     fi
-    virt="$(bash -c 'source "$1" && echo "$KUBEVIRT_VERSION"' _ "${REPO_DIR}/scripts/cluster/versions.env")"
-    ( cd "${REPO_DIR}" && BUILDAH_FORMAT=docker run podman build --build-arg "VIRTCTL_VERSION=${virt}" -t "${VEYRON_IMAGE}" . ) || return 1
+    ( cd "${REPO_DIR}" && BUILDAH_FORMAT=docker run podman build -t "${VEYRON_IMAGE}" . ) || return 1
     _import_image "${VEYRON_IMAGE}" || return 1
-    if kubevirt_present; then
-        ( cd "${REPO_DIR}/operator" && BUILDAH_FORMAT=docker run podman build -t "${VEYRON_OPERATOR_IMAGE}" . ) || return 1
-        _import_image "${VEYRON_OPERATOR_IMAGE}" || return 1
-    fi
 }
 apply_veyron_image() {
     if [ "${BUILD_FROM_SOURCE}" = 1 ]; then
@@ -137,15 +128,13 @@ apply_veyron_image() {
     else
         STEP_HINT="The Veyron image ${VEYRON_IMAGE} could not be downloaded. If it has not been published yet, run again with --build-from-source (about 45 minutes). To use another image: --image REF."
         run k3s crictl pull "${VEYRON_IMAGE}" || return 1
-        if kubevirt_present; then run k3s crictl pull "${VEYRON_OPERATOR_IMAGE}" || return 1; fi
     fi
 }
 
 # ---------------------------------------------------------------- Veyron configuration (namespace, definitions, secrets)
 verify_veyron_config() {
     kc get namespace "${NAMESPACE}" >/dev/null 2>&1 \
-        && kc -n "${NAMESPACE}" get secret veyron-api-key >/dev/null 2>&1 \
-        && kc -n "${NAMESPACE}" get deployment nats >/dev/null 2>&1
+        && kc -n "${NAMESPACE}" get secret veyron-api-key >/dev/null 2>&1
 }
 _apply_dir() { [ -d "$1" ] && kc apply -f "$1" >>"${LOG_FILE}" 2>&1; return 0; }
 _secret_exists() { kc -n "${NAMESPACE}" get secret "$1" >/dev/null 2>&1; }
@@ -154,10 +143,6 @@ apply_veyron_config() {
     [ -f "${REPO_DIR}/deploy/k8s.yaml" ] || { STEP_HINT="The Veyron files are missing from ${REPO_DIR}."; return 1; }
     kc create namespace "${NAMESPACE}" --dry-run=client -o yaml | kc apply -f - >>"${LOG_FILE}" 2>&1 || return 1
     _apply_dir "${op}/crd/bases"; _apply_dir "${op}/catalog/templates"; _apply_dir "${op}/catalog/profiles"
-    local f
-    for f in "${op}/rbac/service_account.yaml" "${op}/rbac/role.yaml" "${op}/nats/nats-deployment.yaml"; do
-        [ -f "${f}" ] && { run kc apply -f "${f}" || return 1; }
-    done
     # Secrets go in by stdin (never on a command line) and only when missing, so a re-run keeps working keys.
     if ! _secret_exists veyron-api-key; then
         _log "creating Secret veyron-api-key (values not logged)"
@@ -249,17 +234,6 @@ apply_veyron_deploy() {
     _manifest "${REPO_DIR}/deploy/k8s.yaml" "${VEYRON_IMAGE}" "$(_pull_policy)" | kc apply -f - >>"${LOG_FILE}" 2>&1 || return 1
     STEP_HINT="Veyron started but did not become ready in time. Look at: ${LOG_FILE}"
     run kc -n "${NAMESPACE}" rollout status deployment/veyron-api --timeout=300s
-}
-
-# The operator manages KubeVirt machines; without KubeVirt it crash-loops, so install it only where KubeVirt exists.
-verify_veyron_operator() {
-    kubevirt_present || return 0
-    [ "$(_deploy_image veyron-operator)" = "${VEYRON_OPERATOR_IMAGE}" ] && _deploy_ready veyron-operator
-}
-apply_veyron_operator() {
-    local f="${REPO_DIR}/operator/config/manager/manager.yaml"
-    _manifest "${f}" "${VEYRON_OPERATOR_IMAGE}" "$(_pull_policy)" | kc apply -f - >>"${LOG_FILE}" 2>&1 || return 1
-    run kc -n "${NAMESPACE}" rollout status deployment/veyron-operator --timeout=180s
 }
 
 # ---------------------------------------------------------------- one-time setup code for the setup wizard

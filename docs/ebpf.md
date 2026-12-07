@@ -49,9 +49,7 @@ objects installed before upgrading, or an explicit `mode = "legacy"` pin. See
 | Drop counters in Prometheus | `kairon_net_drops_total{namespace,machine,reason,policy}` from kairon-node |
 
 Veyron doesn't yet edit the eBPF edge fields itself. They live on the Kairon `Machine`, so GitOps and
-`kubectl` changes take effect and Veyron shows the result. The per-VM internet toggle
-(`PUT /api/v1/vms/:ns/:name/network/internet`) is a Cilium or Kubernetes NetworkPolicy on the
-virt-launcher Pod, so it applies only to the legacy KubeVirt path, not to the eBPF edge.
+`kubectl` changes take effect and Veyron shows the result.
 
 ## Related
 

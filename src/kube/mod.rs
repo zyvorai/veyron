@@ -2,30 +2,10 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 pub mod api_key_store;
-pub mod converter;
 pub mod gpu_inventory;
 pub mod guest_filesystem;
 pub mod guest_os;
-#[cfg(feature = "web")]
-pub mod guest_prometheus;
-pub mod guest_runtime;
 pub mod guestkit_client;
-#[cfg(not(feature = "web"))]
-pub mod guest_prometheus {
-    use super::guest_filesystem::GuestFilesystemMount;
-    use super::types::VirtualMachine;
-    use kube::Client;
-
-    pub async fn prometheus_storage_mounts_for_vm(
-        _client: &Client,
-        _prom_base: &str,
-        _namespace: &str,
-        _vm_name: &str,
-        _vm: &VirtualMachine,
-    ) -> (Vec<GuestFilesystemMount>, Vec<String>) {
-        (Vec::new(), Vec::new())
-    }
-}
 pub mod kubevirt_subresources;
 pub mod migration_guard;
 pub mod session_key;
@@ -33,18 +13,14 @@ pub mod status;
 pub mod storage_caps;
 pub mod types;
 pub mod user_store;
-pub mod vm_data_disk;
 pub mod vm_internet;
-pub mod vm_multus;
 pub mod vm_rdp;
-pub mod vm_ssh;
 pub mod windows_rdp;
 
-use crate::config::{CloudInitDelivery, VMConfig, VmExposeConfig};
-use crate::utils::VeyronError;
+use crate::config::{VMConfig, VmExposeConfig};
 use anyhow::{Context, Result};
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
-use k8s_openapi::api::core::v1::{Secret, Service, ServicePort, ServiceSpec};
+use k8s_openapi::api::core::v1::{Service, ServicePort, ServiceSpec};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kube::{
@@ -56,7 +32,6 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-pub use converter::vm_config_to_kubevirt;
 pub use status::{ResourceSummary, VMStatus};
 pub use types::*;
 
@@ -236,11 +211,6 @@ impl KubeClient {
         self.client.clone()
     }
 
-    /// Get API handle for VirtualMachines in a namespace
-    fn vm_api(&self, namespace: &str) -> Api<VirtualMachine> {
-        Api::namespaced(self.client.clone(), namespace)
-    }
-
     /// Get API handle for PVCs in a namespace
     fn pvc_api(&self, namespace: &str) -> Api<PersistentVolumeClaim> {
         Api::namespaced(self.client.clone(), namespace)
@@ -248,26 +218,12 @@ impl KubeClient {
 
     /// List all VMs in a namespace
     pub async fn list_vms(&self, namespace: &str) -> Result<Vec<VirtualMachine>> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vms(namespace).await;
-        }
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-        let lp = ListParams::default();
-        let vm_list = vms.list(&lp).await?;
-        Ok(vm_list.items)
+        return self.list_machines_as_vms(namespace).await;
     }
 
     /// List all VMs across all namespaces
     pub async fn list_all_vms(&self) -> Result<Vec<VirtualMachine>> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vms("all").await;
-        }
-        let vms: Api<VirtualMachine> = Api::all(self.client.clone());
-        let lp = ListParams::default();
-        let vm_list = vms.list(&lp).await?;
-        Ok(vm_list.items)
+        return self.list_machines_as_vms("all").await;
     }
 
     /// List VMs in one namespace, or cluster-wide when `scope` is `"all"`.
@@ -277,32 +233,10 @@ impl KubeClient {
     /// `VirtualMachine` shape (`kairon::compat::machine_as_vm`), so every advisor, scanner and
     /// dashboard written against KubeVirt objects sees real data. The result is read-only.
     pub async fn list_vms_for_scope(&self, scope: &str) -> Vec<VirtualMachine> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vms(scope).await.unwrap_or_default();
-        }
-        if scope == "all" {
-            match self.list_all_vms().await {
-                Ok(v) => v,
-                Err(_) => {
-                    let mut out = Vec::new();
-                    if let Ok(namespaces) = self.list_namespaces().await {
-                        for ns in namespaces.into_iter().filter_map(|n| n.metadata.name) {
-                            if let Ok(mut vms) = self.list_vms(&ns).await {
-                                out.append(&mut vms);
-                            }
-                        }
-                    }
-                    out
-                }
-            }
-        } else {
-            self.list_vms(scope).await.unwrap_or_default()
-        }
+        return self.list_machines_as_vms(scope).await.unwrap_or_default();
     }
 
     /// Machines in `scope` (one namespace or `"all"`) as read-only `VirtualMachine` projections.
-    #[cfg(feature = "kairon")]
     async fn list_machines_as_vms(&self, scope: &str) -> Result<Vec<VirtualMachine>> {
         let api: Api<crate::kairon::Machine> = if scope == "all" {
             Api::all(self.client.clone())
@@ -318,7 +252,6 @@ impl KubeClient {
     }
 
     /// Placed Machines as read-only `VirtualMachineInstance` projections.
-    #[cfg(feature = "kairon")]
     async fn list_machines_as_vmis(&self, scope: &str) -> Result<Vec<VirtualMachineInstance>> {
         let api: Api<crate::kairon::Machine> = if scope == "all" {
             Api::all(self.client.clone())
@@ -333,190 +266,146 @@ impl KubeClient {
             .collect())
     }
 
-    /// Get a specific VM
-    pub async fn get_vm(&self, namespace: &str, name: &str) -> Result<VirtualMachine> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
-            let m = api.get(name).await?;
-            return crate::kairon::compat::machine_as_vm(&m)
-                .ok_or_else(|| anyhow::anyhow!("Machine {namespace}/{name} could not be read"));
-        }
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-        let vm = vms.get(name).await?;
-        Ok(vm)
-    }
-
-    /// Create a VM from VMConfig
-    pub async fn create_vm(&self, config: &VMConfig) -> Result<VirtualMachine> {
-        let vms: Api<VirtualMachine> = self.vm_api(&config.namespace);
-
-        // Check if VM already exists
-        match vms.get(&config.name).await {
-            Ok(_) => return Err(VeyronError::VmExists(config.name.clone()).into()),
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {} // VM doesn't exist, proceed
-            Err(e) => return Err(e.into()), // Propagate other errors (network, auth, etc.)
-        }
-
-        if let Some(ci) = &config.cloud_init {
-            if ci.delivery == CloudInitDelivery::ConfigDrive
-                || nocloud_userdata_needs_secret(&ci.user_data)
-            {
-                self.ensure_configdrive_userdata_secret(
-                    &config.namespace,
-                    &cloudinit_configdrive_secret_name(&config.name),
-                    &ci.user_data,
-                )
-                .await?;
-            }
-        }
-
-        // Convert VMConfig to KubeVirt VirtualMachine
-        let mut vm = vm_config_to_kubevirt(config)?;
-        if let Ok(mut v) = serde_json::to_value(&vm) {
-            let template_hint = config.labels.get("veyron.io/template").map(|s| s.as_str());
-            let is_windows = windows_rdp::should_apply_windows_rdp(&v, template_hint)
-                || windows_rdp::is_windows_vm(&v);
-            if is_windows {
-                windows_rdp::merge_windows_rdp_defaults(&mut v);
-                self.ensure_virtio_cd_for_windows(&config.namespace, &mut v)
-                    .await;
-                if let Ok(parsed) = serde_json::from_value(v) {
-                    vm = parsed;
-                }
-            }
-        }
-
-        // Create the VM
-        let pp = PostParams::default();
-        let created = match vms.create(&pp, &vm).await {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = self
-                    .delete_secret_ignore(
-                        &config.namespace,
-                        &cloudinit_configdrive_secret_name(&config.name),
-                    )
-                    .await;
-                return Err(e.into());
-            }
-        };
-
-        if let Some(exp) = &config.expose {
-            if exp.enabled {
-                if let Err(err) = self
-                    .upsert_vm_expose_service(&config.namespace, &config.name, exp)
-                    .await
-                {
-                    log::warn!(
-                        "VM '{}' created but expose Service failed: {}",
-                        config.name,
-                        err
-                    );
-                }
-            }
-        }
-
-        if let Err(err) = self.apply_vm_internet_egress(config).await {
-            log::warn!(
-                "VM '{}' created but internet egress policy failed: {}",
-                config.name,
-                err
-            );
-        }
-
-        Ok(created)
-    }
-
-    /// Delete a VM
-    pub async fn delete_vm(&self, namespace: &str, name: &str) -> Result<()> {
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-
-        // Check if VM exists
-        match vms.get(name).await {
-            Ok(_) => {}
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {
-                return Err(VeyronError::VmNotFound(name.to_string()).into());
-            }
-            Err(e) => return Err(e.into()),
-        }
-
-        let dp = DeleteParams::default();
-        vms.delete(name, &dp).await?;
-
-        self.delete_secret_ignore(namespace, &cloudinit_configdrive_secret_name(name))
-            .await;
-        self.delete_service_ignore(namespace, &vm_expose_service_name(name))
-            .await;
-        self.delete_service_ignore(namespace, &windows_rdp::veyron_rdp_service_name(name))
-            .await;
-
-        if let Err(e) =
-            crate::kube::vm_internet::remove_vm_internet_egress(&self.client(), namespace, name)
-                .await
-        {
-            log::warn!(
-                "Failed to remove internet egress policy for {}/{}: {}",
-                namespace,
-                name,
-                e
-            );
-        }
-
-        Ok(())
-    }
-
-    /// Apply internet egress policy when `config.allow_internet` is set.
-    pub async fn apply_vm_internet_egress(
+    /// `(namespace, pvc name) -> Machine name` for PVCs referenced by Machines in `scope`.
+    pub async fn pvc_machine_index(
         &self,
-        config: &VMConfig,
-    ) -> Result<Option<vm_internet::VmInternetStatus>> {
-        if !config.allow_internet {
-            return Ok(None);
+        scope: &str,
+    ) -> std::collections::HashMap<(String, String), String> {
+        let api: Api<crate::kairon::Machine> = if scope == "all" {
+            Api::all(self.client.clone())
+        } else {
+            Api::namespaced(self.client.clone(), scope)
+        };
+        match api.list(&ListParams::default()).await {
+            Ok(l) => crate::kairon::compat::claim_owners(&l.items),
+            Err(_) => Default::default(),
         }
-        let st =
-            vm_internet::ensure_vm_internet_egress(&self.client(), &config.namespace, &config.name)
-                .await?;
-        Ok(Some(st))
     }
 
-    async fn ensure_configdrive_userdata_secret(
+    /// Lifecycle shims: every VM operation on this client is a Kairon Machine operation.
+    pub async fn create_vm(&self, config: &VMConfig) -> Result<()> {
+        crate::api::vm_backend::VmBackend::for_client(self)
+            .create(config)
+            .await
+    }
+
+    pub async fn start_vm(&self, namespace: &str, name: &str) -> Result<()> {
+        crate::api::vm_backend::VmBackend::for_client(self)
+            .start(namespace, name)
+            .await
+    }
+
+    pub async fn stop_vm(&self, namespace: &str, name: &str) -> Result<()> {
+        crate::api::vm_backend::VmBackend::for_client(self)
+            .stop(namespace, name)
+            .await
+    }
+
+    pub async fn restart_vm(&self, namespace: &str, name: &str) -> Result<()> {
+        crate::api::vm_backend::VmBackend::for_client(self)
+            .restart(namespace, name)
+            .await
+    }
+
+    pub async fn delete_vm(&self, namespace: &str, name: &str) -> Result<()> {
+        crate::api::vm_backend::VmBackend::for_client(self)
+            .delete(namespace, name)
+            .await
+    }
+
+    pub async fn pause_vm(&self, namespace: &str, name: &str) -> Result<()> {
+        crate::api::vm_backend::VmBackend::for_client(self)
+            .pause(namespace, name)
+            .await
+    }
+
+    pub async fn unpause_vm(&self, namespace: &str, name: &str) -> Result<()> {
+        crate::api::vm_backend::VmBackend::for_client(self)
+            .unpause(namespace, name)
+            .await
+    }
+
+    pub async fn set_run_strategy(
         &self,
         namespace: &str,
         name: &str,
-        userdata: &str,
+        strategy: &str,
     ) -> Result<()> {
-        let secrets: Api<Secret> = Api::namespaced(self.client.clone(), namespace);
-        let mut string_data = BTreeMap::new();
-        string_data.insert("userdata".to_string(), userdata.to_string());
-        let secret = Secret {
-            metadata: ObjectMeta {
-                name: Some(name.to_string()),
-                namespace: Some(namespace.to_string()),
-                labels: Some(BTreeMap::from([
-                    ("veyron.io/managed-by".to_string(), "veyron".to_string()),
-                    (
-                        "veyron.io/configdrive-userdata".to_string(),
-                        "true".to_string(),
-                    ),
-                ])),
-                ..Default::default()
-            },
-            string_data: Some(string_data),
-            type_: Some("Opaque".to_string()),
-            ..Default::default()
-        };
+        crate::api::vm_backend::VmBackend::for_client(self)
+            .set_run_strategy(namespace, name, strategy)
+            .await
+    }
 
-        match secrets.create(&PostParams::default(), &secret).await {
-            Ok(_) => Ok(()),
-            Err(kube::Error::Api(ae)) if ae.code == 409 => {
-                secrets
-                    .replace(name, &PostParams::default(), &secret)
-                    .await?;
-                Ok(())
-            }
-            Err(e) => Err(e.into()),
-        }
+    /// Resize a Machine (`spec.resources`); the controller applies it live when it can.
+    pub async fn hotplug_vm_resources(
+        &self,
+        namespace: &str,
+        name: &str,
+        cpus: Option<u32>,
+        memory: Option<&str>,
+    ) -> Result<()> {
+        crate::api::vm_backend::VmBackend::for_client(self)
+            .hotplug(namespace, name, cpus, memory)
+            .await
+    }
+
+    /// Set an annotation on a Machine.
+    pub async fn annotate_vm(
+        &self,
+        namespace: &str,
+        name: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<()> {
+        let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
+        let patch = json!({"metadata": {"annotations": {key: value}}});
+        api.patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+            .await?;
+        Ok(())
+    }
+
+    async fn machine(&self, namespace: &str, name: &str) -> Result<crate::kairon::Machine> {
+        Ok(
+            Api::<crate::kairon::Machine>::namespaced(self.client.clone(), namespace)
+                .get(name)
+                .await?,
+        )
+    }
+
+    /// Whether the Machine is running.
+    pub async fn is_running(&self, namespace: &str, name: &str) -> Result<bool> {
+        Ok(self.machine(namespace, name).await?.is_running())
+    }
+
+    /// First guest IP of a running Machine.
+    pub async fn get_vm_ip(&self, namespace: &str, name: &str) -> Result<Option<String>> {
+        Ok(self.machine(namespace, name).await?.guest_ip())
+    }
+
+    /// Node a Machine runs on, if placed.
+    pub async fn get_vm_node(&self, namespace: &str, name: &str) -> Result<Option<String>> {
+        Ok(self
+            .machine(namespace, name)
+            .await?
+            .node()
+            .map(str::to_string))
+    }
+
+    pub async fn get_vm_ip_and_node(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Result<(Option<String>, Option<String>)> {
+        let m = self.machine(namespace, name).await?;
+        Ok((m.guest_ip(), m.node().map(str::to_string)))
+    }
+
+    /// Get a specific VM
+    pub async fn get_vm(&self, namespace: &str, name: &str) -> Result<VirtualMachine> {
+        let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
+        let m = api.get(name).await?;
+        crate::kairon::compat::machine_as_vm(&m)
+            .ok_or_else(|| anyhow::anyhow!("Machine {namespace}/{name} could not be read"))
     }
 
     /// Creates or updates a `Service` whose selector targets the **virt-launcher pod**
@@ -659,323 +548,12 @@ impl KubeClient {
         }
     }
 
-    async fn delete_secret_ignore(&self, namespace: &str, name: &str) {
-        let secrets: Api<Secret> = Api::namespaced(self.client.clone(), namespace);
-        match secrets.get(name).await {
-            Ok(s) => {
-                let managed = s
-                    .metadata
-                    .labels
-                    .as_ref()
-                    .and_then(|l| l.get("veyron.io/managed-by"))
-                    .map(|v| v.as_str())
-                    == Some("veyron");
-                if !managed {
-                    log::debug!(
-                        "skip delete Secret {}: not labeled veyron.io/managed-by=veyron",
-                        name
-                    );
-                    return;
-                }
-            }
-            Err(kube::Error::Api(ae)) if ae.code == 404 => return,
-            Err(e) => {
-                log::debug!("Secret get {} before delete: {}", name, e);
-                return;
-            }
-        }
-        match secrets.delete(name, &DeleteParams::default()).await {
-            Ok(_) => {}
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {}
-            Err(e) => log::debug!("Secret delete {}: {}", name, e),
-        }
-    }
-
-    async fn delete_service_ignore(&self, namespace: &str, name: &str) {
-        let svcs: Api<Service> = Api::namespaced(self.client.clone(), namespace);
-        match svcs.get(name).await {
-            Ok(s) => {
-                let managed = s
-                    .metadata
-                    .labels
-                    .as_ref()
-                    .and_then(|l| l.get("veyron.io/managed-by"))
-                    .map(|v| v.as_str())
-                    == Some("veyron");
-                if !managed {
-                    log::debug!(
-                        "skip delete Service {}: not labeled veyron.io/managed-by=veyron",
-                        name
-                    );
-                    return;
-                }
-            }
-            Err(kube::Error::Api(ae)) if ae.code == 404 => return,
-            Err(e) => {
-                log::debug!("Service get {} before delete: {}", name, e);
-                return;
-            }
-        }
-        match svcs.delete(name, &DeleteParams::default()).await {
-            Ok(_) => {}
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {}
-            Err(e) => log::debug!("Service delete {}: {}", name, e),
-        }
-    }
-
-    /// Start a VM (set running: true). Also clears runStrategy — KubeVirt's
-    /// admission webhook rejects a spec with both fields set ("Running and
-    /// RunStrategy are mutually exclusive"), and a prior PUT .../run-strategy
-    /// call leaves runStrategy on the object otherwise.
-    pub async fn start_vm(&self, namespace: &str, name: &str) -> Result<VirtualMachine> {
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-        let patch = json!({
-            "spec": {
-                "running": true,
-                "runStrategy": null
-            }
-        });
-        let pp = PatchParams::default();
-        match vms.patch(name, &pp, &Patch::Merge(&patch)).await {
-            Ok(patched) => Ok(patched),
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {
-                Err(VeyronError::VmNotFound(name.to_string()).into())
-            }
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    /// Merge-patch a single annotation onto a VM. Used for state that must
-    /// survive process/leader-election restarts (e.g. self-healing cooldown
-    /// tracking) — unlike an in-process map, an annotation on the VM object
-    /// itself is visible to whichever replica becomes leader next.
-    pub async fn annotate_vm(
-        &self,
-        namespace: &str,
-        name: &str,
-        key: &str,
-        value: &str,
-    ) -> Result<()> {
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-        let mut annotations = serde_json::Map::new();
-        annotations.insert(
-            key.to_string(),
-            serde_json::Value::String(value.to_string()),
-        );
-        let patch = json!({
-            "metadata": {
-                "annotations": annotations
-            }
-        });
-        let pp = PatchParams::default();
-        match vms.patch(name, &pp, &Patch::Merge(&patch)).await {
-            Ok(_) => Ok(()),
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {
-                Err(VeyronError::VmNotFound(name.to_string()).into())
-            }
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    /// Stop a VM (set running: false). Also clears runStrategy — see start_vm.
-    pub async fn stop_vm(&self, namespace: &str, name: &str) -> Result<VirtualMachine> {
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-        let patch = json!({
-            "spec": {
-                "running": false,
-                "runStrategy": null
-            }
-        });
-        let pp = PatchParams::default();
-        match vms.patch(name, &pp, &Patch::Merge(&patch)).await {
-            Ok(patched) => Ok(patched),
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {
-                Err(VeyronError::VmNotFound(name.to_string()).into())
-            }
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    /// Restart a VM (stop then start, polling for shutdown with timeout)
-    pub async fn restart_vm(&self, namespace: &str, name: &str) -> Result<VirtualMachine> {
-        self.stop_vm(namespace, name).await?;
-        // Poll for VM to stop with a 30-second timeout
-        let poll = async {
-            loop {
-                tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
-                match self.is_running(namespace, name).await {
-                    Ok(false) => return Ok(()),
-                    Ok(true) => continue,
-                    Err(e) => {
-                        log::warn!("Error checking VM status during restart: {}", e);
-                        return Err(e);
-                    }
-                }
-            }
-        };
-        tokio::time::timeout(tokio::time::Duration::from_secs(30), poll)
-            .await
-            .map_err(|_| anyhow::anyhow!("VM '{}' did not stop within 30 seconds", name))??;
-        self.start_vm(namespace, name).await
-    }
-
-    /// Check if a VM is running
-    pub async fn is_running(&self, namespace: &str, name: &str) -> Result<bool> {
-        let vm = self.get_vm(namespace, name).await?;
-        Ok(vm.status.as_ref().and_then(|s| s.ready).unwrap_or(false))
-    }
-
-    /// Get VM status string
-    pub async fn get_status(&self, namespace: &str, name: &str) -> Result<String> {
-        let vm = self.get_vm(namespace, name).await?;
-
-        if let Some(status) = &vm.status {
-            if let Some(printable) = &status.printable_status {
-                return Ok(printable.clone());
-            }
-            if status.ready.unwrap_or(false) {
-                return Ok("Running".to_string());
-            }
-            if status.created.unwrap_or(false) {
-                return Ok("Created".to_string());
-            }
-        }
-
-        if vm.spec.running.unwrap_or(false) {
-            Ok("Starting".to_string())
-        } else {
-            Ok("Stopped".to_string())
-        }
-    }
-
     /// Get the VirtualMachineInstance (running instance) for a VM
     pub async fn get_vmi(&self, namespace: &str, name: &str) -> Result<VirtualMachineInstance> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
-            let m = api.get(name).await?;
-            return crate::kairon::compat::machine_as_vmi(&m).ok_or_else(|| {
-                anyhow::anyhow!("Machine {namespace}/{name} is not running on a node")
-            });
-        }
-        let vmis: Api<VirtualMachineInstance> = Api::namespaced(self.client.clone(), namespace);
-        let vmi = vmis.get(name).await?;
-        Ok(vmi)
-    }
-
-    /// Resolve the `VirtualMachineInstance` resource name for VNC/serial subresources.
-    ///
-    /// KubeVirt subresource URLs use the VMI name, which usually matches the VM name but not
-    /// always. Try `GET` by VM name first; on 404, list VMIs with `kubevirt.io/vm=<vm_name>`.
-    pub async fn resolve_vmi_name_for_console(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<String> {
-        let vmis: Api<VirtualMachineInstance> = Api::namespaced(self.client.clone(), namespace);
-        match vmis.get(vm_name).await {
-            Ok(vmi) => Ok(vmi.metadata.name.unwrap_or_else(|| vm_name.to_string())),
-            Err(kube::Error::Api(resp)) if resp.code == 404 => {
-                let selector = format!("kubevirt.io/vm={vm_name}");
-                let lp = ListParams::default().labels(&selector);
-                let list = vmis.list(&lp).await?;
-                let mut candidates: Vec<VirtualMachineInstance> = list
-                    .items
-                    .into_iter()
-                    .filter(|vmi| vmi.metadata.deletion_timestamp.is_none())
-                    .collect();
-                candidates.sort_by(|a, b| {
-                    let ar = a.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Running");
-                    let br = b.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Running");
-                    br.cmp(&ar)
-                        .then_with(|| a.metadata.name.cmp(&b.metadata.name))
-                });
-                let vmi = candidates.into_iter().next().ok_or_else(|| {
-                    anyhow::anyhow!("No VMI found for VM {vm_name} in namespace {namespace}")
-                })?;
-                vmi.metadata
-                    .name
-                    .ok_or_else(|| anyhow::anyhow!("VMI missing metadata.name"))
-            }
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    /// Get the IP address of a running VM via its VMI
-    pub async fn get_vm_ip(&self, namespace: &str, name: &str) -> Result<Option<String>> {
-        match self.get_vmi(namespace, name).await {
-            Ok(vmi) => {
-                if let Some(status) = &vmi.status {
-                    // Return the first non-empty IP address found
-                    for iface in &status.interfaces {
-                        if let Some(ip) = &iface.ip_address {
-                            if !ip.is_empty() {
-                                return Ok(Some(ip.clone()));
-                            }
-                        }
-                    }
-                }
-                Ok(None)
-            }
-            Err(e) => {
-                // VMI not found means VM is not running — no IP available
-                if let Some(kube::Error::Api(ae)) = e.downcast_ref::<kube::Error>() {
-                    if ae.code == 404 {
-                        return Ok(None);
-                    }
-                }
-                // Propagate real errors (auth, network, etc.)
-                Err(e)
-            }
-        }
-    }
-
-    /// Get the node a VM is running on via its VMI
-    pub async fn get_vm_node(&self, namespace: &str, name: &str) -> Result<Option<String>> {
-        match self.get_vmi(namespace, name).await {
-            Ok(vmi) => Ok(vmi.status.and_then(|s| s.node_name)),
-            Err(e) => {
-                // VMI not found means VM is not running — no node available
-                if let Some(kube::Error::Api(ae)) = e.downcast_ref::<kube::Error>() {
-                    if ae.code == 404 {
-                        return Ok(None);
-                    }
-                }
-                // Propagate real errors
-                Err(e)
-            }
-        }
-    }
-
-    /// Get both IP and node from a single VMI fetch (avoids double API call)
-    pub async fn get_vm_ip_and_node(
-        &self,
-        namespace: &str,
-        name: &str,
-    ) -> Result<(Option<String>, Option<String>)> {
-        match self.get_vmi(namespace, name).await {
-            Ok(vmi) => {
-                let ip = vmi.status.as_ref().and_then(|s| {
-                    s.interfaces.iter().find_map(|iface| {
-                        iface
-                            .ip_address
-                            .as_ref()
-                            .filter(|ip| !ip.is_empty())
-                            .cloned()
-                    })
-                });
-                let node = vmi.status.and_then(|s| s.node_name);
-                Ok((ip, node))
-            }
-            Err(e) => {
-                if let Some(kube::Error::Api(ae)) = e.downcast_ref::<kube::Error>() {
-                    if ae.code == 404 {
-                        return Ok((None, None));
-                    }
-                }
-                Err(e)
-            }
-        }
+        let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
+        let m = api.get(name).await?;
+        crate::kairon::compat::machine_as_vmi(&m)
+            .ok_or_else(|| anyhow::anyhow!("Machine {namespace}/{name} is not running on a node"))
     }
 
     /// Create a PVC for a VM disk
@@ -1141,26 +719,12 @@ impl KubeClient {
 
     /// List all VMIs in a namespace
     pub async fn list_vmis(&self, namespace: &str) -> Result<Vec<VirtualMachineInstance>> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vmis(namespace).await;
-        }
-        let vmis: Api<VirtualMachineInstance> = Api::namespaced(self.client.clone(), namespace);
-        let lp = ListParams::default();
-        let vmi_list = vmis.list(&lp).await?;
-        Ok(vmi_list.items)
+        return self.list_machines_as_vmis(namespace).await;
     }
 
     /// List all VMIs cluster-wide (same VM name + namespace keys as namespaced list)
     pub async fn list_all_vmis(&self) -> Result<Vec<VirtualMachineInstance>> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vmis("all").await;
-        }
-        let vmis: Api<VirtualMachineInstance> = Api::all(self.client.clone());
-        let lp = ListParams::default();
-        let vmi_list = vmis.list(&lp).await?;
-        Ok(vmi_list.items)
+        return self.list_machines_as_vmis("all").await;
     }
 
     /// VMIs in one namespace or cluster-wide (`scope == "all"`), with fan-out fallback.
@@ -1185,796 +749,6 @@ impl KubeClient {
         }
     }
 
-    /// Clone a VM: copy its spec under a new name **and give it its own disks**.
-    ///
-    /// Copying the spec verbatim is not a clone — every `persistentVolumeClaim` /
-    /// `dataVolume` volume would still name the *source's* disk, so two VMs would
-    /// boot the same volume and corrupt it. Instead, each persistent volume is
-    /// rewritten into a VM-owned `dataVolumeTemplates` entry that CDI-clones the
-    /// source disk. Ephemeral volumes (containerDisk, emptyDisk, cloud-init,
-    /// sysprep) are copied as-is; they carry no VM state.
-    pub async fn clone_vm(
-        &self,
-        namespace: &str,
-        name: &str,
-        new_name: &str,
-    ) -> Result<VirtualMachine> {
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-
-        // Get existing VM
-        let source = vms.get(name).await?;
-
-        let mut spec = source.spec.clone();
-
-        // A copied dataVolumeTemplate would try to create the *source's* DataVolume
-        // name; rebuild the list from scratch below.
-        spec.data_volume_templates = None;
-        let mut dvts: Vec<DataVolumeTemplate> = Vec::new();
-
-        if let Some(volumes) = spec.template.spec.volumes.as_mut() {
-            for vol in volumes.iter_mut() {
-                // Which existing PVC backs this volume? (A DataVolume's PVC shares its name.)
-                let source_claim = vol
-                    .persistent_volume_claim
-                    .as_ref()
-                    .map(|p| p.claim_name.clone())
-                    .or_else(|| vol.data_volume.as_ref().map(|d| d.name.clone()));
-
-                let Some(source_claim) = source_claim else {
-                    continue; // ephemeral — nothing to clone
-                };
-
-                let clone_dv = format!("{}-{}", new_name, vol.name);
-                let size = self
-                    .pvc_storage_request(namespace, &source_claim)
-                    .await
-                    .unwrap_or_else(|| "10Gi".to_string());
-
-                let mut requests = BTreeMap::new();
-                requests.insert("storage".to_string(), size);
-
-                dvts.push(DataVolumeTemplate {
-                    metadata: Some(kube::api::ObjectMeta {
-                        name: Some(clone_dv.clone()),
-                        ..Default::default()
-                    }),
-                    spec: DataVolumeSpec {
-                        source: Some(DataVolumeSourceSpec {
-                            pvc: Some(DataVolumeSourcePVC {
-                                namespace: namespace.to_string(),
-                                name: source_claim,
-                            }),
-                            ..Default::default()
-                        }),
-                        source_ref: None,
-                        storage: Some(DataVolumeStorage {
-                            // Inherit the source's class via the StorageProfile.
-                            storage_class_name: None,
-                            access_modes: None,
-                            volume_mode: None,
-                            resources: Some(DataVolumeResources {
-                                requests: Some(requests),
-                            }),
-                        }),
-                    },
-                });
-
-                // Repoint the volume at the clone's own disk.
-                vol.persistent_volume_claim = None;
-                vol.data_volume = Some(DataVolumeSource { name: clone_dv });
-            }
-        }
-
-        if !dvts.is_empty() {
-            spec.data_volume_templates = Some(dvts);
-        }
-
-        let mut new_vm = VirtualMachine {
-            metadata: kube::api::ObjectMeta {
-                name: Some(new_name.to_string()),
-                namespace: Some(namespace.to_string()),
-                labels: source.metadata.labels.clone(),
-                annotations: source.metadata.annotations.clone(),
-                ..Default::default()
-            },
-            spec,
-            status: None,
-        };
-        // The `kubevirt.io/vm` label must follow the clone, not the source, or the
-        // clone's virt-launcher pods get selected by the source's Services.
-        if let Some(labels) = new_vm.metadata.labels.as_mut() {
-            labels.insert("kubevirt.io/vm".to_string(), new_name.to_string());
-        }
-        if let Some(tmpl_meta) = new_vm.spec.template.metadata.as_mut() {
-            if let Some(labels) = tmpl_meta.labels.as_mut() {
-                labels.insert("kubevirt.io/vm".to_string(), new_name.to_string());
-            }
-        }
-
-        // Don't auto-start the clone — use RunStrategy instead of deprecated Running field
-        new_vm.spec.running = None;
-        new_vm.spec.run_strategy = Some("Halted".to_string());
-
-        let pp = PostParams::default();
-        let created = vms.create(&pp, &new_vm).await?;
-        Ok(created)
-    }
-
-    /// The `spec.resources.requests.storage` of a PVC, if it exists.
-    async fn pvc_storage_request(&self, namespace: &str, claim: &str) -> Option<String> {
-        use k8s_openapi::api::core::v1::PersistentVolumeClaim;
-        let pvcs: Api<PersistentVolumeClaim> = Api::namespaced(self.client.clone(), namespace);
-        let pvc = pvcs.get_opt(claim).await.ok().flatten()?;
-        pvc.spec?
-            .resources?
-            .requests?
-            .get("storage")
-            .map(|q| q.0.clone())
-    }
-
-    /// Pause a running VM instance via KubeVirt VMI pause subresource.
-    pub async fn pause_vm(&self, namespace: &str, name: &str) -> Result<()> {
-        let vmi = self.resolve_vmi_name_for_console(namespace, name).await?;
-        kubevirt_subresources::vmi_pause(self.client.clone(), namespace, &vmi).await
-    }
-
-    /// Unpause a paused VM instance via KubeVirt VMI unpause subresource.
-    pub async fn unpause_vm(&self, namespace: &str, name: &str) -> Result<()> {
-        let vmi = self.resolve_vmi_name_for_console(namespace, name).await?;
-        kubevirt_subresources::vmi_unpause(self.client.clone(), namespace, &vmi).await
-    }
-
-    /// Evaluate whether a VM can live-migrate right now (passthrough devices,
-    /// VMI phase, KubeVirt's own `LiveMigratable` verdict). Callers gate
-    /// migration on `eligible` unless the user forces.
-    pub async fn migration_eligibility(
-        &self,
-        namespace: &str,
-        name: &str,
-        caps: migration_guard::ClusterMigrationCaps,
-    ) -> Result<migration_guard::MigrationEligibility> {
-        let vm = self.get_vm(namespace, name).await?;
-        // A missing VMI (404) genuinely means "not running" and should feed
-        // evaluate_eligibility as such. Any other error (throttling, a
-        // transient API hiccup, a brief race right after start) must NOT be
-        // folded into that same "not running" state — propagate it instead
-        // of letting it silently become a false VM_NOT_RUNNING blocker.
-        let vmi = match self.get_vmi(namespace, name).await {
-            Ok(vmi) => Some(vmi),
-            Err(e) => {
-                let not_found = matches!(
-                    e.downcast_ref::<kube::Error>(),
-                    Some(kube::Error::Api(ae)) if ae.code == 404
-                );
-                if not_found {
-                    None
-                } else {
-                    return Err(e).context("checking VMI status for migration eligibility");
-                }
-            }
-        };
-        Ok(migration_guard::evaluate_eligibility(
-            &vm,
-            vmi.as_ref(),
-            caps,
-        ))
-    }
-
-    /// Trigger live migration of a VM to another node.
-    pub async fn migrate_vm(
-        &self,
-        namespace: &str,
-        name: &str,
-        opts: Option<MigrateVmOptions>,
-    ) -> Result<()> {
-        let migrations: Api<VirtualMachineInstanceMigration> =
-            Api::namespaced(self.client.clone(), namespace);
-
-        let migration_name = format!(
-            "{}-migration-{}",
-            name,
-            chrono::Utc::now().format("%Y%m%d%H%M%S")
-        );
-        let mut spec = VirtualMachineInstanceMigrationSpec {
-            vmi_name: Some(name.to_string()),
-            ..Default::default()
-        };
-        if let Some(o) = opts {
-            spec.added_node_selector = o.added_node_selector;
-            spec.priority = o.priority;
-        }
-        let migration = VirtualMachineInstanceMigration {
-            metadata: kube::api::ObjectMeta {
-                name: Some(migration_name),
-                namespace: Some(namespace.to_string()),
-                ..Default::default()
-            },
-            spec,
-            status: None,
-        };
-
-        let pp = PostParams::default();
-        migrations.create(&pp, &migration).await?;
-        Ok(())
-    }
-
-    /// List `VirtualMachineInstanceMigration` objects for a given VMI name in a namespace.
-    pub async fn list_migrations_for_vmi(
-        &self,
-        namespace: &str,
-        vmi_name: &str,
-    ) -> Result<Vec<VirtualMachineInstanceMigration>> {
-        let migrations: Api<VirtualMachineInstanceMigration> =
-            Api::namespaced(self.client.clone(), namespace);
-        let list = migrations.list(&ListParams::default()).await?;
-        Ok(list
-            .items
-            .into_iter()
-            .filter(|m| {
-                m.spec
-                    .vmi_name
-                    .as_deref()
-                    .map(|n| n == vmi_name)
-                    .unwrap_or(false)
-            })
-            .collect())
-    }
-
-    /// Delete a migration object by name (best-effort cancel).
-    pub async fn delete_migration(&self, namespace: &str, migration_name: &str) -> Result<()> {
-        let migrations: Api<VirtualMachineInstanceMigration> =
-            Api::namespaced(self.client.clone(), namespace);
-        migrations
-            .delete(migration_name, &DeleteParams::default())
-            .await?;
-        Ok(())
-    }
-
-    /// Guest filesystem freeze via `virtctl` (QEMU guest agent).
-    pub async fn guest_freeze(&self, namespace: &str, vmi_name: &str) -> Result<()> {
-        let output = tokio::process::Command::new("virtctl")
-            .args(["freeze", "vmi", vmi_name, "-n", namespace])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(anyhow::anyhow!(
-                "virtctl freeze failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        Ok(())
-    }
-
-    /// Unfreeze guest filesystems via `virtctl`.
-    pub async fn guest_unfreeze(&self, namespace: &str, vmi_name: &str) -> Result<()> {
-        let output = tokio::process::Command::new("virtctl")
-            .args(["unfreeze", "vmi", vmi_name, "-n", namespace])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(anyhow::anyhow!(
-                "virtctl unfreeze failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        Ok(())
-    }
-
-    /// ACPI soft reboot via guest agent (`virtctl softreboot`).
-    pub async fn guest_soft_reboot(&self, namespace: &str, vmi_name: &str) -> Result<()> {
-        let output = tokio::process::Command::new("virtctl")
-            .args(["softreboot", "vmi", vmi_name, "-n", namespace])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(anyhow::anyhow!(
-                "virtctl softreboot failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        Ok(())
-    }
-
-    async fn guest_agent_rdp_context(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<(String, serde_json::Value, serde_json::Value)> {
-        let vmi_name = self
-            .resolve_vmi_name_for_console(namespace, vm_name)
-            .await
-            .context("No backing VMI — start the VM first")?;
-        let vmi = self.get_vmi(namespace, &vmi_name).await?;
-        let vmi_json = serde_json::to_value(&vmi)?;
-        let vm = self.get_vm(namespace, vm_name).await?;
-        let vm_json = serde_json::to_value(&vm)?;
-        Ok((vmi_name, vmi_json, vm_json))
-    }
-
-    /// Enable Windows Remote Desktop in a running guest via QEMU guest-agent (`guest-exec`).
-    pub async fn enable_rdp_via_guest_agent(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<windows_rdp::RdpGuestAgentResponse> {
-        let (vmi_name, vmi_json, vm_json) =
-            self.guest_agent_rdp_context(namespace, vm_name).await?;
-        windows_rdp::set_rdp_via_guest_agent(
-            self.client.clone(),
-            namespace,
-            vm_name,
-            &vmi_name,
-            &vmi_json,
-            &vm_json,
-            true,
-        )
-        .await
-    }
-
-    /// Disable Windows Remote Desktop in a running guest via QEMU guest-agent (`guest-exec`).
-    pub async fn disable_rdp_via_guest_agent(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<windows_rdp::RdpGuestAgentResponse> {
-        let (vmi_name, vmi_json, vm_json) =
-            self.guest_agent_rdp_context(namespace, vm_name).await?;
-        windows_rdp::set_rdp_via_guest_agent(
-            self.client.clone(),
-            namespace,
-            vm_name,
-            &vmi_name,
-            &vmi_json,
-            &vm_json,
-            false,
-        )
-        .await
-    }
-
-    /// In-guest filesystem usage via QEMU guest-agent (`df` / PowerShell) with optional Prometheus enrichment.
-    pub async fn guest_filesystem_metrics(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<guest_filesystem::GuestFilesystemResponse> {
-        let vm = self.get_vm(namespace, vm_name).await?;
-        let vmi_name = self
-            .resolve_vmi_name_for_console(namespace, vm_name)
-            .await
-            .unwrap_or_else(|_| vm_name.to_string());
-        let vmi_json = self
-            .get_vmi(namespace, &vmi_name)
-            .await
-            .ok()
-            .and_then(|v| serde_json::to_value(&v).ok());
-        let vm_json = serde_json::to_value(&vm)?;
-        let agent_up = vmi_json
-            .as_ref()
-            .is_some_and(windows_rdp::vmi_guest_agent_connected);
-
-        let mut prom_mounts = Vec::new();
-        let mut prom_sources = Vec::new();
-        if let Ok(prom_url) = std::env::var("VEYRON_PROMETHEUS_URL") {
-            if !prom_url.trim().is_empty() {
-                let (m, s) = guest_prometheus::prometheus_storage_mounts_for_vm(
-                    &self.client,
-                    prom_url.trim(),
-                    namespace,
-                    vm_name,
-                    &vm,
-                )
-                .await;
-                prom_mounts = m;
-                prom_sources = s;
-            }
-        }
-
-        if agent_up {
-            let vmi_j = vmi_json.as_ref().unwrap_or(&serde_json::Value::Null);
-            let kind = guest_runtime::detect_runtime_kind(
-                self.client.clone(),
-                namespace,
-                &vmi_name,
-                Some(&vm_json),
-                Some(vmi_j),
-            )
-            .await;
-            let windows = guest_os::detect_guest_os_family(Some(&vm_json), vmi_json.as_ref())
-                == guest_os::GuestOsFamily::Windows;
-            if kind == guest_runtime::GuestRuntimeKind::GuestKit && !windows {
-                if let Ok(mut resp) = guest_filesystem::collect_guest_filesystem_guestkit(
-                    self.client.clone(),
-                    namespace,
-                    vm_name,
-                    &vmi_name,
-                    &vm_json,
-                    vmi_j,
-                )
-                .await
-                {
-                    resp.prometheus_mounts = prom_mounts.clone();
-                    resp.sources.extend(prom_sources);
-                    return Ok(resp);
-                }
-            }
-            let mut resp = guest_filesystem::collect_guest_filesystem(
-                self.client.clone(),
-                namespace,
-                vm_name,
-                &vmi_name,
-                &vm_json,
-                vmi_j,
-            )
-            .await?;
-            resp.guest_runtime = Some(guest_runtime::runtime_kind_label(kind).to_string());
-            resp.prometheus_mounts = prom_mounts.clone();
-            resp.sources.extend(prom_sources);
-            return Ok(resp);
-        }
-
-        if !prom_mounts.is_empty() {
-            let family = guest_os::detect_guest_os_family(Some(&vm_json), vmi_json.as_ref());
-            return Ok(guest_filesystem::GuestFilesystemResponse {
-                namespace: namespace.to_string(),
-                vm_name: vm_name.to_string(),
-                vmi_name,
-                guest_agent_connected: false,
-                guest_runtime: None,
-                os_family: family.as_str().to_string(),
-                mounts: prom_mounts.clone(),
-                prometheus_mounts: prom_mounts,
-                sources: prom_sources,
-                message: Some(
-                    "Guest agent not connected — showing Prometheus PVC / exporter metrics only."
-                        .into(),
-                ),
-                exit_code: None,
-                stderr: None,
-            });
-        }
-
-        anyhow::bail!(
-            "Guest runtime is not connected and no Prometheus storage metrics were found (set VEYRON_PROMETHEUS_URL)"
-        );
-    }
-
-    async fn build_guest_context(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<guest_runtime::GuestContext> {
-        let vm = self.get_vm(namespace, vm_name).await?;
-        let vmi_name = self
-            .resolve_vmi_name_for_console(namespace, vm_name)
-            .await
-            .unwrap_or_else(|_| vm_name.to_string());
-        let vmi = self.get_vmi(namespace, &vmi_name).await?;
-        let vm_json = serde_json::to_value(&vm)?;
-        let vmi_json = serde_json::to_value(&vmi)?;
-        let mut ctx = guest_runtime::GuestContext::with_json(
-            self.client.clone(),
-            namespace,
-            vm_name,
-            &vmi_name,
-            vm_json,
-            vmi_json,
-        );
-        ctx.resolve_runtime_kind().await;
-        Ok(ctx)
-    }
-
-    /// Guest runtime status (GuestKit or QGA) for a running VM.
-    pub async fn guest_runtime_status(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<guest_runtime::GuestRuntimeStatus> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        let connected = ctx.connected();
-        let mut version = None;
-        let mut capabilities = None;
-        if connected && ctx.runtime_kind == guest_runtime::GuestRuntimeKind::GuestKit {
-            if let Ok(v) = guest_runtime::guestkit_version(&ctx).await {
-                version = v
-                    .get("version")
-                    .or_else(|| v.get("agent_version"))
-                    .and_then(|x| x.as_str())
-                    .map(str::to_string);
-            }
-            capabilities = guest_runtime::guestkit_capabilities(&ctx).await.ok();
-        }
-        Ok(guest_runtime::GuestRuntimeStatus {
-            connected,
-            runtime_kind: guest_runtime::runtime_kind_label(ctx.runtime_kind).to_string(),
-            guest_agent_connected: connected,
-            version,
-            capabilities,
-        })
-    }
-
-    /// Live GuestKit evidence snapshot (Linux GuestKit VMs).
-    pub async fn guest_evidence(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<guestkit::evidence::EvidenceSnapshot> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit evidence requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_evidence(&ctx).await
-    }
-
-    /// Live GuestKit doctor report.
-    pub async fn guest_doctor(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        target: &str,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit doctor requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_doctor(&ctx, target).await
-    }
-
-    /// Apply a GuestKit fix plan in the guest.
-    pub async fn guest_fix_plan(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        plan: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit fix-plan requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_fix_plan(&ctx, plan).await
-    }
-
-    /// Live GuestKit runtime metrics (CPU, memory, disk, network).
-    pub async fn guest_metrics(&self, namespace: &str, vm_name: &str) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit metrics require GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_metrics(&ctx).await
-    }
-
-    /// GuestKit P2V / migration readiness score for a VM.
-    pub async fn guest_migrate_score(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        target: &str,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit migrate score requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_migrate_score(&ctx, target).await
-    }
-
-    /// Run a command in the guest via GuestKit exec (replaces K8s guest-exec when unavailable).
-    pub async fn guest_exec_via_guestkit(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit exec requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_exec(&ctx, params).await
-    }
-
-    /// Thin-provisioning reclaim (`fstrim`) via the structured GuestKit RPC.
-    pub async fn guest_storage_trim(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("Storage trim requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_storage_trim(&ctx, params).await
-    }
-
-    /// List available OS package updates via the structured GuestKit RPC.
-    pub async fn guest_packages_updates(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("Package updates require GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_packages_updates(&ctx).await
-    }
-
-    /// Install specific packages by name via the structured GuestKit RPC.
-    pub async fn guest_packages_install(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("Package install requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_packages_install(&ctx, params).await
-    }
-
-    /// Read bundled GuestKit musl binary for cloud-init / platform endpoint.
-    pub fn guestkit_binary_bytes() -> Result<Vec<u8>> {
-        std::fs::read(guestkit_client::guestkit_binary_path()).with_context(|| {
-            format!(
-                "read guestkit binary at {}",
-                guestkit_client::guestkit_binary_path().display()
-            )
-        })
-    }
-
-    /// Hotplug a PVC volume onto a VM (`virtctl addvolume`).
-    ///
-    /// The bundled virtctl (pinned via VIRTCTL_VERSION) has no `--pvc` flag —
-    /// `--volume-name` is the ONLY way to identify the source, and it must be
-    /// the actual PVC/DataVolume object's name (reproduced live: `unknown
-    /// flag: --pvc` — every hotplug call failed 100% of the time before this
-    /// fix). Callers wanting a distinct internal label independent of the PVC
-    /// name would need the raw KubeVirt subresource API instead of virtctl.
-    pub async fn add_vm_volume(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        pvc_name: &str,
-    ) -> Result<()> {
-        let output = tokio::process::Command::new("virtctl")
-            .args([
-                "addvolume",
-                vm_name,
-                "--volume-name",
-                pvc_name,
-                "-n",
-                namespace,
-            ])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(anyhow::anyhow!(
-                "virtctl addvolume failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        Ok(())
-    }
-
-    /// Remove a hotplug volume (`virtctl removevolume`).
-    pub async fn remove_vm_volume(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        volume_name: &str,
-    ) -> Result<()> {
-        let output = tokio::process::Command::new("virtctl")
-            .args([
-                "removevolume",
-                vm_name,
-                "--volume-name",
-                volume_name,
-                "-n",
-                namespace,
-            ])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(anyhow::anyhow!(
-                "virtctl removevolume failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        Ok(())
-    }
-
-    /// Return `status.volumeStatus` from the VMI (hotplug / volume health), if present.
-    pub async fn get_vmi_volume_status_json(
-        &self,
-        namespace: &str,
-        vmi_name: &str,
-    ) -> Result<serde_json::Value> {
-        let vmi = self.get_vmi(namespace, vmi_name).await?;
-        let v = serde_json::to_value(&vmi)?;
-        Ok(v.pointer("/status/volumeStatus")
-            .cloned()
-            .unwrap_or(serde_json::json!([])))
-    }
-
-    /// Update VM CPU and memory (requires VM to be stopped for changes to take effect)
-    pub async fn update_vm_resources(
-        &self,
-        namespace: &str,
-        name: &str,
-        cpus: Option<u32>,
-        memory: Option<&str>,
-    ) -> Result<VirtualMachine> {
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-
-        let mut patch = json!({});
-        if let Some(cores) = cpus {
-            patch["spec"]["template"]["spec"]["domain"]["cpu"]["cores"] = json!(cores);
-        }
-        if let Some(mem) = memory {
-            patch["spec"]["template"]["spec"]["domain"]["resources"]["requests"]["memory"] =
-                json!(mem);
-        }
-
-        let pp = PatchParams::default();
-        let patched = vms.patch(name, &pp, &Patch::Merge(patch)).await?;
-        Ok(patched)
-    }
-
-    /// Live-hotplug CPU sockets and/or guest memory on a VM. Sets the required
-    /// `maxSockets` / `maxGuest` ceilings alongside the new `sockets` / `guest`
-    /// values. When the cluster runs KubeVirt with the `LiveUpdate` VM rollout
-    /// strategy the change applies to the running VMI immediately; otherwise it
-    /// takes effect on the next restart. Merge-patch — same pattern as
-    /// `update_vm_resources`.
-    pub async fn hotplug_vm_resources(
-        &self,
-        namespace: &str,
-        name: &str,
-        sockets: Option<u32>,
-        memory: Option<&str>,
-    ) -> Result<VirtualMachine> {
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-        let mut patch = json!({});
-        if let Some(s) = sockets {
-            patch["spec"]["template"]["spec"]["domain"]["cpu"]["maxSockets"] = json!(s);
-            patch["spec"]["template"]["spec"]["domain"]["cpu"]["sockets"] = json!(s);
-        }
-        if let Some(mem) = memory {
-            patch["spec"]["template"]["spec"]["domain"]["memory"]["maxGuest"] = json!(mem);
-            patch["spec"]["template"]["spec"]["domain"]["memory"]["guest"] = json!(mem);
-        }
-        let patched = vms
-            .patch(name, &PatchParams::default(), &Patch::Merge(patch))
-            .await?;
-        Ok(patched)
-    }
-
     /// Cordon (`schedulable=false`) or uncordon a node by patching
     /// `spec.unschedulable`. Cordon is the first step of node evacuation so new
     /// VMs don't land on a node being drained.
@@ -1985,23 +759,6 @@ impl KubeClient {
             .patch(node, &PatchParams::default(), &Patch::Merge(&patch))
             .await?;
         Ok(())
-    }
-
-    /// Set a VM's `runStrategy` (Always|Manual|Halted|RerunOnFailure). `running`
-    /// and `runStrategy` are mutually exclusive in KubeVirt, so the legacy
-    /// `running` field is cleared in the same patch.
-    pub async fn set_run_strategy(
-        &self,
-        namespace: &str,
-        name: &str,
-        strategy: &str,
-    ) -> Result<VirtualMachine> {
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-        let patch = json!({ "spec": { "runStrategy": strategy, "running": null } });
-        let patched = vms
-            .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
-            .await?;
-        Ok(patched)
     }
 
     /// List PVCs in a namespace
@@ -2128,94 +885,7 @@ impl KubeClient {
         }
     }
 
-    // ── Windows VirtIO CD auto-attach (containerDisk) ────────────────────────
-
-    /// Default virtio-win container disk — attached as SATA CD-ROM for Windows VMs.
-    /// Override with `VEYRON_VIRTIO_WIN_CONTAINER_DISK`.
-    ///
-    /// Pinned by digest, not tag: this disk carries the storage/network drivers
-    /// every Windows guest binds to, so a floating tag would change the driver set
-    /// under running fleets. Digest is the multi-arch OCI index for v1.8.1 and is
-    /// kept in sync with `scripts/cluster/versions.env`.
-    const VIRTIO_WIN_CONTAINER_DISK: &'static str = "quay.io/kubevirt/virtio-container-disk@sha256:6b823946eb7493347a93d6daa16b4101a68e16a0ee1766e01ac3adf82e4b5838";
-
-    /// For Windows VM creation: inject the virtio-win container disk as a SATA CD-ROM.
-    /// Applies `ZEUS_OS_KUBEVIRT_DISK_IMAGE_REGISTRY` to mirror quay.io/* to a private prefix.
-    /// No PVC or CDI DataVolume is needed — KubeVirt pulls the image directly.
-    pub async fn ensure_virtio_cd_for_windows(
-        &self,
-        _namespace: &str,
-        vm_json: &mut serde_json::Value,
-    ) {
-        if virtio_cd_already_in_vm(vm_json) {
-            return;
-        }
-        let image = std::env::var("VEYRON_VIRTIO_WIN_CONTAINER_DISK")
-            .unwrap_or_else(|_| Self::VIRTIO_WIN_CONTAINER_DISK.to_string());
-        let image = resolve_container_disk_image(&image);
-        inject_virtio_container_disk(vm_json, &image);
-        log::info!(
-            "Injected VirtIO container disk '{}' into Windows VM spec",
-            image
-        );
-    }
-
     // ── RDP masquerade port auto-patch ────────────────────────────────────────
-
-    /// Ensure port 3389 is in the VM's masquerade interface ports.
-    /// Returns `true` if a patch was applied (VMI was restarted), `false` if already present.
-    pub async fn ensure_rdp_masquerade_port(&self, namespace: &str, name: &str) -> Result<bool> {
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-        let vm = vms.get(name).await?;
-        let mut vm_json = serde_json::to_value(&vm)?;
-
-        if windows_rdp::vm_spec_has_rdp_port(&vm_json) {
-            return Ok(false);
-        }
-
-        // Apply the port merge onto the JSON, then extract updated interfaces
-        windows_rdp::merge_rdp_interface_ports_only(&mut vm_json);
-
-        let interfaces = vm_json
-            .pointer("/spec/template/spec/domain/devices/interfaces")
-            .cloned();
-
-        if let Some(ifaces) = interfaces {
-            let patch = json!({
-                "spec": {
-                    "template": {
-                        "spec": {
-                            "domain": {
-                                "devices": {
-                                    "interfaces": ifaces
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-            vms.patch(name, &PatchParams::default(), &Patch::Merge(&patch))
-                .await
-                .context("Failed to patch VM masquerade ports")?;
-        }
-
-        // Delete the VMI so KubeVirt recreates it with the new masquerade rules.
-        // runStrategy:Always will restart automatically; for running:true VMs the VM
-        // controller also brings it back up.
-        let vmis: Api<VirtualMachineInstance> = Api::namespaced(self.client.clone(), namespace);
-        match vmis.delete(name, &DeleteParams::default()).await {
-            Ok(_) => {}
-            Err(kube::Error::Api(ref ae)) if ae.code == 404 => {}
-            Err(e) => log::warn!("VMI delete after masquerade patch: {}", e),
-        }
-
-        log::info!(
-            "Patched masquerade port 3389 on VM '{}/{}' and restarted VMI",
-            namespace,
-            name
-        );
-        Ok(true)
-    }
 }
 
 /// Apply `ZEUS_OS_KUBEVIRT_DISK_IMAGE_REGISTRY` to mirror quay.io/* images to a private prefix.
@@ -2258,54 +928,6 @@ fn rewrite_broken_container_disk(image: &str) -> String {
     image.to_string()
 }
 
-/// Check whether a virtio-win-cd volume is already in the VM JSON (by disk name).
-fn virtio_cd_already_in_vm(vm_json: &serde_json::Value) -> bool {
-    vm_json
-        .pointer("/spec/template/spec/volumes")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .any(|v| v.get("name").and_then(|n| n.as_str()) == Some("virtio-win-cd"))
-        })
-        .unwrap_or(false)
-}
-
-/// Inject a virtio-win SATA CD-ROM backed by a containerDisk into the VM JSON spec.
-fn inject_virtio_container_disk(vm_json: &mut serde_json::Value, image: &str) {
-    let disk_entry = json!({
-        "name": "virtio-win-cd",
-        "cdrom": { "bus": "sata", "readonly": true }
-    });
-    let vol_entry = json!({
-        "name": "virtio-win-cd",
-        "containerDisk": { "image": image, "imagePullPolicy": "IfNotPresent" }
-    });
-
-    if let Some(disks) = vm_json
-        .pointer_mut("/spec/template/spec/domain/devices/disks")
-        .and_then(|v| v.as_array_mut())
-    {
-        if !disks
-            .iter()
-            .any(|d| d.get("name").and_then(|n| n.as_str()) == Some("virtio-win-cd"))
-        {
-            disks.push(disk_entry);
-        }
-    }
-
-    if let Some(vols) = vm_json
-        .pointer_mut("/spec/template/spec/volumes")
-        .and_then(|v| v.as_array_mut())
-    {
-        if !vols
-            .iter()
-            .any(|v| v.get("name").and_then(|n| n.as_str()) == Some("virtio-win-cd"))
-        {
-            vols.push(vol_entry);
-        }
-    }
-}
-
 fn pod_is_running(p: &k8s_openapi::api::core::v1::Pod) -> bool {
     p.status
         .as_ref()
@@ -2346,23 +968,6 @@ fn truncate_k8s_dns_subdomain(mut s: String, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_vm_conversion() {
-        use crate::config::VMConfigBuilder;
-        use crate::kube::converter::vm_config_to_kubevirt;
-
-        let config = VMConfigBuilder::new("test")
-            .namespace("default")
-            .cpu(2, 1, 1)
-            .memory("4Gi")
-            .add_blank_disk("rootdisk", "20Gi", 1)
-            .add_pod_network("default")
-            .build();
-
-        let vm = vm_config_to_kubevirt(&config).unwrap();
-        assert_eq!(vm.metadata.name, Some("test".to_string()));
-    }
 
     #[test]
     fn rewrite_broken_quay_containerdisks() {

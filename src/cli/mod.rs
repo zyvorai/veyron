@@ -81,74 +81,6 @@ pub enum CatalogAction {
     },
 }
 
-/// GuestKit in-guest agent operations.
-#[derive(Subcommand, Debug)]
-pub enum AgentCommands {
-    /// Deploy the GuestKit agent into a VM (optionally spawn it first) and verify.
-    Deploy {
-        /// VM name
-        name: String,
-        /// Create the VM first before deploying the agent
-        #[arg(long)]
-        spawn: bool,
-        /// Template hint (used only to infer OS family; e.g. windows-2022)
-        #[arg(long)]
-        template: Option<String>,
-        /// Guest OS family: linux or windows (inferred from the VM/template otherwise)
-        #[arg(long)]
-        os: Option<String>,
-        /// Linux agent binary URL (default: published GuestKit release `guestkitd`)
-        #[arg(long)]
-        bundle_url: Option<String>,
-        /// Windows agent ISO URL imported via CDI (default: published GuestKit release ISO)
-        #[arg(long)]
-        iso: Option<String>,
-        /// Boot an existing PVC as the OS disk (Windows) instead of a blank disk
-        #[arg(long)]
-        boot_pvc: Option<String>,
-        /// Enable the full agent surface: install the privileged guestkitd-exec
-        /// helper and a permissive policy (file ops, customization, storage
-        /// expand, package install, migration repair, shell exec). Linux only.
-        #[arg(long)]
-        full_access: bool,
-        /// containerDisk/PVC image ref to attach as the agent CD instead of a CDI ISO import
-        #[arg(long)]
-        cd_image: Option<String>,
-        /// Wait for the agent to connect and run the in-guest self-test
-        #[arg(long)]
-        wait: bool,
-        /// Render manifests without applying
-        #[arg(long)]
-        dry_run: bool,
-    },
-    /// Report GuestKit agent status inside a running VM.
-    Status {
-        /// VM name
-        name: String,
-    },
-    /// Run the GuestKit self-test battery inside a running VM.
-    Verify {
-        /// VM name
-        name: String,
-    },
-    /// Invoke any GuestKit agent RPC method (all of getCapabilities) on a VM.
-    Rpc {
-        /// VM name
-        name: String,
-        /// Method name (e.g. security.posture, packages.inventory, getEvidence;
-        /// the `guestkit.` prefix is optional)
-        method: String,
-        /// JSON params object (default: {})
-        #[arg(long)]
-        params: Option<String>,
-    },
-    /// List the agent's advertised RPC methods (from getCapabilities).
-    Methods {
-        /// VM name
-        name: String,
-    },
-}
-
 /// Dashboard login accounts (username+password, backed by the `veyron-users`
 /// Secret and verified by `POST /api/v1/auth/login`). Distinct from the
 /// simulated `users-list`/`users-create`/`users-assign-role` RBAC preview
@@ -469,22 +401,7 @@ pub enum Commands {
         name: String,
     },
 
-    /// Freeze guest filesystems via QEMU guest agent (for consistent backups)
-    GuestFreeze {
-        /// VM / VMI name
-        name: String,
-    },
-    /// Unfreeze guest filesystems
-    GuestUnfreeze {
-        /// VM / VMI name
-        name: String,
-    },
-    /// ACPI soft reboot via guest agent
-    GuestSoftreboot {
-        /// VM / VMI name
-        name: String,
-    },
-    /// Hotplug a PVC onto a running VM (`virtctl addvolume`)
+    /// Hotplug a PVC onto a running VM (`spec.disks`)
     VolumeAdd {
         /// VM name
         name: String,
@@ -495,7 +412,7 @@ pub enum Commands {
         #[arg(long)]
         pvc: String,
     },
-    /// Remove a hotplug volume (`virtctl removevolume`)
+    /// Remove a hotplug volume (`spec.disks`)
     VolumeRemove {
         /// VM name
         name: String,
@@ -549,12 +466,6 @@ pub enum Commands {
         node: String,
     },
 
-    /// Attach to a VM's serial console
-    Console {
-        /// VM name
-        name: String,
-    },
-
     /// SSH into a running VM
     Ssh {
         /// VM name
@@ -562,34 +473,6 @@ pub enum Commands {
         /// SSH user (default: root)
         #[arg(long, default_value = "root")]
         user: String,
-    },
-
-    /// Inject an SSH public key into a VM (KubeVirt accessCredentials + Secret)
-    #[command(name = "ssh-key-inject")]
-    SshKeyInject {
-        /// VM name
-        name: String,
-        /// Path to public key file (e.g. ~/.ssh/id_ed25519.pub)
-        #[arg(long, conflicts_with = "public_key")]
-        public_key_file: Option<std::path::PathBuf>,
-        /// Inline public key (ssh-ed25519 / ssh-rsa …)
-        #[arg(long, conflicts_with = "public_key_file")]
-        public_key: Option<String>,
-        /// Linux guest user for qemuGuestAgent propagation
-        #[arg(long, default_value = "clouduser")]
-        guest_user: String,
-        /// Kubernetes Secret name (default: {vm}-ssh-key)
-        #[arg(long)]
-        secret_name: Option<String>,
-        /// Use configDrive propagation instead of qemuGuestAgent
-        #[arg(long)]
-        config_drive: bool,
-    },
-
-    /// Open VNC console for a VM
-    Vnc {
-        /// VM name
-        name: String,
     },
 
     /// Stream logs from a VM's virt-launcher pod
@@ -639,9 +522,9 @@ pub enum Commands {
         #[arg(long, default_value = "yaml")]
         format: String,
 
-        /// Generate KubeVirt VirtualMachine CRD instead of VMConfig
+        /// Generate a Kairon Machine manifest instead of VMConfig
         #[arg(long)]
-        kubevirt: bool,
+        machine: bool,
     },
 
     /// List available templates
@@ -726,9 +609,9 @@ pub enum Commands {
         #[arg(short, long)]
         output: Option<String>,
 
-        /// Export as KubeVirt manifest
+        /// Export as a Kairon Machine manifest
         #[arg(long)]
-        kubevirt: bool,
+        machine: bool,
     },
 
     /// Interactive VM creation wizard
@@ -1278,38 +1161,6 @@ pub enum Commands {
 
         /// Output format (table, yaml, json)
         #[arg(short, long, default_value = "table")]
-        output: String,
-    },
-
-    /// Configure VM high availability
-    HAConfig {
-        /// VM name
-        vm: String,
-
-        /// Enable HA
-        #[arg(long)]
-        enable: bool,
-
-        /// Disable HA
-        #[arg(long)]
-        disable: bool,
-
-        /// HA priority (critical, high, normal, low)
-        #[arg(long)]
-        priority: Option<String>,
-
-        /// Eviction strategy (live-migrate, shutdown, none)
-        #[arg(long)]
-        eviction_strategy: Option<String>,
-    },
-
-    /// Show VM HA status
-    HAStatus {
-        /// VM name
-        vm: String,
-
-        /// Output format (yaml, json)
-        #[arg(short, long, default_value = "yaml")]
         output: String,
     },
 
@@ -2663,13 +2514,6 @@ pub enum Commands {
         query: Vec<String>,
     },
 
-    /// GuestKit in-guest agent — deploy, status, verify
-    #[command(name = "agent")]
-    Agent {
-        #[command(subcommand)]
-        command: AgentCommands,
-    },
-
     /// Dashboard login accounts — create, list, delete, reset password
     #[command(name = "auth-user")]
     AuthUser {
@@ -2892,25 +2736,6 @@ pub enum Commands {
     /// Discover clusters from kubeconfig
     #[command(name = "clusters-discover")]
     ClustersDiscover,
-
-    // ========== IMPORT ==========
-    /// Import a KubeVirt VirtualMachine YAML (not hypervisor migration — see Transiva)
-    #[command(
-        name = "import",
-        after_help = "Hypervisor migration (VMware/Hyper-V) is provided by Transiva: https://zyvor.dev/zyvor-ai-platform"
-    )]
-    Import {
-        /// Path to YAML/JSON file
-        file: String,
-
-        /// Start the VM after import
-        #[arg(long)]
-        start: bool,
-
-        /// Dry run (don't create, just validate)
-        #[arg(long)]
-        dry_run: bool,
-    },
 
     // ========== EVENTS & NODES (TOP-LEVEL) ==========
     /// List Kubernetes events
@@ -3391,23 +3216,6 @@ mod tests {
         match *cli.command {
             Commands::PodsList { output } => assert_eq!(output, "json"),
             _ => panic!("Expected PodsList"),
-        }
-    }
-
-    #[test]
-    fn test_import_command() {
-        let cli = parse(&["veyron", "import", "vm.yaml", "--start", "--dry-run"]).unwrap();
-        match *cli.command {
-            Commands::Import {
-                ref file,
-                start,
-                dry_run,
-            } => {
-                assert_eq!(file, "vm.yaml");
-                assert!(start);
-                assert!(dry_run);
-            }
-            _ => panic!("Expected Import"),
         }
     }
 

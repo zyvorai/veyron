@@ -1,7 +1,7 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod agent_sessions;
 pub mod alerts;
 #[cfg(feature = "web")]
@@ -14,11 +14,10 @@ pub mod capacity;
 pub mod catalog;
 pub mod chaos_engineering;
 pub mod cilium;
-pub mod clones;
 pub mod clusters;
 pub mod compliance;
 pub mod compute;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod containers;
 pub mod copilot;
 pub mod costs;
@@ -26,7 +25,6 @@ pub mod custom_dashboards;
 pub mod custom_resources;
 pub mod dependencies;
 pub mod disks;
-pub mod dr;
 #[cfg(feature = "web")]
 pub mod enterprise;
 pub mod events;
@@ -43,36 +41,34 @@ pub mod health_checks;
 pub mod heatmap;
 pub mod helm;
 pub mod hpa;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod image_capture;
-pub mod images;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod import_events;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod import_lifecycle;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod import_mappings;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod import_plans;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod import_validate;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod imports;
 pub mod incidents;
 pub mod ingress;
 pub mod instance_types;
 pub mod integrations;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod kairon_ext;
 pub mod kryton;
 pub mod logs;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod machine_images;
 pub mod machine_yaml;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod maintenance;
 pub mod metrics;
-pub mod migration_policies;
 pub mod migrations;
 pub mod monitoring;
 pub mod multus;
@@ -81,7 +77,7 @@ pub mod namespaces;
 #[cfg(feature = "web")]
 pub mod netra;
 pub mod network;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod network_access;
 pub mod network_policies;
 pub mod nodes;
@@ -97,7 +93,7 @@ pub mod quotas;
 pub mod rbac;
 pub mod rdp;
 pub mod recommendations;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod relay_ops;
 pub mod scheduling;
 pub mod search;
@@ -107,7 +103,7 @@ pub mod setup;
 pub mod slo;
 #[cfg(feature = "web")]
 pub mod snapshot_capabilities;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod snapshot_policy;
 pub mod snapshots;
 pub mod soc;
@@ -117,14 +113,11 @@ pub mod tenants;
 pub mod topology;
 pub mod traces;
 pub mod velero;
-#[cfg(feature = "kairon")]
 pub mod vm_fork;
 pub mod vm_manifest;
-#[cfg(feature = "kairon")]
 pub mod vm_media;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod vm_resize;
-pub mod vmis;
 pub mod webhooks;
 pub mod windows;
 pub mod workloads;
@@ -170,7 +163,6 @@ pub fn all_routes(
         // Real K8s data handlers (wired to KubeClient via SharedState)
         // NOTE: pods, nodes, events, namespaces, snapshots, templates are served from
         // `http_server.rs` under `/api/v1/...` (ApiResponse envelope); do not merge here or routes duplicate after nest.
-        .merge(vmis::router(state.clone()))
         .merge(search::router(state.clone()))
         .merge(metrics::router(state.clone()))
         .merge(costs::router(state.clone()))
@@ -178,14 +170,12 @@ pub fn all_routes(
         .merge(logs::router(state.clone()))
         .merge(gpus::router(state.clone()))
         .merge(migrations::router(state.clone()))
-        .merge(migration_policies::router(state.clone()))
         .merge(storage::router(state.clone()))
         .merge(disks::router(state.clone()))
         .merge(network::router(state.clone()))
         .merge(topology::router(state.clone()))
         .merge(dependencies::router(state.clone()))
         // K8s-wired handlers (Phase 2)
-        .merge(clones::router(state.clone()))
         .merge(rbac::router(state.clone()))
         .merge(quotas::router(state.clone()))
         .merge(quota_edit::router(state.clone()))
@@ -234,12 +224,10 @@ pub fn all_routes(
         .merge(traces::router(state.clone()))
         // RDP (VM discovery + config, proxy requires external gateway)
         .merge(rdp::router(state.clone()))
-        .merge(dr::router(state.clone()))
         .merge(windows::router())
         .merge(tenants::router(state.clone()))
         .merge(enterprise::router(state.clone()))
         .merge(multus::router(state.clone()))
-        .merge(images::router(state.clone()))
         .merge(velero::router(state.clone()))
         .merge(setup::router(state.clone()))
         .merge(health_checks::router(state.clone()))
@@ -248,8 +236,8 @@ pub fn all_routes(
         .merge(netra::router(state.clone()))
         .merge(paqtra::router(state.clone()))
         .merge(gryvia::router(state.clone()));
-    #[cfg(feature = "kairon")]
-    let router = router
+
+    router
         .merge(imports::router(state.clone()))
         .merge(import_mappings::router(state.clone()))
         .merge(import_plans::router(state.clone()))
@@ -266,6 +254,5 @@ pub fn all_routes(
         .merge(containers::router(state.clone()))
         .merge(vm_media::router(state.clone()))
         .merge(vm_fork::router(state.clone()))
-        .merge(agent_sessions::router(state.clone()));
-    router
+        .merge(agent_sessions::router(state.clone()))
 }

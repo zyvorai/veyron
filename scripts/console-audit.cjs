@@ -108,7 +108,7 @@ function layoutProbe() {
   const consoleErrors = {};
   const apiErrors = {};
   const push = (map, msg) => { (map[current] ||= []).push(msg.slice(0, 300)); };
-  // 501 is Veyron's deliberate "not on this backend" (kairon_guard KUBEVIRT_ONLY), not a fault.
+  // 501 is Veyron's deliberate "not implemented on this backend", not a fault.
   const isNotImplemented = (t) => /status of 501\b/.test(t);
   page.on('console', (m) => { if (m.type() === 'error' && !isNotImplemented(m.text())) push(consoleErrors, m.text()); });
   page.on('pageerror', (e) => push(consoleErrors, `uncaught: ${e.message}`));

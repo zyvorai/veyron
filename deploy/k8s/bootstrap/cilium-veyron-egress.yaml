@@ -16,7 +16,7 @@
 # this file's own comment already promises.
 #
 # Per-VM internet egress is managed separately by Veyron (CiliumNetworkPolicy or
-# Kubernetes NetworkPolicy on kubevirt.io/vm=<vm>) via the API and dashboard.
+# Kubernetes NetworkPolicy) via the API and dashboard.
 #
 # Namespace is substituted at apply time (__VEYRON_APP_NAMESPACE__ or veyron-system).
 ---

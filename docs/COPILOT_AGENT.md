@@ -64,8 +64,7 @@ never a silent truncation.
 
 Resize: the `propose_vm_resize` tool drafts `hotplug` steps (`cpus` = CPU sockets, `memory` such as
 `512Mi`/`4Gi`/`1Ti`, at least one, up to 25 VMs). It needs Write and runs the same backend call as
-`POST /vms/:ns/:name/hotplug`: KubeVirt applies it live under LiveUpdate (otherwise at next restart);
-Kairon hotplugs live, grow-only, within the Machine's `maxCpu`/`maxMemory`. Shrinking or exceeding the
+`POST /vms/:ns/:name/hotplug`: Kairon hotplugs live, grow-only, within the Machine's `maxCpu`/`maxMemory`. Shrinking or exceeding the
 maximums is rejected by the backend when the step runs, and the plan shows that error on the step.
 
 ## API

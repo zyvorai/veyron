@@ -357,7 +357,7 @@ impl DRManager {
 
         tokio::fs::create_dir_all(output_dir).await?;
 
-        let client = crate::kube::get_client().await?;
+        let client = crate::kube::KubeClient::new().await?;
         let mut exported = Vec::new();
 
         for resource in &resources {
@@ -365,10 +365,7 @@ impl DRManager {
                 continue;
             }
 
-            let vms: kube::Api<crate::kube::types::VirtualMachine> =
-                kube::Api::namespaced(client.clone(), &resource.namespace);
-
-            if let Ok(vm) = vms.get(&resource.name).await {
+            if let Ok(vm) = client.get_vm(&resource.namespace, &resource.name).await {
                 let manifest = serde_json::json!({
                     "apiVersion": "veyron.io/v1alpha1",
                     "kind": "VeyronVM",

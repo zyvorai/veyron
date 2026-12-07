@@ -89,7 +89,6 @@ pub async fn handle_backup_create(
 
 pub async fn handle_backup_list(vm: Option<String>, output: String, namespace: &str) -> Result<()> {
     use crate::backup::BackupStatus;
-    use crate::snapshots::crds::VirtualMachineSnapshot;
 
     println!("{}", color::header("Backups"));
     if let Some(v) = &vm {
@@ -97,34 +96,15 @@ pub async fn handle_backup_list(vm: Option<String>, output: String, namespace: &
     }
     println!();
 
-    // Query VirtualMachineSnapshot CRDs (backups are snapshots in KubeVirt)
-    let client = crate::kube::get_client().await?;
-
-    let snapshots_api: kube::api::Api<VirtualMachineSnapshot> =
-        kube::api::Api::namespaced(client, namespace);
-
-    let snapshot_list = snapshots_api
-        .list(&kube::api::ListParams::default())
+    // Backups are Kairon snapshots (MachineSnapshot and FluxVM checkpoints).
+    let kube = crate::kube::KubeClient::new().await?;
+    let snapshot_list = crate::api::kairon_ops::list_snapshots(&kube, namespace, vm.as_deref())
         .await
         .map_err(|e| anyhow::anyhow!("Failed to list snapshots: {}", e))?;
 
-    // Convert snapshots to BackupStatus entries
     let backups: Vec<BackupStatus> = snapshot_list
-        .items
         .iter()
-        .filter(|s| {
-            // Filter by VM if specified
-            if let Some(ref vm_name) = vm {
-                s.spec.source.name == *vm_name
-            } else {
-                true
-            }
-        })
-        .map(|s| {
-            let snap_name = s.metadata.name.clone().unwrap_or_default();
-            let vm_name = s.spec.source.name.clone();
-            BackupStatus::new(&vm_name, &snap_name)
-        })
+        .map(|s| BackupStatus::new(&s.vm_name, &s.name))
         .collect();
 
     if backups.is_empty() {
@@ -601,7 +581,6 @@ pub async fn handle_migrate(
     plan: bool,
     namespace: &str,
 ) -> Result<()> {
-    use crate::kube::types::VirtualMachineInstanceMigration;
     use crate::migration::{MigrationRequest, MigrationType};
 
     log::debug!("Using namespace: {}", namespace);
@@ -651,43 +630,22 @@ pub async fn handle_migrate(
             color::info("ℹ Use 'veyron migrate' without --plan to execute")
         );
     } else {
-        // Create actual VirtualMachineInstanceMigration CRD
-        let client = crate::kube::get_client().await?;
-
-        let migrations_api: kube::api::Api<VirtualMachineInstanceMigration> =
-            kube::api::Api::namespaced(client, namespace);
-
-        let migration_name = format!(
-            "{}-migration-{}",
-            vm,
-            chrono::Utc::now().format("%Y%m%d%H%M%S")
-        );
-
-        let mut mig_spec = crate::kube::types::VirtualMachineInstanceMigrationSpec {
-            vmi_name: Some(vm.clone()),
-            ..Default::default()
-        };
-        if let Some(ref tn) = target_node {
-            if !tn.is_empty() && tn != "auto-select" {
-                mig_spec.added_node_selector = Some(std::collections::BTreeMap::from([(
-                    "kubernetes.io/hostname".to_string(),
-                    tn.clone(),
-                )]));
-            }
+        // Create a Kairon MachineMigration through the backend.
+        let kube = crate::kube::KubeClient::new().await?;
+        let mut req = crate::api::vm_backend::MigrateRequest::default();
+        if let Some(tn) = target_node
+            .as_ref()
+            .filter(|t| !t.is_empty() && *t != "auto-select")
+        {
+            req.target_node = Some(tn.clone());
         }
-        let migration = VirtualMachineInstanceMigration {
-            metadata: k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta {
-                name: Some(migration_name.clone()),
-                namespace: Some(namespace.to_string()),
-                ..Default::default()
-            },
-            spec: mig_spec,
-            status: None,
-        };
-
-        let pp = kube::api::PostParams::default();
-        migrations_api
-            .create(&pp, &migration)
+        match request.migration_type {
+            MigrationType::Offline => req.strategy = Some("cold".to_string()),
+            MigrationType::PostCopy => req.options.mode = Some("post-copy".to_string()),
+            _ => {}
+        }
+        let migration_name = crate::api::vm_backend::VmBackend::for_client(&kube)
+            .migrate(namespace, &vm, &req)
             .await
             .map_err(|e| anyhow::anyhow!("Failed to create migration: {}", e))?;
 
@@ -716,7 +674,7 @@ pub async fn handle_migration_status(
     interval: u64,
     namespace: &str,
 ) -> Result<()> {
-    use crate::kube::types::VirtualMachineInstanceMigration;
+    use crate::kairon::MachineMigration;
     use crate::migration::{MigrationPhase, MigrationState, MigrationStatus};
 
     let client = crate::kube::get_client().await?;
@@ -731,7 +689,7 @@ pub async fn handle_migration_status(
         println!("{}", color::header(&format!("Migration Status: {}", vm)));
         println!();
 
-        let migrations_api: kube::api::Api<VirtualMachineInstanceMigration> =
+        let migrations_api: kube::api::Api<MachineMigration> =
             kube::api::Api::namespaced(client.clone(), namespace);
 
         let migration_list = migrations_api
@@ -740,11 +698,7 @@ pub async fn handle_migration_status(
             .map_err(|e| anyhow::anyhow!("Failed to list migrations: {}", e))?;
 
         let migration = migration_list.items.iter().rev().find(|m| {
-            m.spec
-                .vmi_name
-                .as_deref()
-                .map(|name| name == vm)
-                .unwrap_or(false)
+            m.spec.machine_name == vm
                 || m.metadata
                     .name
                     .as_deref()
@@ -757,15 +711,13 @@ pub async fn handle_migration_status(
                 let source = m
                     .status
                     .as_ref()
-                    .and_then(|s| s.migration_state.as_ref())
-                    .and_then(|ms| ms.source_node.clone())
+                    .and_then(|s| s.source_node.clone())
                     .unwrap_or_else(|| "unknown".to_string());
 
                 let target = m
                     .status
                     .as_ref()
-                    .and_then(|s| s.migration_state.as_ref())
-                    .and_then(|ms| ms.target_node.clone())
+                    .and_then(|s| s.target_node.clone())
                     .unwrap_or_else(|| "unknown".to_string());
 
                 let mut status = MigrationStatus::new(&vm, &source, &target);
@@ -777,25 +729,23 @@ pub async fn handle_migration_status(
                     .unwrap_or("Unknown");
 
                 status.state = match phase_str {
-                    "Succeeded" => MigrationState::Succeeded,
-                    "Failed" => MigrationState::Failed,
+                    "Succeeded" | "Completed" => MigrationState::Succeeded,
+                    "Failed" | "Cancelled" => MigrationState::Failed,
                     "Running" => MigrationState::Running,
                     _ => MigrationState::Pending,
                 };
 
                 status.phase = match phase_str {
-                    "Succeeded" => MigrationPhase::Succeeded,
-                    "Failed" => MigrationPhase::Failed,
+                    "Succeeded" | "Completed" => MigrationPhase::Succeeded,
+                    "Failed" | "Cancelled" => MigrationPhase::Failed,
                     "Running" => MigrationPhase::MemoryTransfer,
                     _ => MigrationPhase::Preparing,
                 };
 
-                let completed = m
-                    .status
-                    .as_ref()
-                    .and_then(|s| s.migration_state.as_ref())
-                    .and_then(|ms| ms.completed)
-                    .unwrap_or(false);
+                let completed = matches!(
+                    m.status.as_ref().and_then(|s| s.phase.as_deref()),
+                    Some("Succeeded" | "Completed")
+                );
 
                 status.progress_percent = if completed {
                     100
@@ -853,7 +803,7 @@ pub async fn handle_migration_list(
     output: String,
     namespace: &str,
 ) -> Result<()> {
-    use crate::kube::types::VirtualMachineInstanceMigration;
+    use crate::kairon::MachineMigration;
     use crate::migration::{MigrationPhase, MigrationState, MigrationStatus};
 
     println!("{}", color::header("VM Migrations"));
@@ -865,10 +815,10 @@ pub async fn handle_migration_list(
     }
     println!();
 
-    // Query VirtualMachineInstanceMigration CRDs from K8s
+    // Query Kairon MachineMigrations
     let client = crate::kube::get_client().await?;
 
-    let migrations_api: kube::api::Api<VirtualMachineInstanceMigration> = if all_namespaces {
+    let migrations_api: kube::api::Api<MachineMigration> = if all_namespaces {
         kube::api::Api::all(client)
     } else {
         kube::api::Api::namespaced(client, namespace)
@@ -896,24 +846,18 @@ pub async fn handle_migration_list(
             }
         })
         .map(|m| {
-            let vmi_name = m
-                .spec
-                .vmi_name
-                .clone()
-                .unwrap_or_else(|| m.metadata.name.clone().unwrap_or_default());
+            let vmi_name = m.spec.machine_name.clone();
 
             let source = m
                 .status
                 .as_ref()
-                .and_then(|s| s.migration_state.as_ref())
-                .and_then(|ms| ms.source_node.clone())
+                .and_then(|s| s.source_node.clone())
                 .unwrap_or_else(|| "unknown".to_string());
 
             let target = m
                 .status
                 .as_ref()
-                .and_then(|s| s.migration_state.as_ref())
-                .and_then(|ms| ms.target_node.clone())
+                .and_then(|s| s.target_node.clone())
                 .unwrap_or_else(|| "unknown".to_string());
 
             let mut status = MigrationStatus::new(&vmi_name, &source, &target);
@@ -925,25 +869,23 @@ pub async fn handle_migration_list(
                 .unwrap_or("Unknown");
 
             status.state = match phase_str {
-                "Succeeded" => MigrationState::Succeeded,
-                "Failed" => MigrationState::Failed,
+                "Succeeded" | "Completed" => MigrationState::Succeeded,
+                "Failed" | "Cancelled" => MigrationState::Failed,
                 "Running" => MigrationState::Running,
                 _ => MigrationState::Pending,
             };
 
             status.phase = match phase_str {
-                "Succeeded" => MigrationPhase::Succeeded,
-                "Failed" => MigrationPhase::Failed,
+                "Succeeded" | "Completed" => MigrationPhase::Succeeded,
+                "Failed" | "Cancelled" => MigrationPhase::Failed,
                 "Running" => MigrationPhase::MemoryTransfer,
                 _ => MigrationPhase::Preparing,
             };
 
-            let completed = m
-                .status
-                .as_ref()
-                .and_then(|s| s.migration_state.as_ref())
-                .and_then(|ms| ms.completed)
-                .unwrap_or(false);
+            let completed = matches!(
+                m.status.as_ref().and_then(|s| s.phase.as_deref()),
+                Some("Succeeded" | "Completed")
+            );
 
             status.progress_percent = if completed {
                 100
@@ -998,129 +940,6 @@ pub async fn handle_migration_list(
                 m.target_node
             );
         }
-    }
-    Ok(())
-}
-
-pub async fn handle_ha_config(
-    vm: String,
-    enable: bool,
-    disable: bool,
-    priority: Option<String>,
-    eviction_strategy: Option<String>,
-    namespace: &str,
-) -> Result<()> {
-    use crate::migration::ha::{EvictionStrategy, HAConfig, HAPriority};
-
-    log::debug!("Using namespace: {}", namespace);
-
-    if enable && disable {
-        return Err(anyhow::anyhow!(
-            "Cannot specify both --enable and --disable"
-        ));
-    }
-    if !enable && !disable {
-        return Err(anyhow::anyhow!("Must specify either --enable or --disable"));
-    }
-
-    println!("{}", color::header(&format!("HA Configuration: {}", vm)));
-    println!();
-
-    let mut config = HAConfig::new(&vm);
-    config.enabled = enable;
-
-    if let Some(ref p) = priority {
-        config.priority = match p.as_str() {
-            "critical" => HAPriority::Critical,
-            "high" => HAPriority::High,
-            "low" => HAPriority::Low,
-            _ => HAPriority::Normal,
-        };
-    }
-
-    let strategy_str = if let Some(ref s) = eviction_strategy {
-        config.eviction_strategy = match s.as_str() {
-            "shutdown" => EvictionStrategy::Shutdown,
-            "none" => EvictionStrategy::None,
-            _ => EvictionStrategy::LiveMigrate,
-        };
-        s.clone()
-    } else {
-        "LiveMigrate".to_string()
-    };
-
-    // Patch the VM's eviction strategy via the Kubernetes API
-    let client = crate::kube::get_client().await?;
-    let vms_api: kube::api::Api<crate::kube::types::VirtualMachine> =
-        kube::api::Api::namespaced(client, namespace);
-
-    let patch = if enable {
-        serde_json::json!({
-            "spec": {
-                "template": {
-                    "spec": {
-                        "evictionStrategy": strategy_str
-                    }
-                }
-            }
-        })
-    } else {
-        serde_json::json!({
-            "spec": {
-                "template": {
-                    "spec": {
-                        "evictionStrategy": null
-                    }
-                }
-            }
-        })
-    };
-
-    vms_api
-        .patch(
-            &vm,
-            &kube::api::PatchParams::default(),
-            &kube::api::Patch::Merge(&patch),
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to update VM HA config: {}", e))?;
-
-    println!(
-        "  Enabled:            {}",
-        if config.enabled {
-            color::success("Yes")
-        } else {
-            color::muted("No")
-        }
-    );
-    println!("  Priority:           {}", config.priority);
-    println!("  Eviction Strategy:  {}", config.eviction_strategy);
-    println!(
-        "  Auto Restart:       {}",
-        config.failover_policy.auto_restart
-    );
-    println!(
-        "  Max Restarts:       {}",
-        config.failover_policy.max_restart_attempts
-    );
-    println!();
-    println!("{}", color::success("✓ HA configuration updated"));
-    Ok(())
-}
-
-pub fn handle_ha_status(vm: String, output: String, namespace: &str) -> Result<()> {
-    use crate::migration::ha::HAConfig;
-
-    log::debug!("Using namespace: {}", namespace);
-
-    let config = HAConfig::new(&vm);
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&config)?;
-        println!("{}", json);
-    } else {
-        let yaml = serde_yml::to_string(&config)?;
-        println!("{}", yaml);
     }
     Ok(())
 }
@@ -1260,29 +1079,13 @@ pub async fn handle_evacuate_node(
             // Check if VM is on the target node via VMI
             if let Ok(Some(vm_node)) = kube_client.get_vm_node(namespace, vm_name).await {
                 if vm_node == node {
-                    // Create migration CRD
-                    let mig_name = format!(
-                        "{}-evacuate-{}",
-                        vm_name,
-                        chrono::Utc::now().format("%H%M%S")
-                    );
-                    let migration = crate::kube::types::VirtualMachineInstanceMigration {
-                        metadata: k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta {
-                            name: Some(mig_name),
-                            namespace: Some(namespace.to_string()),
-                            ..Default::default()
-                        },
-                        spec: crate::kube::types::VirtualMachineInstanceMigrationSpec {
-                            vmi_name: Some(vm_name.to_string()),
-                            ..Default::default()
-                        },
-                        status: None,
-                    };
-                    let mig_api: kube::api::Api<
-                        crate::kube::types::VirtualMachineInstanceMigration,
-                    > = kube::api::Api::namespaced(client.clone(), namespace);
-                    match mig_api
-                        .create(&kube::api::PostParams::default(), &migration)
+                    let backend = crate::api::vm_backend::VmBackend::for_client(&kube_client);
+                    match backend
+                        .migrate(
+                            namespace,
+                            vm_name,
+                            &crate::api::vm_backend::MigrateRequest::default(),
+                        )
                         .await
                     {
                         Ok(_) => {
@@ -1324,7 +1127,7 @@ pub async fn handle_evacuate_node(
 }
 
 pub async fn handle_evacuation_status(node: String, watch: bool, namespace: &str) -> Result<()> {
-    use crate::kube::types::VirtualMachineInstanceMigration;
+    use crate::kairon::MachineMigration;
     use crate::migration::evacuation::{EvacuationState, EvacuationStatus};
 
     let client = crate::kube::get_client().await?;
@@ -1339,7 +1142,7 @@ pub async fn handle_evacuation_status(node: String, watch: bool, namespace: &str
         println!("{}", color::header(&format!("Evacuation Status: {}", node)));
         println!();
 
-        let migrations_api: kube::api::Api<VirtualMachineInstanceMigration> =
+        let migrations_api: kube::api::Api<MachineMigration> =
             kube::api::Api::namespaced(client.clone(), namespace);
 
         let migration_list = migrations_api
@@ -1353,8 +1156,7 @@ pub async fn handle_evacuation_status(node: String, watch: bool, namespace: &str
             .filter(|m| {
                 m.status
                     .as_ref()
-                    .and_then(|s| s.migration_state.as_ref())
-                    .and_then(|ms| ms.source_node.as_deref())
+                    .and_then(|s| s.source_node.as_deref())
                     .map(|src| src == node)
                     .unwrap_or(false)
             })
@@ -1375,8 +1177,8 @@ pub async fn handle_evacuation_status(node: String, watch: bool, namespace: &str
                 .unwrap_or("Unknown");
 
             match phase {
-                "Succeeded" => migrated += 1,
-                "Failed" => failed += 1,
+                "Succeeded" | "Completed" => migrated += 1,
+                "Failed" | "Cancelled" => failed += 1,
                 "Running" => in_progress += 1,
                 _ => {}
             }

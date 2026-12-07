@@ -1414,7 +1414,6 @@ pub async fn draft_change(ctx: &ToolCtx, name: &str, args: &Value) -> anyhow::Re
                 anyhow::bail!("give a preset, a mode or rules");
             }
             // Validate exactly as the API will, so a proposal that could never apply is refused now.
-            #[cfg(feature = "kairon")]
             {
                 use crate::kairon::egress as eg;
                 let mut policy_fields = body.clone();

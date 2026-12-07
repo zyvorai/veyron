@@ -229,43 +229,17 @@ async fn bulk_one(
     name: &str,
     action: &str,
 ) -> BulkResult {
-    use crate::api::vm_backend::{BackendKind, MigrateRequest, VmBackend, selected};
+    use crate::api::vm_backend::{MigrateRequest, VmBackend};
     let backend = VmBackend::for_client(kube);
     let r = match action {
         "start" => backend.start(ns, name).await,
         "stop" => backend.stop(ns, name).await,
         "restart" => backend.restart(ns, name).await,
         "delete" => backend.delete(ns, name).await,
-        "migrate" if selected() != BackendKind::KubeVirt => backend
+        "migrate" => backend
             .migrate(ns, name, &MigrateRequest::default())
             .await
             .map(|_| ()),
-        "migrate" => {
-            // Per-VM eligibility: a passthrough-GPU VM in the batch fails
-            // with the blocker text instead of silently "succeeding" into
-            // a doomed migration. Probe failure never blocks.
-            let blocked = match kube
-                .migration_eligibility(
-                    ns,
-                    name,
-                    crate::kube::migration_guard::ClusterMigrationCaps::from_env(),
-                )
-                .await
-            {
-                Ok(elig) if !elig.eligible => Some(
-                    elig.blockers
-                        .iter()
-                        .map(|b| b.message.as_str())
-                        .collect::<Vec<_>>()
-                        .join("; "),
-                ),
-                _ => None,
-            };
-            match blocked {
-                Some(msg) => Err(anyhow::anyhow!("migration blocked: {msg}")),
-                None => kube.migrate_vm(ns, name, None).await,
-            }
-        }
         _ => unreachable!(),
     };
     match r {

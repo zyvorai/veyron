@@ -408,6 +408,7 @@ async fn get_storage_usage(
     };
 
     let csi_free = csi_min_free_by_storage_class(&kc).await;
+    let owners = kube_client.pvc_machine_index(&scope).await;
 
     let results: Vec<StorageUsage> = pvcs
         .iter()
@@ -426,11 +427,12 @@ async fn get_storage_usage(
                 .map(|q| q.0.clone())
                 .unwrap_or_default();
 
-            let bound_to_vm = meta.labels.as_ref().and_then(|l| {
-                l.get("kubevirt.io/vm")
-                    .or_else(|| l.get("kubevirt.io/created-by"))
-                    .cloned()
-            });
+            let bound_to_vm = owners
+                .get(&(
+                    meta.namespace.clone().unwrap_or_default(),
+                    meta.name.clone().unwrap_or_default(),
+                ))
+                .cloned();
 
             let phase = status.and_then(|s| s.phase.as_deref()).unwrap_or("");
             let ns = meta.namespace.clone().unwrap_or_default();

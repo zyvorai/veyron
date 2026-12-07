@@ -17,7 +17,7 @@ Kubernetes API.
 | Migrate VMs from VMware, Hyper-V, Azure (h2kvm) | [migrate.md](migrate.md) |
 | GPU virtual machines | [gpu.md](gpu.md) |
 | Windows guests and golden images | [windows.md](windows.md) |
-| Image catalog, uploads, ISO installs (no CDI) | [api.md § Images on Kairon](api.md#images-on-kairon-no-cdi) |
+| Image catalog, uploads, ISO installs | [api.md § Images on Kairon](api.md#images-on-kairon) |
 | eBPF on every VM: network policy, drops, live-migration conntrack | [ebpf.md](ebpf.md) |
 | Two racks or two sites | [multi-site.md](multi-site.md) |
 | Kairon and FluxVM operations: relay routes, per-VM network access, lifecycle, fleet objects | [kairon-ops.md](kairon-ops.md) |
@@ -31,7 +31,5 @@ Kubernetes API.
 | Veyron for macOS: native app, signing and notarization | [macos-app.md](macos-app.md) |
 | Prometheus, Atlas, Netra, Paqtra, Copilot and more | [integrations.md](integrations.md) |
 
-**Status.** Kairon is Veyron's VM engine. Veyron never falls back to KubeVirt on its own; only an
-explicit `VEYRON_VM_BACKEND=kubevirt` brings the legacy path back. On Kairon, KubeVirt/CDI-only
-routes return `501 KUBEVIRT_ONLY`. Pages note where a feature still needs the legacy path. The CLI's VM commands (`veyron create`, `list`, ...)
-still work on KubeVirt `VirtualMachine`s only; use the console or the API for Kairon.
+**Status.** Kairon is Veyron's only VM engine (Machines on FluxVM). KubeVirt and CDI support has been
+removed.

@@ -3,9 +3,9 @@ import { withVmCounts } from './maintenance.js';
 import {
   api, getToken,
   mapVm, mapNode, mapPod, mapPvc, mapClass,
-  mapSnapshot, mapBackup, mapImage, mapNetwork, mapTemplate,
+  mapSnapshot, mapBackup, mapNetwork, mapTemplate,
   mapGpu, mapAlert, mapSoc, mapAtlasVol, mapAtlasSnap, mapMigration,
-  mapCatalogTemplate, mapDataSource, mapMachineImage, mapStoredImage, mapCapture,
+  mapCatalogTemplate, mapMachineImage, mapStoredImage, mapCapture,
   mapRecommendation, mapClusterEvent, mapIncident, mapAudit, mapFinding,
   mapOperator, mapHelmRelease, mapQuota, mapCustomResource, mapWorkload,
   mapOrphan, mapSchedule, mapNetworkPolicy, mapIngress,
@@ -76,26 +76,16 @@ const LOADERS = {
   snapshots: async () => ({ rows: ((await api.listSnapshots()) || []).map(mapSnapshot) }),
   backups: async () => ({ rows: ((await api.listBackups()) || []).map(mapBackup) }),
   images: async () => {
-    // Kairon: the MachineImage catalog plus raw uploads; KubeVirt answers 501.
-    try {
-      const [catalog, store, captures] = await Promise.all([
-        api.listMachineImages(),
-        api.listImageStore().catch(() => []),
-        api.listImageCaptures().catch(() => []),
-      ]);
-      const pending = (captures || []).filter((c) => c.phase !== 'Succeeded').map(mapCapture);
-      return {
-        rows: (catalog || []).map(mapMachineImage),
-        extra: { title: 'Uploads', cols: UPLOAD_COLS, rows: [...pending, ...(store || []).map(mapStoredImage)] },
-      };
-    } catch (e) {
-      if (e.status !== 501) throw e;
-    }
-    const [rows, extra] = await Promise.all([
-      api.listImages(),
-      extraRows('images', () => api.listDataSources(), mapDataSource),
+    const [catalog, store, captures] = await Promise.all([
+      api.listMachineImages(),
+      api.listImageStore().catch(() => []),
+      api.listImageCaptures().catch(() => []),
     ]);
-    return { rows: (rows || []).map(mapImage), extra };
+    const pending = (captures || []).filter((c) => c.phase !== 'Succeeded').map(mapCapture);
+    return {
+      rows: (catalog || []).map(mapMachineImage),
+      extra: { title: 'Uploads', cols: UPLOAD_COLS, rows: [...pending, ...(store || []).map(mapStoredImage)] },
+    };
   },
   networks: async () => ({ rows: ((await api.listNads('all')) || []).map(mapNetwork) }),
   templates: async () => {
@@ -110,7 +100,7 @@ const LOADERS = {
     );
     return { rows, extra: await extraP };
   },
-  // Cluster-wide migrations are KubeVirt-only (501 on Kairon, where migrations are listed per VM).
+  // MachineMigrations across all namespaces.
   migrations: async () => {
     const raw = await api.listMigrations().catch((e) => {
       if (e?.status === 501) return [];

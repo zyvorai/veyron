@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install cluster prerequisites: Cilium (when applicable), metrics-server, KubeVirt, CDI.
+# Install cluster prerequisites: Cilium (when applicable), metrics-server.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
@@ -21,15 +21,15 @@ _map() {
   local name="$1" v9s="V9S_${name}" vmr="VEYRON_${name}"
   [[ -z "${!v9s:-}" && -n "${!vmr:-}" ]] && export "${v9s}=${!vmr}"
 }
-for _v in SKIP_CILIUM SKIP_CDI SKIP_KUBEVIRT SKIP_METRICS_SERVER SKIP_MULTUS \
-  CILIUM_CHART_VERSION KUBEVIRT_VERSION CDI_VERSION INSTALL_METRICS_SERVER \
+for _v in SKIP_CILIUM SKIP_METRICS_SERVER SKIP_MULTUS \
+  CILIUM_CHART_VERSION INSTALL_METRICS_SERVER \
   INSTALL_MULTUS INSTALL_SNAPSHOT_CONTROLLER INSTALL_METALLB INSTALL_PROMETHEUS; do
   _map "${_v}"
 done
 
-pkg_banner "${PRODUCT:-Cluster} prerequisites" "Cilium · metrics-server · KubeVirt · CDI"
+pkg_banner "${PRODUCT:-Cluster} prerequisites" "Cilium · metrics-server"
 pkg_info "Flags: V9S_* and VEYRON_* (see CLUSTER_SETUP.txt)"
-pkg_detail "Skip examples: V9S_SKIP_CILIUM=1 V9S_SKIP_CDI=1"
+pkg_detail "Skip examples: V9S_SKIP_CILIUM=1"
 echo ""
 pkg_phase "Installer"
 pkg_info "Running cluster/install-cluster-prereqs.sh (may take 10–20 minutes)…"

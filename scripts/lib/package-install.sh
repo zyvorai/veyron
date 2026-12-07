@@ -35,7 +35,6 @@ else
   pkg_fail "./veyron missing or not executable"
   exit 1
 fi
-[[ -x ./virtctl ]] && pkg_ok "virtctl included (optional)"
 pkg_step_done
 
 pkg_step "Cluster smoke test (optional)"

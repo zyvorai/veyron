@@ -171,14 +171,7 @@ impl MigrationAssistant {
         // truth the API's migrate endpoints also enforce (passthrough devices,
         // VMI phase, KubeVirt's LiveMigratable verdict, ephemeral storage).
         for vm_name in &self.selected_vms {
-            match client
-                .migration_eligibility(
-                    namespace,
-                    vm_name,
-                    crate::kube::migration_guard::ClusterMigrationCaps::from_env(),
-                )
-                .await
-            {
+            match client.migration_eligibility(namespace, vm_name).await {
                 Ok(elig) => {
                     if elig.eligible && elig.warnings.is_empty() {
                         self.pre_check_results.push(PreCheckResult {

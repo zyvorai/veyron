@@ -155,7 +155,6 @@ case "$sub" in
         kind="$1"; name="$2"
         case "$kind" in
           nodes) [ -e "$S/k3s_installed" ] || exit 1; echo "testhost Ready control-plane 1d v1.35"; exit 0 ;;
-          crd) [ -e "$S/kubevirt" ]; exit $? ;;
           namespace) [ -e "$S/ns_$name" ]; exit $? ;;
           secret)
             f="$S/secrets/$ns/$name"; [ -f "$f" ] || exit 1
@@ -180,10 +179,7 @@ case "$sub" in
           in="$(cat)"; printf '%s\n' "$in" >"$S/applied_last.yaml"
           case "$in" in ns:*) touch "$S/ns_${in#ns:}"; exit 0 ;; esac
           img="$(printf '%s\n' "$in" | sed -n 's/^ *image: \(.*veyron[a-z-]*:.*\)$/\1/p' | tail -n1)"
-          if printf '%s' "$in" | grep -q 'image: .*veyron-operator'; then echo "$img" >"$S/deploy_veyron-operator"; touch "$S/applied_operator"
-          else echo "$img" >"$S/deploy_veyron-api"; cp "$S/applied_last.yaml" "$S/applied_api.yaml"; fi
-        else
-          case "$2" in *nats*) touch "$S/deploy_nats" ;; esac
+          echo "$img" >"$S/deploy_veyron-api"; cp "$S/applied_last.yaml" "$S/applied_api.yaml"
         fi
         exit 0 ;;
       delete) exit 0 ;;
@@ -297,7 +293,6 @@ assert_file "TLS Secret veyron-tls created" "${FAKE_STATE}/secrets/veyron-system
 TLS_SUM="$(cksum <"${FAKE_STATE}/secrets/veyron-system/veyron-tls")"
 assert_match "TLS Secret holds a certificate and key" "$(cat "${FAKE_STATE}/secrets/veyron-system/veyron-tls")" "tls.crt=.+"
 assert_absent "log never contains the TLS key" "$(cat "${LOG}")" "$(sed -n 's/^tls.key=//p' "${FAKE_STATE}/secrets/veyron-system/veyron-tls")"
-assert_nofile "operator skipped without KubeVirt" "${FAKE_STATE}/applied_operator"
 assert_contains "k3s pinned, no traefik/servicelb" "$(cat "${FAKE_STATE}/calls.log")" "k3s-install v1.35.6+k3s1 | server --disable traefik --disable servicelb"
 assert_contains "kairon: dashboard and console on" "$(cat "${FAKE_STATE}/calls.log")" "console.vmSocketDir=/var/lib/fluxvm/instances"
 assert_contains "kairon: latest release resolved" "$(cat "${FAKE_STATE}/calls.log")" "--version 0.10.99"
@@ -390,13 +385,6 @@ inst --yes
 assert_eq "second run completes" "${RC}" 0
 assert_eq "k3s not installed again" "$(calls 'k3s-install v')" 1
 assert_contains "setup code printed" "${OUT}" "Setup code:"
-
-echo "KubeVirt operator only when KubeVirt exists"
-new_world kubevirt
-touch "${FAKE_STATE}/kubevirt"
-inst --yes
-assert_eq "kubevirt install exits 0" "${RC}" 0
-assert_file "operator installed when KubeVirt CRDs exist" "${FAKE_STATE}/applied_operator"
 
 echo "--build-from-source, --image, --port"
 new_world build

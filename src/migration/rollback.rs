@@ -100,8 +100,8 @@ impl RollbackManager {
 
     /// Execute a rollback by creating a new migration CRD to move the VM back.
     ///
-    /// This creates a `VirtualMachineInstanceMigration` CRD targeting the
-    /// original node. KubeVirt will handle the actual live migration.
+    /// This creates a `MachineMigration` targeting the original node; the Kairon
+    /// controller picks live or cold from the Machine.
     pub async fn execute_rollback(
         &mut self,
         migration_id: &str,
@@ -127,30 +127,21 @@ impl RollbackManager {
         }
 
         let vm_name = plan.vm_name.clone();
+        let original_node = plan.original_node.clone();
         let total_steps = plan.steps.len();
 
-        // Create a new migration CRD to move the VM back to the original node
+        // Create a new MachineMigration to move the VM back to the original node
         let result = async {
-            let client = crate::kube::get_client().await?;
-            let mig_api: kube::api::Api<crate::kube::types::VirtualMachineInstanceMigration> =
-                kube::api::Api::namespaced(client, namespace);
-
-            let mig_name = format!("{}-rollback-{}", vm_name, Utc::now().format("%H%M%S"));
-            let migration = crate::kube::types::VirtualMachineInstanceMigration {
-                metadata: k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta {
-                    name: Some(mig_name),
-                    namespace: Some(namespace.to_string()),
-                    ..Default::default()
-                },
-                spec: crate::kube::types::VirtualMachineInstanceMigrationSpec {
-                    vmi_name: Some(vm_name.clone()),
-                    ..Default::default()
-                },
-                status: None,
-            };
-
-            mig_api
-                .create(&kube::api::PostParams::default(), &migration)
+            let kube = crate::kube::KubeClient::new().await?;
+            crate::api::vm_backend::VmBackend::for_client(&kube)
+                .migrate(
+                    namespace,
+                    &vm_name,
+                    &crate::api::vm_backend::MigrateRequest {
+                        target_node: Some(original_node),
+                        ..Default::default()
+                    },
+                )
                 .await?;
             Ok::<(), anyhow::Error>(())
         }

@@ -5,7 +5,6 @@
 
 use crate::kube::VirtualMachine;
 use chrono::{DateTime, Utc};
-use kube::ResourceExt;
 use serde::{Deserialize, Serialize};
 
 /// Compliance check
@@ -348,7 +347,7 @@ impl ComplianceChecker {
 
         // PCI-DSS Requirement 3: Not in default namespace
         {
-            let ns = vm.namespace().unwrap_or_default();
+            let ns = vm.metadata.namespace.clone().unwrap_or_default();
             let result = CheckResult::new("PCI-3.1", "REQ-3", "VM not in default namespace")
                 .with_severity(CheckSeverity::Critical);
 

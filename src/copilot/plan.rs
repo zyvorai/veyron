@@ -691,7 +691,7 @@ pub fn is_unhealthy_status(status: &str) -> bool {
 }
 
 async fn blocker_for(client: &KubeClient, s: &PlanStep) -> Option<String> {
-    use crate::api::vm_backend::{BackendKind, VmBackend};
+    use crate::api::vm_backend::VmBackend;
     if s.kind != "vm" {
         return None;
     }
@@ -711,16 +711,9 @@ async fn blocker_for(client: &KubeClient, s: &PlanStep) -> Option<String> {
             }
         }
     }
-    // Only KubeVirt needs the pre-flight gate; Kairon's migrate refuses VFIO devices itself.
-    if s.action == "migrate" && backend.kind() == BackendKind::KubeVirt {
-        if let Ok(el) = client
-            .migration_eligibility(
-                &s.namespace,
-                &s.name,
-                crate::kube::migration_guard::ClusterMigrationCaps::from_env(),
-            )
-            .await
-        {
+    // Kairon's migrate refuses passthrough devices and non-running Machines itself.
+    if s.action == "migrate" {
+        if let Ok(el) = client.migration_eligibility(&s.namespace, &s.name).await {
             if !el.eligible {
                 return Some(format!(
                     "migration blocked: {}",
@@ -739,17 +732,9 @@ async fn blocker_for(client: &KubeClient, s: &PlanStep) -> Option<String> {
 /// Take a snapshot named `<vm>-snap-<timestamp>` through the same code the REST route uses.
 async fn snapshot_vm(client: &KubeClient, ns: &str, name: &str) -> anyhow::Result<()> {
     let snap = format!("{name}-snap-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S"));
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        return crate::api::kairon_ops::create_snapshot(client, ns, name, Some(&snap))
-            .await
-            .map(|_| ());
-    }
-    let manager = crate::snapshots::SnapshotManager::from_client(client.client(), ns);
-    manager
-        .create_snapshot(&crate::snapshots::SnapshotConfig::new(name, &snap))
+    return crate::api::kairon_ops::create_snapshot(client, ns, name, Some(&snap))
         .await
-        .map(|_| ())
+        .map(|_| ());
 }
 
 async fn run_step(
@@ -757,7 +742,7 @@ async fn run_step(
     s: &PlanStep,
     cooldown: Option<(&[Plan], &str)>,
 ) -> anyhow::Result<()> {
-    use crate::api::vm_backend::{BackendKind, MigrateRequest, VmBackend};
+    use crate::api::vm_backend::{MigrateRequest, VmBackend};
     if let Some(b) = blocker_for(client, s).await {
         anyhow::bail!(b);
     }
@@ -774,9 +759,6 @@ async fn run_step(
         ("vm", "restart") | ("vm", "heal") => backend.restart(ns, name).await,
         ("vm", "pause") => backend.pause(ns, name).await,
         ("vm", "unpause") => backend.unpause(ns, name).await,
-        ("vm", "migrate") if backend.kind() == BackendKind::KubeVirt => {
-            client.migrate_vm(ns, name, None).await
-        }
         ("vm", "migrate") => backend
             .migrate(ns, name, &MigrateRequest::default())
             .await

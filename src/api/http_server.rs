@@ -14,12 +14,9 @@ pub mod web {
         CloudInitDelivery, DiskSource, VMConfigBuilder, VmExposeConfig, VmExposePort,
     };
     use crate::copilot::{self, AiMode};
-    use crate::kube::{
-        KubeClient, MigrateVmOptions, vm_expose_service_name, vm_internet, vm_rdp, windows_rdp,
-    };
+    use crate::kube::{KubeClient, vm_expose_service_name, vm_internet, vm_rdp};
     use crate::profiles::PROFILES;
     use crate::templates::TEMPLATES;
-    use crate::tui::state::VmInfo;
     use axum::{
         Json, Router,
         body::Bytes,
@@ -33,7 +30,7 @@ pub mod web {
         routing::{delete, get, post, put},
     };
     use include_dir::{Dir, include_dir};
-    use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Service};
+    use k8s_openapi::api::core::v1::Service;
     use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
     use serde::{Deserialize, Serialize};
     use std::borrow::Cow;
@@ -1073,7 +1070,6 @@ pub mod web {
             .merge(crate::ai::api::long_lived_router(state.clone()))
             .merge(crate::mcp::server::router(state.clone()))
             .merge(crate::sandbox::router(state.clone()));
-        #[cfg(feature = "kairon")]
         let long_lived_ws = long_lived_ws.merge(
             crate::api::handlers::machine_images::transfer_router(state.clone()),
         );
@@ -1092,7 +1088,6 @@ pub mod web {
                 // Batch must be before parameterized :ns/:name routes to avoid ambiguity
                 .route("/api/v1/vms/batch", post(batch_vm_handler))
                 .route("/api/v1/vms/:ns/:name", get(get_vm_handler))
-                .route("/api/v1/vms/:ns/:name/drift", get(get_vm_drift_handler))
                 .route("/api/v1/vms/:ns/:name", delete(delete_vm_handler))
                 // Templates
                 .route("/api/v1/templates", get(list_templates_handler))
@@ -1112,32 +1107,12 @@ pub mod web {
                     delete(delete_vm_migration_handler),
                 )
                 .route(
-                    "/api/v1/vms/:ns/:name/guest/freeze",
-                    post(guest_freeze_vm_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/unfreeze",
-                    post(guest_unfreeze_vm_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/softreboot",
-                    post(guest_softreboot_vm_handler),
-                )
-                .route(
                     "/api/v1/vms/:ns/:name/volumes/status",
                     get(vm_volume_status_handler),
                 )
                 .route(
                     "/api/v1/vms/:ns/:name/volumes/hotplug",
                     post(vm_hotplug_volume_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/storage/data-disk/defaults",
-                    get(vm_data_disk_defaults_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/storage/data-disk",
-                    post(vm_add_data_disk_handler),
                 )
                 .route(
                     "/api/v1/vms/:ns/:name/volumes/hotremove",
@@ -1185,39 +1160,7 @@ pub mod web {
                     "/api/v1/vms/:ns/:name/network",
                     get(vm_network_summary_handler),
                 )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/evidence",
-                    get(guest_evidence_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/doctor",
-                    get(guest_doctor_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/fix-plan",
-                    post(guest_fix_plan_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/metrics",
-                    get(guest_metrics_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/migrate-score",
-                    get(guest_migrate_score_handler),
-                )
                 .route("/api/v1/vms/:ns/:name/guest/exec", post(guest_exec_handler))
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/agent",
-                    get(guest_agent_status_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/agent/deploy",
-                    post(guest_agent_deploy_handler),
-                )
-                .route(
-                    "/api/v1/platform/guestkit/binary",
-                    get(guestkit_binary_handler),
-                )
                 .route(
                     "/api/v1/vms/:ns/:name",
                     axum::routing::put(update_vm_handler),
@@ -1357,9 +1300,6 @@ pub mod web {
                     StatusCode::REQUEST_TIMEOUT,
                     std::time::Duration::from_secs(request_timeout_secs),
                 ));
-        #[cfg(feature = "kairon")]
-        let timed_rest =
-            timed_rest.layer(middleware::from_fn(crate::api::kairon_guard::middleware));
 
         Router::new()
             .merge(long_lived_ws)
@@ -1471,7 +1411,6 @@ pub mod web {
                     log::warn!("self-healing tick: {}", e);
                 }
                 // End timed network-access changes whose time is up (Kairon backend).
-                #[cfg(feature = "kairon")]
                 {
                     let (kube_for_egress, api_ns) = {
                         let s = schedule_state.read().await;
@@ -1830,11 +1769,9 @@ pub mod web {
 
         if lower.contains("could not find the requested resource")
             || lower.contains("doesn't have a resource type")
-            || (lower.contains("kubevirt.io")
-                && lower.contains("could not find")
-                && !lower.contains("virtualmachine"))
+            || (lower.contains("kairon.zyvor.dev") && lower.contains("could not find"))
         {
-            return "KubeVirt API unavailable — install KubeVirt (VirtualMachine CRDs must exist on this cluster)"
+            return "Kairon API unavailable — install kairon-controller (Machine CRDs must exist on this cluster)"
                 .to_string();
         }
 

@@ -58,14 +58,7 @@ fn err(status: StatusCode, msg: impl Into<String>) -> Response {
 }
 
 fn require_kairon() -> Result<(), Response> {
-    if crate::api::vm_backend::is_kairon() {
-        Ok(())
-    } else {
-        Err(err(
-            StatusCode::NOT_IMPLEMENTED,
-            "network access policy requires the Kairon backend",
-        ))
-    }
+    Ok(())
 }
 
 pub fn router(state: SharedState) -> Router {
@@ -358,9 +351,6 @@ pub async fn egress_grant_tick(
     kube: crate::kube::KubeClient,
     api_ns: String,
 ) -> anyhow::Result<()> {
-    if !crate::api::vm_backend::is_kairon() {
-        return Ok(());
-    }
     let c = Ctx { kube, api_ns };
     let list = Api::<ConfigMap>::namespaced(c.kube.client(), &c.api_ns)
         .list(&ListParams::default().labels(&format!("{GRANT_LABEL}={GRANT_VALUE}")))

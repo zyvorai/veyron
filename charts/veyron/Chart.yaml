@@ -1,12 +1,12 @@
 apiVersion: v2
 name: veyron
-description: Veyron — console, API and CLI for VMs on Kubernetes (Kairon engine; KubeVirt is a legacy opt-in)
+description: Veyron — console, API and CLI for VMs on Kubernetes (Kairon engine)
 type: application
 version: 0.6.1
 appVersion: "0.6.1"
 keywords:
   - veyron
-  - kubevirt
+  - kairon
   - kubernetes
   - virtual-machine
   - kvm

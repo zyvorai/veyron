@@ -4,15 +4,14 @@
 #
 # Bring an EXISTING cluster up to the Veyron production baseline, in place.
 #
-# For clusters that already run k3s + Cilium + KubeVirt + CDI (so the greenfield
+# For clusters that already run k3s + Cilium + Kairon (so the greenfield
 # installer would be destructive), but whose *configuration* still blocks
 # production VM workloads. It fixes the gaps the acceptance gate flags:
 #
 #   1. Default StorageClass is node-local (local-path)  -> repoint to shared storage
-#   2. KubeVirt feature gates missing                   -> merge in the Day-2 gates
-#   3. vmStateStorageClass unset                        -> persistent TPM/EFI (Windows 11)
-#   4. No VolumeSnapshotClass for the filesystem driver -> add one
-#   5. containerd denies non-root access to Block PVCs  -> enable nonroot-devices (k3s)
+#   2. No VolumeSnapshotClass for the filesystem driver -> add one
+#   3. Terminated-pod garbage collection (k3s)          -> lower the GC threshold
+#   4. Cilium socket LB covers pod namespaces           -> limit it to the host namespace
 #
 # DRY RUN BY DEFAULT — prints the exact changes and exits. Pass --apply to commit.
 # Idempotent: safe to re-run.
@@ -119,62 +118,10 @@ else
   ok "Default StorageClass '${CUR_DEFAULT}' is shared (${CUR_PROV})"
 fi
 
-# ── 2. KubeVirt feature gates ─────────────────────────────────────────────────
-# MERGE, never replace: the cluster may already rely on gates we don't manage
-# (e.g. VideoConfig for the dashboard console).
-echo; echo "2) KubeVirt feature gates"
-WANT_GATES=(VMLiveUpdateFeatures VolumesUpdateStrategy VMPersistentState Snapshot HotplugVolumes)
-CUR_GATES_JSON="$($K get kubevirt kubevirt -n kubevirt -o jsonpath='{.spec.configuration.developerConfiguration.featureGates}' 2>/dev/null || echo '[]')"
-[[ -z "${CUR_GATES_JSON}" ]] && CUR_GATES_JSON='[]'
-
-MERGED="$(python3 - "${CUR_GATES_JSON}" "${WANT_GATES[@]}" <<'PY'
-import sys, json
-cur = json.loads(sys.argv[1] or "[]")
-want = sys.argv[2:]
-merged = list(dict.fromkeys(cur + [g for g in want if g not in cur]))
-missing = [g for g in want if g not in cur]
-print(json.dumps(merged))
-print(",".join(missing))
-PY
-)"
-MERGED_GATES="$(echo "${MERGED}" | sed -n 1p)"
-MISSING_GATES="$(echo "${MERGED}" | sed -n 2p)"
-
-echo "  current: ${CUR_GATES_JSON}"
-if [[ -z "${MISSING_GATES}" ]]; then
-  ok "All required feature gates already enabled"
-else
-  warn "Missing gates: ${MISSING_GATES}"
-  run "merge feature gates -> ${MERGED_GATES}" \
-    $K patch kubevirt kubevirt -n kubevirt --type merge \
-      -p "{\"spec\":{\"configuration\":{\"developerConfiguration\":{\"featureGates\":${MERGED_GATES}}}}}"
-fi
-
-# ── 3. Backend storage for persistent TPM / EFI state (Windows 11, BitLocker) ─
-# KubeVirt provisions these backend PVCs itself; the class must support RWX
-# filesystem volumes.
-echo; echo "3) Persistent TPM/EFI state storage"
-FS_SC="${VEYRON_FS_SC:-}"
-if [[ -z "${FS_SC}" ]]; then
-  FS_SC="$($K get sc -o custom-columns=N:.metadata.name,P:.provisioner --no-headers 2>/dev/null \
-    | awk '$2 ~ /cephfs|nfs|glusterfs|azurefile|efs/ {print $1; exit}')"
-fi
-CUR_VMSTATE="$($K get kubevirt kubevirt -n kubevirt -o jsonpath='{.spec.configuration.vmStateStorageClass}' 2>/dev/null || true)"
-if [[ -n "${CUR_VMSTATE}" ]]; then
-  ok "vmStateStorageClass already set to '${CUR_VMSTATE}'"
-elif [[ -z "${FS_SC}" ]]; then
-  warn "No RWX/filesystem StorageClass found — persistent TPM/EFI (Windows 11 BitLocker) stays unavailable"
-else
-  warn "vmStateStorageClass unset — Windows 11 persistent TPM/EFI unavailable"
-  run "set vmStateStorageClass -> '${FS_SC}'" \
-    $K patch kubevirt kubevirt -n kubevirt --type merge \
-      -p "{\"spec\":{\"configuration\":{\"vmStateStorageClass\":\"${FS_SC}\"}}}"
-fi
-
-# ── 4. VolumeSnapshotClass per CSI driver ────────────────────────────────────
+# ── 2. VolumeSnapshotClass per CSI driver ────────────────────────────────────
 # A snapshot class whose driver has no matching StorageClass provisioner is
 # useless; and a StorageClass with no snapshot class cannot be snapshotted.
-echo; echo "4) VolumeSnapshotClasses"
+echo; echo "2) VolumeSnapshotClasses"
 if ! $K get crd volumesnapshotclasses.snapshot.storage.k8s.io >/dev/null 2>&1; then
   warn "VolumeSnapshot CRDs not installed — snapshots unavailable (install the CSI snapshot-controller)"
 else
@@ -220,59 +167,14 @@ EOF
   done < <($K get sc -o custom-columns=N:.metadata.name,P:.provisioner --no-headers 2>/dev/null)
 fi
 
-# ── 5. containerd block-device ownership (blank/Block-mode DataVolumes) ───────
-# Without this, every non-root CDI importer pod (the default) fails opening
-# /dev/cdi-block-volume with "Permission denied" on ANY Block-mode PVC — the
-# DataVolume sits in ImportInProgress / CrashLoopBackOff forever. This is not
-# specific to Windows golden images: it breaks every blank Block-mode volume
-# (see kubevirt/containerized-data-importer doc/block_cri_ownership_config.md).
-# Reproduced and root-caused live on a customer-representative lab cluster —
-# k3s does not set this by default, so treat it as a go-live blocker.
-echo; echo "5) Block-mode DataVolume permissions (containerd)"
 K3S_CONF="/etc/rancher/k3s/config.yaml"
-K3S_CONTAINERD_CONF="/var/lib/rancher/k3s/agent/etc/containerd/config.toml"
-if command -v k3s >/dev/null 2>&1 || [[ -x /usr/local/bin/k3s ]]; then
-  # k3s's containerd agent dir is root-only (0700) — a plain bash `[[ -f ]]`
-  # test as a non-root SSH user silently reads as "file doesn't exist" rather
-  # than denied, so this must go through sudo, not a bash builtin test.
-  if sudo test -f "${K3S_CONTAINERD_CONF}" && sudo grep -q 'device_ownership_from_security_context = true' "${K3S_CONTAINERD_CONF}" 2>/dev/null; then
-    ok "containerd already honors device_ownership_from_security_context"
-  else
-    warn "containerd will deny non-root CDI importer pods access to Block-mode PVCs"
-    if [[ "${APPLY}" == "1" ]]; then
-      CHANGES=$((CHANGES + 1))
-      if ! sudo grep -q '^nonroot-devices:' "${K3S_CONF}" 2>/dev/null; then
-        sudo mkdir -p "$(dirname "${K3S_CONF}")"
-        echo 'nonroot-devices: true' | sudo tee -a "${K3S_CONF}" >/dev/null
-      fi
-      if sudo systemctl restart k3s 2>/dev/null; then
-        # Wait for the API to come back before moving on.
-        for _ in $(seq 1 30); do $K get nodes >/dev/null 2>&1 && break; sleep 5; done
-        ok "set nonroot-devices: true and restarted k3s"
-      else
-        bad "FAILED to restart k3s — set 'nonroot-devices: true' in ${K3S_CONF} and restart it by hand"
-      fi
-    else
-      plan "set 'nonroot-devices: true' in ${K3S_CONF} and restart k3s"
-      CHANGES=$((CHANGES + 1))
-    fi
-  fi
-elif sudo test -f /etc/containerd/config.toml; then
-  if sudo grep -q 'device_ownership_from_security_context = true' /etc/containerd/config.toml 2>/dev/null; then
-    ok "containerd already honors device_ownership_from_security_context"
-  else
-    warn "containerd will deny non-root CDI importer pods access to Block-mode PVCs —"
-    warn "  add device_ownership_from_security_context = true under [plugins.\"io.containerd.grpc.v1.cri\"]"
-    warn "  in /etc/containerd/config.toml and restart containerd (not auto-fixed on non-k3s hosts)"
-  fi
-fi
 
-# ── 5a. Terminated-pod garbage collection ────────────────────────────────────
+# ── 3. Terminated-pod garbage collection ────────────────────────────────────
 # kube-controller-manager only deletes terminated pods above 12500. One
 # DiskPressure eviction storm leaves ~12k Evicted pods behind for good, and every
 # cluster-wide pod list (console, API) has to page through them.
 if command -v k3s >/dev/null 2>&1 || [[ -x /usr/local/bin/k3s ]]; then
-  echo; echo "5a) Terminated-pod garbage collection"
+  echo; echo "3) Terminated-pod garbage collection"
   if sudo grep -q 'terminated-pod-gc-threshold' "${K3S_CONF}" 2>/dev/null; then
     ok "terminated-pod-gc-threshold already set in ${K3S_CONF}"
   elif sudo grep -q '^kube-controller-manager-arg:' "${K3S_CONF}" 2>/dev/null; then
@@ -294,13 +196,12 @@ if command -v k3s >/dev/null 2>&1 || [[ -x /usr/local/bin/k3s ]]; then
   fi
 fi
 
-# ── 5b. Cilium socket LB must not cover pod namespaces ───────────────────────
+# ── 4. Cilium socket LB must not cover pod namespaces ───────────────────────
 # With kube-proxy replacement, full socket-LB coverage skips per-packet ClusterIP
-# translation for KubeVirt guests (their traffic is NAT-forwarded inside the
-# virt-launcher pod), so guests cannot reach kube-dns: no GuestKit, no guest
-# agent, no sandboxes.
+# translation for VM guests (their traffic is NAT-forwarded by the host), so
+# guests cannot reach kube-dns: no GuestKit, no guest agent, no sandboxes.
 if $K -n kube-system get cm cilium-config >/dev/null 2>&1; then
-  echo; echo "5b) Cilium socket LB (KubeVirt guest DNS)"
+  echo; echo "4) Cilium socket LB (VM guest DNS)"
   KPR="$($K -n kube-system get cm cilium-config -o jsonpath='{.data.kube-proxy-replacement}' 2>/dev/null)"
   HOSTNS="$($K -n kube-system get cm cilium-config -o jsonpath='{.data.bpf-lb-sock-hostns-only}' 2>/dev/null)"
   if [[ "${KPR}" != "true" && "${KPR}" != "strict" ]]; then
@@ -308,7 +209,7 @@ if $K -n kube-system get cm cilium-config >/dev/null 2>&1; then
   elif [[ "${HOSTNS}" == "true" ]]; then
     ok "socket LB limited to the host namespace"
   else
-    warn "socket LB covers pod namespaces — KubeVirt guests cannot resolve cluster DNS"
+    warn "socket LB covers pod namespaces — VM guests cannot resolve cluster DNS"
     run "set bpf-lb-sock-hostns-only=true in cilium-config" \
       $K -n kube-system patch cm cilium-config --type merge -p '{"data":{"bpf-lb-sock-hostns-only":"true"}}'
     run "restart the cilium DaemonSet" \
@@ -316,8 +217,8 @@ if $K -n kube-system get cm cilium-config >/dev/null 2>&1; then
   fi
 fi
 
-# ── 6. Report blockers we will NOT auto-fix ──────────────────────────────────
-echo; echo "6) Blockers requiring a human"
+# ── 5. Report blockers we will NOT auto-fix ──────────────────────────────────
+echo; echo "5) Blockers requiring a human"
 NODE_COUNT="$($K get nodes --no-headers 2>/dev/null | wc -l | tr -d ' ')"
 if [[ "${NODE_COUNT}" -lt 2 ]]; then
   warn "Single-node cluster — live migration is impossible until a 2nd node joins."
@@ -331,18 +232,6 @@ if $K get cephcluster -A >/dev/null 2>&1; then
       warn "  kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph status" ;;
     *) bad "Ceph health is '${CEPH_HEALTH:-unknown}'" ;;
   esac
-fi
-# GPU nodes that advertise resources KubeVirt is not configured to hand out.
-GPU_ALLOC="$($K get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.allocatable}{"\n"}{end}' 2>/dev/null \
-  | grep -E 'nvidia\.com/|amd\.com/|intel\.com/' || true)"
-if [[ -n "${GPU_ALLOC}" ]]; then
-  PERMITTED="$($K get kubevirt kubevirt -n kubevirt -o jsonpath='{.spec.configuration.permittedHostDevices}' 2>/dev/null || true)"
-  if [[ -z "${PERMITTED}" || "${PERMITTED}" == "{}" ]]; then
-    warn "Nodes advertise GPU resources but KubeVirt has no permittedHostDevices —"
-    warn "  VMs cannot request them. Run: ./scripts/cluster/enable-gpu-passthrough.sh"
-  else
-    ok "GPU resources advertised and permittedHostDevices configured"
-  fi
 fi
 # Multi-zone cluster whose StorageClasses ignore zones: PVCs can bind to the
 # wrong site and pin VMs across the WAN (see docs/multi-site.md).

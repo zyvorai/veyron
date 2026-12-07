@@ -57,7 +57,6 @@ http = "1.1"
 # which already depends on ring internally — this just exposes keygen directly).
 ring = { version = "0.17", optional = true }
 guestkit-agent-protocol = { path = "guestkit/crates/guestkit-agent-protocol" }
-guestkit = { path = "guestkit", default-features = false, features = ["guest-inspect"] }
 once_cell = "1.19"
 include_dir = "0.7"
 
@@ -83,7 +82,7 @@ tower = { version = "0.5", features = ["util"], optional = true }
 jsonwebtoken = { version = "9", default-features = false, features = ["use_pem"], optional = true }
 
 [features]
-default = ["web", "kairon"]
+default = ["web"]
 web = [
     "axum",
     "axum-server",
@@ -100,10 +99,6 @@ web = [
 # --trial). Never enabled for in-cluster Helm/deploy-remote.sh builds. See src/trial.rs
 # and src/bin/trial-tool.rs (keygen/issue — requires this feature to build/run).
 trial = ["web", "dep:ring"]
-# Kairon VM platform (kairon.zyvor.dev Machines on FluxVM) as a VM backend, selected at
-# runtime by VEYRON_VM_BACKEND (unset/auto: Kairon when only its CRDs are installed).
-# See src/kairon/, src/api/vm_backend.rs and src/api/kairon_ops.rs.
-kairon = ["web"]
 
 [dev-dependencies]
 tempfile = "3.8"

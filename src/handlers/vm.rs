@@ -601,8 +601,8 @@ pub async fn handle_create(
 
     if dry_run {
         println!("# Dry run - VM manifest:");
-        let kubevirt_vm = kube::vm_config_to_kubevirt(&config)?;
-        let output = format_output(&kubevirt_vm, format)?;
+        let machine = crate::kairon::machine_from_config(&config)?;
+        let output = format_output(&machine, format)?;
         println!("{}", output);
     } else {
         log::info!("Creating VM: {}", name);
@@ -889,53 +889,16 @@ pub async fn handle_unpause(name: String, namespace: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_guest_freeze(name: String, namespace: &str) -> Result<()> {
-    let client = crate::kube::KubeClient::new().await?;
-    client.guest_freeze(namespace, &name).await?;
-    println!(
-        "{}",
-        color::success(&format!("Guest freeze requested for '{}'", name))
-    );
-    Ok(())
-}
-
-pub async fn handle_guest_unfreeze(name: String, namespace: &str) -> Result<()> {
-    let client = crate::kube::KubeClient::new().await?;
-    client.guest_unfreeze(namespace, &name).await?;
-    println!(
-        "{}",
-        color::success(&format!("Guest unfreeze requested for '{}'", name))
-    );
-    Ok(())
-}
-
-pub async fn handle_guest_softreboot(name: String, namespace: &str) -> Result<()> {
-    let client = crate::kube::KubeClient::new().await?;
-    client.guest_soft_reboot(namespace, &name).await?;
-    println!(
-        "{}",
-        color::success(&format!("Guest soft reboot requested for '{}'", name))
-    );
-    Ok(())
-}
-
 pub async fn handle_volume_add(
     name: String,
     volume_name: String,
     pvc: String,
     namespace: &str,
 ) -> Result<()> {
-    // virtctl addvolume has no way to give the hotplugged volume an internal
-    // label distinct from the PVC it references — `--volume-name` must be
-    // the PVC's own name (see KubeClient::add_vm_volume).
-    if volume_name != pvc {
-        anyhow::bail!(
-            "volume name must equal the PVC name — virtctl addvolume can only reference a \
-             volume by its actual PVC name, it has no separate internal-label flag"
-        );
-    }
     let client = crate::kube::KubeClient::new().await?;
-    client.add_vm_volume(namespace, &name, &pvc).await?;
+    crate::api::vm_backend::VmBackend::for_client(&client)
+        .attach_disk(namespace, &name, &volume_name, &pvc)
+        .await?;
     println!(
         "{}",
         color::success(&format!(
@@ -952,8 +915,8 @@ pub async fn handle_volume_remove(
     namespace: &str,
 ) -> Result<()> {
     let client = crate::kube::KubeClient::new().await?;
-    client
-        .remove_vm_volume(namespace, &name, &volume_name)
+    crate::api::vm_backend::VmBackend::for_client(&client)
+        .detach_disk(namespace, &name, &volume_name)
         .await?;
     println!(
         "{}",
@@ -995,9 +958,7 @@ pub async fn handle_hotplug(
     client
         .hotplug_vm_resources(namespace, &name, sockets, memory.as_deref())
         .await?;
-    println!(
-        "Hotplug requested for VM '{name}' (applies live under KubeVirt LiveUpdate, else on next restart)"
-    );
+    println!("Hotplug requested for VM '{name}' (the controller applies it live when it can)");
     Ok(())
 }
 
@@ -1049,7 +1010,7 @@ pub async fn handle_resize(
     let sp = spinner(&format!("Resizing VM '{}'...", name));
     let client = kube::KubeClient::new().await?;
     client
-        .update_vm_resources(namespace, &name, cpus, memory.as_deref())
+        .hotplug_vm_resources(namespace, &name, cpus, memory.as_deref())
         .await?;
     sp.finish_and_clear();
 
@@ -1071,152 +1032,34 @@ pub async fn handle_resize(
     Ok(())
 }
 
-pub async fn handle_console(name: String, namespace: &str) -> Result<()> {
-    use std::process::Command;
-
-    println!("Attaching to console of VM '{}'...", name);
-    println!("(Use Ctrl+] to detach)");
-    println!();
-
-    // Use virtctl (KubeVirt CLI) to connect to the console
-    // This is the standard way to access VM consoles in KubeVirt
-    let status = Command::new("virtctl")
-        .args(["console", &name, "-n", namespace])
-        .status();
-
-    match status {
-        Ok(exit) if exit.success() => Ok(()),
-        Ok(exit) => Err(anyhow::anyhow!(
-            "Console session ended with exit code: {}",
-            exit.code().unwrap_or(-1)
-        )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("Error: 'virtctl' not found in PATH.");
-            eprintln!();
-            eprintln!("Install virtctl to use the console command:");
-            eprintln!("  kubectl krew install virt");
-            eprintln!("  # or download from: https://github.com/kubevirt/kubevirt/releases");
-            Err(anyhow::anyhow!("virtctl is required for console access"))
-        }
-        Err(e) => Err(anyhow::anyhow!("Failed to launch virtctl: {}", e)),
-    }
-}
-
 pub async fn handle_ssh(name: String, user: String, namespace: &str) -> Result<()> {
     use crate::kube::KubeClient;
 
     // First try to get the VM's IP address
     match KubeClient::new().await {
-        Ok(client) => {
-            match client.get_vm_ip(namespace, &name).await? {
-                Some(ip) => {
-                    println!("Connecting to VM '{}' at {}...", name, ip);
-                    let status = std::process::Command::new("ssh")
-                        .args([&format!("{}@{}", user, ip)])
-                        .status();
-                    match status {
-                        Ok(exit) if exit.success() => Ok(()),
-                        Ok(exit) => Err(anyhow::anyhow!(
-                            "SSH session ended with exit code: {}",
-                            exit.code().unwrap_or(-1)
-                        )),
-                        Err(e) => Err(anyhow::anyhow!("Failed to launch ssh: {}", e)),
-                    }
-                }
-                None => {
-                    // Fallback to virtctl ssh
-                    println!("No IP found, trying virtctl ssh...");
-                    let status = std::process::Command::new("virtctl")
-                        .args(["ssh", "--user", &user, &name, "-n", namespace])
-                        .status();
-                    match status {
-                        Ok(exit) if exit.success() => Ok(()),
-                        Ok(_) => Err(anyhow::anyhow!(
-                            "SSH session failed. Ensure the VM is running and SSH is enabled."
-                        )),
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(anyhow::anyhow!(
-                            "Neither direct SSH (no IP available) nor virtctl found. Install virtctl for SSH access."
-                        )),
-                        Err(e) => Err(anyhow::anyhow!("Failed to launch virtctl: {}", e)),
-                    }
+        Ok(client) => match client.get_vm_ip(namespace, &name).await? {
+            Some(ip) => {
+                println!("Connecting to VM '{}' at {}...", name, ip);
+                let status = std::process::Command::new("ssh")
+                    .args([&format!("{}@{}", user, ip)])
+                    .status();
+                match status {
+                    Ok(exit) if exit.success() => Ok(()),
+                    Ok(exit) => Err(anyhow::anyhow!(
+                        "SSH session ended with exit code: {}",
+                        exit.code().unwrap_or(-1)
+                    )),
+                    Err(e) => Err(anyhow::anyhow!("Failed to launch ssh: {}", e)),
                 }
             }
-        }
+            None => Err(anyhow::anyhow!(
+                "No IP found for VM '{name}'. Ensure the Machine is running and has a guest IP."
+            )),
+        },
         Err(e) => Err(anyhow::anyhow!(
             "Failed to connect to Kubernetes cluster: {}",
             e
         )),
-    }
-}
-
-pub async fn handle_ssh_key_inject(
-    name: String,
-    namespace: &str,
-    public_key_file: Option<std::path::PathBuf>,
-    public_key: Option<String>,
-    guest_user: String,
-    secret_name: Option<String>,
-    config_drive: bool,
-) -> Result<()> {
-    use crate::kube::{KubeClient, vm_ssh::SshPropagation};
-
-    let key = if let Some(path) = public_key_file {
-        std::fs::read_to_string(&path)
-            .map_err(|e| anyhow!("read public key file {}: {}", path.display(), e))?
-    } else if let Some(k) = public_key {
-        k
-    } else {
-        return Err(anyhow!(
-            "provide --public-key-file or --public-key (ssh-ed25519 AAAA…)"
-        ));
-    };
-
-    let secret = secret_name.unwrap_or_else(|| format!("{name}-ssh-key"));
-    let propagation = if config_drive {
-        SshPropagation::ConfigDrive
-    } else {
-        SshPropagation::QemuGuestAgent
-    };
-
-    let client = KubeClient::new().await?;
-    client
-        .inject_ssh_public_key(namespace, &name, &key, &secret, &guest_user, propagation)
-        .await?;
-
-    println!(
-        "{}",
-        color::success(&format!(
-            "SSH public key injected into VM '{}' (secret: {}/{})",
-            name, namespace, secret
-        ))
-    );
-    println!(
-        "  {}",
-        color::muted(
-            "Restart the VM if it was running so the guest agent or config-drive picks up credentials."
-        )
-    );
-    Ok(())
-}
-
-pub async fn handle_vnc(name: String, namespace: &str) -> Result<()> {
-    println!("Opening VNC console for VM '{}'...", name);
-    let status = std::process::Command::new("virtctl")
-        .args(["vnc", &name, "-n", namespace])
-        .status();
-    match status {
-        Ok(exit) if exit.success() => Ok(()),
-        Ok(exit) => Err(anyhow::anyhow!(
-            "VNC session ended with exit code: {}",
-            exit.code().unwrap_or(-1)
-        )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("Error: 'virtctl' not found in PATH.");
-            eprintln!("Install virtctl for VNC access:");
-            eprintln!("  kubectl krew install virt");
-            Err(anyhow::anyhow!("virtctl is required for VNC access"))
-        }
-        Err(e) => Err(anyhow::anyhow!("Failed to launch virtctl: {}", e)),
     }
 }
 
@@ -1226,45 +1069,13 @@ pub async fn handle_logs(name: String, follow: bool, tail: u32, namespace: &str)
     println!("Fetching logs for VM '{}'...", name);
     println!();
 
-    // Find the virt-launcher pod for this VM
+    // Runtime log of the Machine's FluxVM instance, read through the node relay.
     let client = KubeClient::new().await?;
-    let k8s_client = client.client();
-
-    use k8s_openapi::api::core::v1::Pod;
-    let pods_api: kube::api::Api<Pod> = kube::api::Api::namespaced(k8s_client, namespace);
-    let lp = kube::api::ListParams::default().labels(&format!("kubevirt.io/vm={}", name));
-
-    let pod_list = pods_api
-        .list(&lp)
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to list pods: {}", e))?;
-
-    let pod = pod_list.items.first().ok_or_else(|| {
-        anyhow::anyhow!(
-            "No virt-launcher pod found for VM '{}'. Is the VM running?",
-            name
-        )
-    })?;
-    let pod_name = pod.metadata.name.as_deref().unwrap_or_default();
-
-    // Use kubectl logs for streaming
-    let tail_str = tail.to_string();
-    let mut args = vec!["logs", pod_name, "-n", namespace, "--tail", &tail_str];
     if follow {
-        args.push("-f");
+        eprintln!("--follow is not supported on Kairon; printing the current log.");
     }
-
-    let status = std::process::Command::new("kubectl")
-        .args(&args)
-        .status()
-        .map_err(|e| anyhow::anyhow!("Failed to launch kubectl: {}", e))?;
-
-    if !status.success() {
-        return Err(anyhow::anyhow!(
-            "kubectl logs exited with code: {}",
-            status.code().unwrap_or(-1)
-        ));
-    }
+    let logs = crate::api::kairon_ops::runtime_logs(&client, namespace, &name, tail).await?;
+    println!("{logs}");
     Ok(())
 }
 
@@ -1278,10 +1089,9 @@ pub fn handle_generate(
     disk_size: Option<String>,
     output: Option<String>,
     format: String,
-    kubevirt: bool,
+    machine: bool,
     namespace: &str,
 ) -> Result<()> {
-    use crate::kube;
     use std::fs;
 
     let mut config = load_or_create_config(&name, namespace, template, from_file)?;
@@ -1299,10 +1109,10 @@ pub fn handle_generate(
     let output_format = OutputFormat::parse_format(&format)
         .ok_or_else(|| anyhow!("Invalid output format: {}", format))?;
 
-    let manifest = if kubevirt {
-        // Convert to KubeVirt VirtualMachine CRD
-        let kubevirt_vm = kube::vm_config_to_kubevirt(&config)?;
-        format_output(&kubevirt_vm, output_format)?
+    let manifest = if machine {
+        // Convert to a Kairon Machine manifest
+        let machine = crate::kairon::machine_from_config(&config)?;
+        format_output(&machine, output_format)?
     } else {
         // Output VMConfig format
         format_output(&config, output_format)?
@@ -1471,11 +1281,6 @@ pub async fn handle_clone(
     let mut config = vm_to_config(&source_vm, namespace);
     config.name = target.clone();
 
-    // Update the kubevirt.io/vm label to the new name
-    config
-        .labels
-        .insert("kubevirt.io/vm".to_string(), target.clone());
-
     // Create the cloned VM
     client.create_vm(&config).await?;
     sp.finish_and_clear();
@@ -1608,10 +1413,10 @@ pub async fn handle_resources(
 pub async fn handle_export(
     name: String,
     output: Option<String>,
-    kubevirt: bool,
+    machine: bool,
     namespace: &str,
 ) -> Result<()> {
-    if !kubevirt {
+    if !machine {
         eprintln!(
             "Note: Cross-hypervisor export belongs in Transiva (https://zyvor.dev/zyvor-ai-platform). \
              Exporting Veyron VMConfig YAML for GitOps only."
@@ -1624,10 +1429,10 @@ pub async fn handle_export(
     let client = kube::KubeClient::new().await?;
     let vm = client.get_vm(namespace, &name).await?;
 
-    let manifest = if kubevirt {
+    let manifest = if machine {
         output::to_yaml(&vm)?
     } else {
-        // Convert KubeVirt VM to VMConfig format
+        // Convert the Machine projection to VMConfig format
         let config = vm_to_config(&vm, namespace);
         output::to_yaml(&config)?
     };
@@ -1941,30 +1746,23 @@ pub async fn handle_doctor(namespace: &str) -> Result<()> {
         }
     };
 
-    // 3. Check KubeVirt CRDs
-    print!("  KubeVirt CRDs ......... ");
+    // 3. Check Kairon CRDs
+    print!("  Kairon Machine CRD .... ");
     if let Some(ref client) = client {
-        let vms: kube::api::Api<crate::kube::types::VirtualMachine> =
+        let machines: kube::api::Api<crate::kairon::Machine> =
             kube::api::Api::namespaced(client.clone(), namespace);
-        match vms.list(&kube::api::ListParams::default().limit(1)).await {
+        match machines
+            .list(&kube::api::ListParams::default().limit(1))
+            .await
+        {
             Ok(_) => println!("{}", color::success("installed")),
-            Err(kube::Error::Api(ae)) if ae.code == 404 => {
-                println!("{}", color::error("NOT FOUND"));
-                println!(
-                    "    {}",
-                    color::muted("KubeVirt does not appear to be installed.")
-                );
-                println!(
-                    "    {}",
-                    color::muted("See: https://kubevirt.io/user-guide/cluster_admin/installation/")
-                );
-                issues += 1;
-            }
             Err(_) => {
                 println!("{}", color::error("NOT FOUND"));
                 println!(
                     "    {}",
-                    color::muted("VirtualMachine CRD not available. Install KubeVirt first.")
+                    color::muted(
+                        "machines.kairon.zyvor.dev is not available. Install kairon-controller and kairon-node."
+                    )
                 );
                 issues += 1;
             }
@@ -2566,85 +2364,6 @@ pub async fn handle_pods_list(output: String, namespace: &str) -> Result<()> {
         ]);
     }
     table.print();
-    Ok(())
-}
-
-pub async fn handle_import(
-    file: String,
-    start: bool,
-    dry_run: bool,
-    namespace: &str,
-) -> Result<()> {
-    use crate::kube;
-    use crate::output::spinner::spinner;
-
-    eprintln!(
-        "{}",
-        color::warning(
-            "Note: Hypervisor-to-KubeVirt migration belongs in Transiva (https://zyvor.dev/zyvor-ai-platform). \
-             This command imports KubeVirt VirtualMachine YAML only."
-        )
-    );
-
-    // Validate file size to prevent resource exhaustion
-    let metadata = std::fs::metadata(&file)
-        .map_err(|e| anyhow::anyhow!("Cannot read file '{}': {}", file, e))?;
-    const MAX_FILE_SIZE: u64 = 10 * 1024 * 1024; // 10 MB
-    if metadata.len() > MAX_FILE_SIZE {
-        anyhow::bail!(
-            "File too large ({} bytes, max {} bytes)",
-            metadata.len(),
-            MAX_FILE_SIZE
-        );
-    }
-
-    let content = std::fs::read_to_string(&file)?;
-    let vm: crate::kube::types::VirtualMachine = if file.ends_with(".json") {
-        serde_json::from_str(&content)
-            .map_err(|e| anyhow::anyhow!("Invalid JSON in '{}': {}", file, e))?
-    } else {
-        serde_yml::from_str(&content)
-            .map_err(|e| anyhow::anyhow!("Invalid YAML in '{}': {}", file, e))?
-    };
-
-    let vm_name = vm.metadata.name.as_deref().unwrap_or("unknown");
-    println!("{}", color::header("Import VM"));
-    println!("  File:      {}", color::value(&file));
-    println!("  VM:        {}", color::vm_name(vm_name));
-    println!("  Namespace: {}", color::value(namespace));
-
-    if dry_run {
-        println!();
-        println!("{}", color::success("Dry run: VM manifest is valid"));
-        println!("{}", serde_yml::to_string(&vm)?);
-        return Ok(());
-    }
-
-    let sp = spinner(&format!("Importing VM '{}'...", vm_name));
-    let client = kube::KubeClient::new().await?;
-
-    let kube_client = client.client();
-    let api: ::kube::api::Api<crate::kube::types::VirtualMachine> =
-        ::kube::api::Api::namespaced(kube_client, namespace);
-    api.create(&::kube::api::PostParams::default(), &vm).await?;
-    sp.finish_and_clear();
-
-    println!(
-        "{}",
-        color::success(&format!("VM '{}' imported successfully", vm_name))
-    );
-
-    if start {
-        client.start_vm(namespace, vm_name).await.map_err(|e| {
-            anyhow::anyhow!(
-                "VM '{}' was imported successfully but failed to start: {}",
-                vm_name,
-                e
-            )
-        })?;
-        println!("{}", color::success(&format!("VM '{}' started", vm_name)));
-    }
-
     Ok(())
 }
 

@@ -43,5 +43,5 @@ Add any other context, screenshots, or examples about the feature request here.
 ## Checklist
 
 - [ ] I have searched existing issues to make sure this isn't a duplicate
-- [ ] This feature aligns with veyron's goals (KubeVirt VM management)
+- [ ] This feature aligns with veyron's goals (Kairon VM management)
 - [ ] I am willing to help implement this feature

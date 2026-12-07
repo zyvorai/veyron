@@ -90,22 +90,6 @@ the monitoring chart).
 The chart sets `VEYRON_API_KEY` from the `veyron-api-key` Secret (key `api-key`). Everything else listed above is
 optional environment on the same container.
 
-## Operator (legacy, KubeVirt only)
-
-`charts/veyron-operator` is a separate chart for the Go operator that manages KubeVirt `VirtualMachine`s through the
-`veyron.io` CRDs. It is not used with the Kairon engine (the default) and is only relevant with `VEYRON_VM_BACKEND=kubevirt`.
-The release workflow builds no operator image, so the chart's default (`ghcr.io/zyvorai/veyron-operator` at the chart's
-`appVersion`) is not something a release provides: build the image from `operator/` and point the chart at it.
-`scripts/deploy-all-remote.sh` builds `veyron-operator:latest` on the node.
-
-```bash
-docker build -t registry.example.com/veyron-operator:0.3.0 operator/ && docker push registry.example.com/veyron-operator:0.3.0
-helm install veyron-operator ./charts/veyron-operator -n veyron-system \
-  --set image.repository=registry.example.com/veyron-operator --set image.tag=0.3.0
-```
-
-CRDs remain under **`veyron.io`**; only Kubernetes object names use the Veyron brand.
-
 ## Gateway API expose (opt-in)
 
 Off by default; the Service-based SSH/RDP expose is unchanged. Enable with:
@@ -117,9 +101,7 @@ gateway:
   hostnameSuffix: vm.example.com   # advertised as <vm>.<ns>.vm.example.com; required for TLS routes
 ```
 
-The console then offers **Via gateway** on the SSH/RDP rows. On KubeVirt Veyron creates a
-`TCPRoute` (or a `TLSRoute` matching that SNI, `gateway_route: "tls"`) whose backendRef is the
-VM's expose Service, owned by that Service; on Kairon it merge-patches `spec.access.gateway` on the
+The console then offers **Via gateway** on the SSH/RDP rows. Veyron merge-patches `spec.access.gateway` on the
 Machine (the Kairon controller owns the route and needs `machineGateway.enabled`) and reads
 `status.access.gateway[]` and the `GatewayReady` condition. Requires the Gateway API experimental-channel CRDs and a
 controller that Accepts the parent Gateway; otherwise the API answers 501/409 with the fix.

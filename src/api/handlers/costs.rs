@@ -107,51 +107,15 @@ async fn compute_cost_entries(
     let s = state.read().await;
 
     // Kairon: workloads are `Machine`s, not KubeVirt VirtualMachines, so price those.
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let machines = list_machines_for_cost(s.client(), scope).await;
-        return (
-            cost_entries_from_machines(&machines.0, &machines.1),
-            VmrogueFeatureContext::costs_list(),
-        );
-    }
-
-    let vms = s.client().list_vms_for_scope(scope).await;
-    let client = s.client().client();
-
-    if crate::api::integrations::cost_backend() == "opencost" {
-        match crate::api::opencost::vm_costs_from_opencost(&client, &vms).await {
-            Ok(oc) if oc.iter().any(|(_, _, c)| *c > 0.0) => {
-                let costs: Vec<CostEntry> = oc
-                    .into_iter()
-                    .map(|(namespace, vm_name, total_cost)| CostEntry {
-                        vm_name,
-                        namespace,
-                        cpu_cost: 0.0,
-                        memory_cost: 0.0,
-                        storage_cost: 0.0,
-                        network_cost: 0.0,
-                        total_cost: round2(total_cost),
-                        currency: "USD".to_string(),
-                        period: "monthly".to_string(),
-                    })
-                    .collect();
-                return (costs, VmrogueFeatureContext::costs_opencost());
-            }
-            Ok(_) | Err(_) => {
-                log::warn!("OpenCost unavailable; falling back to static rates");
-            }
-        }
-    }
-
+    let machines = list_machines_for_cost(s.client(), scope).await;
     (
-        cost_entries_from_vms(&vms),
+        cost_entries_from_machines(&machines.0, &machines.1),
         VmrogueFeatureContext::costs_list(),
     )
 }
 
 /// Machines in scope plus the custom instance types needed to size those that name one.
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 async fn list_machines_for_cost(
     c: &crate::kube::KubeClient,
     scope: &str,
@@ -184,7 +148,6 @@ async fn list_machines_for_cost(
 /// vCPU count and memory (GiB) a Machine is priced on: its resolved `spec.resources`, else the
 /// instance type it names (a namespace's custom type first, then a built-in size). `None` when
 /// neither is known yet, so the Machine is not priced rather than priced at a made-up size.
-#[cfg(feature = "kairon")]
 pub(crate) fn machine_size(
     m: &crate::kairon::Machine,
     types: &[crate::kairon::MachineInstanceType],
@@ -222,7 +185,6 @@ pub(crate) fn machine_size(
 }
 
 /// Price Kairon Machines from their resolved size with the same rate table as KubeVirt VMs.
-#[cfg(feature = "kairon")]
 pub(crate) fn cost_entries_from_machines(
     machines: &[crate::kairon::Machine],
     types: &[crate::kairon::MachineInstanceType],
@@ -246,70 +208,6 @@ pub(crate) fn cost_entries_from_machines(
                 currency: "USD".to_string(),
                 period: "monthly".to_string(),
             })
-        })
-        .collect()
-}
-
-#[cfg(feature = "web")]
-fn cost_entries_from_vms(vms: &[crate::kube::types::VirtualMachine]) -> Vec<CostEntry> {
-    vms.iter()
-        .map(|vm| {
-            let meta = &vm.metadata;
-            let name = meta.name.clone().unwrap_or_default();
-            let namespace = meta.namespace.clone().unwrap_or_default();
-
-            let cpu_cores = vm
-                .spec
-                .template
-                .spec
-                .domain
-                .cpu
-                .as_ref()
-                .map(|c| c.cores.unwrap_or(1) as f64)
-                .unwrap_or(1.0);
-
-            let memory_str = vm
-                .spec
-                .template
-                .spec
-                .domain
-                .resources
-                .requests
-                .as_ref()
-                .and_then(|r| r.get("memory"))
-                .map(|v| v.as_str())
-                .unwrap_or("0");
-
-            let memory_gib = parse_memory_gib(memory_str);
-
-            let cpu_cost = cpu_cores * CPU_RATE * HOURS_PER_MONTH;
-            let memory_cost = memory_gib * MEMORY_RATE * HOURS_PER_MONTH;
-            let total_disk_gib: f64 = vm
-                .spec
-                .template
-                .spec
-                .domain
-                .resources
-                .requests
-                .as_ref()
-                .and_then(|r| r.get("storage"))
-                .map(|v| parse_memory_gib(v.as_str()))
-                .unwrap_or(20.0);
-            let storage_cost = total_disk_gib * STORAGE_RATE * HOURS_PER_MONTH;
-            let network_cost = NETWORK_RATE_PER_VM;
-            let total_cost = cpu_cost + memory_cost + storage_cost + network_cost;
-
-            CostEntry {
-                vm_name: name,
-                namespace,
-                cpu_cost: round2(cpu_cost),
-                memory_cost: round2(memory_cost),
-                storage_cost: round2(storage_cost),
-                network_cost: round2(network_cost),
-                total_cost: round2(total_cost),
-                currency: "USD".to_string(),
-                period: "monthly".to_string(),
-            }
         })
         .collect()
 }
@@ -413,12 +311,9 @@ async fn list_budgets(
     // Build namespace -> total cost mapping
     let mut namespace_costs: std::collections::HashMap<String, f64> =
         std::collections::HashMap::new();
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let (machines, types) = list_machines_for_cost(s.client(), "all").await;
-        for e in cost_entries_from_machines(&machines, &types) {
-            *namespace_costs.entry(e.namespace).or_default() += e.total_cost;
-        }
+    let (machines, types) = list_machines_for_cost(s.client(), "all").await;
+    for e in cost_entries_from_machines(&machines, &types) {
+        *namespace_costs.entry(e.namespace).or_default() += e.total_cost;
     }
     for vm in &vms {
         let ns = vm
@@ -616,7 +511,7 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-#[cfg(all(test, feature = "kairon"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::kairon::{

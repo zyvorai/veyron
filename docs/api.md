@@ -133,7 +133,7 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
 | Guests | `GET /vms/:ns/:name/guest/{status,evidence,doctor,fix-plan}`, `/guest-filesystem`, `POST /vms/:ns/:name/guest/patch` |
 | VM disks | `GET /vms/:ns/:name/volumes/status`, `POST …/volumes/{hotplug,hotremove}`, `POST …/storage/data-disk` (+ `/defaults`), `GET …/migrations` |
 | Data | `/snapshots`, `/snapshot-schedules`, `/backups`, `/clones`, `/storage/{usage,pools,orphans}`, `/velero/*`, `/atlas/*` |
-| Images | `/images`, `/images/catalog` (CDI `/images/upload`, `/images/publish` are KubeVirt-only) |
+| Images | `/images`, `/images/catalog` (upload and publish go through the Kairon image catalog below) |
 | Image catalog (Kairon) | `GET/POST /machine-images`, `DELETE /machine-images/:name`, `PUT /image-store/:name` (raw body upload), `GET /image-store`, `DELETE /image-store/:name` |
 | Imports | `GET/POST /imports`, `GET/DELETE /imports/:ns/:name`, `POST /imports/:ns/:name/retry`, `POST /imports/validate`, `POST /imports/batch`, `POST /imports/csv-to-json` — boot a migrated disk (h2kvm) on Kairon from a URL + SHA-256; see [migrate.md](migrate.md) |
 | Import mappings | `GET/POST /import-mappings`, `GET/PUT/DELETE /import-mappings/:name` — named source-network/datastore to Kairon network/pool profiles, applied with `"mapping": "name"` on an import |
@@ -149,9 +149,9 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
 | MCP | `POST /mcp` (MCP server, Streamable HTTP), `GET/PUT /ai/mcp-servers`, `POST /ai/mcp-servers/:server/call` |
 | Sandboxes | `GET/POST /sandboxes`, `GET/DELETE /sandboxes/:id`, `POST /sandboxes/:id/exec`, `GET/PUT /sandboxes/:id/files` |
 
-### Images on Kairon (no CDI)
+### Images on Kairon
 
-Kairon replaces CDI with its own catalog. Upload a file into Veyron's image store, publish it as a
+Images come from Kairon's catalog. Upload a file into Veyron's image store, publish it as a
 cluster-scoped `MachineImage`, then create VMs from it by name:
 
 ```bash
@@ -181,10 +181,9 @@ Kairon nodes download uploads from `GET /api/v1/image-store/blobs/<sha256>`. Tha
 credentials (kairon-node sends none): the digest works as the capability and every node checks the
 bytes against it. Publishing an upload writes the blob URL into the `MachineImage`; set
 `VEYRON_IMAGE_STORE_PUBLIC_URL` when nodes should use another address than the API's NodePort.
-Deleting an upload that a `MachineImage` still uses answers `409 IN_USE`. On KubeVirt these routes
-answer `501 KAIRON_REQUIRED`; `iso`, `driver_iso` and `root_volume` on `POST /vms` answer `400`.
+Deleting an upload that a `MachineImage` still uses answers `409 IN_USE`.
 
-`image` on Kairon resolves a `MachineImage`, not a CDI DataSource. Without `disk_size` the root disk
+`image` resolves a `MachineImage`. Without `disk_size` the root disk
 takes the image's size (or the `MachineImage`'s `defaults.diskSize`); a size smaller than the image
 fails rather than truncating it. VMs with install media attached can't live-migrate; eject the
 media first.
@@ -208,7 +207,7 @@ curl -sk -X POST -H "X-API-Key: $VEYRON_API_KEY" \
 
 `GET /api/v1/vms` lists the remaining drive names as `cdroms` for Kairon VMs, and the console shows
 an **Eject media** action on VMs that still have one. Removal only: attaching new media to an
-existing VM is not supported. On KubeVirt the route answers `501 KAIRON_REQUIRED`.
+existing VM is not supported.
 
 #### Capture a VM as a golden image
 
@@ -254,8 +253,7 @@ Errors come back as JSON with an HTTP status that means something: `400` bad inp
 credentials, `403` role too low, `404` missing, `409` conflict (for example migrating a GPU
 passthrough VM), `413` upload over the cap, `422` failed preflight, `429` rate limited, `503` not configured or
 over a concurrency cap. Features the current VM engine can't provide return
-`501 Not Implemented` with a reason, never a fake success; KubeVirt/CDI-only routes use the
-code `KUBEVIRT_ONLY` (Kairon-only routes on a KubeVirt backend use `KAIRON_REQUIRED`).
+`501 Not Implemented` with a reason, never a fake success.
 
 ### Request ids
 

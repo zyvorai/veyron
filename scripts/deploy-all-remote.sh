@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# deploy-all-remote.sh — Full Veyron + Operator K8s deployment to remote host
+# deploy-all-remote.sh — Full Veyron K8s deployment to remote host
 # ============================================================================
 # Works with any combination of:
 #   Build:   podman / docker / nerdctl
@@ -8,16 +8,15 @@
 #
 # Flow:
 #   1. Rsync source to remote ~/.deployment/veyron
-#   2. Build Veyron + Operator container images
+#   2. Build the Veyron container image
 #   3. Import images into K8s container runtime
-#   4. Ensure CDI (if DataVolume CRD missing) + install CRDs + NATS + RBAC + optional Cilium egress
-#   5. Deploy Veyron API + Operator pods (API key: VEYRON_API_KEY, else existing Secret, else random — saved to ~/.config/veyron/hosts/<host>.env)
+#   4. Install CRDs + catalog + optional Cilium egress
+#   5. Deploy Veyron API pod (API key: VEYRON_API_KEY, else existing Secret, else random — saved to ~/.config/veyron/hosts/<host>.env)
 #   6. Clean up source
 #   7. Verify
 #
-# CDI: uses scripts/ensure-cdi-remote.sh (VEYRON_SKIP_CDI=1, VEYRON_CDI_VERSION=…)
 # Cilium: when CRD ciliumnetworkpolicies.cilium.io exists, applies deploy/k8s/bootstrap/cilium-veyron-egress.yaml
-#         so API/operator/NATS can reach kube-apiserver (default-egress + DNS-only CNPs).
+#         so the API can reach kube-apiserver (default-egress + DNS-only CNPs).
 #
 # Usage:
 #   ./scripts/deploy-all-remote.sh [host] [user]
@@ -94,26 +93,9 @@ REMOTE="${USER}@${HOST}"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 VEYRON_VERSION="$(grep -m1 '^version' "${REPO_DIR}/Cargo.toml" | sed 's/.*"\(.*\)"/\1/')"
 VEYRON_IMAGE="docker.io/library/veyron:${VEYRON_VERSION}"
-OPERATOR_IMAGE="docker.io/library/veyron-operator:latest"
 NAMESPACE="${VEYRON_NAMESPACE:-veyron-system}"
 
 [ -f "$REPO_DIR/Cargo.toml" ] || { pkg_fail "Not in veyron repo (missing Cargo.toml)"; exit 1; }
-
-# ── Preflight: operator Go toolchain consistency ──
-# The operator image builds with GOTOOLCHAIN=local, so the Dockerfile's golang
-# base must be >= operator/go.mod's `go` directive — otherwise `go mod download`
-# fails deep in the build with "go.mod requires go >= X (running Y)".
-if [[ -f "$REPO_DIR/operator/go.mod" && -f "$REPO_DIR/operator/Dockerfile" ]]; then
-    _gomod_go="$(grep -m1 -E '^go [0-9]' "$REPO_DIR/operator/go.mod" | awk '{print $2}' | cut -d. -f1-2)"
-    _docker_go="$(grep -m1 -oE 'golang:[0-9]+\.[0-9]+' "$REPO_DIR/operator/Dockerfile" | cut -d: -f2)"
-    if [[ -n "$_gomod_go" && -n "$_docker_go" ]]; then
-        _older="$(printf '%s\n%s\n' "$_gomod_go" "$_docker_go" | sort -V | head -1)"
-        if [[ "$_older" == "$_docker_go" && "$_docker_go" != "$_gomod_go" ]]; then
-            pkg_fail "Operator Go mismatch: operator/go.mod requires go ${_gomod_go} but operator/Dockerfile pins golang:${_docker_go}. Bump the Dockerfile base image (GOTOOLCHAIN=local can't auto-upgrade)."
-            exit 1
-        fi
-    fi
-fi
 
 # ── Resolve remote paths and tools ──
 REMOTE_HOME=$(deploy_ssh "${REMOTE}" "echo \$HOME")
@@ -267,7 +249,7 @@ if [[ ! -f "${REPO_DIR}/guestkit/Cargo.toml" ]]; then
 fi
 deploy_ssh "${REMOTE}" "mkdir -p ${DEPLOY_DIR}"
 rsync -az --delete \
-    --exclude='target/' --exclude='.git' --exclude='operator/bin/' \
+    --exclude='target/' --exclude='.git' \
     --exclude='node_modules/' --exclude='e2e/' --exclude='examples/' \
     --exclude='docs/' --exclude='.cursor/' --exclude='charts/' \
     --exclude='guestkit/target/' --exclude='*.plan.md' \
@@ -281,22 +263,17 @@ echo ""
 if $QUICK; then
     deploy_skip_phase "⏭️  [2/7] Skipping image builds (--quick)"
 else
-    deploy_phase_start "🐳 [2/7] Building container images on remote (parallel, layer cache enabled)"
+    deploy_phase_start "🐳 [2/7] Building container image on remote (layer cache enabled)"
 
     CACHE_FROM_ARGS=""
     if [[ "${VEYRON_DEPLOY_NO_CACHE:-}" != "1" && "${VEYRON_DEPLOY_NO_CACHE:-}" != "true" ]]; then
         # podman --cache-from requires a repository without tag/digest
         VM_CACHE_REF="${VEYRON_IMAGE%%:*}"
-        OP_CACHE_REF="${OPERATOR_IMAGE%%:*}"
         if [ "${CTR_BUILD}" = "docker" ]; then
             VM_CACHE_REF="${VEYRON_IMAGE}"
-            OP_CACHE_REF="${OPERATOR_IMAGE}"
         fi
         if deploy_ssh "${REMOTE}" "${CTR_BUILD} image exists ${VEYRON_IMAGE} >/dev/null 2>&1"; then
             CACHE_FROM_ARGS="--cache-from ${VM_CACHE_REF}"
-        fi
-        if deploy_ssh "${REMOTE}" "${CTR_BUILD} image exists ${OPERATOR_IMAGE} >/dev/null 2>&1"; then
-            CACHE_FROM_ARGS="${CACHE_FROM_ARGS} --cache-from ${OP_CACHE_REF}"
         fi
     fi
     NO_CACHE_ARG=""
@@ -316,23 +293,17 @@ else
         EXPORT_LINE="export BUILDAH_FORMAT=docker"
     fi
 
-    VIRTCTL_ARG="--build-arg VIRTCTL_VERSION=$(bash -c 'source "$1" && echo "$KUBEVIRT_VERSION"' _ "${SCRIPT_DIR}/cluster/versions.env")"
-
     PARALLEL_BUILD=$(cat <<REMOTE_BUILD_EOF
 set -euo pipefail
 ${EXPORT_LINE}
-API_CMD='${CTR_BUILD} build ${NO_CACHE_ARG} ${CACHE_FROM_ARGS} ${VIRTCTL_ARG} ${PROGRESS_ARG} -t ${VEYRON_IMAGE} .'
-OP_CMD='${CTR_BUILD} build ${NO_CACHE_ARG} ${CACHE_FROM_ARGS} ${PROGRESS_ARG} -t ${OPERATOR_IMAGE} .'
+API_CMD='${CTR_BUILD} build ${NO_CACHE_ARG} ${CACHE_FROM_ARGS} ${PROGRESS_ARG} -t ${VEYRON_IMAGE} .'
 ( cd '${DEPLOY_DIR}' && eval "\$API_CMD" ) &
 api_pid=\$!
-( cd '${DEPLOY_DIR}/operator' && eval "\$OP_CMD" ) &
-op_pid=\$!
 wait \$api_pid
-wait \$op_pid
 REMOTE_BUILD_EOF
 )
 
-    deploy_substep "📦 Veyron API + Operator image builds (parallel)"
+    deploy_substep "📦 Veyron API image build"
     stream_remote "image-build" "${PARALLEL_BUILD}"
     pkg_ok "Container image builds complete"
 
@@ -351,57 +322,46 @@ else
             K3S_BIN=$(deploy_ssh "${REMOTE}" "which k3s 2>/dev/null || echo /usr/local/bin/k3s")
             deploy_ssh "${REMOTE}" "
                 ${CTR_BUILD} save ${VEYRON_IMAGE} | ${SUDO} ${K3S_BIN} ctr images import -
-                ${CTR_BUILD} save ${OPERATOR_IMAGE} | ${SUDO} ${K3S_BIN} ctr images import -
             " 2>&1
             ;;
         rke2)
             RKE2_BIN=$(deploy_ssh "${REMOTE}" "which rke2 2>/dev/null || echo /usr/local/bin/rke2")
             deploy_ssh "${REMOTE}" "
                 ${CTR_BUILD} save ${VEYRON_IMAGE} | ${SUDO} ${RKE2_BIN} ctr images import -
-                ${CTR_BUILD} save ${OPERATOR_IMAGE} | ${SUDO} ${RKE2_BIN} ctr images import -
             " 2>&1
             ;;
         microk8s)
             deploy_ssh "${REMOTE}" "
                 ${CTR_BUILD} save ${VEYRON_IMAGE} > /tmp/veyron.tar
-                ${CTR_BUILD} save ${OPERATOR_IMAGE} > /tmp/veyron-operator.tar
                 microk8s ctr image import /tmp/veyron.tar
-                microk8s ctr image import /tmp/veyron-operator.tar
-                rm -f /tmp/veyron.tar /tmp/veyron-operator.tar
+                rm -f /tmp/veyron.tar
             " 2>&1
             ;;
         kind)
             deploy_ssh "${REMOTE}" "
                 kind load docker-image ${VEYRON_IMAGE}
-                kind load docker-image ${OPERATOR_IMAGE}
             " 2>&1
             ;;
         minikube)
             deploy_ssh "${REMOTE}" "
                 ${CTR_BUILD} save ${VEYRON_IMAGE} > /tmp/veyron.tar
-                ${CTR_BUILD} save ${OPERATOR_IMAGE} > /tmp/veyron-operator.tar
                 minikube image load /tmp/veyron.tar
-                minikube image load /tmp/veyron-operator.tar
-                rm -f /tmp/veyron.tar /tmp/veyron-operator.tar
+                rm -f /tmp/veyron.tar
             " 2>&1
             ;;
         containerd)
             # Standard kubeadm K8s with containerd
             deploy_ssh "${REMOTE}" "
                 ${CTR_BUILD} save ${VEYRON_IMAGE} | ${SUDO} ctr -n k8s.io images import -
-                ${CTR_BUILD} save ${OPERATOR_IMAGE} | ${SUDO} ctr -n k8s.io images import -
             " 2>&1
             ;;
         cri)
             # CRI-O or other CRI runtime — import via tar
             deploy_ssh "${REMOTE}" "
                 ${CTR_BUILD} save ${VEYRON_IMAGE} > /tmp/veyron.tar
-                ${CTR_BUILD} save ${OPERATOR_IMAGE} > /tmp/veyron-operator.tar
                 ${SUDO} crictl pull /tmp/veyron.tar 2>/dev/null || \
                     ${SUDO} ctr -n k8s.io images import /tmp/veyron.tar
-                ${SUDO} crictl pull /tmp/veyron-operator.tar 2>/dev/null || \
-                    ${SUDO} ctr -n k8s.io images import /tmp/veyron-operator.tar
-                rm -f /tmp/veyron.tar /tmp/veyron-operator.tar
+                rm -f /tmp/veyron.tar
             " 2>&1
             ;;
         docker-desktop)
@@ -416,13 +376,9 @@ else
     deploy_phase_end
 fi
 
-# ── Step 4: CDI (if missing) + CRDs + NATS + RBAC + optional Cilium egress ──
+# ── Step 4: CRDs + catalog + optional Cilium egress ──
 echo ""
-deploy_phase_start "📋 [4/7] CDI (if missing), CRDs, NATS, RBAC, and Cilium egress (if Cilium)"
-"${REPO_DIR}/scripts/ensure-cdi-remote.sh" "${REMOTE}" || {
-  pkg_fail "CDI ensure failed (set VEYRON_SKIP_CDI=1 to skip on air-gapped clusters)"
-  exit 1
-}
+deploy_phase_start "📋 [4/7] CRDs, catalog, and Cilium egress (if Cilium)"
 deploy_ssh "${REMOTE}" "
     ${K8S_CMD} create namespace ${NAMESPACE} --dry-run=client -o yaml | ${K8S_CMD} apply -f -
     if [ \"${VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP:-}\" != \"1\" ] && [ \"${VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP:-}\" != \"true\" ] && ${K8S_CMD} get crd ciliumnetworkpolicies.cilium.io &>/dev/null; then
@@ -438,10 +394,6 @@ deploy_ssh "${REMOTE}" "
         done
     else
         echo 'Skipping Cilium veyron egress bootstrap (VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP=1, no Cilium CRD, or yaml missing)'
-    fi
-    if [ \"${VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP:-}\" != \"1\" ] && [ \"${VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP:-}\" != \"true\" ] && ${K8S_CMD} get crd ciliumclusterwidenetworkpolicies.cilium.io &>/dev/null && [ -f ${DEPLOY_DIR}/deploy/k8s/bootstrap/cilium-kubevirt-virt-launcher-clusterwide-egress.yaml ]; then
-        echo 'Applying Cilium clusterwide egress for KubeVirt virt-launcher (VM guest internet)...'
-        ${K8S_CMD} apply -f ${DEPLOY_DIR}/deploy/k8s/bootstrap/cilium-kubevirt-virt-launcher-clusterwide-egress.yaml
     fi
     if [ -d ${DEPLOY_DIR}/operator/config/crd/bases ]; then
         find ${DEPLOY_DIR}/operator/config/crd/bases -maxdepth 1 -name '*.yaml' -print | sort | while IFS= read -r f; do
@@ -462,21 +414,18 @@ deploy_ssh "${REMOTE}" "
             ${K8S_CMD} apply -f \"\$f\"
         done
     fi
-    ${K8S_CMD} apply -f ${DEPLOY_DIR}/operator/config/rbac/service_account.yaml
-    ${K8S_CMD} apply -f ${DEPLOY_DIR}/operator/config/rbac/role.yaml
-    ${K8S_CMD} apply -f ${DEPLOY_DIR}/operator/config/nats/nats-deployment.yaml
 " 2>&1
 deploy_phase_end
 
-# ── Step 5: Deploy Veyron API + Operator ──
+# ── Step 5: Deploy Veyron API ──
 echo ""
-deploy_phase_start "🚀 [5/7] Deploying Veyron API + Operator"
+deploy_phase_start "🚀 [5/7] Deploying Veyron API"
 
 # Tear down existing workloads so the next apply creates fresh ReplicaSets/pods.
 # --wait ensures objects are gone before apply (avoid races with stale pods).
 deploy_ssh "${REMOTE}" "
     for ns in ${NAMESPACE} veyron-system; do
-        ${K8S_CMD} -n \"\${ns}\" delete deployment veyron-api veyron-operator veyron-api veyron-operator \
+        ${K8S_CMD} -n \"\${ns}\" delete deployment veyron-api veyron-operator \
             --ignore-not-found --wait=true --timeout=180s 2>/dev/null || true
         ${K8S_CMD} -n \"\${ns}\" delete svc veyron-api veyron-api \
             --ignore-not-found --wait=true --timeout=60s 2>/dev/null || true
@@ -520,7 +469,7 @@ if [ "${DEPLOY_WITH_OIDC}" = true ]; then
 fi
 
 # Link Veyron to Kairon's node relay (snapshots, consoles, exec, logs). Without this Secret those calls answer 503
-# "kairon-node relay is not configured". When Kairon is installed with its console token and the operator has not
+# "kairon-node relay is not configured". When Kairon is installed with its console token and the admin has not
 # made a veyron-kairon Secret, build it from kairon-console-token. Kairon's relay is HTTPS with a private CA by
 # default, so TLS verification is off here (lab); put the CA in the Secret for production.
 deploy_ssh "${REMOTE}" "if ! ${K8S_CMD} -n ${NAMESPACE} get secret veyron-kairon >/dev/null 2>&1 && ${K8S_CMD} -n kairon-system get secret kairon-console-token >/dev/null 2>&1; then echo 'Linking Veyron to the Kairon node relay (Secret veyron-kairon)'; kc_token=\$(${K8S_CMD} -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d); ${K8S_CMD} -n ${NAMESPACE} create secret generic veyron-kairon --from-literal=VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' --from-literal=VEYRON_KAIRON_NODE_TLS_INSECURE=1 --from-literal=KAIRON_NODE_CONSOLE_TOKEN=\"\$kc_token\"; fi" 2>&1
@@ -540,31 +489,12 @@ if [[ -f "${REPO_DIR}/scripts/lib/bootstrap-integrations.sh" ]]; then
         pkg_warn "integrations bootstrap skipped or failed (non-fatal)"
 fi
 
-# The operator reconciles KubeVirt VirtualMachines. On a Kairon cluster (no KubeVirt) it only waits for CRDs that never
-# appear, times out syncing its caches and crash-loops, which then shows up as a failing pod in the console. Install it
-# only where KubeVirt is present; VEYRON_FORCE_OPERATOR=1 installs it anyway.
-OPERATOR_ON=0
-if [ "${VEYRON_FORCE_OPERATOR:-}" = "1" ] || deploy_ssh "${REMOTE}" "${K8S_CMD} get crd virtualmachines.kubevirt.io" >/dev/null 2>&1; then
-    OPERATOR_ON=1
-fi
-if [ "${OPERATOR_ON}" = "1" ]; then
-    # Apply Operator deployment
-    deploy_ssh "${REMOTE}" "${K8S_CMD} apply -f ${DEPLOY_DIR}/operator/config/manager/manager.yaml" 2>&1
-else
-    deploy_substep "⏭️  Skipping the operator: KubeVirt is not installed (Kairon backend). VEYRON_FORCE_OPERATOR=1 to install it anyway."
-    deploy_ssh "${REMOTE}" "${K8S_CMD} -n ${NAMESPACE} delete deployment veyron-operator --ignore-not-found" 2>&1 || true
-fi
-
 # Same image tags + imagePullPolicy: Never: replacing the Deployment can still leave
 # kubelet using a cached layer unless pods are recreated after image import.
-deploy_substep "🔄 Recycling API + operator pods for new images…"
+deploy_substep "🔄 Recycling API pod for the new image…"
 deploy_ssh "${REMOTE}" "
     ${K8S_CMD} -n ${NAMESPACE} rollout restart deployment/veyron-api 2>/dev/null || true
     ${K8S_CMD} -n ${NAMESPACE} rollout status deployment/veyron-api --timeout=120s
-    if [ '${OPERATOR_ON}' = '1' ]; then
-        ${K8S_CMD} -n ${NAMESPACE} rollout restart deployment/veyron-operator 2>/dev/null || true
-        ${K8S_CMD} -n ${NAMESPACE} rollout status deployment/veyron-operator --timeout=120s
-    fi
     if ${K8S_CMD} -n ${NAMESPACE} get secret veyron-integrations &>/dev/null; then
         ${K8S_CMD} -n ${NAMESPACE} rollout restart deployment/veyron-api 2>/dev/null || true
         ${K8S_CMD} -n ${NAMESPACE} rollout status deployment/veyron-api --timeout=120s

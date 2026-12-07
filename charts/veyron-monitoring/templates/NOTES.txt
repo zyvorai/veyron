@@ -20,10 +20,10 @@ Veyron monitoring stack (Prometheus Operator + Prometheus + Grafana + Alertmanag
    scanned namespace (e.g. monitoring, prometheus, observability) or matches your Veyron API
    default namespace (VEYRON_NAMESPACE / --namespace).
 
-4) KubeVirt metrics
+4) Kairon metrics
 
-   Dashboard panels and VM alerts expect kubevirt_* series. Ensure KubeVirt exposes metrics
-   to Prometheus (KubeVirt ServiceMonitor / recommended monitoring docs) so queries are non-empty.
+   The eBPF drop panel expects kairon_net_drops_total from kairon-node. Ensure Prometheus
+   scrapes kairon-node so the query is non-empty.
 
 5) Disable the bundle
 

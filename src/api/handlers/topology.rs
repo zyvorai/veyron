@@ -44,7 +44,6 @@ pub struct TopologyQuery {
 
 /// Machines live in the namespaces of the people who created them, not in Veyron's own
 /// namespace, so without an explicit namespace the Kairon map covers all of them.
-#[cfg(feature = "kairon")]
 fn kairon_topology_scope(requested: Option<&str>) -> &str {
     requested.filter(|n| !n.is_empty()).unwrap_or("all")
 }
@@ -96,8 +95,6 @@ async fn get_topology_map(
     State(state): State<SharedState>,
     Query(query): Query<TopologyQuery>,
 ) -> Json<TopologyMap> {
-    use kube::api::{Api, ListParams};
-
     let s = state.read().await;
 
     let mut nodes = Vec::new();
@@ -144,73 +141,18 @@ async fn get_topology_map(
     }
 
     // Kairon: machines instead of KubeVirt VMIs.
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let scope = kairon_topology_scope(query.namespace.as_deref());
-        if let Ok(vms) = crate::api::vm_backend::VmBackend::for_client(s.client())
-            .list(scope)
-            .await
-        {
-            append_machines(&mut nodes, &mut edges, &vms);
-        }
-        return Json(TopologyMap { nodes, edges });
+    let scope = kairon_topology_scope(query.namespace.as_deref());
+    if let Ok(vms) = crate::api::vm_backend::VmBackend::for_client(s.client())
+        .list(scope)
+        .await
+    {
+        append_machines(&mut nodes, &mut edges, &vms);
     }
-
-    // List VMIs
-    let client = s.client().client();
-    let vmi_api: Api<crate::kube::VirtualMachineInstance> = match query.namespace.as_deref() {
-        Some("all") => Api::all(client),
-        Some(ns) => Api::namespaced(client, ns),
-        None => Api::namespaced(client, &s.namespace),
-    };
-
-    if let Ok(vmi_list) = vmi_api.list(&ListParams::default()).await {
-        let vmis = vmi_list.items;
-        for vmi in &vmis {
-            let vmi_name = vmi.metadata.name.clone().unwrap_or_default();
-            let vmi_status = vmi
-                .status
-                .as_ref()
-                .and_then(|s| s.phase.as_deref())
-                .unwrap_or("Unknown")
-                .to_string();
-
-            let node_name = vmi.status.as_ref().and_then(|s| s.node_name.clone());
-
-            let mut metadata = std::collections::HashMap::new();
-            metadata.insert(
-                "namespace".to_string(),
-                vmi.metadata.namespace.clone().unwrap_or_default(),
-            );
-            if let Some(ref n) = node_name {
-                metadata.insert("node".to_string(), n.clone());
-            }
-
-            nodes.push(TopologyNode {
-                id: format!("vm/{}", vmi_name),
-                name: vmi_name.clone(),
-                kind: "VirtualMachine".to_string(),
-                status: vmi_status,
-                metadata,
-            });
-
-            // Create edge: VM runs_on Node
-            if let Some(ref n) = node_name {
-                edges.push(TopologyEdge {
-                    source: format!("vm/{}", vmi_name),
-                    target: format!("node/{}", n),
-                    relation: "runs_on".to_string(),
-                });
-            }
-        }
-    }
-
     Json(TopologyMap { nodes, edges })
 }
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "kairon")]
     #[test]
     fn kairon_map_defaults_to_all_namespaces() {
         assert_eq!(super::kairon_topology_scope(None), "all");

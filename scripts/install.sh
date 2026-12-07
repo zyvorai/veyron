@@ -23,7 +23,7 @@
 #   --force                 continue even if the checks find problems (not recommended)
 #   -h, --help
 #
-# Environment: VEYRON_VERSION, VEYRON_IMAGE, VEYRON_OPERATOR_IMAGE, VEYRON_NODE_PORT, KAIRON_VERSION, FLUXVM_VERSION,
+# Environment: VEYRON_VERSION, VEYRON_IMAGE, VEYRON_NODE_PORT, KAIRON_VERSION, FLUXVM_VERSION,
 # K3S_VERSION, HELM_VERSION, VEYRON_INSTALL_REF (which Veyron source to fetch when run through curl; default main).
 
 # shellcheck disable=SC2034  # settings are shared with the sourced lib/installer files
@@ -72,7 +72,6 @@ BUILD_FROM_SOURCE=0
 ASSUME_YES=0
 FORCE=0
 IMAGE_SET="${VEYRON_IMAGE:-}"
-OPERATOR_IMAGE_SET="${VEYRON_OPERATOR_IMAGE:-}"
 
 usage() { sed -n '/^# Options:/,/^# Environment/p' "${SCRIPT_DIR}/install.sh" | sed 's/^# \{0,1\}//; /^Environment/d'; }
 
@@ -102,10 +101,8 @@ fi
 
 if [ "${BUILD_FROM_SOURCE}" = 1 ]; then
     VEYRON_IMAGE="${IMAGE_SET:-docker.io/library/veyron:${VEYRON_VERSION}}"
-    VEYRON_OPERATOR_IMAGE="${OPERATOR_IMAGE_SET:-docker.io/library/veyron-operator:${VEYRON_VERSION}}"
 else
     VEYRON_IMAGE="${IMAGE_SET:-ghcr.io/zyvorai/veyron:${VEYRON_VERSION}}"
-    VEYRON_OPERATOR_IMAGE="${OPERATOR_IMAGE_SET:-ghcr.io/zyvorai/veyron-operator:${VEYRON_VERSION}}"
 fi
 
 # shellcheck source=lib/installer/stack.sh
@@ -127,7 +124,6 @@ veyron-image|Veyron program
 veyron-config|Veyron settings
 link-kairon|Link between Veyron and the scheduler
 veyron-deploy|Veyron
-veyron-operator|Veyron operator (only where needed)
 setup-code|One-time setup code
 TABLE
 }

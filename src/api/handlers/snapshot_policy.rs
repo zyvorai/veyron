@@ -25,13 +25,6 @@ async fn policy(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
 ) -> Response {
-    if !crate::api::vm_backend::is_kairon() {
-        return (
-            StatusCode::NOT_IMPLEMENTED,
-            Json(json!({ "error": "snapshot policy is read from Kairon MachineSnapshotSchedules and needs the Kairon backend" })),
-        )
-            .into_response();
-    }
     let kube = { state.read().await.kube_client.clone() };
     match crate::api::kairon_snapshot_schedules::policy_for(&kube, &ns, &name).await {
         Ok(v) => Json(v).into_response(),

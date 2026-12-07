@@ -7,7 +7,7 @@ appVersion: "0.2.0"
 kubeVersion: ">=1.25.0-0"
 keywords:
   - veyron
-  - kubevirt
+  - kairon
   - prometheus
   - grafana
 home: https://github.com/zyvorai/veyron
