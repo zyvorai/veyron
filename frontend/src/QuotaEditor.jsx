@@ -3,6 +3,7 @@ import { api } from './api.js';
 import {
   FIELDS, LR_FIELDS, belowUsage, formFromHard, hardFromForm, lrFormFromItem, lrItemFromForm, usageBars, validateForm, validateLrForm,
 } from './quotaMath.js';
+import { askConfirm } from './Dialogs.jsx';
 
 /** Inspector "Quota" tab: usage bars and an editable limits form for one project (namespace). */
 export function QuotaEditor({ row, onDone }) {
@@ -41,7 +42,7 @@ export function QuotaEditor({ row, onDone }) {
   }
 
   async function remove() {
-    if (!window.confirm(`Remove quota ${row.name} from ${row.ns}? The project becomes unlimited.`)) return;
+    if (!(await askConfirm({ title: 'Please confirm', message: `Remove quota ${row.name} from ${row.ns}? The project becomes unlimited.`, confirmLabel: 'Remove', danger: true }))) return;
     setBusy(true);
     setErr('');
     try {
@@ -173,7 +174,7 @@ export function LimitRangeEditor({ row, onDone }) {
   }
 
   async function remove() {
-    if (!window.confirm(`Remove limit range ${lr.name} from ${ns}?`)) return;
+    if (!(await askConfirm({ title: 'Please confirm', message: `Remove limit range ${lr.name} from ${ns}?`, confirmLabel: 'Remove', danger: true }))) return;
     setBusy(true);
     try {
       await api.deleteLimitRange(ns, lr.name);

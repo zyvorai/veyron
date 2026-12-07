@@ -3,6 +3,7 @@ import { Activity, Map, Cloud, Radar, Waypoints, RefreshCw, ChevronRight, Cpu } 
 import { api } from './api.js';
 import { Status } from './status.jsx';
 import { PageHero } from './PageHero.jsx';
+import { askConfirm, askText, askForm } from './Dialogs.jsx';
 
 function ChapterShell({ kicker, title, lede, children, onRefresh, busy }) {
   return (
@@ -265,8 +266,8 @@ export function DrPage({ showToast }) {
             <button
               className="apple-tile"
               disabled={!!busy}
-              onClick={() => {
-                const name = window.prompt('Backup name to restore');
+              onClick={async () => {
+                const name = await askText({ title: 'Restore from backup', message: 'Backup name to restore', confirmLabel: 'Restore' });
                 if (!name) return;
                 run('Velero restore', () =>
                   api.createVeleroRestore({ backup_name: name, dry_run: true }),
@@ -280,11 +281,18 @@ export function DrPage({ showToast }) {
             <button
               className="apple-tile"
               disabled={!!busy}
-              onClick={() => {
-                const ns = window.prompt('Namespace for failback', 'default');
-                const vm = window.prompt('VM name');
-                if (!ns || !vm) return;
-                if (!window.confirm(`Run DR failback for ${ns}/${vm}?`)) return;
+              onClick={async () => {
+                const f = await askForm({
+                  title: 'DR failback',
+                  confirmLabel: 'Continue',
+                  fields: [
+                    { name: 'ns', label: 'Namespace for failback', defaultValue: 'default' },
+                    { name: 'vm', label: 'VM name' },
+                  ],
+                });
+                if (!f) return;
+                const { ns, vm } = f;
+                if (!(await askConfirm({ title: 'Please confirm', message: `Run DR failback for ${ns}/${vm}?`, confirmLabel: 'Run' }))) return;
                 run('DR failback', () => api.drFailback({ namespace: ns, name: vm }));
               }}
             >

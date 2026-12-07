@@ -14,6 +14,7 @@ import { VmProtection } from './Protection.jsx';
 import { VmYaml } from './VmYaml.jsx';
 import { ForwardAccess, forwardPort } from './ForwardAccess.jsx';
 import { POWER_ACTIONS, vmActions } from './vmActions.js';
+import { askConfirm } from './Dialogs.jsx';
 
 /** Tab strip that scrolls sideways when the tabs outgrow the panel, with edge fades hinting at what is cut off. */
 function ITabs({ names, tab, onPick }) {
@@ -313,8 +314,8 @@ function VmOps({ row, onDone }) {
           <button
             className="btn sm secondary"
             disabled={!!busy}
-            onClick={() => {
-              if (!window.confirm(`Patch OS packages inside ${name}?`)) return;
+            onClick={async () => {
+              if (!(await askConfirm({ title: 'Please confirm', message: `Patch OS packages inside ${name}?`, confirmLabel: 'Patch' }))) return;
               run('Guest patch', () => api.guestPatch(ns, name, { snapshot_first: true }));
             }}
           >
@@ -374,9 +375,9 @@ function VmOps({ row, onDone }) {
         <button
           className="btn sm primary"
           disabled={!!busy}
-          onClick={() => {
+          onClick={async () => {
             const s = parseInt(sockets, 10);
-            if (!window.confirm(`Hotplug ${name} to ${s || '?'} sockets / ${memory}?`)) return;
+            if (!(await askConfirm({ title: 'Please confirm', message: `Hotplug ${name} to ${s || '?'} sockets / ${memory}?`, confirmLabel: 'Hotplug' }))) return;
             run('Hotplug', () =>
               api.hotplugVm(ns, name, {
                 sockets: Number.isFinite(s) ? s : undefined,

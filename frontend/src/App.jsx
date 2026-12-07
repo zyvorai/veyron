@@ -57,6 +57,7 @@ import { InvestigationStrip } from './InvestigationStrip.jsx';
 import { Assistant } from './Assistant.jsx';
 import { EmptyArt, OsBadge, Reveal } from './story.jsx';
 import { useFocusTrap } from './a11y.js';
+import { askConfirm, askText, askForm, DialogProvider } from './Dialogs.jsx';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
 
@@ -369,15 +370,20 @@ export default function App() {
 
   const createSchedule = async () => {
     const vmNames = (data.vms?.rows || []).map((v) => `${v.ns}/${v.name}`);
-    const target = window.prompt(`Snapshot which VM? (namespace/name)\n\n${vmNames.slice(0, 12).join('\n')}`, vmNames[0] || '');
-    if (!target) return;
+    const form = await askForm({
+      title: 'New snapshot schedule',
+      message: vmNames.length ? `Known VMs:\n${vmNames.slice(0, 12).join('\n')}` : '',
+      confirmLabel: 'Create',
+      fields: [
+        { name: 'target', label: 'Snapshot which VM? (namespace/name)', defaultValue: vmNames[0] || '' },
+        { name: 'when', label: 'When? (UTC) e.g. "daily 02:00", "every 6h", or a cron like "0 2 * * *"', defaultValue: 'daily 02:00' },
+        { name: 'keep', label: 'Keep how many snapshots per VM? (0 = no count limit)', defaultValue: '7' },
+        { name: 'days', label: 'Also delete snapshots older than how many days? (0 = never)', defaultValue: '0' },
+      ],
+    });
+    if (!form) return;
+    const { target, when, keep, days } = form;
     const [ns, vm] = target.includes('/') ? target.trim().split('/') : ['default', target.trim()];
-    const when = window.prompt('When? (UTC) e.g. "daily 02:00", "every 6h", or a cron like "0 2 * * *"', 'daily 02:00');
-    if (!when) return;
-    const keep = window.prompt('Keep how many snapshots per VM? (0 = no count limit)', '7');
-    if (keep == null) return;
-    const days = window.prompt('Also delete snapshots older than how many days? (0 = never)', '0');
-    if (days == null) return;
     const built = createBody({ ns, vm, cadenceText: when, keep, days });
     if (built.error) {
       showToast(built.error, true);
@@ -432,7 +438,7 @@ export default function App() {
       }
       return;
     }
-    if (!window.confirm(`Delete upload ${r.name}? Catalog images that use it must be deleted first.`)) return;
+    if (!(await askConfirm({ title: 'Please confirm', message: `Delete upload ${r.name}? Catalog images that use it must be deleted first.`, confirmLabel: 'Delete', danger: true }))) return;
     try {
       await api.deleteStoredImage(r.name);
       await load();
@@ -486,6 +492,16 @@ export default function App() {
 
     try {
       if (page === 'vms') {
+        if (a === 'delete') {
+          const what = targets.length === 1 ? targets[0].name : `${targets.length} machines`;
+          const ok = await askConfirm({
+            title: `Delete ${what}?`,
+            message: `Delete ${what}? The machine${targets.length === 1 ? '' : 's'} and ${targets.length === 1 ? 'its' : 'their'} disks are removed. This cannot be undone.`,
+            confirmLabel: 'Delete',
+            danger: true,
+          });
+          if (!ok) return;
+        }
         const powerBulk = ['start', 'stop', 'restart', 'migrate', 'delete'];
         if (targets.length > 1 && powerBulk.includes(a)) {
           const byNs = new Map();
@@ -504,10 +520,12 @@ export default function App() {
             else if (a === 'snapshot') await api.createSnapshot(ns, t.name);
             else if (a === 'clone') await api.cloneVm(ns, t.name, `${t.name}-clone`);
             else if (a === 'fork') {
-              const raw = window.prompt(
-                `Fork ${ns}/${t.name} into how many live copies? (1-10)\n\nEach copy keeps the running processes and memory of the parent (Kairon + FluxVM only).`,
-                '2',
-              );
+              const raw = await askText({
+                title: 'Fork VM',
+                message: `Fork ${ns}/${t.name} into how many live copies? (1-10)\n\nEach copy keeps the running processes and memory of the parent (Kairon + FluxVM only).`,
+                defaultValue: '2',
+                confirmLabel: 'Fork',
+              });
               if (!raw) return;
               const count = Number.parseInt(raw, 10);
               if (!Number.isInteger(count) || count < 1) {
@@ -519,10 +537,12 @@ export default function App() {
               return;
             }
             else if (a === 'capture') {
-              const image = window.prompt(
-                `Capture ${ns}/${t.name} as a golden image named:\n\nThe guest keeps running; filesystems are frozen briefly when its agent answers.`,
-                `${t.name}-gold-v1`,
-              );
+              const image = await askText({
+                title: 'Capture golden image',
+                message: `Capture ${ns}/${t.name} as a golden image named:\n\nThe guest keeps running; filesystems are frozen briefly when its agent answers.`,
+                defaultValue: `${t.name}-gold-v1`,
+                confirmLabel: 'Capture',
+              });
               if (!image) return;
               await api.captureVm(ns, t.name, { name: image.trim(), os: /windows/i.test(t.os || '') ? 'windows' : 'linux' });
               showToast(`Capturing ${t.name} as ${image.trim()} — progress under Images → Uploads`);
@@ -532,8 +552,17 @@ export default function App() {
               const drives = t.cdroms || [];
               if (!drives.length) continue;
               const cdrom = drives.length === 1
-                ? (window.confirm(`Eject install media "${drives[0]}" from ${ns}/${t.name}?\n\nA running guest loses the disc now; the VM can live-migrate once no media is left.`) ? drives[0] : null)
-                : window.prompt(`Eject which drive from ${ns}/${t.name}? (${drives.join(', ')})`, drives[0]);
+                ? ((await askConfirm({
+                    title: 'Eject install media',
+                    message: `Eject install media "${drives[0]}" from ${ns}/${t.name}?\n\nA running guest loses the disc now; the VM can live-migrate once no media is left.`,
+                    confirmLabel: 'Eject',
+                  })) ? drives[0] : null)
+                : await askText({
+                    title: 'Eject install media',
+                    message: `Eject which drive from ${ns}/${t.name}? (${drives.join(', ')})`,
+                    defaultValue: drives[0],
+                    confirmLabel: 'Eject',
+                  });
               if (!cdrom) return;
               await api.ejectCdrom(ns, t.name, cdrom.trim());
             }
@@ -550,7 +579,7 @@ export default function App() {
           if (a === 'cordon') await api.cordonNode(t.name);
           else if (a === 'uncordon') await api.uncordonNode(t.name);
           else if (a === 'reboot') {
-            if (!window.confirm(`Reboot host ${t.name}? It will be cordoned first.`)) return;
+            if (!(await askConfirm({ title: 'Please confirm', message: `Reboot host ${t.name}? It will be cordoned first.`, confirmLabel: 'Reboot', danger: true }))) return;
             await api.rebootNode(t.name);
           } else {
             showToast(`Unsupported host action: ${a}`, true);
@@ -587,7 +616,7 @@ export default function App() {
             const n = m ? parseFloat(m[1]) : 10;
             const unit = m?.[2] || 'Gi';
             const sug = `${Math.ceil(n * 1.5)}${unit.startsWith('G') || unit.startsWith('g') ? 'Gi' : unit}`;
-            const next = window.prompt(`New size for ${t.name}`, sug);
+            const next = await askText({ title: 'Resize disk', message: `New size for ${t.name}`, defaultValue: sug, confirmLabel: 'Resize' });
             if (!next) return;
             await api.resizePvc(t.ns || 'default', t.name, next.trim());
           } else if (a === 'delete') await api.deletePvc(t.ns || 'default', t.name);
@@ -606,7 +635,7 @@ export default function App() {
             }
           } else if (a === 'delete') await api.deleteImage(t.ns || 'default', t.name);
           else if (a === 'publish') {
-            const ds = window.prompt('DataSource catalog name', t.name);
+            const ds = await askText({ title: 'Publish image', message: 'DataSource catalog name', defaultValue: t.name, confirmLabel: 'Publish' });
             if (!ds) return;
             await api.publishImage({
               name: t.name,
@@ -685,7 +714,7 @@ export default function App() {
           showToast(`Unsupported schedule action: ${a}`, true);
           return;
         } else {
-          if (!window.confirm(`Delete ${targets.length} snapshot schedule(s)? Existing snapshots are kept.`)) return;
+          if (!(await askConfirm({ title: 'Please confirm', message: `Delete ${targets.length} snapshot schedule(s)? Existing snapshots are kept.`, confirmLabel: 'Delete', danger: true }))) return;
           for (const t of targets) await api.deleteSnapshotSchedule(t.ns, t.name);
         }
       } else if (page === 'orphans') {
@@ -704,10 +733,14 @@ export default function App() {
             showToast(`Nothing to reclaim in ${ns}`);
             continue;
           }
-          const ok = window.confirm(
-            `Dry run: reclaiming ${ns} would permanently delete ${names.length} volume(s):\n\n${names.join('\n')}\n\n` +
+          const ok = await askConfirm({
+            title: 'Reclaim volumes',
+            message:
+              `Dry run: reclaiming ${ns} would permanently delete ${names.length} volume(s):\n\n${names.join('\n')}\n\n` +
               'These claims are not referenced by any VM, but a pod may still mount them. Delete them?',
-          );
+            confirmLabel: 'Delete',
+            danger: true,
+          });
           if (!ok) return;
           await api.reclaimOrphans({ namespace: ns, confirm: true });
         }
@@ -900,6 +933,7 @@ export default function App() {
 
   return (
     <div className="vy" data-theme={shownTheme}>
+      <DialogProvider />
       {toast && (
         <div className={`toast ${toast.err ? 'err' : ''}`}>
           {toast.msg}

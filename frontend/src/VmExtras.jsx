@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { HardDrive, ArrowLeftRight, Stethoscope, Wrench, Upload, Download, Snowflake, Network } from 'lucide-react';
 import { api, relTime } from './api.js';
 import { Meter } from './status.jsx';
+import { askConfirm } from './Dialogs.jsx';
 
 const label = (k) => String(k).replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 
@@ -286,8 +287,8 @@ export function VmDisks({ row, onDone }) {
                 <button
                   className="btn sm secondary"
                   disabled={!!busy}
-                  onClick={() => {
-                    if (!window.confirm(`Detach ${v.name} from ${name}? The volume itself is kept.`)) return;
+                  onClick={async () => {
+                    if (!(await askConfirm({ title: 'Please confirm', message: `Detach ${v.name} from ${name}? The volume itself is kept.`, confirmLabel: 'Detach' }))) return;
                     run('Detach volume', () => api.hotremoveVolume(ns, name, v.name));
                   }}
                 >
@@ -324,13 +325,13 @@ export function VmDisks({ row, onDone }) {
             <button
               className="btn sm primary"
               disabled={!!busy}
-              onClick={() => {
+              onClick={async () => {
                 const size = parseInt(disk.size, 10);
                 if (!(size > 0)) {
                   setErr('Disk size must be a whole number of GiB');
                   return;
                 }
-                if (!window.confirm(`Create a ${size} GiB ${disk.sc} disk and attach it to ${name}?`)) return;
+                if (!(await askConfirm({ title: 'Please confirm', message: `Create a ${size} GiB ${disk.sc} disk and attach it to ${name}?`, confirmLabel: 'Create' }))) return;
                 run('Add data disk', async () => {
                   const r = await api.addDataDisk(ns, name, {
                     size_gi: size,

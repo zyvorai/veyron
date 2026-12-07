@@ -20,6 +20,7 @@ import { PageHero } from './PageHero.jsx';
 import { FleetHero } from './FleetHero.jsx';
 import { groupSeries, sizeNote } from './instanceTypes.js';
 import { Reveal, useSeries, PulseFigure, OsBadge, osInfo, EmptyArt } from './story.jsx';
+import { askConfirm, notice } from './Dialogs.jsx';
 
 const HOT_PCT = 90;
 
@@ -496,7 +497,7 @@ export function SettingsPage({ theme, setTheme }) {
                       try {
                         const r = await api.runSelfHealing(false);
                         setErr('');
-                        alert(`Dry-run: unhealthy=${r?.unhealthy ?? '?'} (heal=${r?.healed ?? 0})`);
+                        await notice({ title: 'Dry-run', message: `Dry-run: unhealthy=${r?.unhealthy ?? '?'} (heal=${r?.healed ?? 0})` });
                       } catch (e) {
                         setErr(e.message || String(e));
                       } finally {
@@ -510,12 +511,12 @@ export function SettingsPage({ theme, setTheme }) {
                     className="btn sm warn"
                     disabled={policyBusy}
                     onClick={async () => {
-                      if (!window.confirm('Heal unhealthy VMs now?')) return;
+                      if (!(await askConfirm({ title: 'Please confirm', message: 'Heal unhealthy VMs now?', confirmLabel: 'Heal' }))) return;
                       setPolicyBusy(true);
                       setErr('');
                       try {
                         const r = await api.runSelfHealing(true);
-                        alert(`Healed ${r?.healed ?? 0} of ${r?.unhealthy ?? '?'}`);
+                        await notice({ title: 'Self-healing', message: `Healed ${r?.healed ?? 0} of ${r?.unhealthy ?? '?'}` });
                       } catch (e) {
                         setErr(e.message || String(e));
                       } finally {
