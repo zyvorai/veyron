@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
+import { confirmDestroy } from './destructive.js';
 import {
   FIELDS, LR_FIELDS, belowUsage, formFromHard, hardFromForm, lrFormFromItem, lrItemFromForm, usageBars, validateForm, validateLrForm,
 } from './quotaMath.js';
-import { askConfirm } from './Dialogs.jsx';
 
 /** Inspector "Quota" tab: usage bars and an editable limits form for one project (namespace). */
 export function QuotaEditor({ row, onDone }) {
@@ -42,11 +42,16 @@ export function QuotaEditor({ row, onDone }) {
   }
 
   async function remove() {
-    if (!(await askConfirm({ title: 'Please confirm', message: `Remove quota ${row.name} from ${row.ns}? The project becomes unlimited.`, confirmLabel: 'Remove', danger: true }))) return;
-    setBusy(true);
     setErr('');
     try {
-      await api.deleteQuota(row.ns, row.name);
+      const ok = await confirmDestroy(
+        { title: `Remove quota ${row.name}?`, message: `Remove quota ${row.name} from ${row.ns}? The project becomes unlimited.`, confirmLabel: 'Remove' },
+        async (d) => {
+          setBusy(true);
+          await d.deleteQuota(row.ns, row.name);
+        },
+      );
+      if (!ok) return;
       onDone?.(`Quota ${row.name} removed`);
     } catch (e) {
       setErr(e.message);
@@ -174,10 +179,15 @@ export function LimitRangeEditor({ row, onDone }) {
   }
 
   async function remove() {
-    if (!(await askConfirm({ title: 'Please confirm', message: `Remove limit range ${lr.name} from ${ns}?`, confirmLabel: 'Remove', danger: true }))) return;
-    setBusy(true);
     try {
-      await api.deleteLimitRange(ns, lr.name);
+      const ok = await confirmDestroy(
+        { title: `Remove limit range ${lr.name}?`, message: `Remove limit range ${lr.name} from ${ns}?`, confirmLabel: 'Remove' },
+        async (d) => {
+          setBusy(true);
+          await d.deleteLimitRange(ns, lr.name);
+        },
+      );
+      if (!ok) return;
       onDone?.(`Limit range ${lr.name} removed`);
       await load();
     } catch (e) {

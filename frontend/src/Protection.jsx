@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, unwrap } from './api.js';
+import { confirmDestroy, deletePrompt } from './destructive.js';
 import { retentionLabel, protectionState } from './snapshotSchedules.js';
 import { askConfirm, askText, notice } from './Dialogs.jsx';
 import { SnapshotBanner, loadCapabilities, useCapabilities } from './SnapshotBanner.jsx';
@@ -85,9 +86,12 @@ export function VmProtection({ row, canWrite }) {
   };
 
   const remove = async (s) => {
-    if (!(await askConfirm({ title: 'Please confirm', message: `Delete ${s.type.toLowerCase()} ${s.name}? This cannot be undone.`, confirmLabel: 'Delete', danger: true }))) return;
     try {
-      const r = unwrap(await api.deleteSnapshot(ns, s.name));
+      let r;
+      const ok = await confirmDestroy(deletePrompt(s.type.toLowerCase(), [s]), async (d) => {
+        r = unwrap(await d.deleteSnapshot(ns, s.name));
+      });
+      if (!ok) return;
       setMsg(r?.note || `Deleted ${s.name}.`);
       await load();
     } catch (e) {

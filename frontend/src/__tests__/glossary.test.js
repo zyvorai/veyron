@@ -26,3 +26,26 @@ describe('glossary', () => {
     expect(plain(undefined)).toBe('');
   });
 });
+
+describe('component names survive the plain-language rewrite', () => {
+  it.each([
+    'snapshot-controller',
+    'VolumeSnapshot CRDs',
+    'VolumeSnapshotClass',
+    'CSI snapshot support',
+    'CSI driver with snapshot support',
+    'snapshot controller',
+    'external-snapshotter',
+    'snapshot.storage.k8s.io',
+    'rancher.io/local-path',
+    'kube-system',
+  ])('%s', (name) => {
+    expect(plain(`Missing: ${name}.`)).toContain(name);
+  });
+
+  it('keeps the Health line readable and still translates ordinary words', () => {
+    const line = 'Disk snapshots are not available (missing: VolumeSnapshot CRDs, snapshot-controller, CSI driver with snapshot support).';
+    expect(plain(line)).toBe('Disk restore points are not available (missing: VolumeSnapshot CRDs, snapshot-controller, CSI driver with snapshot support).');
+    expect(plain('Take a snapshot of the VM on this node.')).toBe('Take a restore point of the Machine on this server.');
+  });
+});

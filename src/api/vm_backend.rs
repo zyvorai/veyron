@@ -324,16 +324,30 @@ mod kairon {
             .and_then(|a| a.get(crate::kairon::egress::ANN_TEMPLATE))
             .cloned()
             .or_else(|| m.image_ref());
+        // A Machine sized by instance type has no resources of its own until the controller
+        // applies them; show the size resolved at create instead of 0.
+        let resolved = m
+            .metadata
+            .annotations
+            .as_ref()
+            .and_then(|a| a.get(crate::kairon::instance_types::ANN_RESOLVED_SIZE))
+            .and_then(|a| serde_json::from_str::<crate::kairon::MachineResources>(a).ok());
+        let cpu = match m.vcpus() {
+            0 => resolved
+                .as_ref()
+                .map_or(0, |r| crate::kairon::parse_cpu(&r.cpu)),
+            n => n,
+        };
+        let memory = Some(m.memory().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| resolved.map(|r| r.memory).filter(|s| !s.is_empty()))
+            .unwrap_or_else(|| "N/A".to_string());
         VmInfo {
             name: m.name().to_string(),
             namespace: m.namespace().to_string(),
             status: m.printable_status(),
-            cpu: m.vcpus().to_string(),
-            memory: if m.memory().is_empty() {
-                "N/A".to_string()
-            } else {
-                m.memory().to_string()
-            },
+            cpu: cpu.to_string(),
+            memory,
             age: age(m),
             ready: m.is_running(),
             // The root disk size when the Machine records one; the image reference is not a disk.
@@ -784,6 +798,36 @@ mod tests {
         ] {
             assert_eq!(kairon::pretty_os(raw), want, "{raw}");
         }
+    }
+
+    #[test]
+    fn instance_type_machine_shows_its_resolved_size_while_pending() {
+        use crate::kairon::{
+            Machine, MachineSpec, MachineStatus, instance_types::ANN_RESOLVED_SIZE,
+        };
+        let mut m = Machine::new(
+            "it",
+            MachineSpec {
+                instance_type_name: Some("u1.small".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(kairon::machine_info(&m).memory, "N/A");
+        m.metadata
+            .annotations
+            .get_or_insert_with(Default::default)
+            .insert(
+                ANN_RESOLVED_SIZE.into(),
+                r#"{"cpu":"2","memory":"4Gi"}"#.into(),
+            );
+        let info = kairon::machine_info(&m);
+        assert_eq!((info.cpu.as_str(), info.memory.as_str()), ("2", "4Gi"));
+        // What the controller applied wins once it reports.
+        m.status = Some(MachineStatus {
+            applied_vcpus: Some(4),
+            ..Default::default()
+        });
+        assert_eq!(kairon::machine_info(&m).cpu, "4");
     }
 
     #[test]

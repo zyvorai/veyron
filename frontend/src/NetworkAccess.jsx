@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from './api.js';
+import { confirmDestroy } from './destructive.js';
 import { networkViewModel, NA_FILTER_KEY } from './vmTabs.js';
 import { PageHero } from './PageHero.jsx';
 import {
@@ -607,9 +608,15 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
   const removeRule = (rule) => save('rule', putBody({ mode: 'allowlist', rules: policy.rules.filter((r) => ruleKey(r) !== ruleKey(rule)) }), 'Rule removed.');
 
   const reset = async () => {
-    setBusy('reset');
     try {
-      await api.clearVmEgress(ns, name);
+      const ok = await confirmDestroy(
+        { title: `Remove the network rules of ${name}?`, message: `This VM's own rules are deleted and it follows the node default, which may allow more.`, confirmLabel: 'Remove rules' },
+        async (d) => {
+          setBusy('reset');
+          await d.clearVmEgress(ns, name);
+        },
+      );
+      if (!ok) return;
       await load();
       setMsg('This VM now follows the node default.');
       onChanged?.();
@@ -621,9 +628,15 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
   };
 
   const endGrant = async () => {
-    setBusy('grant');
     try {
-      await api.endVmEgressGrant(ns, name);
+      const ok = await confirmDestroy(
+        { title: `End the timed change for ${name}?`, message: 'The temporary access is removed now and the previous policy comes back.', confirmLabel: 'End now' },
+        async (d) => {
+          setBusy('grant');
+          await d.endVmEgressGrant(ns, name);
+        },
+      );
+      if (!ok) return;
       await load();
       setMsg('Timed change ended. Previous policy restored.');
       onChanged?.();

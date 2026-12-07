@@ -6,8 +6,13 @@ import {
   Search, Plus, List, LayoutGrid, Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
 } from 'lucide-react';
 import {
-  api, getToken, clearSession, getAuthUser, UNAUTHORIZED_EVENT, unwrap,
+  api, getToken, clearSession, getAuthUser, UNAUTHORIZED_EVENT, unwrap, mapNode,
 } from './api.js';
+import { confirmDestroy, deletePrompt, deletePlan, bulkFailures } from './destructive.js';
+import {
+  POWER_POLL_MS, POWER_VERBS, beginOps, ackOps, dropOps, reconcileOps, timeoutMessage, decorateRows,
+} from './powerOps.js';
+import { eligibleTargets, noTargetMessage, followMigration } from './migration.js';
 import { readThemePref, writeThemePref, nextTheme, resolveTheme, systemPrefersDark, applyTheme } from './theme.js';
 import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb, pageGroup } from './resources.js';
 import { useResources } from './useResources.js';
@@ -123,6 +128,12 @@ const PAGE_METRICS = {
     [rows.length, 'workloads'],
     [count((r) => r.status === 'Ready'), 'ready'],
     [count((r) => r.status !== 'Ready'), 'need a look', true],
+  ],
+  // Catalog images carry no health state, so do not score them as healthy or not.
+  images: (rows, count) => [
+    [rows.length, 'images'],
+    [count((r) => r.kind !== 'iso'), 'boot disks'],
+    [count((r) => r.kind === 'iso'), 'ISOs'],
   ],
   orphans: (rows) => [[rows.length, 'unattached claims', true]],
   schedules: (rows, count) => [
@@ -259,7 +270,7 @@ export default function App() {
 
   const {
     data, errors, loading, loaded, lastLoaded, healthOk, notifications, refreshVisible,
-    podSummary, includeCompleted, setIncludeCompleted,
+    podSummary, includeCompleted, setIncludeCompleted, reload,
   } = useResources({ enabled: authed, page });
   const load = refreshVisible;
   // Machines deleted from here keep their row until the finalizer finishes; show them as Deleting… meanwhile.
@@ -318,11 +329,39 @@ export default function App() {
     const t = setInterval(prune, 10000);
     return () => clearInterval(t);
   }, [deleting, vmRowsRaw]);
+  // Power requests in flight. The ref is the source of truth so a double click is refused before a re-render.
+  const [powerOps, setPowerOps] = useState(() => new Map());
+  const powerRef = useRef(powerOps);
+  const updateOps = useCallback((fn) => {
+    powerRef.current = fn(powerRef.current);
+    setPowerOps(powerRef.current);
+  }, []);
+  const vmsRef = useRef(data.vms);
+  vmsRef.current = data.vms;
+  const settleOps = useCallback(() => {
+    const out = reconcileOps(powerRef.current, vmsRef.current?.rows, vmsRef.current?.fetchedAt, Date.now());
+    if (out.ops === powerRef.current) return;
+    updateOps(() => out.ops);
+    if (out.timedOut.length) showToast(timeoutMessage(out.timedOut[0]), true);
+    else if (out.reached.length === 1) showToast(`${out.reached[0].name} ${POWER_VERBS[out.reached[0].action].done}`);
+    else if (out.reached.length) showToast(`${out.reached.length} machines finished`);
+  }, [updateOps, showToast]);
+  useEffect(settleOps, [settleOps, data.vms, powerOps]);
+  const powerBusy = powerOps.size > 0;
+  useEffect(() => {
+    if (!powerBusy) return undefined;
+    const t = setInterval(() => {
+      reload('vms');
+      settleOps();
+    }, POWER_POLL_MS);
+    return () => clearInterval(t);
+  }, [powerBusy, reload, settleOps]);
   const res = useMemo(() => {
     const d = data[page];
-    if (page !== 'vms' || !d || !deleting.size) return d;
-    return { ...d, rows: d.rows.map((r) => (deleting.has(r.id) ? { ...r, status: 'Deleting…', deleting: true } : r)) };
-  }, [data, page, deleting]);
+    if (page !== 'vms' || !d || (!deleting.size && !powerOps.size)) return d;
+    const marked = d.rows.map((r) => (deleting.has(r.id) ? { ...r, status: 'Deleting…', deleting: true } : r));
+    return { ...d, rows: decorateRows(marked, powerOps) };
+  }, [data, page, deleting, powerOps]);
   const rows = useMemo(
     () => {
       if (!res) return [];
@@ -433,21 +472,13 @@ export default function App() {
   };
 
   const deleteUpload = async (r) => {
-    if (r.capture) {
-      try {
-        await api.deleteImageCapture(r.name);
-        await load();
-        showToast(`Removed capture ${r.name}`);
-      } catch (e) {
-        showToast(e.message || String(e), true);
-      }
-      return;
-    }
-    if (!(await askConfirm({ title: 'Please confirm', message: `Delete upload ${r.name}? Catalog images that use it must be deleted first.`, confirmLabel: 'Delete', danger: true }))) return;
+    const prompt = r.capture
+      ? deletePrompt('capture', [r], { verb: 'Remove', note: 'The capture job and what it has copied so far are discarded.' })
+      : deletePrompt('upload', [r], { note: 'Catalog images that use it must be deleted first. This cannot be undone.' });
     try {
-      await api.deleteStoredImage(r.name);
+      if (!(await confirmDestroy(prompt, (d) => (r.capture ? d.deleteImageCapture(r.name) : d.deleteStoredImage(r.name))))) return;
       await load();
-      showToast(`Deleted upload ${r.name}`);
+      showToast(r.capture ? `Removed capture ${r.name}` : `Deleted upload ${r.name}`);
     } catch (e) {
       showToast(e.message || String(e), true);
     }
@@ -460,6 +491,82 @@ export default function App() {
       setFocus(r.id);
     }
     setMenu({ x: e.clientX, y: e.clientY });
+  };
+
+  const runPower = async (a, targets) => {
+    const busy = targets.find((t) => powerRef.current.has(t.id));
+    if (busy) {
+      showToast(`${busy.name}: ${POWER_VERBS[powerRef.current.get(busy.id).action].doing} wait for it to finish`, true);
+      return;
+    }
+    updateOps((ops) => beginOps(ops, targets, a, Date.now()));
+    showToast(targets.length === 1 ? `${ACT[a][0]} requested for ${targets[0].name}` : `${ACT[a][0]} requested for ${targets.length} machines`);
+    const failed = new Map();
+    const finish = (list) => {
+      const bad = list.filter((t) => failed.has(t.id)).map((t) => t.id);
+      const good = list.filter((t) => !failed.has(t.id)).map((t) => t.id);
+      updateOps((ops) => ackOps(dropOps(ops, bad), good, Date.now()));
+    };
+    if (targets.length > 1 && ['start', 'stop', 'restart'].includes(a)) {
+      const byNs = new Map();
+      for (const t of targets) byNs.set(t.ns || 'default', [...(byNs.get(t.ns || 'default') || []), t]);
+      await Promise.all([...byNs].map(async ([ns, list]) => {
+        try {
+          const bad = bulkFailures(await api.bulkVmAction(ns, list.map((t) => t.name), a));
+          for (const f of bad) failed.set(`${ns}/${f.name}`, `${f.name}: ${f.error || 'failed'}`);
+        } catch (e) {
+          for (const t of list) failed.set(t.id, `${t.name}: ${e.message || e}`);
+        }
+        finish(list);
+      }));
+    } else {
+      await Promise.all(targets.map(async (t) => {
+        try {
+          await api.vmAction(t.ns || 'default', t.name, a);
+        } catch (e) {
+          failed.set(t.id, targets.length === 1 ? e.message || String(e) : `${t.name}: ${e.message || e}`);
+        }
+        finish([t]);
+      }));
+    }
+    if (failed.size) showToast([...failed.values()].join('; '), true);
+    await reload('vms');
+  };
+
+  const migrating = useRef(new Set());
+  const runMigrate = async (list) => {
+    const targets = list.filter((t) => !migrating.current.has(t.id));
+    if (!targets.length) {
+      showToast(`A migration request for ${list[0].name} is already being checked`, true);
+      return;
+    }
+    for (const t of targets) migrating.current.add(t.id);
+    try {
+      await migrate(targets);
+    } finally {
+      for (const t of targets) migrating.current.delete(t.id);
+    }
+  };
+
+  const migrate = async (targets) => {
+    const nodes = await api.listNodes().then((n) => (n || []).map(mapNode)).catch(() => null);
+    const reports = [];
+    for (const t of targets) {
+      const ns = t.ns || 'default';
+      if (nodes?.length && !eligibleTargets(nodes, t.host).length) {
+        reports.push({ error: true, message: noTargetMessage(t.name) });
+        continue;
+      }
+      try {
+        const started = unwrap(await api.vmAction(ns, t.name, 'migrate'));
+        showToast(`Migration of ${t.name} requested; checking…`);
+        reports.push(await followMigration({ vm: t.name, id: started?.migration, list: () => api.vmMigrations(ns, t.name) }));
+      } catch (e) {
+        reports.push({ error: true, message: `${t.name}: ${e.message || e}` });
+      }
+    }
+    await load();
+    showToast(reports.map((r) => r.message).join('; '), reports.some((r) => r.error));
   };
 
   const act = async (a, ids = selected) => {
@@ -495,116 +602,122 @@ export default function App() {
       return;
     }
 
+    if (page === 'vms' && POWER_VERBS[a]) return void (await runPower(a, targets));
+
     try {
-      if (page === 'vms') {
-        if (a === 'delete') {
-          const what = targets.length === 1 ? targets[0].name : `${targets.length} machines`;
-          const ok = await askConfirm({
-            title: `Delete ${what}?`,
-            message: `Delete ${what}? The machine${targets.length === 1 ? '' : 's'} and ${targets.length === 1 ? 'its' : 'their'} disks are removed. This cannot be undone.`,
-            confirmLabel: 'Delete',
-            danger: true,
-          });
-          if (!ok) return;
+      if (page === 'vms' && a === 'migrate') return void (await runMigrate(targets));
+      if (a === 'delete') {
+        let noted = false;
+        const plan = deletePlan(page, targets, { onNote: (n) => { noted = true; showToast(n); } });
+        if (!plan || plan.error) {
+          showToast(plan?.error || `delete on ${page}: no API for this action`, true);
+          return;
         }
-        const powerBulk = ['start', 'stop', 'restart', 'migrate', 'delete'];
-        if (targets.length > 1 && powerBulk.includes(a)) {
-          const byNs = new Map();
-          for (const t of targets) {
-            const ns = t.ns || 'default';
-            if (!byNs.has(ns)) byNs.set(ns, []);
-            byNs.get(ns).push(t.name);
+        if (!(await confirmDestroy(plan, plan.run))) return;
+        if (page === 'vms') {
+          setDeleting((m) => {
+            const n = new Map(m);
+            for (const t of targets) n.set(t.id, Date.now());
+            return n;
+          });
+          updateOps((ops) => dropOps(ops, targets.map((t) => t.id)));
+        }
+        setSelected(new Set());
+        setFocus(null);
+        await load();
+        if (page === 'vms') showToast(targets.length === 1 ? `Deleting ${targets[0].name}…` : `Deleting ${targets.length} machines…`);
+        else if (page === 'migrations') showToast('Cancellation requested');
+        else if (!noted) showToast('Delete · done');
+        return;
+      }
+      if (page === 'vms') {
+        for (const t of targets) {
+          const ns = t.ns || 'default';
+          if (a === 'snapshot') {
+            try {
+              const r = await api.createSnapshot(ns, t.name);
+              showToast(unwrap(r)?.message || `Snapshot of ${t.name} created`);
+            } catch (e) {
+              const f = snapshotFailure(e);
+              if (!f.blocking) throw e;
+              // Never a silent no-op: say why it cannot be taken and what to do.
+              await notice({ title: f.title, message: f.message, confirmLabel: 'OK' });
+              return;
+            }
           }
-          for (const [ns, names] of byNs) {
-            await api.bulkVmAction(ns, names, a);
+          else if (a === 'clone') await api.cloneVm(ns, t.name, `${t.name}-clone`);
+          else if (a === 'fork') {
+            const why = forkDisabledReason(t);
+            if (why) {
+              showToast(why, true);
+              return;
+            }
+            const raw = await askText({
+              title: 'Fork VM',
+              message: `Fork ${ns}/${t.name} into how many live copies? (1-10)\n\nEach copy keeps the running processes and memory of the parent (Kairon + FluxVM only).`,
+              defaultValue: '2',
+              confirmLabel: 'Fork',
+            });
+            if (!raw) return;
+            const count = Number.parseInt(raw, 10);
+            if (!Number.isInteger(count) || count < 1) {
+              showToast('Enter a whole number of copies', true);
+              return;
+            }
+            await api.forkVm(ns, t.name, count);
+            showToast(`Forking ${t.name} into ${count} live cop${count === 1 ? 'y' : 'ies'}`);
+            return;
           }
-        } else {
-          for (const t of targets) {
-            const ns = t.ns || 'default';
-            if (a === 'delete') await api.deleteVm(ns, t.name);
-            else if (a === 'snapshot') {
-              try {
-                const r = await api.createSnapshot(ns, t.name);
-                showToast(unwrap(r)?.message || `Snapshot of ${t.name} created`);
-              } catch (e) {
-                const f = snapshotFailure(e);
-                if (!f.blocking) throw e;
-                // Never a silent no-op: say why it cannot be taken and what to do.
-                await notice({ title: f.title, message: f.message, confirmLabel: 'OK' });
-                return;
-              }
-            }
-            else if (a === 'clone') await api.cloneVm(ns, t.name, `${t.name}-clone`);
-            else if (a === 'fork') {
-              const why = forkDisabledReason(t);
-              if (why) {
-                showToast(why, true);
-                return;
-              }
-              const raw = await askText({
-                title: 'Fork VM',
-                message: `Fork ${ns}/${t.name} into how many live copies? (1-10)\n\nEach copy keeps the running processes and memory of the parent (Kairon + FluxVM only).`,
-                defaultValue: '2',
-                confirmLabel: 'Fork',
-              });
-              if (!raw) return;
-              const count = Number.parseInt(raw, 10);
-              if (!Number.isInteger(count) || count < 1) {
-                showToast('Enter a whole number of copies', true);
-                return;
-              }
-              await api.forkVm(ns, t.name, count);
-              showToast(`Forking ${t.name} into ${count} live cop${count === 1 ? 'y' : 'ies'}`);
-              return;
-            }
-            else if (a === 'capture') {
-              const image = await askText({
-                title: 'Capture golden image',
-                message: `Capture ${ns}/${t.name} as a golden image named:\n\nThe guest keeps running; filesystems are frozen briefly when its agent answers.`,
-                defaultValue: `${t.name}-gold-v1`,
-                confirmLabel: 'Capture',
-              });
-              if (!image) return;
-              await api.captureVm(ns, t.name, { name: image.trim(), os: /windows/i.test(t.os || '') ? 'windows' : 'linux' });
-              showToast(`Capturing ${t.name} as ${image.trim()} — progress under Images → Uploads`);
-              return;
-            }
-            else if (a === 'eject') {
-              const drives = t.cdroms || [];
-              if (!drives.length) continue;
-              const cdrom = drives.length === 1
-                ? ((await askConfirm({
-                    title: 'Eject install media',
-                    message: `Eject install media "${drives[0]}" from ${ns}/${t.name}?\n\nA running guest loses the disc now; the VM can live-migrate once no media is left.`,
-                    confirmLabel: 'Eject',
-                  })) ? drives[0] : null)
-                : await askText({
-                    title: 'Eject install media',
-                    message: `Eject which drive from ${ns}/${t.name}? (${drives.join(', ')})`,
-                    defaultValue: drives[0],
-                    confirmLabel: 'Eject',
-                  });
-              if (!cdrom) return;
-              await api.ejectCdrom(ns, t.name, cdrom.trim());
-            }
-            else if (['start', 'stop', 'restart', 'migrate', 'pause', 'unpause'].includes(a)) {
-              await api.vmAction(ns, t.name, a);
-            } else {
-              showToast(`Unsupported VM action: ${a}`, true);
-              return;
-            }
+          else if (a === 'capture') {
+            const image = await askText({
+              title: 'Capture golden image',
+              message: `Capture ${ns}/${t.name} as a golden image named:\n\nThe guest keeps running; filesystems are frozen briefly when its agent answers.`,
+              defaultValue: `${t.name}-gold-v1`,
+              confirmLabel: 'Capture',
+            });
+            if (!image) return;
+            await api.captureVm(ns, t.name, { name: image.trim(), os: /windows/i.test(t.os || '') ? 'windows' : 'linux' });
+            showToast(`Capturing ${t.name} as ${image.trim()} — progress under Images → Uploads`);
+            return;
+          }
+          else if (a === 'eject') {
+            const drives = t.cdroms || [];
+            if (!drives.length) continue;
+            const cdrom = drives.length === 1
+              ? ((await askConfirm({
+                  title: 'Eject install media',
+                  message: `Eject install media "${drives[0]}" from ${ns}/${t.name}?\n\nA running guest loses the disc now; the VM can live-migrate once no media is left.`,
+                  confirmLabel: 'Eject',
+                })) ? drives[0] : null)
+              : await askText({
+                  title: 'Eject install media',
+                  message: `Eject which drive from ${ns}/${t.name}? (${drives.join(', ')})`,
+                  defaultValue: drives[0],
+                  confirmLabel: 'Eject',
+                });
+            if (!cdrom) return;
+            await api.ejectCdrom(ns, t.name, cdrom.trim());
+          }
+          else {
+            showToast(`Unsupported VM action: ${a}`, true);
+            return;
           }
         }
       } else if (page === 'hosts') {
-        for (const t of targets) {
-          if (a === 'cordon') await api.cordonNode(t.name);
-          else if (a === 'uncordon') await api.uncordonNode(t.name);
-          else if (a === 'reboot') {
-            if (!(await askConfirm({ title: 'Please confirm', message: `Reboot host ${t.name}? It will be cordoned first.`, confirmLabel: 'Reboot', danger: true }))) return;
-            await api.rebootNode(t.name);
-          } else {
-            showToast(`Unsupported host action: ${a}`, true);
-            return;
+        if (a === 'reboot') {
+          const prompt = deletePrompt('host', targets, { verb: 'Reboot', note: 'Each host is cordoned first.' });
+          const ok = await confirmDestroy(prompt, async (d) => {
+            for (const t of targets) await d.rebootNode(t.name);
+          });
+          if (!ok) return;
+        } else {
+          for (const t of targets) {
+            if (a === 'cordon') await api.cordonNode(t.name);
+            else if (a === 'uncordon') await api.uncordonNode(t.name);
+            else {
+              showToast(`Unsupported host action: ${a}`, true);
+              return;
+            }
           }
         }
       } else if (page === 'snapshots') {
@@ -630,27 +743,26 @@ export default function App() {
             }
             const r = unwrap(await api.restoreSnapshot(ns, t.name, newName));
             showToast(r?.message || `Restore of ${t.name} started`);
-          } else if (a === 'delete') {
-            const what = t.type && t.type !== '—' ? t.type.toLowerCase() : 'snapshot';
-            if (!(await askConfirm({ title: 'Please confirm', message: `Delete ${what} ${t.name}? This cannot be undone.`, confirmLabel: 'Delete', danger: true }))) return;
-            const r = unwrap(await api.deleteSnapshot(ns, t.name));
-            if (r?.note) showToast(r.note);
           } else {
             showToast(`Unsupported snapshot action: ${a}`, true);
             return;
           }
         }
       } else if (page === 'backups') {
-        for (const t of targets) {
-          if (a === 'run') {
+        if (a === 'restore') {
+          const prompt = deletePrompt('backup', targets, { verb: 'Restore', note: 'Current data of the restored machine may be overwritten.' });
+          const ok = await confirmDestroy(prompt, async (d) => {
+            for (const t of targets) await d.restoreBackup(t.name || t.id);
+          });
+          if (!ok) return;
+        } else if (a === 'run') {
+          for (const t of targets) {
             const vmName = t.vm && t.vm !== '—' ? t.vm : t.name;
             await api.createBackup({ vm_name: vmName, name: undefined });
-          } else if (a === 'restore') await api.restoreBackup(t.name || t.id);
-          else if (a === 'delete') await api.deleteBackup(t.name || t.id);
-          else {
-            showToast(`Unsupported backup action: ${a}`, true);
-            return;
           }
+        } else {
+          showToast(`Unsupported backup action: ${a}`, true);
+          return;
         }
       } else if (page === 'pvcs') {
         for (const t of targets) {
@@ -663,52 +775,19 @@ export default function App() {
             const next = await askText({ title: 'Resize disk', message: `New size for ${t.name}`, defaultValue: sug, confirmLabel: 'Resize' });
             if (!next) return;
             await api.resizePvc(t.ns || 'default', t.name, next.trim());
-          } else if (a === 'delete') await api.deletePvc(t.ns || 'default', t.name);
-          else {
+          } else {
             showToast(`Unsupported storage action: ${a}`, true);
             return;
           }
         }
       } else if (page === 'images') {
-        for (const t of targets) {
-          if (t.catalog) {
-            if (a === 'delete') await api.deleteMachineImage(t.name);
-            else {
-              showToast(`${t.name} is already in the catalog`, true);
-              return;
-            }
-          } else {
-            showToast(`Unsupported image action: ${a}`, true);
-            return;
-          }
-        }
-      } else if (page === 'pods') {
-        for (const t of targets) {
-          if (a === 'delete') await api.deletePod(t.ns || 'default', t.name);
-          else {
-            showToast(`Unsupported pod action: ${a}`, true);
-            return;
-          }
-        }
-      } else if (page === 'networks') {
-        for (const t of targets) {
-          if (a === 'delete') await api.deleteNad(t.ns || 'default', t.name);
-          else {
-            showToast(`Unsupported network action: ${a}`, true);
-            return;
-          }
-        }
+        showToast(targets.every((t) => t.catalog) ? `${targets[0].name} is already in the catalog` : `Unsupported image action: ${a}`, true);
+        return;
       } else if (page === 'templates') {
         for (const t of targets) {
           if (a === 'clone') {
             const name = `${t.name}-${Date.now().toString(36).slice(-4)}`;
             await api.createVm({ name, template: t.name, namespace: 'default', start: false });
-          } else if (a === 'delete') {
-            if (!t.catalog) {
-              showToast('Builtin templates cannot be deleted', true);
-              return;
-            }
-            await api.deleteTemplate(t.name);
           } else {
             showToast(`Unsupported template action: ${a}`, true);
             return;
@@ -730,28 +809,16 @@ export default function App() {
             return;
           }
         }
-      } else if (page === 'migrations') {
-        for (const t of targets) {
-          if (a === 'delete') await api.cancelMigration(t.ns || 'default', t.vm, t.id || t.name);
-          else {
-            showToast(`Unsupported migration action: ${a}`, true);
-            return;
-          }
-        }
       } else if (page === 'atlas') {
         showToast('Use Atlas snapshot actions from the snapshots table below, or Ceph snap in VM Ops', true);
         return;
       } else if (page === 'schedules') {
         const sched = scheduleAction(a);
-        if (sched) {
-          for (const t of targets) await api.snapshotScheduleAction(t.ns, t.name, sched);
-        } else if (a !== 'delete') {
+        if (!sched) {
           showToast(`Unsupported schedule action: ${a}`, true);
           return;
-        } else {
-          if (!(await askConfirm({ title: 'Please confirm', message: `Delete ${targets.length} snapshot schedule(s)? Existing snapshots are kept.`, confirmLabel: 'Delete', danger: true }))) return;
-          for (const t of targets) await api.deleteSnapshotSchedule(t.ns, t.name);
         }
+        for (const t of targets) await api.snapshotScheduleAction(t.ns, t.name, sched);
       } else if (page === 'orphans') {
         if (a !== 'reclaim') {
           showToast(`Unsupported volume action: ${a}`, true);
@@ -762,42 +829,34 @@ export default function App() {
           return;
         }
         for (const ns of new Set(targets.map((t) => t.ns))) {
-          const preview = await api.reclaimOrphans({ namespace: ns });
+          const preview = await api.previewOrphanReclaim({ namespace: ns });
           const names = (preview.candidates || preview.orphans || []).map((o) => o.name);
           if (!names.length) {
             showToast(`Nothing to reclaim in ${ns}`);
             continue;
           }
-          const ok = await askConfirm({
-            title: 'Reclaim volumes',
-            message:
-              `Dry run: reclaiming ${ns} would permanently delete ${names.length} volume(s):\n\n${names.join('\n')}\n\n` +
-              'These claims are not referenced by any VM, but a pod may still mount them. Delete them?',
-            confirmLabel: 'Delete',
-            danger: true,
-          });
+          const ok = await confirmDestroy(
+            {
+              title: `Reclaim ${names.length} volume(s)?`,
+              message:
+                `Dry run: reclaiming ${ns} would permanently delete ${names.length} volume(s):\n\n${names.join('\n')}\n\n` +
+                'These claims are not referenced by any VM, but a pod may still mount them. Delete them?',
+              confirmLabel: 'Delete',
+            },
+            (d) => d.reclaimOrphans({ namespace: ns }),
+          );
           if (!ok) return;
-          await api.reclaimOrphans({ namespace: ns, confirm: true });
         }
       } else {
         showToast(`${a} on ${page}: no API for this action`, true);
         return;
       }
-      if (a === 'delete' && page === 'vms') {
-        setDeleting((m) => {
-          const n = new Map(m);
-          for (const t of targets) n.set(t.id, Date.now());
-          return n;
-        });
-      }
       await load();
       showToast(`${ACT[a]?.[0] || a} · done`);
-      if (a === 'delete') {
-        setSelected(new Set());
-        setFocus(null);
-      }
     } catch (e) {
       showToast(e.message || String(e), true);
+      // Part of a batch may have gone through before the failure.
+      await load();
     }
   };
 
@@ -950,6 +1009,7 @@ export default function App() {
     return <Login onSubmit={onLogin} error={loginErr} />;
   }
 
+  const powerLocked = (a) => page === 'vms' && !!POWER_VERBS[a] && [...selected].some((id) => powerOps.has(id));
   const tone = TONE_BY_PAGE[page] || 'sky';
   const canCreate = canMutate(role) && !!(res?.canCreate || (!res && page === 'mission'));
   const sheetTarget = sheetMode === 'logs' ? focusRow : focusRow?.name ? focusRow : null;
@@ -1304,7 +1364,7 @@ export default function App() {
                   .map((a) => {
                     const [l, I] = ACT[a] || [a, Activity];
                     return (
-                      <button key={a} className="tb" onClick={() => act(a)}>
+                      <button key={a} className="tb" disabled={powerLocked(a)} onClick={() => act(a)}>
                         <I size={13} />
                         {l}
                       </button>
@@ -1406,7 +1466,7 @@ export default function App() {
             .map((a) => {
               const [l, I] = ACT[a] || [a, Activity];
               return (
-                <button key={a} onClick={() => act(a)}>
+                <button key={a} disabled={powerLocked(a)} onClick={() => act(a)}>
                   <I size={14} />
                   {l}
                 </button>

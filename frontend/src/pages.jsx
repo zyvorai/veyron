@@ -974,6 +974,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 <dt>Starts</dt>
                 <dd>Immediately</dd>
               </dl>
+              <SnapshotCreateNotice />
               <button className="btn primary create-go" disabled={!canCreate || Boolean(keyError)} onClick={submit}>
                 Create machine
               </button>
@@ -986,7 +987,6 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 <label>Name</label>
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder={`e.g. ${res.rows[0]?.name || 'name'}`} />
               </div>
-              {isVm && <SnapshotCreateNotice />}
               {res.kind === 'PersistentVolumeClaim' && (
                 <>
                   <div className="field">

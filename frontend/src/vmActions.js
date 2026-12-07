@@ -23,6 +23,7 @@ const hide = { visible: false, enabled: false, why: '' };
 const on = { visible: true, enabled: true, why: '' };
 const off = (why) => ({ visible: true, enabled: false, why });
 
+/** `flags.pending` (e.g. "Restarting…"): a request is in flight, so no power action may be sent. */
 export function vmActions(phase, flags = {}) {
   const kind = phaseKind(phase, flags);
   const out = Object.fromEntries(POWER.map((a) => [a, { ...hide }]));
@@ -59,6 +60,9 @@ export function vmActions(phase, flags = {}) {
       break;
     default:
       Object.assign(out, { start: on, stop: on, restart: on, pause: off('Only a running machine can be paused') });
+  }
+  if (flags.pending) {
+    for (const a of POWER) if (out[a].visible) out[a] = off(`${flags.pending} wait for it to finish`);
   }
   return out;
 }

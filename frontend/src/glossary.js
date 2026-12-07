@@ -46,12 +46,29 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const KEYS = Object.keys(GLOSSARY).sort((a, b) => b.length - a.length);
 const RE = new RegExp(`\\b(${KEYS.map(escapeRe).join('|')})\\b`, 'gi');
 
-/** Rewrite a sentence, keeping the capital letter of each replaced word. */
-export function plain(text, { advanced = false } = {}) {
-  if (advanced || !text) return text || '';
-  return String(text).replace(RE, (m) => {
+// Names of real things: renaming a word inside them makes them unsearchable ("restore point-controller").
+const NAMES = [
+  /\bCSI (?:driver with )?(?:volume )?snapshot(?:s| support)?\b/i,
+  /\bsnapshot[ -](?:controller|CRDs?|class(?:es)?|add-ons)\b/i,
+  /\bexternal snapshotter\b/i,
+  // Anything hyphenated, dotted, slashed or underscored: component, resource, host and file names, commands.
+  /[A-Za-z0-9]*(?:[-_./][A-Za-z0-9]+)+/,
+];
+const NAME_RE = new RegExp(`(${NAMES.map((r) => r.source).join('|')})`, 'gi');
+
+const rewrite = (part) =>
+  part.replace(RE, (m) => {
     const out = lookup(m);
     if (!out) return m;
     return m[0] === m[0].toUpperCase() ? out : out.charAt(0).toLowerCase() + out.slice(1);
   });
+
+/** Rewrite a sentence, keeping the capital letter of each replaced word and leaving names alone. */
+export function plain(text, { advanced = false } = {}) {
+  if (advanced || !text) return text || '';
+  // The capture group puts the protected names at the odd positions.
+  return String(text)
+    .split(NAME_RE)
+    .map((part, i) => (i % 2 ? part : rewrite(part)))
+    .join('');
 }

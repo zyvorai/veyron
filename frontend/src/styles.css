@@ -797,3 +797,4 @@ table.vt { width: 100%; border-collapse: collapse; font-size: 14px; user-select:
 @media (prefers-reduced-motion: reduce) {
   .specs div[data-loading] b, .na-stat.loading b { animation: none; opacity: 0.5; }
 }
+.menu button:disabled, .insp-more-menu button:disabled { opacity: 0.35; pointer-events: none; }

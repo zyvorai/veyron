@@ -3,7 +3,7 @@ import { HardDrive, ArrowLeftRight, Stethoscope, Wrench, Upload, Download, Snowf
 import { api, relTime } from './api.js';
 import { Meter } from './status.jsx';
 import { filesystemNote, guestViewModel } from './vmTabs.js';
-import { askConfirm } from './Dialogs.jsx';
+import { confirmDestroy } from './destructive.js';
 
 const label = (k) => String(k).replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 
@@ -200,8 +200,10 @@ export function VmDisks({ row, onDone }) {
                   className="btn sm secondary"
                   disabled={!!busy}
                   onClick={async () => {
-                    if (!(await askConfirm({ title: 'Please confirm', message: `Detach ${v.name} from ${name}? The volume itself is kept.`, confirmLabel: 'Detach' }))) return;
-                    run('Detach volume', () => api.hotremoveVolume(ns, name, v.name));
+                    await confirmDestroy(
+                      { title: `Detach ${v.name}?`, message: `Detach ${v.name} from ${name}? The volume itself is kept.`, confirmLabel: 'Detach' },
+                      (d) => run('Detach volume', () => d.hotremoveVolume(ns, name, v.name)),
+                    );
                   }}
                 >
                   Detach
@@ -261,7 +263,10 @@ export function VmDisks({ row, onDone }) {
                   </small>
                 </span>
                 {!done && (
-                  <button className="btn sm secondary" disabled={!!busy} onClick={() => run('Cancel migration', () => api.cancelVmMigration(ns, name, id))}>
+                  <button className="btn sm secondary" disabled={!!busy} onClick={() => confirmDestroy(
+                    { title: `Cancel migration ${id}?`, message: `Cancel the migration ${id} of ${name}?`, confirmLabel: 'Cancel migration' },
+                    (d) => run('Cancel migration', () => d.cancelVmMigration(ns, name, id)),
+                  )}>
                     Cancel
                   </button>
                 )}
@@ -577,7 +582,10 @@ export function VmRelay({ row }) {
           })}>
             Load
           </button>
-          <button className="btn sm secondary" disabled={!!busy || !netPolicy} onClick={() => run('np-del', async () => { await api.deleteNetworkPolicy(ns, name); setNetPolicy(null); setFqdns(''); setMsg('Network policy removed.'); })}>
+          <button className="btn sm secondary" disabled={!!busy || !netPolicy} onClick={() => confirmDestroy(
+            { title: 'Remove network policy?', message: `Remove the network policy of ${name}? Its egress is no longer limited to the allow-list.`, confirmLabel: 'Remove' },
+            (d) => run('np-del', async () => { await d.deleteNetworkPolicy(ns, name); setNetPolicy(null); setFqdns(''); setMsg('Network policy removed.'); }),
+          )}>
             Remove
           </button>
         </span>

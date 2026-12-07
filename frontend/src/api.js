@@ -172,8 +172,12 @@ function uploadImage(name, file, { format, replace, onProgress } = {}) {
   });
 }
 
-export function mapMachineImage(raw, i) {
+const digestHex = (d) => String(d || '').replace(/^sha256:/, '');
+
+/** `stored` is the upload store listing: a catalog image backed by an upload has that file's size. */
+export function mapMachineImage(raw, i, stored = []) {
   const name = raw.name || `mimg-${i}`;
+  const blob = raw.digest ? stored.find((s) => digestHex(s.digest) === digestHex(raw.digest)) : null;
   return {
     id: `catalog/${name}`,
     name,
@@ -181,7 +185,7 @@ export function mapMachineImage(raw, i) {
     catalog: true,
     kind: raw.kind || 'disk',
     type: raw.kind === 'iso' ? 'ISO' : `Disk${raw.format ? ` · ${raw.format}` : ''}`,
-    size: raw.defaults?.disk_size || '—',
+    size: blob?.size != null ? fmtBytes(blob.size) : raw.defaults?.disk_size || '—',
     os: raw.os || raw.family || '—',
     age: raw.created ? raw.created.slice(0, 10) : '—',
     src: raw.source || '—',
@@ -332,8 +336,9 @@ export function mapVm(raw, i) {
     ns,
     managed: raw.veyron_managed !== false,
     status: String(status).replace(/^VMI?Phase/, '') || 'Unknown',
-    cpu: parseCount(raw.cpu ?? raw.cpus ?? raw.vcpus ?? raw.spec?.cpu),
-    ram: parseMemGi(raw.memory || raw.ram || raw.memory_gi),
+    // No machine has zero CPUs or memory: 0 means the size is not known yet.
+    cpu: parseCount(raw.cpu ?? raw.cpus ?? raw.vcpus ?? raw.spec?.cpu) || '—',
+    ram: parseMemGi(raw.memory || raw.ram || raw.memory_gi) || '—',
     disk: parseDiskGb(raw.disk_gb ?? raw.disk ?? raw.storage),
     diskSrc: present(raw.disk),
     host: present(raw.node || raw.host || raw.node_name),
@@ -505,6 +510,9 @@ export function wsUrl(path) {
   return `${proto}//${window.location.host}${path}`;
 }
 
+const bulkVms = (namespace, names, action) =>
+  request('/api/v1/vms/bulk', { method: 'POST', body: JSON.stringify({ namespace, names, action }) });
+
 export const api = {
   login: async (username, password) => {
     const body = await request('/api/v1/auth/login', {
@@ -533,10 +541,12 @@ export const api = {
   listBackups: () => request('/api/v1/backups?namespace=all').then(asArray),
   listNads: (ns = 'all') => request(`/api/v1/network/nads${nsQ(ns)}`).then(asArray),
   listTemplates: () => request('/api/v1/templates').then(asArray),
-  vmAction: (ns, name, action) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/${encodeURIComponent(action)}`, {
+  vmAction: (ns, name, action) => {
+    if (action === 'delete') throw new Error('Delete goes through confirmDestroy()');
+    return request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/${encodeURIComponent(action)}`, {
       method: 'POST',
-    }),
+    });
+  },
   cloneVm: (ns, name, newName) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/clone`, {
       method: 'POST',
@@ -549,8 +559,6 @@ export const api = {
     }),
   listForks: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/forks`),
-  deleteVm: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   createVm: (body) => request('/api/v1/vms', { method: 'POST', body: JSON.stringify(body) }),
   createSnapshot: (ns, vm, snapshotName) =>
     request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(vm)}/create`, {
@@ -566,20 +574,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(newName ? { new_name: newName } : {}),
     }),
-  deleteSnapshot: (ns, name) =>
-    request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/delete`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
   createBackup: ({ vm_name, name, compress = false, encrypt = false }) =>
     request('/api/v1/backups', {
       method: 'POST',
       body: JSON.stringify({ vm_name, name, compress, encrypt }),
     }),
-  restoreBackup: (id) =>
-    request(`/api/v1/backups/${encodeURIComponent(id)}/restore`, { method: 'POST', body: JSON.stringify({}) }),
-  deleteBackup: (id) =>
-    request(`/api/v1/backups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   resizePvc: (ns, name, newSize) =>
     request(`/api/v1/storage/pvcs/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, {
       method: 'PATCH',
@@ -590,25 +589,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ name, namespace, size, storage_class }),
     }),
-  deletePvc: (ns, name) =>
-    request(`/api/v1/storage/pvcs/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   cordonNode: (name) => request(`/api/v1/nodes/${encodeURIComponent(name)}/cordon`, { method: 'POST' }),
   uncordonNode: (name) => request(`/api/v1/nodes/${encodeURIComponent(name)}/uncordon`, { method: 'POST' }),
-  rebootNode: (name) =>
-    request(`/api/v1/nodes/${encodeURIComponent(name)}/reboot`, {
-      method: 'POST',
-      body: JSON.stringify({ confirm: true }),
-    }),
-  deletePod: (ns, name) =>
-    request(`/api/v1/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   importVm: (body) => request('/api/v1/imports', { method: 'POST', body: JSON.stringify(body) }),
   listImports: (namespace = 'all') => request(`/api/v1/imports?namespace=${encodeURIComponent(namespace)}`),
   // Kairon image catalog (MachineImage) and the upload store behind it.
   listMachineImages: () => request('/api/v1/machine-images').then(asArray),
   publishMachineImage: (body) => request('/api/v1/machine-images', { method: 'POST', body: JSON.stringify(body) }),
-  deleteMachineImage: (name) => request(`/api/v1/machine-images/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   listImageStore: () => request('/api/v1/image-store').then(asArray),
-  deleteStoredImage: (name) => request(`/api/v1/image-store/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   captureVm: (ns, vm, body) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(vm)}/capture`, {
       method: 'POST',
@@ -620,13 +608,8 @@ export const api = {
       { method: 'POST' },
     ),
   listImageCaptures: () => request('/api/v1/image-captures').then(asArray),
-  deleteImageCapture: (image) => request(`/api/v1/image-captures/${encodeURIComponent(image)}`, { method: 'DELETE' }),
   uploadImage,
   createNad: (body) => request('/api/v1/network/nads', { method: 'POST', body: JSON.stringify(body) }),
-  deleteNad: (ns, name) =>
-    request(`/api/v1/network/nads/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
-  deleteTemplate: (name) =>
-    request(`/api/v1/crds/templates/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   podLogs: async (name, ns) => {
     const body = await request(
       `/api/v1/pods/${encodeURIComponent(name)}/logs?namespace=${encodeURIComponent(ns || 'default')}`,
@@ -673,20 +656,12 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
-  deleteExpose: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/expose`, {
-      method: 'DELETE',
-    }),
   getRdpExpose: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/rdp-expose`).then(unwrap),
   putRdpExpose: (ns, name, body) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/rdp-expose`, {
       method: 'PUT',
       body: JSON.stringify(body),
-    }),
-  deleteRdpExpose: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/rdp-expose`, {
-      method: 'DELETE',
     }),
   getVmResize: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/resize`),
@@ -702,10 +677,6 @@ export const api = {
     request('/api/v1/instance-types/seed', { method: 'POST', body: JSON.stringify({ namespace }) }),
   createInstanceType: (body) =>
     request('/api/v1/instance-types', { method: 'POST', body: JSON.stringify(body) }),
-  deleteInstanceType: (name, namespace = 'default') =>
-    request(`/api/v1/instance-types/${encodeURIComponent(name)}?namespace=${encodeURIComponent(namespace)}`, {
-      method: 'DELETE',
-    }),
   hotplugVm: (ns, name, { sockets, memory } = {}) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/hotplug`, {
       method: 'POST',
@@ -720,11 +691,10 @@ export const api = {
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/status`, { timeout: 8000 }).then(unwrap),
   getVmNetwork: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network`, { timeout: 8000 }).then(unwrap),
-  bulkVmAction: (namespace, names, action) =>
-    request('/api/v1/vms/bulk', {
-      method: 'POST',
-      body: JSON.stringify({ namespace, names, action }),
-    }),
+  bulkVmAction: (namespace, names, action) => {
+    if (action === 'delete') throw new Error('Delete goes through confirmDestroy()');
+    return bulkVms(namespace, names, action);
+  },
 
   getInternet: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`).then(unwrap),
@@ -732,10 +702,6 @@ export const api = {
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`, {
       method: 'PUT',
       body: JSON.stringify({}),
-    }),
-  deleteInternet: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`, {
-      method: 'DELETE',
     }),
   guestPatch: (ns, name, body = {}) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/patch`, {
@@ -749,11 +715,6 @@ export const api = {
     }),
   enableRdpGuest: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest-agent/enable-rdp`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
-  disableRdpGuest: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest-agent/disable-rdp`, {
       method: 'POST',
       body: JSON.stringify({}),
     }),
@@ -808,19 +769,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
-  deleteAtlasSnapshot: (id) =>
-    request(`/api/v1/atlas/snapshots/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   atlasVmCephSnapshot: (ns, name) =>
     request(`/api/v1/atlas/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/ceph-snapshot`, {
       method: 'POST',
       body: JSON.stringify({}),
     }),
   listMigrations: () => request('/api/v1/migrations').then(asArray),
-  cancelMigration: (ns, vm, id) =>
-    request(
-      `/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(vm)}/migrations/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-    ),
   capacityHeadroom: async () => unwrap(await request('/api/v1/capacity/headroom')) || {},
   topologyMap: async () => unwrap(await request('/api/v1/topology/map')) || {},
   veleroStatus: async () => unwrap(await request('/api/v1/velero/status')) || {},
@@ -850,7 +804,6 @@ export const api = {
   costForecast: async () => unwrap(await request('/api/v1/costs/forecast?namespace=all')) || {},
   listBudgets: async () => listOf(await request('/api/v1/costs/budgets'), 'budgets'),
   createBudget: (body) => request('/api/v1/costs/budgets', { method: 'POST', body: JSON.stringify(body) }),
-  deleteBudget: (name) => request(`/api/v1/costs/budgets/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   listRecommendations: async () => listOf(await request('/api/v1/recommendations?namespace=all'), 'recommendations'),
   sloObjectives: async () => listOf(await request('/api/v1/slo/objectives?namespace=all'), 'objectives'),
   sloBurnRate: async () => listOf(await request('/api/v1/slo/burn-rate?namespace=all'), 'burn_rates'),
@@ -873,7 +826,6 @@ export const api = {
   securityPosture: async () => unwrap(await request('/api/v1/security/posture?namespace=all')) || {},
   listUsers: async () => listOf(await request('/api/v1/auth/users'), 'users'),
   createUser: (body) => request('/api/v1/auth/users', { method: 'POST', body: JSON.stringify(body) }),
-  deleteUser: (username) => request(`/api/v1/auth/users/${encodeURIComponent(username)}`, { method: 'DELETE' }),
   setUserPassword: (username, password) =>
     request(`/api/v1/auth/users/${encodeURIComponent(username)}/password`, {
       method: 'POST',
@@ -901,12 +853,10 @@ export const api = {
   createQuota: (ns, body) => request(`/api/v1/quotas/${encodeURIComponent(ns)}`, { method: 'POST', body: JSON.stringify(body) }),
   updateQuota: (ns, name, body) =>
     request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   listLimitRanges: async (ns) => listOf(await request(`/api/v1/limit-ranges?namespace=${encodeURIComponent(ns)}`), 'limit_ranges'),
   createLimitRange: (ns, body) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}`, { method: 'POST', body: JSON.stringify(body) }),
   updateLimitRange: (ns, name, body) =>
     request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   gitopsStatus: async () => unwrap(await request('/api/v1/gitops/status?namespace=all')) || {},
   gitopsSync: (body = { force: false, dry_run: true }) =>
     request('/api/v1/gitops/sync', { method: 'POST', body: JSON.stringify(body) }).then(unwrap),
@@ -944,22 +894,19 @@ export const api = {
   storageUsage: async () => listOf(await request('/api/v1/storage/usage?namespace=all'), 'usage'),
   storagePools: async () => listOf(await request('/api/v1/storage/pools'), 'pools'),
   storageOrphans: async () => listOf(await request('/api/v1/storage/orphans?namespace=all'), 'orphans'),
-  reclaimOrphans: async ({ namespace = 'all', confirm = false } = {}) =>
-    unwrap(
-      await request(`/api/v1/storage/orphans?namespace=${encodeURIComponent(namespace)}${confirm ? '&confirm=true' : ''}`, {
-        method: 'DELETE',
-      }),
-    ) || {},
+  /** Dry run: without `confirm=true` the server only lists what a reclaim would delete. */
+  previewOrphanReclaim: async ({ namespace = 'all' } = {}) =>
+    unwrap(await request(`/api/v1/storage/orphans?namespace=${encodeURIComponent(namespace)}`, { method: 'DELETE' })) || {},
   listSnapshotSchedules: async () => listOf(await request('/api/v1/snapshot-schedules?namespace=all'), 'schedules'),
   createSnapshotSchedule: (body) =>
     request('/api/v1/snapshot-schedules', { method: 'POST', body: JSON.stringify(body) }),
-  deleteSnapshotSchedule: (ns, name) =>
-    request(`/api/v1/snapshot-schedules/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
-  snapshotScheduleAction: (ns, name, { method, suffix = '', body }) =>
-    request(`/api/v1/snapshot-schedules/${encodeURIComponent(ns)}/${encodeURIComponent(name)}${suffix}`, {
+  snapshotScheduleAction: (ns, name, { method, suffix = '', body }) => {
+    if (String(method).toUpperCase() === 'DELETE') throw new Error('Delete goes through confirmDestroy()');
+    return request(`/api/v1/snapshot-schedules/${encodeURIComponent(ns)}/${encodeURIComponent(name)}${suffix}`, {
       method,
       ...(body ? { body: JSON.stringify(body) } : {}),
-    }),
+    });
+  },
   vmSnapshotPolicy: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/snapshot-policy`)),
   ciliumStatus: async () => unwrap(await request('/api/v1/cilium/status')) || {},
   ciliumPolicies: async () => listOf(await request('/api/v1/cilium/policies?namespace=all'), 'policies'),
@@ -985,8 +932,6 @@ export const api = {
     unwrap(await request(`${vmPath(ns, name)}/diagnostics`, { method: 'POST', body: JSON.stringify(body) })),
   getDiagnostics: async (ns, name, token) =>
     unwrap(await request(`${vmPath(ns, name)}/diagnostics/${encodeURIComponent(token)}`)),
-  deleteDiagnostics: async (ns, name, token) =>
-    unwrap(await request(`${vmPath(ns, name)}/diagnostics/${encodeURIComponent(token)}`, { method: 'DELETE' })),
   /** Authenticated download of a binary route; saves it through a temporary link. */
   downloadFile: async (path, filename) => {
     const token = getToken();
@@ -1012,8 +957,6 @@ export const api = {
   getNetworkPolicy: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/network-policy`)),
   putNetworkPolicy: async (ns, name, policy) =>
     unwrap(await request(`${vmPath(ns, name)}/network-policy`, { method: 'PUT', body: JSON.stringify(policy) })),
-  deleteNetworkPolicy: async (ns, name) =>
-    unwrap(await request(`${vmPath(ns, name)}/network-policy`, { method: 'DELETE' })),
   getPlacement: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/placement`)),
   putPlacement: async (ns, name, body) =>
     unwrap(await request(`${vmPath(ns, name)}/placement`, { method: 'PUT', body: JSON.stringify(body || {}) })),
@@ -1049,8 +992,6 @@ export const api = {
   egressApply: async (body) => unwrap(await request('/api/v1/egress/apply', { method: 'POST', body: JSON.stringify(body) })),
   vmEgress: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/egress`, { timeout: 30000 })),
   setVmEgress: async (ns, name, body) => unwrap(await request(`${vmPath(ns, name)}/egress`, { method: 'PUT', body: JSON.stringify(body) })),
-  clearVmEgress: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/egress`, { method: 'DELETE' })),
-  endVmEgressGrant: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/egress/grant`, { method: 'DELETE' })),
   vmEgressObserved: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/egress/observed`)),
   vmEgressSuggest: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/egress/suggest`, { method: 'POST', body: '{}' })),
   vmEgressExplain: async (ns, name, { host, port, proto }) =>
@@ -1061,16 +1002,12 @@ export const api = {
   guestFilesystem: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/guest-filesystem`, { timeout: 8000 })) || {},
   vmSecurity: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/security`)) || {},
   vmMigrations: async (ns, name) => listOf(await request(`${vmPath(ns, name)}/migrations`), 'migrations'),
-  cancelVmMigration: (ns, name, mig) =>
-    request(`${vmPath(ns, name)}/migrations/${encodeURIComponent(mig)}`, { method: 'DELETE' }),
   vmVolumes: async (ns, name) => listOf(await request(`${vmPath(ns, name)}/volumes/status`), 'volumes'),
   hotplugVolume: (ns, name, volumeName, pvcName) =>
     request(`${vmPath(ns, name)}/volumes/hotplug`, {
       method: 'POST',
       body: JSON.stringify({ volume_name: volumeName, pvc_name: pvcName }),
     }),
-  hotremoveVolume: (ns, name, volumeName) =>
-    request(`${vmPath(ns, name)}/volumes/hotremove`, { method: 'POST', body: JSON.stringify({ volume_name: volumeName }) }),
 
   // Veyron AI
   aiStatus: async () => unwrap(await request('/api/v1/ai/status')) || {},
@@ -1116,8 +1053,6 @@ export const api = {
   listModels: async () => asArray(await request('/api/v1/ai/models')),
   createModel: async (body) =>
     unwrap(await request('/api/v1/ai/models', { method: 'POST', body: JSON.stringify(body) })),
-  deleteModel: (ns, name) =>
-    request(`/api/v1/ai/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   getLlmSetting: async () => unwrap(await request('/api/v1/ai/settings/llm')) || {},
   putLlmSetting: async (body) =>
     unwrap(await request('/api/v1/ai/settings/llm', { method: 'PUT', body: JSON.stringify(body) })),
@@ -1128,7 +1063,6 @@ export const api = {
   listSandboxes: async () => unwrap(await request('/api/v1/sandboxes')) || {},
   createSandbox: async (body) =>
     unwrap(await request('/api/v1/sandboxes', { method: 'POST', body: JSON.stringify(body), timeout: 300_000 })),
-  deleteSandbox: (id) => request(`/api/v1/sandboxes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   sandboxFork: async (id, count = 2) =>
     unwrap(
       await request(`/api/v1/sandboxes/${encodeURIComponent(id)}/fork`, {
@@ -1712,4 +1646,88 @@ export const setupApi = {
 export const healthApi = {
   checks: () => request('/api/v1/health/checks'),
   fix: (id) => request(`/api/v1/health/fix/${encodeURIComponent(id)}`, { method: 'POST', body: '{}' }),
+};
+
+/**
+ * Everything that deletes, destroys, detaches or reboots. Only destructive.js may import this object
+ * (a test enforces it), so no screen can reach one of these without a confirmation dialog.
+ */
+export const destructiveApi = {
+  deleteVm: (ns, name) =>
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteSnapshot: (ns, name) =>
+    request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/delete`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  deleteBackup: (id) =>
+    request(`/api/v1/backups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  restoreBackup: (id) =>
+    request(`/api/v1/backups/${encodeURIComponent(id)}/restore`, { method: 'POST', body: JSON.stringify({}) }),
+  deletePvc: (ns, name) =>
+    request(`/api/v1/storage/pvcs/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  rebootNode: (name) =>
+    request(`/api/v1/nodes/${encodeURIComponent(name)}/reboot`, {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true }),
+    }),
+  deletePod: (ns, name) =>
+    request(`/api/v1/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteMachineImage: (name) => request(`/api/v1/machine-images/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteStoredImage: (name) => request(`/api/v1/image-store/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteImageCapture: (image) => request(`/api/v1/image-captures/${encodeURIComponent(image)}`, { method: 'DELETE' }),
+  deleteNad: (ns, name) =>
+    request(`/api/v1/network/nads/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteTemplate: (name) =>
+    request(`/api/v1/crds/templates/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteExpose: (ns, name) =>
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/expose`, {
+      method: 'DELETE',
+    }),
+  deleteRdpExpose: (ns, name) =>
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/rdp-expose`, {
+      method: 'DELETE',
+    }),
+  deleteInstanceType: (name, namespace = 'default') =>
+    request(`/api/v1/instance-types/${encodeURIComponent(name)}?namespace=${encodeURIComponent(namespace)}`, {
+      method: 'DELETE',
+    }),
+  deleteInternet: (ns, name) =>
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`, {
+      method: 'DELETE',
+    }),
+  disableRdpGuest: (ns, name) =>
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest-agent/disable-rdp`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  deleteAtlasSnapshot: (id) =>
+    request(`/api/v1/atlas/snapshots/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  cancelMigration: (ns, vm, id) =>
+    request(
+      `/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(vm)}/migrations/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  deleteBudget: (name) => request(`/api/v1/costs/budgets/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteUser: (username) => request(`/api/v1/auth/users/${encodeURIComponent(username)}`, { method: 'DELETE' }),
+  deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  reclaimOrphans: async ({ namespace = 'all' } = {}) =>
+    unwrap(await request(`/api/v1/storage/orphans?namespace=${encodeURIComponent(namespace)}&confirm=true`, { method: 'DELETE' })) || {},
+  deleteSnapshotSchedule: (ns, name) =>
+    request(`/api/v1/snapshot-schedules/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteDiagnostics: async (ns, name, token) =>
+    unwrap(await request(`${vmPath(ns, name)}/diagnostics/${encodeURIComponent(token)}`, { method: 'DELETE' })),
+  deleteNetworkPolicy: async (ns, name) =>
+    unwrap(await request(`${vmPath(ns, name)}/network-policy`, { method: 'DELETE' })),
+  clearVmEgress: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/egress`, { method: 'DELETE' })),
+  endVmEgressGrant: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/egress/grant`, { method: 'DELETE' })),
+  cancelVmMigration: (ns, name, mig) =>
+    request(`${vmPath(ns, name)}/migrations/${encodeURIComponent(mig)}`, { method: 'DELETE' }),
+  hotremoveVolume: (ns, name, volumeName) =>
+    request(`${vmPath(ns, name)}/volumes/hotremove`, { method: 'POST', body: JSON.stringify({ volume_name: volumeName }) }),
+  deleteModel: (ns, name) =>
+    request(`/api/v1/ai/models/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteSandbox: (id) => request(`/api/v1/sandboxes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  bulkDeleteVms: (namespace, names) => bulkVms(namespace, names, 'delete'),
 };
