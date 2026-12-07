@@ -196,12 +196,11 @@ const BAD_VM_STATES: &[(&str, &str)] = &[
 pub async fn detect(client: &kube::Client) -> Vec<Trigger> {
     let mut out = Vec::new();
 
-    let vms: Api<crate::kube::types::VirtualMachine> = Api::all(client.clone());
-    let vm_list = vms.list(&ListParams::default()).await.ok();
+    let kube_client = crate::kube::KubeClient::from_client(client.clone());
+    let vm_list = kube_client.list_all_vms().await.ok();
     // A VMI fails on purpose while its VM is being deleted; that is not an incident.
     let live_vms: Option<std::collections::HashSet<(String, String)>> = vm_list.as_ref().map(|l| {
-        l.items
-            .iter()
+        l.iter()
             .filter(|v| v.metadata.deletion_timestamp.is_none())
             .map(|v| {
                 (
@@ -212,9 +211,8 @@ pub async fn detect(client: &kube::Client) -> Vec<Trigger> {
             .collect()
     });
 
-    let vmis: Api<crate::kube::types::VirtualMachineInstance> = Api::all(client.clone());
-    if let Ok(list) = vmis.list(&ListParams::default()).await {
-        for v in list.items {
+    if let Ok(items) = kube_client.list_all_vmis().await {
+        for v in items {
             let ns = v.metadata.namespace.clone().unwrap_or_default();
             let name = v.metadata.name.clone().unwrap_or_default();
             if is_sandbox_ns(&ns) || v.metadata.deletion_timestamp.is_some() {
@@ -258,7 +256,7 @@ pub async fn detect(client: &kube::Client) -> Vec<Trigger> {
     }
 
     if let Some(list) = vm_list {
-        for v in list.items {
+        for v in list {
             let ns = v.metadata.namespace.clone().unwrap_or_default();
             let name = v.metadata.name.clone().unwrap_or_default();
             if is_sandbox_ns(&ns) || v.metadata.deletion_timestamp.is_some() {
@@ -493,10 +491,9 @@ pub fn metric_value(m: &BTreeMap<&'static str, f64>, metric: &str) -> Option<f64
 
 async fn cluster_metrics(client: &kube::Client) -> BTreeMap<&'static str, f64> {
     let mut m = BTreeMap::new();
-    let vms: Api<crate::kube::types::VirtualMachine> = Api::all(client.clone());
-    if let Ok(l) = vms.list(&ListParams::default()).await {
+    let kube_client = crate::kube::KubeClient::from_client(client.clone());
+    if let Ok(l) = kube_client.list_all_vms().await {
         let down = l
-            .items
             .iter()
             .filter(|v| {
                 let st = v
@@ -509,10 +506,8 @@ async fn cluster_metrics(client: &kube::Client) -> BTreeMap<&'static str, f64> {
             .count();
         m.insert("vms_not_running", down as f64);
     }
-    let vmis: Api<crate::kube::types::VirtualMachineInstance> = Api::all(client.clone());
-    if let Ok(l) = vmis.list(&ListParams::default()).await {
-        let failed = l
-            .items
+    if let Ok(items) = kube_client.list_all_vmis().await {
+        let failed = items
             .iter()
             .filter(|v| v.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Failed"))
             .count();

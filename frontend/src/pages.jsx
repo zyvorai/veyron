@@ -433,8 +433,6 @@ export function SettingsPage({ theme, setTheme }) {
     ? [
         verLabel(kvVersion.kairon || kvVersion.kairon_version, null) && `Kairon ${verLabel(kvVersion.kairon || kvVersion.kairon_version, null)}`,
         verLabel(kvVersion.veyron || kvVersion.version, null),
-        verLabel(kvVersion.kubevirt, null) && `KubeVirt ${verLabel(kvVersion.kubevirt, null)}`,
-        verLabel(kvVersion.cdi, null) && `CDI ${verLabel(kvVersion.cdi, null)}`,
       ]
         .filter(Boolean)
         .join(' · ') || 'Platform versions available'
