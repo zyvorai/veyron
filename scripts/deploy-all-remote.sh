@@ -535,16 +535,31 @@ if [[ -f "${REPO_DIR}/scripts/lib/bootstrap-integrations.sh" ]]; then
         pkg_warn "integrations bootstrap skipped or failed (non-fatal)"
 fi
 
-# Apply Operator deployment
-deploy_ssh "${REMOTE}" "${K8S_CMD} apply -f ${DEPLOY_DIR}/operator/config/manager/manager.yaml" 2>&1
+# The operator reconciles KubeVirt VirtualMachines. On a Kairon cluster (no KubeVirt) it only waits for CRDs that never
+# appear, times out syncing its caches and crash-loops, which then shows up as a failing pod in the console. Install it
+# only where KubeVirt is present; VEYRON_FORCE_OPERATOR=1 installs it anyway.
+OPERATOR_ON=0
+if [ "${VEYRON_FORCE_OPERATOR:-}" = "1" ] || deploy_ssh "${REMOTE}" "${K8S_CMD} get crd virtualmachines.kubevirt.io" >/dev/null 2>&1; then
+    OPERATOR_ON=1
+fi
+if [ "${OPERATOR_ON}" = "1" ]; then
+    # Apply Operator deployment
+    deploy_ssh "${REMOTE}" "${K8S_CMD} apply -f ${DEPLOY_DIR}/operator/config/manager/manager.yaml" 2>&1
+else
+    deploy_substep "⏭️  Skipping the operator: KubeVirt is not installed (Kairon backend). VEYRON_FORCE_OPERATOR=1 to install it anyway."
+    deploy_ssh "${REMOTE}" "${K8S_CMD} -n ${NAMESPACE} delete deployment veyron-operator --ignore-not-found" 2>&1 || true
+fi
 
 # Same image tags + imagePullPolicy: Never: replacing the Deployment can still leave
 # kubelet using a cached layer unless pods are recreated after image import.
 deploy_substep "🔄 Recycling API + operator pods for new images…"
 deploy_ssh "${REMOTE}" "
-    ${K8S_CMD} -n ${NAMESPACE} rollout restart deployment/veyron-api deployment/veyron-operator 2>/dev/null || true
+    ${K8S_CMD} -n ${NAMESPACE} rollout restart deployment/veyron-api 2>/dev/null || true
     ${K8S_CMD} -n ${NAMESPACE} rollout status deployment/veyron-api --timeout=120s
-    ${K8S_CMD} -n ${NAMESPACE} rollout status deployment/veyron-operator --timeout=120s
+    if [ '${OPERATOR_ON}' = '1' ]; then
+        ${K8S_CMD} -n ${NAMESPACE} rollout restart deployment/veyron-operator 2>/dev/null || true
+        ${K8S_CMD} -n ${NAMESPACE} rollout status deployment/veyron-operator --timeout=120s
+    fi
     if ${K8S_CMD} -n ${NAMESPACE} get secret veyron-integrations &>/dev/null; then
         ${K8S_CMD} -n ${NAMESPACE} rollout restart deployment/veyron-api 2>/dev/null || true
         ${K8S_CMD} -n ${NAMESPACE} rollout status deployment/veyron-api --timeout=120s
