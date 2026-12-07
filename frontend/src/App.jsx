@@ -1,4 +1,4 @@
-import { accessCloudInit } from './access.js';
+import { accessCloudInit, sshForwardHint } from './access.js';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { sizeFields } from './instanceTypes.js';
 import {
@@ -726,10 +726,11 @@ export default function App() {
         if (boot === 'iso' && iso) body.iso = iso;
         const ci = accessCloudInit(sshKey);
         if (ci) body.cloud_init = ci;
-        await api.createVm(body);
+        const created = await api.createVm(body);
         setSheet(null);
         await load();
-        showToast(`Created ${name}`);
+        const hint = sshForwardHint(created);
+        showToast(hint ? `Created ${name} · ${hint}` : `Created ${name}`);
       } else if (kind === 'PersistentVolumeClaim') {
         await api.createPvc({
           name,

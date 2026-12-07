@@ -87,3 +87,13 @@ export function maintenanceError(e) {
   if (e?.status === 403) return 'Admin role required.';
   return e?.message || String(e);
 }
+
+/** Machines per node name, counted from the VM list (node endpoints do not report it for every backend). */
+export function vmCountsByNode(vms) {
+  const out = {};
+  for (const v of vms || []) {
+    const node = v?.node || v?.host || v?.node_name;
+    if (node) out[node] = (out[node] || 0) + 1;
+  }
+  return out;
+}

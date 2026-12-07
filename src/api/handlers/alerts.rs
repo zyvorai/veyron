@@ -53,6 +53,49 @@ pub fn router(state: SharedState) -> Router {
         .with_state(state)
 }
 
+/// `(namespace, name)` of every existing pod, mapped to whether it is Ready.
+pub fn pod_readiness(
+    pods: &[k8s_openapi::api::core::v1::Pod],
+) -> std::collections::HashMap<(String, String), bool> {
+    pods.iter()
+        .map(|p| {
+            let ready = p
+                .status
+                .as_ref()
+                .and_then(|s| s.conditions.as_ref())
+                .is_some_and(|c| c.iter().any(|c| c.type_ == "Ready" && c.status == "True"));
+            (
+                (
+                    p.metadata.namespace.clone().unwrap_or_default(),
+                    p.metadata.name.clone().unwrap_or_default(),
+                ),
+                ready,
+            )
+        })
+        .collect()
+}
+
+/// A Warning event about a Pod counts only while that pod still exists and is not Ready.
+/// Events about other kinds are kept (their existence is not checked here).
+pub fn is_live_warning(
+    ev: &k8s_openapi::api::core::v1::Event,
+    pods: &std::collections::HashMap<(String, String), bool>,
+) -> bool {
+    let o = &ev.involved_object;
+    if o.kind.as_deref() != Some("Pod") {
+        return true;
+    }
+    let ns = o
+        .namespace
+        .clone()
+        .or_else(|| ev.metadata.namespace.clone())
+        .unwrap_or_default();
+    match pods.get(&(ns, o.name.clone().unwrap_or_default())) {
+        Some(ready) => !ready,
+        None => false,
+    }
+}
+
 /// List alerts derived from Warning events in the namespace.
 #[cfg(feature = "web")]
 async fn list_alerts(
@@ -65,10 +108,18 @@ async fn list_alerts(
     };
     let scope = namespace_scope::resolve_opt(query.namespace.clone(), &default_ns);
     let events = kube_client.list_events_for_scope(&scope).await;
+    // Events linger about an hour after their pod is gone; only count the ones still true. When
+    // pods cannot be listed, keep every event rather than hide real alerts.
+    let pods = kube_client
+        .list_all_pods()
+        .await
+        .ok()
+        .map(|p| pod_readiness(&p));
 
     let results: Vec<AlertResponse> = events
         .iter()
         .filter(|e| e.type_.as_deref() == Some("Warning"))
+        .filter(|e| pods.as_ref().is_none_or(|p| is_live_warning(e, p)))
         .map(|event| {
             let meta = &event.metadata;
             AlertResponse {
@@ -202,4 +253,50 @@ async fn resolve_alert(
             "resolved_at": now,
         })),
     )
+}
+
+#[cfg(test)]
+mod live_warning_tests {
+    use super::*;
+    use k8s_openapi::api::core::v1::{Event, ObjectReference, Pod, PodCondition, PodStatus};
+
+    fn ev(kind: &str, name: &str) -> Event {
+        Event {
+            involved_object: ObjectReference {
+                kind: Some(kind.into()),
+                name: Some(name.into()),
+                namespace: Some("ns".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn pod(name: &str, ready: bool) -> Pod {
+        Pod {
+            metadata: kube::api::ObjectMeta {
+                name: Some(name.into()),
+                namespace: Some("ns".into()),
+                ..Default::default()
+            },
+            status: Some(PodStatus {
+                conditions: Some(vec![PodCondition {
+                    type_: "Ready".into(),
+                    status: if ready { "True" } else { "False" }.into(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pod_warnings_need_a_live_unready_pod() {
+        let pods = pod_readiness(&[pod("sick", false), pod("fine", true)]);
+        assert!(is_live_warning(&ev("Pod", "sick"), &pods));
+        assert!(!is_live_warning(&ev("Pod", "fine"), &pods), "healthy now");
+        assert!(!is_live_warning(&ev("Pod", "gone"), &pods), "deleted pod");
+        assert!(is_live_warning(&ev("Node", "n1"), &pods), "non-pod kept");
+    }
 }

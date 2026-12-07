@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   memLabel,
   nodeMaintenanceState,
+  vmCountsByNode,
   orderedItems,
   planSummary,
   progressPct,
@@ -69,5 +70,12 @@ describe('maintenance helpers', () => {
       { vm: 'd/b', from: 'n1', to: 'n3', note: 'cordoned', ok: false },
     ]);
     expect(rebalanceRows(null)).toEqual([]);
+  });
+});
+
+describe('vmCountsByNode', () => {
+  it('counts machines per host', () => {
+    expect(vmCountsByNode([{ node: 'a' }, { node: 'a' }, { host: 'b' }, { name: 'pending' }])).toEqual({ a: 2, b: 1 });
+    expect(vmCountsByNode(undefined)).toEqual({});
   });
 });

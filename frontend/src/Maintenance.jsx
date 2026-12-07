@@ -15,6 +15,7 @@ import {
   rebalanceRows,
   startState,
   stateInfo,
+  vmCountsByNode,
 } from './maintenance.js';
 import './maintenance.css';
 
@@ -232,6 +233,7 @@ export function MaintenancePage({ user, showToast }) {
   const admin = canAct(user?.role, 'cordon');
   const [nodes, setNodes] = useState([]);
   const [statuses, setStatuses] = useState({});
+  const [vmCounts, setVmCounts] = useState({});
   const [enter, setEnter] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -242,6 +244,7 @@ export function MaintenancePage({ user, showToast }) {
     try {
       const list = await api.listNodes();
       setNodes(list);
+      api.listVms().then((v) => setVmCounts(vmCountsByNode(v))).catch(() => {});
       const next = {};
       await Promise.all(
         list.map(async (n) => {
@@ -300,7 +303,7 @@ export function MaintenancePage({ user, showToast }) {
                   <tr key={n.name}>
                     <td className="mono">{n.name}</td>
                     <td>{n.status}</td>
-                    <td>{n.vms}</td>
+                    <td>{vmCounts[n.name] ?? n.vms ?? 0}</td>
                     <td>
                       <span className={`badge-pill ${info.tone}`}>{info.label}</span>
                       <Progress status={s} />

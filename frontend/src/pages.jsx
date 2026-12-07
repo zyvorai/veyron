@@ -11,7 +11,7 @@ import { Status } from './status.jsx';
 import { api, loginErrorMessage } from './api.js';
 import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
 import { groupFiringAlerts } from './alertGroups.js';
-import { sshKeyError } from './access.js';
+import { preferredTemplate, sshKeyError } from './access.js';
 import { PasswordHelp } from './PasswordHelp.jsx';
 import { LogsPanel } from './LogsPanel.jsx';
 
@@ -668,7 +668,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const osTemplates = (templates || []).filter((t) => !FAMILY_ALIASES.test(t.name));
   const pickable = osTemplates.length ? osTemplates : templates || [];
   const [name, setName] = useState('');
-  const [template, setTemplate] = useState(initialTemplate || pickable[0]?.name || '');
+  const [template, setTemplate] = useState(initialTemplate || preferredTemplate(pickable));
   const [sizeId, setSizeId] = useState('M');
   // Kairon instance types (null until loaded or when the backend has none); '' = the S/M/L presets.
   const [types, setTypes] = useState(null);
