@@ -24,6 +24,7 @@ import { PageHero } from './PageHero.jsx';
 import {
   DURATIONS,
   MODE_ORDER,
+  bulkSelection,
   diagramNodes,
   easeCount,
   filterTiles,
@@ -34,12 +35,15 @@ import {
   matchPreset,
   modeInfo,
   parseTarget,
+  planFingerprint,
+  planSignature,
   putBody,
   remainingFraction,
   ruleKey,
   ruleLabel,
   summarizeFlows,
   tallies,
+  tileKey,
   toggleRule,
 } from './networkAccess.js';
 import { statText } from './loadingState.js';
@@ -865,74 +869,148 @@ function Stat({ label, value, tone, reduced, onClick, active, loading }) {
   );
 }
 
-function BulkSheet({ tiles, presets, onClose, onDone }) {
+/** `targets` is the live explicit selection; a preview only stays valid while it matches it. */
+function BulkSheet({ targets, hidden, presets, onClose, onDone }) {
   const [preset, setPreset] = useState('platform-packages');
   const [dur, setDur] = useState('');
   const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  const groups = useMemo(() => {
-    const by = {};
-    for (const t of tiles) (by[t.namespace] ||= []).push(t.name);
-    return by;
-  }, [tiles]);
+  const sig = planSignature(targets, preset, dur);
+  const latest = useRef({ sig, hidden });
+  latest.current = { sig, hidden };
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => { open.current = false; };
+  }, []);
+  const stale = !!plan?.dry && plan.sig !== sig;
+  const preview = plan && !stale ? plan : null;
 
-  const run = async (dry) => {
+  const call = async (list, dry) => {
+    const groups = {};
+    for (const t of list) (groups[t.namespace] ||= []).push(t.name);
+    const results = [];
+    // One call per namespace, always with names: a selector without them would match the whole namespace.
+    for (const [namespace, names] of Object.entries(groups)) {
+      const r = await api.egressApply({ selector: { namespaces: [namespace], names }, preset, ...(dur ? { expires_in: dur } : {}), dry_run: dry });
+      results.push(...(r.results || []));
+    }
+    return results;
+  };
+  const missingFrom = (list, results) => {
+    const got = new Set(results.map(tileKey));
+    return list.map(tileKey).filter((k) => !got.has(k));
+  };
+
+  const runPreview = async () => {
+    if (!targets.length || hidden) return;
+    const list = targets;
+    const madeFor = sig;
     setBusy(true);
     setErr('');
+    setPlan(null);
     try {
-      const results = [];
-      for (const [namespace, names] of Object.entries(groups)) {
-        const r = await api.egressApply({ selector: { namespaces: [namespace], names }, preset, ...(dur ? { expires_in: dur } : {}), dry_run: dry });
-        results.push(...(r.results || []));
+      const results = await call(list, true);
+      const missing = missingFrom(list, results);
+      if (missing.length) {
+        setErr(`Not found any more: ${missing.join(', ')}. The list was refreshed; preview again.`);
+        onDone();
+      } else {
+        setPlan({ dry: true, results, targets: list, sig: madeFor });
       }
-      setPlan({ dry, results });
-      if (!dry) onDone();
     } catch (e) {
       setErr(errText(e));
     } finally {
       setBusy(false);
     }
   };
-  const failed = (plan?.results || []).filter((r) => r.ok === false || r.error).length;
-  const changes = (plan?.results || []).filter((r) => !r.unchanged && !r.error).length;
+
+  const runApply = async () => {
+    if (!preview?.dry || hidden) return;
+    const { targets: list, results: previewed, sig: madeFor } = preview;
+    setBusy(true);
+    setErr('');
+    let writing = false;
+    try {
+      // The server's view can move without this page reloading, so ask again before writing.
+      const check = await call(list, true);
+      if (!open.current) return; // closed while checking: do not write
+      if (planFingerprint(check) !== planFingerprint(previewed) || latest.current.sig !== madeFor || latest.current.hidden) {
+        setPlan(null);
+        setErr('Something changed since the preview. Nothing was applied; preview again.');
+        onDone();
+        return;
+      }
+      writing = true;
+      const results = await call(list, false);
+      for (const k of missingFrom(list, results)) {
+        const [namespace, name] = k.split('/');
+        results.push({ namespace, name, ok: false, error: 'not found' });
+      }
+      setPlan({ dry: false, results, targets: list, sig: madeFor });
+      onDone();
+    } catch (e) {
+      setPlan(null);
+      setErr(writing ? `${errText(e)} Some VMs may already have changed; preview again to see where they are.` : errText(e));
+      if (writing) onDone();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const done = !!plan && !plan.dry;
+  const listed = done ? plan.targets : targets;
+  const failed = (preview?.results || []).filter((r) => r.ok === false || r.error).length;
+  const changes = (preview?.results || []).filter((r) => !r.unchanged && !r.error).length;
+  const blocked = busy || !targets.length || hidden > 0;
   return (
     <div className="na-sheet-back" role="presentation" onClick={onClose}>
       <aside className="na-sheet" role="dialog" aria-modal="true" aria-label="Change network access" onClick={(e) => e.stopPropagation()}>
         <header>
-          <h3>Change {tiles.length} VM{tiles.length === 1 ? '' : 's'}</h3>
+          <h3>Change {listed.length} VM{listed.length === 1 ? '' : 's'}</h3>
           <button type="button" className="na-icon" aria-label="Close" onClick={onClose}><X size={16} /></button>
         </header>
         <label className="na-field">Preset
-          <select value={preset} onChange={(e) => { setPreset(e.target.value); setPlan(null); }}>
+          <select value={preset} disabled={busy} onChange={(e) => { setPreset(e.target.value); setPlan(null); }}>
             {presets.map((p) => <option key={p.id} value={p.id}>{p.title} · {p.risk === 'none' ? 'safest' : `${p.risk} risk`}</option>)}
           </select>
         </label>
         <label className="na-field">Duration
-          <select value={dur} onChange={(e) => { setDur(e.target.value); setPlan(null); }}>
+          <select value={dur} disabled={busy} onChange={(e) => { setDur(e.target.value); setPlan(null); }}>
             <option value="">Permanent</option>
             {DURATIONS.map((d) => <option key={d.id} value={d.id}>{d.label}, then revert</option>)}
           </select>
         </label>
-        {err && <p className="na-err">{err}</p>}
-        {plan && (
+        {err && <p className="na-err" role="alert">{err}</p>}
+        {!done && stale && <p className="na-err" role="alert">The selection or the VM list changed since the preview. Preview again.</p>}
+        {!done && hidden > 0 && <p className="na-err" role="alert">{hidden} selected VM{hidden === 1 ? ' is' : 's are'} hidden by the filter. Close this panel, then show or unselect {hidden === 1 ? 'it' : 'them'}.</p>}
+        {!done && !targets.length && <p className="na-hint">No VM is selected any more.</p>}
+        {preview ? (
           <div className="na-plan" role="status">
-            <b>{plan.dry ? 'Preview' : 'Done'}: {changes} change{changes === 1 ? '' : 's'}{failed ? `, ${failed} failed` : ''}</b>
+            <b>{preview.dry ? 'Preview' : 'Done'}: {changes} change{changes === 1 ? '' : 's'}{failed ? `, ${failed} failed` : ''}</b>
             <ul>
-              {plan.results.slice(0, 40).map((r) => (
-                <li key={`${r.namespace}/${r.name}`} className={r.error ? 'bad' : r.unchanged ? 'same' : ''}>
-                  <span className="mono">{r.namespace}/{r.name}</span>
+              {preview.results.map((r) => (
+                <li key={tileKey(r)} className={r.error ? 'bad' : r.unchanged ? 'same' : ''}>
+                  <span className="mono">{tileKey(r)}</span>
                   <small>{r.error ? r.error : r.unchanged ? 'no change' : `${r.from} → ${r.to}`}</small>
                 </li>
               ))}
             </ul>
           </div>
+        ) : targets.length > 0 && (
+          <div className="na-plan">
+            <b>Selected</b>
+            <ul aria-label="Selected VMs">
+              {targets.map((t) => <li key={tileKey(t)}><span className="mono">{tileKey(t)}</span></li>)}
+            </ul>
+          </div>
         )}
         <div className="na-row">
-          <button type="button" className="na-btn" disabled={busy} onClick={() => run(true)}>Preview</button>
-          <button type="button" className="na-btn primary" disabled={busy || !plan || !plan.dry || changes === 0} onClick={() => run(false)}>
-            {busy ? <RefreshCw size={14} className="spin" /> : <Check size={14} />} Apply to {changes || tiles.length}
+          <button type="button" className="na-btn" disabled={blocked} onClick={runPreview}>Preview</button>
+          <button type="button" className="na-btn primary" disabled={blocked || !preview?.dry || changes === 0} onClick={runApply}>
+            {busy ? <RefreshCw size={14} className="spin" /> : <Check size={14} />} {preview?.dry ? `Apply to ${changes}` : 'Apply'}
           </button>
         </div>
         <p className="na-hint">Preview first: nothing changes until you apply.</p>
@@ -961,6 +1039,9 @@ export function NetworkAccessPage() {
   });
   const [sel, setSel] = useState(null);
   const [bulk, setBulk] = useState(false);
+  // VMs ticked for a bulk change (`sel` above is only the one whose panel is open).
+  const [picked, setPicked] = useState(() => new Set());
+  const [gone, setGone] = useState([]);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -985,7 +1066,35 @@ export function NetworkAccessPage() {
   const items = data?.items || [];
   const t = tallies(items);
   const tiles = filterTiles(items, { mode, only, query });
-  const selected = sel && items.find((i) => `${i.namespace}/${i.name}` === sel);
+  const selected = sel && items.find((i) => tileKey(i) === sel);
+  const { targets, hidden } = bulkSelection(items, tiles, picked);
+  const allShownPicked = tiles.every((i) => picked.has(tileKey(i)));
+  const pick = (next) => {
+    setPicked(next);
+    setGone([]);
+  };
+  const togglePick = (key) => {
+    const next = new Set(picked);
+    if (!next.delete(key)) next.add(key);
+    pick(next);
+  };
+
+  // A deleted VM leaves the selection, and says so: a later VM of the same name must not inherit the tick.
+  useEffect(() => {
+    if (!data) return;
+    const present = new Set((data.items || []).map(tileKey));
+    const missing = [...picked].filter((k) => !present.has(k));
+    if (!missing.length) return;
+    setPicked(new Set([...picked].filter((k) => present.has(k))));
+    setGone(missing);
+  }, [data, picked]);
+
+  const n = targets.length;
+  const why = !n
+    ? 'Select at least one VM to change several at once.'
+    : hidden.length
+      ? `${hidden.length} of ${n} selected ${hidden.length === 1 ? 'is' : 'are'} hidden by the filter. Show or unselect ${hidden.length === 1 ? 'it' : 'them'} to continue.`
+      : '';
 
   return (
     <div className="chapter-page na-page">
@@ -1015,9 +1124,32 @@ export function NetworkAccessPage() {
             <span aria-hidden="true" />
             Live probes
           </label>
-          <button type="button" className="na-btn primary" disabled={!tiles.length} onClick={() => setBulk(true)}>
-            <Wand2 size={14} /> Change {tiles.length}
+        </div>
+
+        <div className="na-selbar" role="group" aria-label="Bulk change">
+          <button type="button" className="na-chipbtn" disabled={!tiles.length || allShownPicked} onClick={() => pick(new Set([...picked, ...tiles.map(tileKey)]))}>
+            Select all shown ({tiles.length})
           </button>
+          <button type="button" className="na-link" disabled={!picked.size} onClick={() => pick(new Set())}>Clear selection</button>
+          <span className="na-hint" role="status">{n} selected{hidden.length ? ` · ${hidden.length} hidden` : ''}</span>
+          <button
+            type="button"
+            className="na-btn primary"
+            disabled={!!why}
+            aria-label={why ? `Change selected VMs, unavailable: ${why}` : `Change ${n} selected VM${n === 1 ? '' : 's'}`}
+            aria-describedby={why ? 'na-bulk-why' : undefined}
+            onClick={() => setBulk(true)}
+          >
+            <Wand2 size={14} /> {n ? `Change ${n} selected` : 'Change selected'}
+          </button>
+          {why && <p id="na-bulk-why" className="na-hint na-selwhy">{why}</p>}
+          {hidden.length > 0 && (
+            <div className="na-row wrap">
+              <button type="button" className="na-btn sm" onClick={() => { setQuery(''); setMode('all'); setOnly(''); }}>Show all VMs</button>
+              <button type="button" className="na-btn sm" onClick={() => pick(new Set(targets.filter((i) => !hidden.includes(i)).map(tileKey)))}>Unselect hidden</button>
+            </div>
+          )}
+          {gone.length > 0 && <p className="na-hint na-selwhy" role="alert">Removed from the selection because {gone.length === 1 ? 'it no longer exists' : 'they no longer exist'}: {gone.join(', ')}</p>}
         </div>
 
         {data && tiles.length === 0 ? (
@@ -1028,23 +1160,26 @@ export function NetworkAccessPage() {
               const key = `${i.namespace}/${i.name}`;
               const heat = heatLevel(i.blocked);
               return (
-                <button
-                  key={key}
-                  type="button"
-                  role="listitem"
-                  className={`na-tile tone-${modeInfo(i.mode).tone} heat-${heat}${sel === key ? ' on' : ''}${i.running ? '' : ' off'}`}
-                  style={reduced ? undefined : { animationDelay: `${Math.min(idx, 40) * 18}ms` }}
-                  onClick={() => setSel(sel === key ? null : key)}
-                  title={`${key} · ${modeInfo(i.mode).label}${i.blocked ? ` · ${i.blocked} refused` : ''}`}
-                >
-                  <b>{i.name}</b>
-                  <small>{i.namespace}</small>
-                  <span className="na-tile-foot">
-                    <ModePill mode={i.mode} small />
-                    {i.blocked > 0 && <em>{i.blocked}</em>}
-                    {i.running && i.agent_connected === false && <ShieldAlert size={12} aria-label="No guest agent" />}
-                  </span>
-                </button>
+                <div key={key} role="listitem" className={`na-cell${picked.has(key) ? ' picked' : ''}`}>
+                  <button
+                    type="button"
+                    className={`na-tile tone-${modeInfo(i.mode).tone} heat-${heat}${sel === key ? ' on' : ''}${i.running ? '' : ' off'}`}
+                    style={reduced ? undefined : { animationDelay: `${Math.min(idx, 40) * 18}ms` }}
+                    onClick={() => setSel(sel === key ? null : key)}
+                    title={`${key} · ${modeInfo(i.mode).label}${i.blocked ? ` · ${i.blocked} refused` : ''}`}
+                  >
+                    <b>{i.name}</b>
+                    <small>{i.namespace}</small>
+                    <span className="na-tile-foot">
+                      <ModePill mode={i.mode} small />
+                      {i.blocked > 0 && <em>{i.blocked}</em>}
+                      {i.running && i.agent_connected === false && <ShieldAlert size={12} aria-label="No guest agent" />}
+                    </span>
+                  </button>
+                  <label className="na-check">
+                    <input type="checkbox" checked={picked.has(key)} onChange={() => togglePick(key)} aria-label={`Select ${key}`} />
+                  </label>
+                </div>
               );
             })}
           </div>
@@ -1064,7 +1199,7 @@ export function NetworkAccessPage() {
         </section>
       )}
 
-      {bulk && <BulkSheet tiles={tiles} presets={presets} onClose={() => setBulk(false)} onDone={load} />}
+      {bulk && <BulkSheet targets={targets} hidden={hidden.length} presets={presets} onClose={() => setBulk(false)} onDone={load} />}
     </div>
   );
 }

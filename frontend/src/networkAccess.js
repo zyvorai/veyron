@@ -121,6 +121,28 @@ export function filterTiles(items, { mode = 'all', only = '', query = '' } = {})
   });
 }
 
+export const tileKey = (i) => `${i.namespace}/${i.name}`;
+
+/**
+ * The VMs a bulk change would touch: only those explicitly picked that still exist. `hidden` are
+ * picked VMs the search box or filter chips currently hide. An empty pick is never "everything".
+ */
+export function bulkSelection(items, shown, picked) {
+  const targets = (items || []).filter((i) => picked.has(tileKey(i)));
+  const visible = new Set((shown || []).map(tileKey));
+  return { targets, hidden: targets.filter((i) => !visible.has(tileKey(i))) };
+}
+
+/** What a preview was made for; any difference means it no longer describes the change. */
+export function planSignature(targets, preset, duration) {
+  return JSON.stringify([preset, duration, targets.map((i) => `${tileKey(i)}:${i.mode}`).sort()]);
+}
+
+/** What the server said it would do, order-independent, to compare two dry runs. */
+export function planFingerprint(results) {
+  return JSON.stringify((results || []).map((r) => JSON.stringify([tileKey(r), r.from, r.to, r.rules, !!r.unchanged, r.error || ''])).sort());
+}
+
 /** Counts for the filter chips. */
 export function tallies(items) {
   const list = items || [];

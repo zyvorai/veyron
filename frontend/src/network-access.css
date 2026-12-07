@@ -79,6 +79,7 @@
 .na-icon:hover { background: var(--hover-fill-strong); color: var(--text-primary); transform: rotate(18deg); }
 .na-link { border: 0; background: none; color: var(--apple-link); font-size: 13px; padding: 4px 6px; border-radius: 8px; }
 .na-link:hover:not(:disabled) { text-decoration: underline; }
+.na-link:disabled { opacity: 0.5; cursor: default; }
 
 /* —— segmented control with sliding thumb —— */
 .na-seg {
@@ -281,7 +282,7 @@ button.na-stat:hover { transform: translateY(-3px); box-shadow: 0 16px 30px -18p
 .na-stat span { font-size: 12.5px; color: var(--text-secondary); }
 .na-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .na-chipbtn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: var(--radius-pill); border: 1px solid var(--na-edge); background: var(--fill-tertiary); color: var(--text-secondary); font-size: 13px; transition: all 0.25s var(--na-spring); }
-.na-chipbtn:hover { color: var(--text-primary); transform: translateY(-1px); }
+.na-chipbtn:hover:not(:disabled) { color: var(--text-primary); transform: translateY(-1px); }
 .na-chipbtn.on { background: var(--apple-blue); border-color: transparent; color: #fff; }
 .na-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); cursor: pointer; margin-left: auto; }
 .na-toggle input { position: absolute; opacity: 0; pointer-events: none; }
@@ -291,6 +292,15 @@ button.na-stat:hover { transform: translateY(-3px); box-shadow: 0 16px 30px -18p
 .na-toggle input:checked + span::after { transform: translateX(16px); }
 .na-toggle input:focus-visible + span { outline: 2px solid var(--apple-blue); outline-offset: 2px; }
 .na-empty { text-align: center; padding: 32px 0; }
+.na-selbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.na-selbar > .na-btn.primary { margin-left: auto; }
+.na-selwhy { flex-basis: 100%; text-align: right; }
+.na-cell { position: relative; display: grid; min-width: 0; }
+.na-cell .na-tile b { padding-right: 26px; }
+.na-cell.picked .na-tile { border-color: var(--apple-blue); }
+.na-check { position: absolute; top: 4px; right: 4px; z-index: 1; display: grid; place-items: center; width: 32px; height: 32px; cursor: pointer; transition: transform 0.4s var(--na-spring); }
+.na-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--apple-blue); cursor: pointer; }
+.na-cell:hover .na-check { transform: translateY(-4px); }
 .na-heat { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 168px), 1fr)); gap: 10px; }
 .na-tile {
   position: relative; display: grid; gap: 2px; text-align: left; padding: 13px 14px 12px; border-radius: var(--radius-xl); border: 1px solid color-mix(in srgb, var(--na-tone) 30%, var(--na-edge));

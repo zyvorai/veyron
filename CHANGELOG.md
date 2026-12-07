@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Network access: a bulk change needs an explicit selection.** With nothing selected the console
+  used to target every VM shown. VMs are now ticked individually or with "Select all shown",
+  hidden selections block the change until shown or unselected, and a preview is discarded when
+  the selection, the VM list or the server's answer changes before Apply.
 
 
 
