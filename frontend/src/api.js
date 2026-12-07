@@ -941,6 +941,9 @@ export const api = {
     }
     return r.blob();
   },
+  getMachineYaml: async (ns, name) => request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/yaml`),
+  putMachineYaml: (ns, name, body) =>
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/yaml`, { method: 'PUT', body: JSON.stringify(body) }),
   catalogStatus: async () => unwrap(await request('/api/v1/catalog/status')) || {},
   catalogSync: () => request('/api/v1/catalog/sync', { method: 'POST' }).then(unwrap),
   listCustomResources: async () =>

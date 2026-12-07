@@ -51,7 +51,7 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         return ApiRole::Write;
     }
     if path.contains("/vms/") {
-        if path.ends_with("/manifest") {
+        if path.ends_with("/manifest") || path.ends_with("/yaml") {
             return ApiRole::Write;
         }
         if path.ends_with("/diagnostics/memory-dump") || path.ends_with("/memory-dump") {
@@ -267,6 +267,7 @@ mod tests {
     fn manifest_export_needs_write() {
         for p in [
             "/api/v1/vms/a/b/manifest",
+            "/api/v1/vms/a/b/yaml",
             "/api/v1/veyron/vms/a/b/manifest",
             "/api/v1/gitops/export",
         ] {
