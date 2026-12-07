@@ -136,7 +136,7 @@ pub fn router(state: SharedState) -> Router {
 fn experience_context() -> super::feature_context::VmrogueFeatureContext {
     super::feature_context::VmrogueFeatureContext {
         data_source: "experience_compose".to_string(),
-        scope: "Veyron experience API — powered by ZeusOS — aggregates KubeVirt/K8s into product vocabulary."
+        scope: "Veyron experience API — powered by ZeusOS — aggregates Kairon/K8s into product vocabulary."
             .to_string(),
         limitations: "Guest metrics use QEMU agent + optional Prometheus.".to_string(),
     }
@@ -584,7 +584,7 @@ async fn template_store() -> Json<TemplateStoreResponse> {
             cpu: cfg.cpu.cores,
             memory: cfg.memory.size.clone(),
             disk: cfg.default_disk_size_label(),
-            tags: vec![os.to_string(), "kubevirt".to_string()],
+            tags: vec![os.to_string(), "kairon".to_string()],
         });
     }
     templates.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1018,18 +1018,14 @@ async fn experience_search(
 
     let pages = [
         ("dashboard", "Veyron Mission Control", "Fleet overview"),
-        ("vms", "Veyron Fleet Command", "KubeVirt fleet"),
+        ("vms", "Veyron Fleet Command", "Kairon fleet"),
         (
             "app-store",
             "Veyron Template Foundry",
             "Forge VM from templates",
         ),
         ("console-hub", "Veyron ConsoleHub", "VNC, serial, RDP"),
-        (
-            "stack-health",
-            "Veyron Stack Health",
-            "KubeVirt + CDI readiness",
-        ),
+        ("stack-health", "Veyron Stack Health", "Platform readiness"),
         ("catalog", "Catalog (advanced)", "VMTemplate CRD sync"),
         ("backups", "Backups", "Snapshots & Velero"),
         ("monitoring", "Activity Monitor", "Health & metrics"),

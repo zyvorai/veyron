@@ -149,6 +149,8 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
 | MCP | `POST /mcp` (MCP server, Streamable HTTP), `GET/PUT /ai/mcp-servers`, `POST /ai/mcp-servers/:server/call` |
 | Sandboxes | `GET/POST /sandboxes`, `GET/DELETE /sandboxes/:id`, `POST /sandboxes/:id/exec`, `GET/PUT /sandboxes/:id/files` |
 
+`/slo/*` measures one moment: Veyron records no availability history. Only machines whose `spec.powerState` is `Running` (and that are not idle-suspended or being deleted) count. Budget fields are percentages of the error budget, `burn_rate` is `unavailability / (1 - target)`, and `burn_rate_1h`, `burn_rate_24h` and `projected_exhaustion_hours` are always `null`. A failed machine list returns `502`.
+
 ### Images on Kairon
 
 Images come from Kairon's catalog. Upload a file into Veyron's image store, publish it as a

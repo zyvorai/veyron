@@ -77,7 +77,7 @@ impl VmrogueFeatureContext {
     pub fn incidents() -> Self {
         Self {
             data_source: "kubernetes_warning_events_plus_slo_hint".to_string(),
-            scope: "Warning Events in scope, plus an optional synthetic row when VM availability is below target."
+            scope: "Warning Events in scope, plus an optional synthetic row when machines that are meant to be running are below the availability target right now."
                 .to_string(),
             limitations: "Not Alertmanager, PagerDuty, or a ticketing system. \"resolved\" means the Warning event is older than one hour (time heuristic), not acknowledged in an external tool. Counts are not deduplicated across controllers."
                 .to_string(),

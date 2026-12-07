@@ -149,7 +149,7 @@ impl OpenApiSpec {
             openapi: "3.0.3".to_string(),
             info: ApiInfo {
                 title: "Veyron API".to_string(),
-                description: "REST API for managing KubeVirt virtual machines".to_string(),
+                description: "REST API for managing Kairon virtual machines".to_string(),
                 version: "1.0.0".to_string(),
                 contact: Some(ContactInfo {
                     name: "Veyron".to_string(),
@@ -307,7 +307,7 @@ pub fn generate_default_spec() -> OpenApiSpec {
         "VirtualMachine",
         SchemaDefinition {
             schema_type: "object".to_string(),
-            description: "A KubeVirt virtual machine".to_string(),
+            description: "A Kairon virtual machine".to_string(),
             properties: vm_props,
             required: vec!["name".to_string(), "namespace".to_string()],
         },

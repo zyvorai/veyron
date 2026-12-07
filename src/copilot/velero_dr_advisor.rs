@@ -53,7 +53,7 @@ pub async fn velero_dr_advisor(client: &KubeClient, scope: &str) -> CopilotRespo
 
     if !velero_installed {
         r.summary =
-            "Velero not detected — use KubeVirt snapshots + Backup Advisor for tier-1 coverage."
+            "Velero not detected — use machine snapshots + Backup Advisor for tier-1 coverage."
                 .into();
         r.evidence
             .push("No Velero Backup/Restore CRs found in cluster.".into());

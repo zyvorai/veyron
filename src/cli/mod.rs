@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
 #[command(name = "veyron", alias = "veyron")]
-#[command(about = "Veyron — Kubernetes-native VM command center (KubeVirt)")]
+#[command(about = "Veyron — Kubernetes-native VM command center (Kairon)")]
 #[command(long_about = "\
 Veyron — Kubernetes-native VM command center.
 
@@ -124,7 +124,7 @@ pub enum AiCommands {
         /// VM name
         name: String,
     },
-    /// Translate a Kubernetes / KubeVirt error
+    /// Translate a Kubernetes / Kairon error
     Explain {
         /// Raw error message
         message: String,

@@ -185,41 +185,41 @@ async fn get_incident_timeline(
         }
     } // incidents.is_empty() fallback
 
-    // Check SLO status and add a synthetic SLO-breach incident if needed
-    let vms = crate::api::vm_backend::list_vm_objects(s.client(), &namespace)
+    // Same measurement as the SLO page: only machines meant to be running count.
+    let machines = crate::api::vm_backend::list_machines(s.client(), &namespace)
         .await
-        .unwrap_or_default();
-    if !vms.is_empty() {
-        let total = vms.len() as f64;
-        let running = vms
-            .iter()
-            .filter(|vm| vm.status.as_ref().and_then(|s| s.ready).unwrap_or(false))
-            .count() as f64;
-        let availability = running / total * 100.0;
-        if availability < 99.9 {
-            incidents.push(IncidentEvent {
-                id: format!("slo-breach-{}", namespace),
-                timestamp: now.to_rfc3339(),
-                kind: "slo-breach".to_string(),
-                severity: if availability < 99.0 {
-                    "critical"
-                } else {
-                    "warning"
-                }
-                .to_string(),
-                title: format!(
-                    "SLO breach — VM availability {:.1}% < 99.9% target",
-                    availability
-                ),
-                description: format!(
-                    "{} of {} VMs running in namespace {}",
-                    running as u32, total as u32, namespace
-                ),
-                vm_name: None,
-                namespace: namespace.clone(),
-                resolved: false,
-            });
-        }
+        .unwrap_or_else(|e| {
+            log::warn!("SLO check skipped, could not list machines: {e}");
+            Vec::new()
+        });
+    let snap = super::slo::Snapshot::of(&machines);
+    let status = snap.status(super::slo::TARGET);
+    if let Some(availability) = snap.availability()
+        && status != "met"
+    {
+        incidents.push(IncidentEvent {
+            id: format!("slo-breach-{}", namespace),
+            timestamp: now.to_rfc3339(),
+            kind: "slo-breach".to_string(),
+            severity: if status == "breached" {
+                "critical"
+            } else {
+                "warning"
+            }
+            .to_string(),
+            title: format!(
+                "SLO breach — VM availability {:.1}% < {}% target",
+                availability,
+                super::slo::TARGET
+            ),
+            description: format!(
+                "{} of {} machines meant to be running are running in namespace {}",
+                snap.available, snap.eligible, namespace
+            ),
+            vm_name: None,
+            namespace: namespace.clone(),
+            resolved: false,
+        });
     }
 
     // Sort by timestamp descending

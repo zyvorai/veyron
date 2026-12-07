@@ -26,6 +26,11 @@ export const SC = {
   Up: 'var(--green)',
   Cordoned: 'var(--orange)',
   Unknown: 'var(--gray)',
+  // SLO objectives
+  Met: 'var(--green)',
+  'At Risk': 'var(--orange)',
+  Breached: 'var(--red)',
+  'No Data': 'var(--gray)',
 };
 
 export function Status({ s }) {

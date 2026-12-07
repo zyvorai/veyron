@@ -85,7 +85,7 @@ async fn hotplug_vm(
             Json(serde_json::json!({
                 "ok": true, "vm": name, "namespace": ns,
                 "sockets": req.sockets, "memory": req.memory,
-                "note": "KubeVirt applies it live with the LiveUpdate rollout strategy, otherwise on next restart; Kairon hotplugs live, grow-only, up to the Machine's maxCpu/maxMemory"
+                "note": "Kairon hotplugs live, grow-only, up to the Machine's maxCpu/maxMemory"
             })),
         )
             .into_response(),

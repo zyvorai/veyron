@@ -85,7 +85,7 @@ fn render_header(f: &mut Frame, state: &AppState, area: Rect) {
     let mut header_spans = gradient::brand().text("Veyron");
     header_spans.push(Span::styled(" - ", Style::default().fg(colors::TEXT_MUTED)));
     header_spans.push(Span::styled(
-        "KubeVirt VM Manager",
+        "Kairon VM Manager",
         Style::default().fg(colors::TEXT),
     ));
     header_spans.push(Span::styled(

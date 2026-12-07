@@ -299,7 +299,7 @@ pub fn default_endpoints() -> Vec<Endpoint> {
         Endpoint::new(
             "GET",
             "/api/v1/vms/:ns/:name/migrations",
-            "List VirtualMachineInstanceMigrations for this VM",
+            "List MachineMigrations for this VM",
         ),
         Endpoint::new(
             "DELETE",
@@ -308,44 +308,26 @@ pub fn default_endpoints() -> Vec<Endpoint> {
         )
         .with_auth(),
         Endpoint::new(
-            "POST",
-            "/api/v1/vms/:ns/:name/guest/freeze",
-            "Guest FS freeze (virtctl)",
-        )
-        .with_auth(),
-        Endpoint::new(
-            "POST",
-            "/api/v1/vms/:ns/:name/guest/unfreeze",
-            "Guest FS unfreeze (virtctl)",
-        )
-        .with_auth(),
-        Endpoint::new(
-            "POST",
-            "/api/v1/vms/:ns/:name/guest/softreboot",
-            "Guest soft reboot (virtctl)",
-        )
-        .with_auth(),
-        Endpoint::new(
             "GET",
             "/api/v1/vms/:ns/:name/volumes/status",
-            "VMI volumeStatus (hotplug state)",
+            "Machine volume status (hotplug state)",
         ),
         Endpoint::new(
             "POST",
             "/api/v1/vms/:ns/:name/volumes/hotplug",
-            "Hotplug PVC (virtctl addvolume)",
+            "Hot-attach a PVC as a data disk",
         )
         .with_auth(),
         Endpoint::new(
             "POST",
             "/api/v1/vms/:ns/:name/volumes/hotremove",
-            "Remove hotplug volume (virtctl removevolume)",
+            "Hot-detach a data disk",
         )
         .with_auth(),
         Endpoint::new(
             "GET",
             "/api/v1/vms/:ns/:name/console/serial",
-            "Serial console: virtctl/kubectl hints and WebSocket path",
+            "Serial console: WebSocket path",
         ),
         Endpoint::new(
             "GET",
@@ -357,34 +339,6 @@ pub fn default_endpoints() -> Vec<Endpoint> {
             "/api/v1/vms/:ns/:name/vnc",
             "VNC WebSocket proxy (noVNC; ?token=)",
         ),
-        Endpoint::new(
-            "GET",
-            "/api/v1/kubevirt/migration-policies",
-            "List KubeVirt MigrationPolicy CRs (bandwidth, post-copy, selectors)",
-        ),
-        Endpoint::new(
-            "POST",
-            "/api/v1/kubevirt/migration-policies",
-            "Create a MigrationPolicy (JSON body = full object)",
-        )
-        .with_auth(),
-        Endpoint::new(
-            "GET",
-            "/api/v1/kubevirt/migration-policies/:name",
-            "Get one MigrationPolicy",
-        ),
-        Endpoint::new(
-            "PUT",
-            "/api/v1/kubevirt/migration-policies/:name",
-            "Replace a MigrationPolicy",
-        )
-        .with_auth(),
-        Endpoint::new(
-            "DELETE",
-            "/api/v1/kubevirt/migration-policies/:name",
-            "Delete a MigrationPolicy",
-        )
-        .with_auth(),
         // Templates
         Endpoint::new("GET", "/api/v1/templates", "List available templates"),
         Endpoint::new("GET", "/api/v1/templates/:name", "Get template details"),
