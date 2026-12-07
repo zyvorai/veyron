@@ -8,7 +8,7 @@
 # can flip that endpoint's Cilium identity into default-deny on ingress too
 # (observed live: kubelet's readiness/liveness HTTP probes got silently
 # TCP-black-holed — connect() never even completed — for every freshly-scheduled
-# veyron-api/veyron-operator pod, while long-lived pods whose identity predated
+# veyron-api pod, while long-lived pods whose identity predated
 # this were unaffected; a Cilium agent restart alone did not fix it, confirming
 # it's this policy's enforcement state, not transient agent state). The explicit
 # `ingress: allow all` below mirrors the existing egress rule and neutralizes
@@ -16,7 +16,7 @@
 # this file's own comment already promises.
 #
 # Per-VM internet egress is managed separately by Veyron (CiliumNetworkPolicy or
-# Kubernetes NetworkPolicy on kubevirt.io/vm=<vm>) via the API and dashboard.
+# Kubernetes NetworkPolicy scoped to the VM) via the API and dashboard.
 #
 # Namespace is substituted at apply time (__VEYRON_APP_NAMESPACE__ or veyron-system).
 ---

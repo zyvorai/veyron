@@ -117,7 +117,7 @@ if [[ "${VEYRON_E2E_SKIP_SANDBOX:-0}" != "1" ]]; then
         wr=$(api PUT "/api/v1/sandboxes/${sid}/files" '{"path":"/tmp/e2e.txt","content":"hello veyron"}')
         rd=$(api GET "/api/v1/sandboxes/${sid}/files?path=/tmp/e2e.txt")
         if echo "${rd}" | grep -q 'hello veyron\|aGVsbG8gdmV5cm9u'; then ok "write + read file"; else bad "write + read file" "${wr} ${rd}"; fi
-        # Agent Lab (Kairon backend): ledger, checkpoints, undo, fork, pick. 501 = KubeVirt backend.
+        # Agent Lab (Kairon backend): ledger, checkpoints, undo, fork, pick.
         led=$(api GET "/api/v1/sandboxes/${sid}/ledger")
         if echo "${led}" | grep -q 'KAIRON_REQUIRED'; then
             echo "  (agent lab skipped: Kairon backend required)"

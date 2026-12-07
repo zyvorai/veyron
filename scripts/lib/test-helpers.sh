@@ -235,23 +235,6 @@ sys.exit(0 if cur is True else 1)
 PY
 }
 
-# platform_version COMPONENT (kubevirt|cdi) — observedVersion from /platform/versions.
-# The endpoint returns {"kubevirt":{"observedVersion":..},"cdi":{..}} (nested).
-platform_version() {
-    local comp="$1"
-    curl_api GET "/api/v1/platform/versions"
-    command -v python3 >/dev/null 2>&1 || { printf ''; return; }
-    python3 - "${_CURL_BODY}" "${comp}" <<'PY'
-import sys, json
-try:
-    d = json.loads(sys.argv[1])
-    c = d.get(sys.argv[2], {}) or {}
-    print(c.get("observedVersion") or c.get("operatorVersion") or "")
-except Exception:
-    print("")
-PY
-}
-
 # ensure_ns — resolve TEST_NS to a namespace that exists so VM creates don't fail
 # with "Namespace not found". Order: (1) already present → use it; (2) create the
 # dedicated ns via kubectl if available (register cleanup); (3) fall back to
@@ -301,7 +284,7 @@ is_self_signed_dev_cert() {
     local iss
     iss="$(tls_issuer)"
     [[ -z "${iss}" ]] && return 1
-    printf '%s' "${iss}" | grep -qiE 'veyron|self.?signed|localhost|kubevirt|default'
+    printf '%s' "${iss}" | grep -qiE 'veyron|self.?signed|localhost|default'
 }
 
 # ── Wait helpers ────────────────────────────────────────────────────────────

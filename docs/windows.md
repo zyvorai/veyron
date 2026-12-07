@@ -60,10 +60,6 @@ curl -sk -X POST "https://$HOST:30151/api/v1/imports" \
        "sha256":"<sha256sum of the file>","cpus":4,"memory":"8Gi","secure_boot":true,"tpm":true}'
 ```
 
-On the legacy `VEYRON_VM_BACKEND=kubevirt` backend the same steps use CDI instead:
-`POST /api/v1/images/upload`, `POST /api/v1/images/publish` (a DataSource) and `image` with a
-`namespace`. On Kairon those CDI routes return `501 KUBEVIRT_ONLY`.
-
 Migrating existing Windows VMs from VMware or Hyper-V works the same way through h2kvm, which
 injects the VirtIO drivers offline first; see [migrate.md](migrate.md).
 
@@ -150,6 +146,5 @@ zero-trust gateway or `kubectl port-forward`. Connect with Microsoft Remote Desk
 ## Packer pipeline
 
 For fleets, build images in CI with Packer and QEMU, publish the QCOW2 and manage VMs with
-GitOps. Reference manifests and a config-drive patch script live in
-[`examples/windows-kubevirt-gitops/`](../examples/windows-kubevirt-gitops), and an end-to-end
+GitOps. An end-to-end
 example is in [`examples/windows-golden-image/`](../examples/windows-golden-image).

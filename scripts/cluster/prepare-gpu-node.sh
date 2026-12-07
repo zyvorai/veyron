@@ -2,7 +2,7 @@
 # Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 # SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 #
-# Prepare a host for NVIDIA GPU **PCI passthrough** into KubeVirt VMs:
+# Prepare a host for NVIDIA GPU **PCI passthrough** into Kairon/FluxVM machines:
 #
 #   1. Detect NVIDIA GPU functions (GPU + audio/USB siblings on the same card)
 #   2. Verify IOMMU is enabled (BIOS VT-d/AMD-Vi + kernel cmdline) — prints the
@@ -25,8 +25,7 @@
 #                         every NVIDIA function, including audio/USB siblings)
 #   V9S_GPU_INCLUDE_AUDIO 1 (default) to include same-card non-GPU functions
 #
-# After the reboot: verify with `preflight-node.sh --gpu`, then run
-# enable-gpu-passthrough.sh to configure KubeVirt permittedHostDevices.
+# After the reboot: verify with `preflight-node.sh --gpu`.
 set -uo pipefail
 
 APPLY=0
@@ -154,7 +153,7 @@ if [[ "${APPLY}" == "1" ]]; then
   if [[ "$(id -u)" != "0" ]]; then SUDO="sudo"; else SUDO=""; fi
   ${SUDO} tee "${MODPROBE_FILE}" >/dev/null <<EOF
 # Managed by Veyron prepare-gpu-node.sh — bind NVIDIA functions to vfio-pci for
-# KubeVirt PCI passthrough. Delete this file (and regen initramfs) to give the
+# VM PCI passthrough. Delete this file (and regen initramfs) to give the
 # GPU back to host drivers (e.g. for an NVIDIA vGPU host-driver setup).
 options vfio-pci ids=${IDS_CSV}
 softdep nouveau pre: vfio-pci
@@ -175,7 +174,6 @@ EOF
   fi
   printf '%s\n' "────────────────────────────────────────────────"
   printf "${Y}! REBOOT REQUIRED${N} — then verify: ./scripts/cluster/preflight-node.sh --gpu\n"
-  echo "  Next: ./scripts/cluster/enable-gpu-passthrough.sh  (KubeVirt permittedHostDevices)"
 else
   printf '%s\n' "────────────────────────────────────────────────"
   echo "Dry-run complete. Pass --apply to write the files (reboot required after)."

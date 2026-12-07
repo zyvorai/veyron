@@ -2,15 +2,11 @@
 # Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 # SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 #
-# P6 — Upgrade path & day-2 ops. Upgrade is a dry-run by default; the real
-# (same-version, no-op) operator bounce is opt-in and asserts a running test VM
-# survives it. Also proves monitoring actually scrapes real datapoints, day-2
-# hotplug is seen by the guest, and reports version drift vs versions.env.
+# P6 — Day-2 ops. Proves monitoring actually scrapes real datapoints and that
+# day-2 hotplug is seen by the guest.
 #
 # Usage:
 #   VEYRON_API_KEY=admin ./scripts/test/upgrade-ops-remote.sh <host> [port]
-# Opt-in:
-#   VEYRON_READY_ALLOW_UPGRADE=1   same-version no-op patch (assert VM survives)
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,52 +21,6 @@ TS="${TS:-$(date +%s)}"
 trap run_cleanup EXIT INT TERM
 ensure_ns
 [[ "${TEST_NS_FELL_BACK}" -eq 1 ]] && warn "dedicated namespace unavailable — using 'default' (test resources still name-scoped veyron-readiness-*)"
-
-# Load the version baseline (single source of truth).
-VERSIONS_ENV="${SCRIPT_DIR}/../cluster/versions.env"
-[[ -f "${VERSIONS_ENV}" ]] && source "${VERSIONS_ENV}"
-
-section "P6 · Upgrade path"
-
-# Dry-run upgrade is always safe (patches nothing).
-curl_api POST "/api/v1/platform/upgrade" '{"component":"kubevirt","image_tag":"v0.0.0-readiness-dryrun"}'
-if [[ "${_CURL_CODE}" == "200" ]]; then
-    pass "platform upgrade dry-run → 200"
-else
-    skip "platform upgrade dry-run" "endpoint_unavailable:HTTP ${_CURL_CODE}"
-fi
-
-if ! guard VEYRON_READY_ALLOW_UPGRADE; then
-    skip "real upgrade no-op bounce (assert VM survives)" "opt_in_required:VEYRON_READY_ALLOW_UPGRADE"
-else
-    # Bring up a test VM, then patch KubeVirt to its CURRENT version (no-op) and
-    # assert the VM stays Running across the operator reconcile.
-    UVM="$(new_name upg)"
-    curl_api POST "/api/v1/vms" "$(printf '{"name":"%s","namespace":"%s","template":"ubuntu-22.04","cpus":1,"memory":"1Gi","disk_size":"10Gi","start":true}' "${UVM}" "${TEST_NS}")"
-    if body_success "${_CURL_BODY}" && wait_vm_status "${TEST_NS}" "${UVM}" Running 360; then
-        register_cleanup "dispose_vm ${TEST_NS} ${UVM}"
-        pass "created upgrade test VM ${UVM} (Running)"
-        cur_kv="${KUBEVIRT_VERSION:-}"
-        if [[ -z "${cur_kv}" ]]; then
-            cur_kv="$(platform_version kubevirt)"
-        fi
-        if [[ -n "${cur_kv}" ]]; then
-            curl_api POST "/api/v1/platform/upgrade" "$(printf '{"component":"kubevirt","image_tag":"%s","confirm":true}' "${cur_kv}")"
-            [[ "${_CURL_CODE}" == "200" ]] \
-                && pass "same-version KubeVirt patch (${cur_kv}) accepted" \
-                || warn "same-version patch returned HTTP ${_CURL_CODE}"
-            sleep 20
-            [[ "$(_vm_status "${TEST_NS}" "${UVM}")" == "Running" ]] \
-                && pass "test VM survived operator bounce (still Running)" \
-                || fail "test VM did not survive operator bounce"
-        else
-            skip "real upgrade bounce" "no_current_version"
-        fi
-    else
-        skip "real upgrade bounce" "upgrade_vm_not_ready"
-        dispose_vm "${TEST_NS}" "${UVM}" 2>/dev/null || true
-    fi
-fi
 
 section "P6 · Monitoring actually scrapes"
 
@@ -121,34 +71,6 @@ if body_success "${_CURL_BODY}" && wait_vm_status "${TEST_NS}" "${MVM}" Running 
 else
     skip "monitoring scrape + hotplug" "mon_vm_not_ready"
     dispose_vm "${TEST_NS}" "${MVM}" 2>/dev/null || true
-fi
-
-section "P6 · Version drift vs versions.env"
-
-curl_api GET "/api/v1/platform/versions"
-if [[ "${_CURL_CODE}" == "200" ]]; then
-    got_kv="$(platform_version kubevirt)"
-    got_cdi="$(platform_version cdi)"
-    want_kv="${KUBEVIRT_VERSION:-}"
-    want_cdi="${CDI_VERSION:-}"
-    if [[ -z "${want_kv}" ]]; then
-        skip "KubeVirt version drift" "no_baseline"
-    elif [[ "${got_kv}" == "${want_kv}" ]]; then
-        pass "KubeVirt version matches baseline (${got_kv})"
-    else
-        warn "KubeVirt version drift: cluster=${got_kv} baseline=${want_kv}"
-    fi
-    if [[ -z "${want_cdi}" ]]; then
-        skip "CDI version drift" "no_baseline"
-    elif [[ -z "${got_cdi}" ]]; then
-        skip "CDI version drift" "cdi_version_not_reported"
-    elif [[ "${got_cdi}" == "${want_cdi}" ]]; then
-        pass "CDI version matches baseline (${got_cdi})"
-    else
-        warn "CDI version drift: cluster=${got_cdi} baseline=${want_cdi}"
-    fi
-else
-    skip "version drift" "versions_endpoint_unavailable:HTTP ${_CURL_CODE}"
 fi
 
 printf '\n%bP6 upgrade-ops: %d passed, %d failed, %d warn, %d skipped%b\n' "${_B}" "${PASS}" "${FAIL}" "${WARN}" "${SKIP}" "${_N}"

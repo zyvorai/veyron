@@ -65,7 +65,7 @@ actionable.
 
 [Kryton](https://github.com/zyvorai/zyvor-kryton) is the Zyvor machine API: one REST contract for
 Windows and Linux machines on `dockur` (Windows in containers on a lab host), `libvirt` (Linux
-cloud images on a KVM host), `kubevirt` or the in-memory `demo` provider. With `VEYRON_KRYTON_URL`
+cloud images on a KVM host), or the in-memory `demo` provider. With `VEYRON_KRYTON_URL`
 set, Veyron proxies it under `/api/v1/kryton/*`, so one Veyron API key drives lab machines next to
 cluster VMs.
 
@@ -82,7 +82,7 @@ cluster VMs.
 | `GET/POST /kryton/machines`, `GET/DELETE /kryton/machines/:id` | List, create, inspect, delete machines |
 | `POST /kryton/machines/:id/{start,stop}` | Power actions |
 | `GET/POST /kryton/machines/:id/snapshots` | Snapshots |
-| `GET /kryton/golden`, `POST /kryton/golden/:id/bootstrap` | Golden builds; bootstrap publishes the CDI DataSource `kryton-images/<image-id>` |
+| `GET /kryton/golden`, `POST /kryton/golden/:id/bootstrap` | Golden builds |
 | `GET /kryton/jobs/:id` | Poll async jobs |
 
 Veyron's built-in templates follow the Kryton catalog. `rocky-10` and `rocky-9` clone the Kryton

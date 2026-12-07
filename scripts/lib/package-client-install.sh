@@ -16,6 +16,6 @@ else
     sudo apt-get update -qq && sudo apt-get install -y kubectl 2>/dev/null && pkg_ok "kubectl installed" || pkg_warn "kubectl install failed"
   fi
 fi
-pkg_info "Cluster needs Kubernetes + KubeVirt (see CLUSTER_SETUP.txt)"
+pkg_info "Cluster needs Kubernetes + Kairon (see CLUSTER_SETUP.txt)"
 pkg_ok "veyron binary is static — no extra runtime libs"
 pkg_summary "Dependencies"

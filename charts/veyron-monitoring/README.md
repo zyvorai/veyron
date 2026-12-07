@@ -8,7 +8,7 @@ Optional **Prometheus + Grafana + Alertmanager** stack for Veyron clusters, pack
 
 - Prometheus Operator, Prometheus, Alertmanager, Grafana (upstream chart defaults tuned for broad `ServiceMonitor` / `PrometheusRule` discovery).
 - **Veyron ServiceMonitors** targeting the API (`/api/v1/health` over HTTPS) and operator (`/metrics`) in `veyron-system` (configurable).
-- **Veyron PrometheusRules** (KubeVirt VM and cluster hints; requires `kubevirt_*` metrics in Prometheus).
+- **Veyron PrometheusRules** (cluster hints, for example node readiness).
 - **Grafana dashboard** ConfigMap (`Veyron overview`) loaded by the Grafana sidecar.
 
 ## Ports
@@ -41,9 +41,9 @@ helm upgrade --install veyron-monitoring ./charts/veyron-monitoring -n monitorin
   --set kps.grafana.adminPassword='replace-me'
 ```
 
-## KubeVirt metrics
+## Kairon metrics
 
-Panels and alerts assume KubeVirt exposes Prometheus series (for example `kubevirt_vmi_info`). Follow KubeVirt monitoring guidance so those targets are scraped; otherwise queries stay empty while cluster-level metrics still work.
+The dashboard's eBPF drop panel uses `kairon_net_drops_total` from kairon-node; it stays empty until Prometheus scrapes kairon-node. Node readiness uses kube-state-metrics, which the bundled kube-prometheus-stack provides.
 
 ## CI / packaging
 

@@ -3,8 +3,9 @@ Veyron — Prerequisites checklist
 
 CLUSTER (Kubernetes)
   [ ] kubectl works: kubectl cluster-info
-  [ ] KubeVirt: kubectl get kubevirt -n kubevirt → phase Deployed
-  [ ] CDI (recommended): kubectl get crd datavolumes.cdi.kubevirt.io
+  [ ] Kairon: kubectl get crd machines.kairon.zyvor.dev
+  [ ] Kairon: kubectl -n kairon-system get deploy kairon-controller ds/kairon-node → ready
+  [ ] /dev/kvm present on Kairon nodes
   [ ] Cilium (if used): kubectl get crd ciliumnetworkpolicies.cilium.io
   [ ] Cilium (if used): bpf-lb-sock-hostns-only is "true" in cilium-config
   [ ] Ran ./install-cluster.sh OR cluster was pre-provisioned

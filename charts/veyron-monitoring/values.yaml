@@ -7,7 +7,7 @@
 kps:
   enabled: true
   # Cluster-wide ServiceMonitor / PrometheusRule discovery so resources in
-  # veyron-system (and kubevirt) are picked up without Helm release labels.
+  # veyron-system are picked up without Helm release labels.
   prometheus:
     enabled: true
     prometheusSpec:

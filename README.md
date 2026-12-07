@@ -109,10 +109,10 @@ A frosted top nav with mega-menus, a ⌘K palette for everything, a live fleet m
 | Day 2 means a pile of scripts | **Day-2 operations as buttons and API calls:** hotplug, bulk actions, node maintenance, guest patching, disk reclaim, self-healing. |
 | A bad upgrade or a deleted disk turns into an outage | **Snapshots, clones, backups and DR failback**, plus Ceph snapshots and off-cluster S3 backups through [Atlas](https://zyvor.dev). |
 | GPU and Windows workloads don't fit generic tooling | **GPU passthrough with a live-migration guard**, and Windows golden images with sysprep, domain join and RDP guardrails. |
-| You need ISOs and golden images without CDI | **An image catalog on Kairon:** upload ISOs and disk images from the console or API, publish versioned `MachineImage`s, install Windows or Linux from an ISO, and keep root disks on a PVC. |
+| You need ISOs and golden images | **An image catalog on Kairon:** upload ISOs and disk images from the console or API, publish versioned `MachineImage`s, install Windows or Linux from an ISO, and keep root disks on a PVC. |
 | Everyone shares one admin password | **Admin, write and read-only roles**, multiple keys, local accounts and OIDC SSO with Keycloak, Okta, Auth0 or Azure AD. |
 | Security finds exposed VMs after the fact | **A built-in SOC:** detections for public RDP and SSH, policy gaps and drift, export to Elastic, Splunk, Sentinel and QRadar. |
-| You're leaving VMware, Hyper-V or Azure | **VM import:** [h2kvm](https://github.com/zyvorai/zyvor-h2kvm) fixes each guest offline and `--deploy-kairon` boots it as a Kairon `Machine` through `POST /api/v1/imports`. No KubeVirt, no CDI. Or use the console's import form. |
+| You're leaving VMware, Hyper-V or Azure | **VM import:** [h2kvm](https://github.com/zyvorai/zyvor-h2kvm) fixes each guest offline and `--deploy-kairon` boots it as a Kairon `Machine` through `POST /api/v1/imports`. Or use the console's import form. |
 | You want AI help without giving a bot the keys | **Veyron AI:** an MCP server, incident investigations and forecasts, where every change is a proposal a human approves. |
 
 ![Capabilities at a glance: Run, Protect, Observe, Secure, Veyron AI](docs/assets/readme-capabilities.jpg)
@@ -218,11 +218,6 @@ curl -sk -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \
 
 First success is the new `demo` VM reaching `Running` in the console. If it stops in `Error`, check the image cache and its ownership.
 
-> **CLI scope in v0.6.0.** The VM commands of the CLI (`veyron create`, `list`, `start`, `snapshot-*`, `tui`, and so on) talk to
-> the Kubernetes API directly and create, list and change **KubeVirt `VirtualMachine`s**; they do not go through the Kairon
-> backend. To manage Kairon `Machine`s use the console, the API, or the MCP bridge (`veyron mcp`). `veyron api-serve` is what
-> serves the console and API, and honours Kairon.
-
 ### Uninstall
 
 Delete the VMs you created through Veyron first; they are Kairon `Machine`s and are not removed with Veyron. For an install made by `deploy-remote.sh`:
@@ -239,7 +234,6 @@ The script also leaves the built images and a source copy in `~/.deployment/veyr
 ### Limits
 
 - No release binaries, no public container image.
-- The CLI's VM commands manage KubeVirt VMs only (see above); use the console, API or MCP bridge for Kairon.
 - Consoles, guest exec, logs and VM-state snapshots need the kairon-node relay Secret ([Getting started](docs/getting-started.md#2-deploy-veyron)).
 - Multi-node live migration has not been run on a hardware matrix; see [Maturity](#maturity).
 
@@ -259,7 +253,7 @@ Helm, plain manifests, the production checklist and the standalone client tarbal
 | SOC detections and SIEM export | Stable |
 | GPU passthrough | Phase 1 (whole-GPU); vGPU next |
 | Atlas (Ceph) protection, Kryton lab machines, Netra, Paqtra | Integration, needs those products |
-| Kairon engine | Default. KubeVirt is a legacy, explicit opt-in (`VEYRON_VM_BACKEND=kubevirt`) that is still in the tree but not where new work goes |
+| Kairon engine | The only VM engine. KubeVirt and CDI support has been removed |
 | VM import (h2kvm → Kairon) | Stable (verified live, 2026-10-07) |
 | Multi-node live migration on Kairon | API done; hardware matrix needs a second node |
 | Release artifacts | No GitHub release or tag is published right now (the `Release` workflow builds four binaries, `SHA256SUMS` with a cosign bundle and an SBOM on a `v*` tag); macOS binaries would not be Developer ID signed; container images `0.4.1`, `0.5.0`, `0.6.0` on a private GHCR package, see [docs/deploy.md](docs/deploy.md#container-image) |

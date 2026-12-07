@@ -133,7 +133,7 @@ details panel: guest health, disks, snapshots and migrations. To snapshot it on 
 To install from your own ISO or boot your own disk image, upload it first under **Images → New →
 Upload a file** (it lands in the Kairon image catalog), then choose it under **Boot from** when
 creating the VM. See [windows.md](windows.md#installing-from-an-iso-on-kairon) and
-[api.md](api.md#images-on-kairon-no-cdi).
+[api.md](api.md#images-on-kairon).
 
 The same through the API:
 
@@ -143,9 +143,6 @@ curl -sk -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \
   -X POST https://<node-ip>:30151/api/v1/vms \
   -d '{"name":"demo","namespace":"default","template":"ubuntu-24.04","cpus":2,"memory":"4Gi"}'
 ```
-
-The `veyron` CLI's VM commands (`create`, `list`, `start`, `snapshot-*`, `tui`) work on KubeVirt
-`VirtualMachine`s only in v0.6.0; they do not see Kairon Machines. On Kairon, use the console or the API.
 
 ## 5. Check the deployment
 

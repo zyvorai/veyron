@@ -115,21 +115,17 @@ check_http_200() {
     fi
 }
 
-# Routes that only exist on the KubeVirt backend answer 501 KUBEVIRT_ONLY on Kairon
-# (src/api/kairon_guard.rs). That is the intended answer there, so accept it.
-check_code_or_kubevirt_only() {
+# Accept any of a space-separated list of HTTP codes.
+check_code() {
     local name="$1"
     local url="$2"
     local ok_codes="$3"
-    local out code body
+    local out code
     out=$(curl -skS --connect-timeout 15 --max-time 45 -w $'\n%{http_code}' \
         -H "X-API-Key: ${KEY}" "${url}" || true)
     code="${out##*$'\n'}"
-    body="${out%$'\n'*}"
     if [[ " ${ok_codes} " == *" ${code} "* ]]; then
         echo "  ✔ ${name} (HTTP ${code})"
-    elif [[ "${code}" == "501" ]] && echo "${body}" | grep -q 'KUBEVIRT_ONLY'; then
-        echo "  ✔ ${name} (HTTP 501 KUBEVIRT_ONLY, expected on Kairon)"
     else
         echo "  ✗ ${name} (HTTP ${code})"
         FAIL=$((FAIL + 1))
@@ -217,7 +213,7 @@ else
     echo ""
     FAIL=$((FAIL + 1))
 fi
-check_code_or_kubevirt_only "GET /api/v1/vms/:ns/:name/drift" \
+check_code "GET /api/v1/vms/:ns/:name/drift" \
     "${BASE}/api/v1/vms/default/nonexistent-vm/drift" "200 404"
 
 echo "  (feature-gap routes)"
@@ -276,7 +272,7 @@ fi
 check_json_grep "GET /api/v1/experience/copilot/backup" \
     "${BASE}/api/v1/experience/copilot/backup?namespace=all" '"module"'
 check_json_grep "GET /api/v1/crds/blueprints" \
-    "${BASE}/api/v1/crds/blueprints?namespace=all" '"items"|KUBEVIRT_ONLY'
+    "${BASE}/api/v1/crds/blueprints?namespace=all" '"items"'
 check_json_grep "GET /api/v1/experience/copilot/cost" \
     "${BASE}/api/v1/experience/copilot/cost?namespace=all" '"module"'
 check_json_grep "GET /api/v1/experience/copilot/performance" \
@@ -329,7 +325,7 @@ check_json_grep "GET /api/v1/experience/copilot/guest/filesystem" \
     "${BASE}/api/v1/experience/copilot/guest/default/nonexistent-vm/filesystem" '"module"'
 gitops_body=$(curl -skS --connect-timeout 15 --max-time 45 \
     -H "X-API-Key: ${KEY}" -H "Content-Type: application/json" \
-    -d '{"yaml":"apiVersion: kubevirt.io/v1\nkind: VirtualMachine\n","app_name":"verify","namespace":"default"}' \
+    -d '{"yaml":"apiVersion: kairon.zyvor.dev/v1beta1\nkind: Machine\n","app_name":"verify","namespace":"default"}' \
     "${BASE}/api/v1/experience/copilot/gitops/export" || true)
 if echo "${gitops_body}" | grep -q '"files"'; then
     echo "  ✔ POST /api/v1/experience/copilot/gitops/export"
@@ -349,7 +345,7 @@ check_json_grep "GET /api/v1/backups" \
     "${BASE}/api/v1/backups?namespace=all" '^\['
 check_json_grep "GET /api/v1/velero/status" \
     "${BASE}/api/v1/velero/status" 'velero_available'
-check_code_or_kubevirt_only "GET /api/v1/dr/export" \
+check_code "GET /api/v1/dr/export" \
     "${BASE}/api/v1/dr/export?namespace=default&vm_name=nonexistent-vm" "200 404"
 check_html_contains "GET /console (SPA root)" "${BASE}/console" 'id="root"'
 
@@ -448,7 +444,7 @@ if [[ -n "${first_vm}" ]]; then
     check_http_200 "GET /api/v1/vms/:ns/:name/migrations (${vm_name})" "${vm_base}/migrations"
     check_json_grep "GET /api/v1/vms/:ns/:name/guest-filesystem (${vm_name})" "${vm_base}/guest-filesystem" '"available"'
     check_json_grep "GET /api/v1/vms/:ns/:name/storage/data-disk/defaults (${vm_name})" \
-        "${vm_base}/storage/data-disk/defaults" '"default_size_gi"|KUBEVIRT_ONLY'
+        "${vm_base}/storage/data-disk/defaults" '"default_size_gi"'
 else
     echo "  ○ per-VM console checks — skipped, no VMs currently exist"
 fi

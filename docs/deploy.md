@@ -92,9 +92,7 @@ Settings come from the environment (the same variables the manifests set):
 | `VEYRON_OIDC_*` | Single sign-on, see [sso.md](sso.md). `VEYRON_OIDC_AUDIENCE` (optional) makes the token's `aud` mandatory |
 | `VEYRON_PUBLIC_HOST` | Public hostname used by the HTTP-to-HTTPS redirect listener (with `--tls`); the `Host` header is then ignored |
 | `VEYRON_IMAGE_STORE_MAX_BYTES` | Size cap for one image-store upload or capture (default 64 GiB; `0` disables the cap). Larger uploads answer `413 UPLOAD_TOO_LARGE` |
-| `VEYRON_KUBEVIRT_WS_INSECURE_TLS` | `1` skips verification of the Kubernetes API certificate on the legacy KubeVirt VNC/serial proxy (verified against the cluster CA by default) |
 | `VEYRON_CORS_ORIGINS` | Comma-separated extra origins. Unset means same-origin only |
-| `VEYRON_VM_BACKEND` | Unset, `auto` or `kairon`: Kairon. `kubevirt`: legacy |
 | `VEYRON_WS_METRICS_MAX` | Concurrent `/ws/metrics` streams (default 64); further upgrades answer `503` |
 | `VEYRON_HTTP_REQUEST_TIMEOUT_SECS` | Per-request timeout for ordinary routes (default 30) |
 | `VEYRON_ALLOW_PUBLIC_RDP` | `1` lets `PUT /vms/:ns/:name/rdp-expose` publish RDP on a NodePort or LoadBalancer (refused with `403` otherwise) |
@@ -102,9 +100,6 @@ Settings come from the environment (the same variables the manifests set):
 
 Needs a reachable Kubernetes API and, for VM routes, Kairon's CRDs (see [Kairon settings](#kairon-settings)).
 Only the in-cluster Deployment (sections below) comes with the image-store volume and the relay Secret wired up.
-
-The `veyron` CLI's VM commands (`create`, `list`, `start`, ...) manage KubeVirt `VirtualMachine`s only in
-v0.6.0; they do not manage Kairon Machines.
 
 ## 1. Remote deploy script (fastest)
 
@@ -140,7 +135,6 @@ Useful environment variables:
 | `VEYRON_DEPLOY_NO_CACHE=1` | Clean image rebuild |
 | `VEYRON_SKIP_GUESTKIT_PREP=1` | Skip re-syncing the GuestKit build context |
 | `VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP=1` | Don't apply the Cilium egress policies |
-| `VEYRON_INSTALL_CDI=1` | Install CDI too (legacy KubeVirt only; Kairon needs none; without it the CDI step is skipped, and `VEYRON_SKIP_CDI=1` skips it even then) |
 | `DEPLOY_SSH_TIMEOUT`, `DEPLOY_SSH_PORT` | SSH settings |
 
 The API serves HTTPS on `hostPort` 5151 and NodePort 30151 with a self-signed certificate made by an
@@ -157,14 +151,14 @@ VEYRON_API_KEY=... ./scripts/test-ai-remote.sh <host>        # Veyron AI end-to-
 On an existing cluster, `scripts/cluster/adapt-existing-cluster.sh` reports what Veyron needs
 (dry run by default). `--apply` fixes it in place, including two settings that are easy to miss:
 
-- **Cilium socket LB `hostns-only`**: without it, legacy KubeVirt guests can't reach cluster DNS, so guest
+- **Cilium socket LB `hostns-only`**: without it, guests can't reach cluster DNS, so guest
   agents never connect and sandboxes never become ready. Restarts the Cilium DaemonSet.
 - **Terminated-pod GC threshold** (1000): the k3s default of 12500 lets dead pods pile up and fill
   the disk. Restarts k3s.
 
 ## Kairon settings
 
-Veyron runs VMs on Kairon. It needs no KubeVirt and no CDI, but it does need:
+Veyron runs VMs on Kairon (FluxVM/QEMU runtime). It needs:
 
 - **The kairon-node relay** for consoles, guest exec, logs and VM-state snapshots. Put
   `VEYRON_KAIRON_NODE_URL` (for example `http://{node_ip}:8090`) and `KAIRON_NODE_CONSOLE_TOKEN` in
@@ -191,9 +185,6 @@ Veyron runs VMs on Kairon. It needs no KubeVirt and no CDI, but it does need:
   FluxVM's `allowed_image_dirs`, or seeding fails with a read-only filesystem error.
 - **Kairon with `MachineImage` and install-media support** (current Kairon and FluxVM `main`) for the
   image catalog, ISO installs and PVC root disks.
-
-`VEYRON_VM_BACKEND` defaults to Kairon. Set `kubevirt` only to keep managing an existing KubeVirt
-cluster; Veyron never switches to it on its own.
 
 ## 2. Helm
 
@@ -349,7 +340,7 @@ set; `*` in `VEYRON_CORS_ORIGINS` (it is not a wildcard); a global rate limit (`
 `api.rate_limit`) that is `0` (disabled), under 10 requests per minute per client or over 60000
 (effectively unlimited); an unsigned plan webhook; risk-lowering flags that are on; and
 a missing kubeconfig outside a cluster. Secret values are never printed. It is the configuration counterpart of
-`veyron doctor`, which checks the cluster connection and KubeVirt. Findings are `ok`, `warn` or `fail`.
+`veyron doctor`, which checks the cluster connection. Findings are `ok`, `warn` or `fail`.
 
 ## Client tarball
 

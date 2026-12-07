@@ -25,7 +25,7 @@
 # Requires on THIS machine: docker or podman (to build/push), helm 3.12+, a kubeconfig
 # pointed at your target cluster. Nothing else from the Veyron source tree is needed.
 #
-# Cluster prerequisites (KubeVirt, CDI, Cilium) are a separate step — run
+# Cluster prerequisites (Kairon, Cilium) are a separate step — run
 # ./install-cluster.sh first if you haven't already (see QUICKSTART.txt).
 set -euo pipefail
 
@@ -65,11 +65,10 @@ if [ -z "${REGISTRY}" ]; then
     exit 1
 fi
 
-# virtctl/guestkit are optional in the bundle — the Dockerfile COPYs need them to exist;
-# empty placeholders are harmless unless you use virtctl console passthrough or in-guest
-# agent auto-install.
-touch -a virtctl guestkit
-chmod +x virtctl guestkit 2>/dev/null || true
+# guestkit is optional in the bundle — the Dockerfile COPY needs it to exist;
+# an empty placeholder is harmless unless you use in-guest agent auto-install.
+touch -a guestkit
+chmod +x guestkit 2>/dev/null || true
 
 BUILDER=""
 if command -v docker &>/dev/null; then

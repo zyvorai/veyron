@@ -25,7 +25,7 @@ flowchart LR
 |---|---|
 | **Console** (`frontend/`) | Vite + React app served at `/console`, embedded in the binary. Light and dark themes in the Zyvor design system. |
 | **API** (`src/api/`) | Axum over TLS. Auth (API keys, local accounts, JWT, OIDC), role checks per route, rate limiting, WebSocket console proxy. |
-| **CLI** (`src/cli/`, `src/handlers/`) | `veyron api-serve` (the API and console), `veyron mcp` (stdio bridge to `/mcp`), and VM commands (`create`, `list`, `start`, `snapshot-*`, `deploy`, `generate`, `tui`) that use your kubeconfig. In v0.6.0 the VM commands act on KubeVirt `VirtualMachine`s directly and do not go through the Kairon backend; the arrow from the CLI to the Kubernetes API in the diagram applies to KubeVirt only. |
+| **CLI** (`src/cli/`, `src/handlers/`) | `veyron api-serve` (the API and console), `veyron mcp` (stdio bridge to `/mcp`), and VM commands (`create`, `list`, `start`, `snapshot-*`, `deploy`, `generate`, `tui`) that use your kubeconfig. |
 | **Kairon** | The VM engine. A `Machine` is desired state; `kairon-controller` places it and `kairon-node` runs it on FluxVM. |
 
 ## The console
@@ -64,17 +64,13 @@ pretending to work.
 
 ### Choosing the backend
 
-Kairon serves the VM API. Veyron never falls back to KubeVirt on its own: only an explicit
-`VEYRON_VM_BACKEND=kubevirt` brings the legacy path back. On Kairon, routes that only make sense
-for KubeVirt, CDI or the old operator (CDI image upload, `/vmis`, DR export, drift and so on)
-answer `501` with the code `KUBEVIRT_ONLY`.
+Kairon serves the VM API; KubeVirt and CDI support has been removed.
 
 Migrated VMs come in through `POST /api/v1/imports`: h2kvm (`--deploy-kairon`) or the console's
 import form hands Veyron a disk URL and its SHA-256, and Veyron creates a Machine that boots it. The relay URL
-and token go in an optional `veyron-kairon` Secret (`VEYRON_VM_BACKEND`,
-`VEYRON_KAIRON_NODE_URL`, `KAIRON_NODE_CONSOLE_TOKEN`), which the deployment loads if present.
+and token go in an optional `veyron-kairon` Secret (`VEYRON_KAIRON_NODE_URL`, `KAIRON_NODE_CONSOLE_TOKEN`), which the deployment loads if present.
 
-Images replace CDI. Uploads (`PUT /api/v1/image-store/:name`) stream into a content-addressed store
+Images come from Kairon's catalog. Uploads (`PUT /api/v1/image-store/:name`) stream into a content-addressed store
 on the `veyron-image-store` PVC; `POST /api/v1/machine-images` publishes an upload, or any URL plus
 SHA-256, as a cluster-scoped Kairon `MachineImage`. A VM names the image (`image`) or an ISO
 (`iso`), kairon-controller pins its source and digest before scheduling, and kairon-node downloads

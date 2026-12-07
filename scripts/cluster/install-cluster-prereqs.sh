@@ -19,8 +19,6 @@
 #   V9S_SKIP_MULTUS
 #   V9S_SKIP_METRICS_SERVER
 #   V9S_SKIP_SNAPSHOT_CONTROLLER
-#   V9S_SKIP_KUBEVIRT
-#   V9S_SKIP_CDI
 #   V9S_SKIP_ROOK_CEPH
 #   V9S_SKIP_PROMETHEUS      Skip Prometheus even when V9S_INSTALL_PROMETHEUS=1
 #   V9S_SKIP_METALLB
@@ -30,8 +28,6 @@
 #
 # Versions (override via env):
 #   V9S_CILIUM_CHART_VERSION    (default: see cluster/versions.env)  Helm chart for Cilium CNI
-#   V9S_KUBEVIRT_VERSION        (default: see cluster/versions.env)
-#   V9S_CDI_VERSION             (default: see cluster/versions.env)
 #   V9S_SNAPSHOTTER_VERSION     external-snapshotter git ref
 #   V9S_METRICS_SERVER_MANIFEST components.yaml URL
 #   V9S_MULTUS_MANIFEST_URL     (default: multus-cni thick DaemonSet, version from cluster/versions.env)
@@ -67,8 +63,6 @@ source "${SCRIPT_DIR}/versions.env"
 
 CILIUM_CHART_VERSION="${V9S_CILIUM_CHART_VERSION:-${CILIUM_CHART_VERSION}}"
 CILIUM_K3S_VALUES="${V9S_CILIUM_K3S_VALUES:-${SCRIPT_DIR}/cilium-k3s-values.yaml}"
-KUBEVIRT_VERSION="${V9S_KUBEVIRT_VERSION:-${KUBEVIRT_VERSION}}"
-CDI_VERSION="${V9S_CDI_VERSION:-${CDI_VERSION}}"
 SNAPSHOTTER_REF="${V9S_SNAPSHOTTER_VERSION:-${SNAPSHOTTER_VERSION}}"
 METRICS_SERVER_URL="${V9S_METRICS_SERVER_MANIFEST:-https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml}"
 
@@ -127,7 +121,7 @@ install_cilium() {
     info "Cilium installed"
 }
 
-# When Cilium is already present, align routing/masquerade (pod SNAT) for KubeVirt guest internet.
+# When Cilium is already present, align routing/masquerade (pod SNAT) for FluxVM guest internet.
 ensure_cilium_pod_egress() {
     should_skip V9S_SKIP_CILIUM && return 0
     if ! kubectl get crd ciliumnetworkpolicies.cilium.io >/dev/null 2>&1; then
@@ -199,53 +193,14 @@ install_snapshot_controller() {
     info "VolumeSnapshot API ready"
 }
 
-install_kubevirt() {
-    should_skip V9S_SKIP_KUBEVIRT && { info "skip KubeVirt (V9S_SKIP_KUBEVIRT)"; return 0; }
-    if kubectl get crd kubevirts.kubevirt.io >/dev/null 2>&1; then
-        info "KubeVirt CRD already present"
+# Kairon (control plane) + FluxVM (runtime) are installed by scripts/install.sh, not here. This only
+# reports whether the prerequisites Veyron needs are already on the cluster.
+check_kairon() {
+    if kubectl get crd machines.kairon.zyvor.dev >/dev/null 2>&1; then
+        info "Kairon Machine CRD present"
     else
-        step "KubeVirt operator (${KUBEVIRT_VERSION})"
-        kubectl apply -f "https://github.com/kubevirt/kubevirt/releases/download/${KUBEVIRT_VERSION}/kubevirt-operator.yaml"
+        warn "Kairon Machine CRD (machines.kairon.zyvor.dev) not found — install Kairon (scripts/install.sh) before creating machines"
     fi
-    if ! kubectl get kubevirt kubevirt -n kubevirt >/dev/null 2>&1; then
-        step "KubeVirt CR"
-        kubectl apply -f "https://github.com/kubevirt/kubevirt/releases/download/${KUBEVIRT_VERSION}/kubevirt-cr.yaml"
-    fi
-    step "waiting for KubeVirt (this may take several minutes)"
-    local i
-    for i in $(seq 1 120); do
-        local phase
-        phase=$(kubectl get kubevirt kubevirt -n kubevirt -o jsonpath='{.status.phase}' 2>/dev/null || true)
-        if [ "$phase" = "Deployed" ]; then
-            info "KubeVirt Deployed"
-            return 0
-        fi
-        sleep 5
-    done
-    warn "KubeVirt did not report Deployed in time — check: kubectl get kubevirt -n kubevirt"
-}
-
-install_cdi() {
-    should_skip V9S_SKIP_CDI && { info "skip CDI (V9S_SKIP_CDI)"; return 0; }
-    if kubectl get crd cdis.cdi.kubevirt.io >/dev/null 2>&1; then
-        info "CDI CRD already present"
-    else
-        step "CDI operator (${CDI_VERSION})"
-        kubectl apply -f "https://github.com/kubevirt/containerized-data-importer/releases/download/${CDI_VERSION}/cdi-operator.yaml"
-    fi
-    if ! kubectl get cdi cdi >/dev/null 2>&1; then
-        kubectl apply -f "https://github.com/kubevirt/containerized-data-importer/releases/download/${CDI_VERSION}/cdi-cr.yaml"
-    fi
-    step "waiting for CDI (up to 5m)"
-    local _i
-    for _i in $(seq 1 60); do
-        if kubectl get cdi cdi -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null | grep -qE 'True|true'; then
-            info "CDI Available"
-            return 0
-        fi
-        sleep 5
-    done
-    warn "CDI availability not confirmed — check: kubectl get cdi, kubectl get pods -n cdi"
 }
 
 install_rook_ceph() {
@@ -375,24 +330,6 @@ YAML
     fi
 }
 
-install_gpu_passthrough() {
-    echo ""
-    if ! should_install V9S_INSTALL_GPU_PASSTHROUGH; then
-        info "skip GPU passthrough (set V9S_INSTALL_GPU_PASSTHROUGH=1; nodes need prepare-gpu-node.sh first)"
-        return
-    fi
-    # Delegates to the dedicated script so the single-entry-point UX and the
-    # standalone flow share one implementation. --apply: this installer only
-    # runs when the operator explicitly opted in.
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if [[ -x "${script_dir}/enable-gpu-passthrough.sh" ]]; then
-        "${script_dir}/enable-gpu-passthrough.sh" --apply
-    else
-        info "enable-gpu-passthrough.sh not found next to this script — skipping"
-    fi
-}
-
 main() {
     preflight
     install_cilium
@@ -400,14 +337,12 @@ main() {
     install_multus
     install_metrics_server
     install_snapshot_controller
-    install_kubevirt
-    install_cdi
+    check_kairon
     install_rook_ceph
     install_prometheus
     install_metallb
-    install_gpu_passthrough
     echo ""
-    info "Done. metrics-server: on by default (V9S_INSTALL_METRICS_SERVER=0 or V9S_SKIP_METRICS_SERVER=1 to skip). Optional: V9S_INSTALL_MULTUS, V9S_INSTALL_SNAPSHOT_CONTROLLER, V9S_INSTALL_ROOK_CEPH, V9S_INSTALL_METALLB, V9S_INSTALL_PROMETHEUS, V9S_INSTALL_GPU_PASSTHROUGH."
+    info "Done. metrics-server: on by default (V9S_INSTALL_METRICS_SERVER=0 or V9S_SKIP_METRICS_SERVER=1 to skip). Optional: V9S_INSTALL_MULTUS, V9S_INSTALL_SNAPSHOT_CONTROLLER, V9S_INSTALL_ROOK_CEPH, V9S_INSTALL_METALLB, V9S_INSTALL_PROMETHEUS."
 }
 
 main "$@"

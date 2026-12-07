@@ -36,50 +36,6 @@ kind: ClusterRole
 metadata:
   name: veyron
 rules:
-  # KubeVirt VMs and VMIs
-  - apiGroups: ["kubevirt.io"]
-    resources: ["virtualmachines", "virtualmachineinstances"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["kubevirt.io"]
-    resources: ["virtualmachineinstancemigrations"]
-    verbs: ["get", "list", "watch", "create", "delete"]
-  # KubeVirt operator CR — read version + trigger imageTag upgrade
-  - apiGroups: ["kubevirt.io"]
-    resources: ["kubevirts"]
-    verbs: ["get", "list", "watch", "patch", "update"]
-  # KubeVirt subresources (VNC/console, lifecycle, align with operator virtctl-style APIs)
-  - apiGroups: ["subresources.kubevirt.io"]
-    resources:
-      - "virtualmachineinstances/vnc"
-      - "virtualmachineinstances/console"
-      - "virtualmachines/start"
-      - "virtualmachines/stop"
-      - "virtualmachines/restart"
-      - "virtualmachines/migrate"
-    verbs: ["get", "update", "patch"]
-  - apiGroups: ["subresources.kubevirt.io"]
-    resources: ["virtualmachineinstances/pause", "virtualmachineinstances/unpause"]
-    verbs: ["update", "patch"]
-  - apiGroups: ["subresources.kubevirt.io"]
-    resources:
-      - "virtualmachineinstances/guest-exec"
-    verbs: ["get", "create", "update"]
-  - apiGroups: ["subresources.kubevirt.io"]
-    resources:
-      - "virtualmachineinstances/guest-exec-status"
-    verbs: ["get"]
-  # Volume hotplug/hotremove (virtctl addvolume/removevolume act on the VMI,
-  # not the VM, even though the CLI takes the VM name) — reproduced live:
-  # "cannot update resource virtualmachineinstances/addvolume" without this.
-  - apiGroups: ["subresources.kubevirt.io"]
-    resources:
-      - "virtualmachineinstances/addvolume"
-      - "virtualmachineinstances/removevolume"
-    verbs: ["update"]
-  # Snapshots
-  - apiGroups: ["snapshot.kubevirt.io"]
-    resources: ["virtualmachinesnapshots", "virtualmachinesnapshotcontents", "virtualmachinerestores"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Veyron CRDs (veyron.io — unchanged)
   - apiGroups: ["veyron.io"]
     resources: ["veyronvms", "veyronblueprints", "veyronpolicies", "veyroninsights", "veyronactions", "vmtemplates", "vmprofiles"]
@@ -154,17 +110,6 @@ rules:
   - apiGroups: ["velero.io"]
     resources: ["backupstoragelocations", "schedules", "volumesnapshotlocations"]
     verbs: ["get", "list", "watch"]
-  # CDI (DataVolume / import / upload — full verbs for GitOps-style API use)
-  - apiGroups: ["cdi.kubevirt.io"]
-    resources: ["*"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["upload.cdi.kubevirt.io"]
-    resources: ["*"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # KubeVirt instance types / preferences (VM specs may reference these)
-  - apiGroups: ["instancetype.kubevirt.io"]
-    resources: ["*"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Multus / NADs
   - apiGroups: ["k8s.cni.cncf.io"]
     resources: ["network-attachment-definitions"]
@@ -185,7 +130,7 @@ rules:
   - apiGroups: ["cilium.io"]
     resources: ["*"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # Kairon Machines (VEYRON_VM_BACKEND unset/auto/kairon)
+  # Kairon Machines
   - apiGroups: ["kairon.zyvor.dev"]
     resources: ["*"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -205,11 +150,6 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets"]
     verbs: ["get", "list", "watch"]
-  # Health "Fix it": remove only the unused veyron-operator Deployment (when KubeVirt is absent)
-  - apiGroups: ["apps"]
-    resources: ["deployments"]
-    resourceNames: ["veyron-operator"]
-    verbs: ["delete"]
   # Autoscaling
   - apiGroups: ["autoscaling"]
     resources: ["horizontalpodautoscalers"]
@@ -218,10 +158,6 @@ rules:
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
     verbs: ["get", "list", "watch"]
-  # KubeVirt cluster MigrationPolicy CRs (API: /api/v1/kubevirt/migration-policies)
-  - apiGroups: ["migrations.kubevirt.io"]
-    resources: ["migrationpolicies"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # Metrics Server (VM live metrics via PodMetrics)
   - apiGroups: ["metrics.k8s.io"]
     resources: ["pods", "nodes"]

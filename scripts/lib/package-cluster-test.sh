@@ -36,39 +36,29 @@ if ! kubectl cluster-info >/dev/null 2>&1; then
 fi
 pkg_ok "kubectl → API server"
 
-if kubectl get crd virtualmachines.kubevirt.io >/dev/null 2>&1; then
-  pkg_ok "KubeVirt CRD"
-  phase=$(kubectl get kubevirt kubevirt -n kubevirt -o jsonpath='{.status.phase}' 2>/dev/null || true)
-  if [[ "${phase}" == "Deployed" ]]; then
-    pkg_ok "KubeVirt phase=Deployed"
-  else
-    pkg_warn "KubeVirt phase=${phase:-unknown} — run ./install-cluster.sh or wait"
-  fi
+if kubectl get crd machines.kairon.zyvor.dev >/dev/null 2>&1; then
+  pkg_ok "Kairon Machine CRD"
 else
-  pkg_fail "KubeVirt missing — ./install-cluster.sh"
+  pkg_fail "Kairon missing (machines.kairon.zyvor.dev CRD) — install Kairon first"
 fi
 
-if kubectl get crd datavolumes.cdi.kubevirt.io >/dev/null 2>&1; then
-  pkg_ok "CDI DataVolume CRD"
-  if kubectl get cdi cdi -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null | grep -qi true; then
-    pkg_ok "CDI Available"
-  else
-    pkg_warn "CDI not yet Available"
-  fi
+ready=$(kubectl -n kairon-system get deploy kairon-controller -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+if [[ "${ready:-0}" -ge 1 ]]; then
+  pkg_ok "kairon-controller ready"
 else
-  pkg_warn "CDI not installed (optional for basic VMs)"
-  pkg_detail "Install: ./install-cluster.sh or ${ENV_PREFIX}_SKIP_CDI=1"
+  pkg_warn "kairon-controller not ready — kubectl -n kairon-system get deploy kairon-controller"
+fi
+
+want=$(kubectl -n kairon-system get ds kairon-node -o jsonpath='{.status.desiredNumberScheduled}' 2>/dev/null || true)
+have=$(kubectl -n kairon-system get ds kairon-node -o jsonpath='{.status.numberReady}' 2>/dev/null || true)
+if [[ "${want:-0}" -ge 1 && "${have:-0}" -ge "${want:-0}" ]]; then
+  pkg_ok "kairon-node DaemonSet ready (${have}/${want})"
+else
+  pkg_warn "kairon-node DaemonSet not ready (${have:-0}/${want:-0})"
 fi
 
 if kubectl get crd ciliumnetworkpolicies.cilium.io >/dev/null 2>&1; then
   pkg_ok "Cilium CRDs"
-  if kubectl get crd ciliumclusterwidenetworkpolicies.cilium.io >/dev/null 2>&1; then
-    if kubectl get ciliumclusterwidenetworkpolicy allow-kubevirt-virt-launcher-egress >/dev/null 2>&1; then
-      pkg_ok "virt-launcher egress CCNP"
-    else
-      pkg_warn "CCNP missing — VM internet may fail: ./apply-cluster-network.sh"
-    fi
-  fi
 else
   pkg_skip "Cilium not detected (non-Cilium CNI)"
 fi

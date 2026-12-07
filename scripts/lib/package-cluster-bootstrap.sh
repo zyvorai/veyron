@@ -45,15 +45,9 @@ _apply() {
 for y in \
   "${BOOT}/cilium-app-egress.yaml" \
   "${BOOT}/cilium-veyron-egress.yaml" \
-  "${BOOT}/v9s-cilium-egress.yaml" \
-  "${BOOT}/kubevirt-cilium-egress.yaml"; do
+  "${BOOT}/v9s-cilium-egress.yaml"; do
   _apply "${y}"
 done
-
-if kubectl get crd ciliumclusterwidenetworkpolicies.cilium.io >/dev/null 2>&1; then
-  _apply "${BOOT}/cilium-kubevirt-virt-launcher-clusterwide-egress.yaml"
-  _apply "${BOOT}/kubevirt-virt-launcher-clusterwide-egress.yaml"
-fi
 
 echo "  Done. Per-VM internet: use ${PRODUCT:-product} API/UI after VMs are running."
 echo "  Test: ./test-cluster.sh"

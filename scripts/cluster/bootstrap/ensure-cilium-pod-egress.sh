@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Idempotent: ensure Cilium SNAT/masquerade works so pods (and KubeVirt guests) reach the internet.
+# Idempotent: ensure Cilium SNAT/masquerade works so pods (and VM guests) reach the internet.
 # Fixes clusters where CILIUM_POST_nat is empty and packets leave with 10.0.0.x source IPs.
 set -euo pipefail
 

@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Removed
+
+- **KubeVirt and CDI support.** Veyron is Kairon-only: VMs are Kairon `Machine`s on the FluxVM
+  runtime. `VEYRON_VM_BACKEND=kubevirt`, the CDI image routes and the KubeVirt-based monitoring
+  rules and dashboard panels are gone. Older entries below describe the releases that still had
+  the legacy path.
+
 ## [0.6.1] - 2026-12-07
 
 ### Changed

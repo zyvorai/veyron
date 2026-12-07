@@ -3,7 +3,7 @@
 # package-binary-remote.sh — Build Veyron on a remote Linux host and tarball it
 # ============================================================================
 # Minimal rsync (no node_modules), podman/docker build via Dockerfile, extract
-# static linux/amd64 binary (+ virtctl), produce .tar.gz + .sha256 for clients.
+# static linux/amd64 binary, produce .tar.gz + .sha256 for clients.
 #
 # Usage:
 #   ./scripts/package-binary-remote.sh <host> [user] [--fetch] [--reuse-image]
@@ -11,7 +11,6 @@
 # Options:
 #   --fetch        Copy the tarball to ./dist/ on your laptop after build
 #   --reuse-image  Skip podman build if the package image tag already exists
-#   --no-virtctl   Omit virtctl from the tarball (smaller)
 #   --trial        30-day evaluation build (--features trial) with a bundled signed
 #                  trial.token — see docs/deploy.md. Produces a distinctly named
 #                  veyron-<ver>-trial-linux-amd64.tar.gz, never overwrites the regular
@@ -44,7 +43,6 @@ source "${SCRIPT_DIR}/lib/deploy-ssh.sh"
 
 FETCH=false
 REUSE_IMAGE=false
-INCLUDE_VIRTCTL=true
 SKIP_DEPS=false
 TRIAL_BUILD=false
 TRIAL_TOKEN_FILE=""
@@ -54,7 +52,6 @@ for arg in "$@"; do
     case "$arg" in
         --fetch) FETCH=true ;;
         --reuse-image) REUSE_IMAGE=true ;;
-        --no-virtctl) INCLUDE_VIRTCTL=false ;;
         --skip-deps) SKIP_DEPS=true ;;
         --trial) TRIAL_BUILD=true ;;
         --trial-token=*) TRIAL_TOKEN_FILE="${arg#--trial-token=}" ;;
@@ -107,7 +104,6 @@ LOCAL_DIST="${REPO_DIR}/dist"
 RSYNC_EXCLUDES=(
     --exclude='target/'
     --exclude='.git/'
-    --exclude='operator/bin/'
     --exclude='e2e/node_modules/'
     --exclude='*.qcow2'
     --exclude='*.vmdk'
@@ -175,7 +171,7 @@ if $REUSE_IMAGE; then
 fi
 
 if $BUILD_NEEDED; then
-    BUILD_ARGS="--build-arg VIRTCTL_VERSION=$(bash -c 'source "$1" && echo "$KUBEVIRT_VERSION"' _ "${SCRIPT_DIR}/cluster/versions.env")"
+    BUILD_ARGS=""
     $TRIAL_BUILD && BUILD_ARGS="${BUILD_ARGS} --build-arg VEYRON_EXTRA_FEATURES=trial"
     BUILD_CMD="cd '${BUILD_DIR}' && ${CTR_BUILD} build ${BUILD_ARGS} -t '${IMAGE_TAG}' ."
     if [[ "${CTR_BUILD}" = "docker" ]]; then
@@ -193,7 +189,6 @@ set -euo pipefail
 OUT_DIR='${OUT_DIR}'
 BUILD_DIR='${BUILD_DIR}'
 IMAGE_TAG='${IMAGE_TAG}'
-INCLUDE_VIRTCTL='${INCLUDE_VIRTCTL}'
 ARTIFACT='${ARTIFACT}'
 VERSION='${VERSION}'
 CTR='${CTR_BUILD}'
@@ -203,12 +198,8 @@ mkdir -p "\${OUT_DIR}/\${ARTIFACT}"
 \${CTR} create --name veyron-package-extract "\${IMAGE_TAG}" >/dev/null
 \${CTR} cp veyron-package-extract:/usr/local/bin/veyron "\${OUT_DIR}/\${ARTIFACT}/veyron"
 chmod +x "\${OUT_DIR}/\${ARTIFACT}/veyron"
-if [[ "\${INCLUDE_VIRTCTL}" == "true" ]]; then
-  \${CTR} cp veyron-package-extract:/usr/local/bin/virtctl "\${OUT_DIR}/\${ARTIFACT}/virtctl" 2>/dev/null || true
-  chmod +x "\${OUT_DIR}/\${ARTIFACT}/virtctl" 2>/dev/null || true
-fi
 # In-guest agent binary (per-VM auto-install) — the image has it at /usr/local/bin/guestkit
-# alongside veyron/virtctl, but nothing extracted it into the bundle until now.
+# alongside veyron, but nothing extracted it into the bundle until now.
 \${CTR} cp veyron-package-extract:/usr/local/bin/guestkit "\${OUT_DIR}/\${ARTIFACT}/guestkit" 2>/dev/null || true
 chmod +x "\${OUT_DIR}/\${ARTIFACT}/guestkit" 2>/dev/null || true
 \${CTR} rm -f veyron-package-extract >/dev/null
@@ -284,7 +275,7 @@ Veyron — install guide
 
 CLUSTER FIRST (once per cluster — needs kubectl + admin kubeconfig)
   export KUBECONFIG=/path/to/kubeconfig
-  ./install-cluster.sh              # Cilium + KubeVirt + CDI (see CLUSTER_SETUP.txt for flags)
+  ./install-cluster.sh              # Cilium + metrics-server (Kairon: see CLUSTER_SETUP.txt)
   # Deploy Veyron in-cluster (builds an image from this bundle's own binaries — no
   # source tree, no compile step — then helm upgrade --install ./chart):
   ./install-to-kubernetes.sh --registry <your-registry>/veyron --push
@@ -313,9 +304,9 @@ Veyron ${VERSION} — Linux amd64 client bundle
 START: cat START_HERE.txt  |  full help: cat HELP.txt
 
 WHAT IS IN THIS ARCHIVE
-  veyron, virtctl (optional), guestkit (optional in-guest agent)
+  veyron, guestkit (optional in-guest agent)
   install.sh / uninstall.sh     Client on this machine
-  install-cluster.sh            Cluster: Cilium + KubeVirt + CDI (kubectl admin)
+  install-cluster.sh            Cluster: Cilium + metrics-server (kubectl admin)
   chart/, Dockerfile, install-to-kubernetes.sh   Kubernetes deploy path
   apply-cluster-network.sh      Cilium egress bootstrap
   test-cluster.sh / test-package.sh
@@ -324,8 +315,7 @@ WHAT IS IN THIS ARCHIVE
   cluster/                      Prereq installer + bootstrap YAML
 
 WHAT MUST EXIST (read PREREQUISITES.txt)
-  - Kubernetes + KubeVirt (Deployed) + kubeconfig with VM RBAC
-  - CDI recommended (DataVolumes); skip with VEYRON_SKIP_CDI=1
+  - Kubernetes + Kairon (machines.kairon.zyvor.dev CRD, kairon-controller and kairon-node ready) + kubeconfig with VM RBAC
   - Cilium: only if your CNI is Cilium — then run apply-cluster-network.sh
   - Veyron deployed IN the cluster — via install-to-kubernetes.sh (this tarball), or
     the standalone client process below
@@ -335,9 +325,9 @@ ORDER: install-cluster.sh → install-to-kubernetes.sh → apply-cluster-network
       (standalone alternative: install.sh → veyron.env → test-cluster.sh → api-serve)
 
 CLUSTER FLAGS (also V9S_* aliases — see CLUSTER_SETUP.txt)
-  VEYRON_SKIP_CILIUM=1  VEYRON_SKIP_CDI=1  VEYRON_SKIP_KUBEVIRT=1
+  VEYRON_SKIP_CILIUM=1
   VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP=1
-  VEYRON_KUBEVIRT_VERSION / VEYRON_CDI_VERSION / VEYRON_CILIUM_CHART_VERSION
+  VEYRON_CILIUM_CHART_VERSION
 
 CLIENT
   ./install.sh && nano veyron.env && ./veyron api-serve --host 0.0.0.0 --port 5151

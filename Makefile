@@ -59,10 +59,9 @@ helm-monitoring-validate: ## Validate veyron-monitoring Helm chart (template)
 	helm template veyron-monitoring-ci charts/veyron-monitoring -n monitoring >/dev/null
 	@echo "helm template veyron-monitoring: OK"
 
-helm-veyron-validate: ## Validate veyron + veyron-operator Helm charts (template)
+helm-veyron-validate: ## Validate the veyron Helm chart (template)
 	helm template veyron-ci charts/veyron -n veyron-system >/dev/null
-	helm template veyron-operator-ci charts/veyron-operator -n veyron-system >/dev/null
-	@echo "helm template veyron + veyron-operator: OK"
+	@echo "helm template veyron: OK"
 
 docker: ## Build Docker image
 	./scripts/build-deploy.sh docker
@@ -100,44 +99,4 @@ catalog-check: catalog-generate ## Regenerate catalog; fail if operator/config/c
 	  exit 1; \
 	fi
 
-# ============================================================================
-# Operator targets (Go)
-# ============================================================================
-
-operator-build: ## Build Go operator binary
-	cd operator && go build -o bin/manager main.go
-
-operator-test: ## Run operator tests
-	cd operator && go test ./... -v
-
-operator-fmt: ## Format operator code
-	cd operator && go fmt ./...
-
-operator-vet: ## Run go vet on operator
-	cd operator && go vet ./...
-
-operator-docker: ## Build operator Docker image
-	docker build -t ghcr.io/zyvorai/veyron-operator:latest -f operator/Dockerfile operator/
-
-operator-install: ## Install CRDs into cluster
-	kubectl apply -f operator/config/crd/bases/
-
-operator-uninstall: ## Remove CRDs from cluster
-	kubectl delete -f operator/config/crd/bases/
-
-operator-deploy: operator-install ## Deploy operator + CRDs to cluster
-	kubectl apply -f operator/config/rbac/
-	kubectl apply -f operator/config/manager/
-
-operator-undeploy: ## Remove operator from cluster
-	kubectl delete -f operator/config/manager/ || true
-	kubectl delete -f operator/config/rbac/ || true
-	kubectl delete -f operator/config/crd/bases/ || true
-
-operator-samples: ## Deploy sample CRs
-	kubectl apply -f operator/config/samples/
-
-nats-deploy: ## Deploy NATS event bus
-	kubectl apply -f operator/config/nats/
-
-ci-all: ci operator-vet operator-test ## Full CI for Rust + Go
+ci-all: ci ## Full CI

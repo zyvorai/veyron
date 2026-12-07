@@ -39,10 +39,6 @@ def main():
     ap.add_argument("--md-out", required=True)
     ap.add_argument("--host", default="")
     ap.add_argument("--nodes", default="0")
-    ap.add_argument("--kubevirt", default="")
-    ap.add_argument("--kubevirt-baseline", default="")
-    ap.add_argument("--cdi", default="")
-    ap.add_argument("--cdi-baseline", default="")
     ap.add_argument("--ceph", default="")
     ap.add_argument("--tls", default="")
     ap.add_argument("--p1-passed", default="0")
@@ -86,10 +82,6 @@ def main():
         "cluster": {
             "host": args.host,
             "node_count": _int(args.nodes),
-            "kubevirt_version": args.kubevirt,
-            "kubevirt_baseline": args.kubevirt_baseline,
-            "cdi_version": args.cdi,
-            "cdi_baseline": args.cdi_baseline,
             "ceph_health": args.ceph,
             "tls_issuer": args.tls,
         },
@@ -126,10 +118,6 @@ def main():
     lines.append("|---|---|")
     lines.append(f"| Host | `{args.host}` |")
     lines.append(f"| Nodes | {args.nodes} |")
-    lines.append(f"| KubeVirt | {args.kubevirt or '?'} "
-                 f"{_drift(args.kubevirt, args.kubevirt_baseline)} |")
-    lines.append(f"| CDI | {args.cdi or '?'} "
-                 f"{_drift(args.cdi, args.cdi_baseline)} |")
     lines.append(f"| Ceph | {args.ceph or 'unknown'} |")
     lines.append(f"| TLS issuer | {args.tls or 'unknown'} |")
     lines.append(f"| P1 acceptance gate | {'passed' if p1_passed else 'FAILED'} |")
@@ -193,12 +181,6 @@ def _int(s):
         return int(s)
     except (TypeError, ValueError):
         return 0
-
-
-def _drift(got, baseline):
-    if not baseline or not got:
-        return ""
-    return "✓" if got == baseline else f"⚠️ drift (baseline {baseline})"
 
 
 if __name__ == "__main__":

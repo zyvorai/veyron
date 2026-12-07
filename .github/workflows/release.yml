@@ -158,12 +158,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract versions
+      - name: Extract version
         id: version
-        run: |
-          source scripts/cluster/versions.env
-          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          echo "kubevirt=${KUBEVIRT_VERSION}" >> "$GITHUB_OUTPUT"
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -173,7 +170,6 @@ jobs:
         with:
           context: .
           push: true
-          build-args: VIRTCTL_VERSION=${{ steps.version.outputs.kubevirt }}
           sbom: true
           provenance: mode=max
           # A pre-release tag (v1.2.3-rc.1) never moves `latest`.

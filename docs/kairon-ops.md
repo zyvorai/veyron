@@ -1,7 +1,6 @@
 # Kairon / FluxVM operations
 
-Routes available when the VM backend is Kairon (the default). On KubeVirt they answer
-`501`. Every route lives under `/api/v1`; roles follow `src/api/auth_context.rs`
+Kairon routes. Every route lives under `/api/v1`; roles follow `src/api/auth_context.rs`
 (GET = read-only unless noted).
 
 ## Through the kairon-node relay

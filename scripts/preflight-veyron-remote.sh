@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 #
 # Customer-site readiness preflight for a DEPLOYED Veyron API. Reports which
-# Day-2 operations the target cluster actually supports (KubeVirt feature gates
-# + installed components), flags dev-grade security defaults, and runs the HTTPS
+# Day-2 operations the target cluster actually supports (Kairon / FluxVM
+# prerequisites + installed components), flags dev-grade security defaults, and runs the HTTPS
 # smoke test. Run this as the go-live acceptance gate at a customer site.
 #
 # Usage:
@@ -61,10 +61,36 @@ else
 fi
 c -o /dev/null -w '' "${BASE}/api/v1/health/ready" 2>/dev/null && ok "Readiness endpoint healthy" || warn "Readiness probe not OK"
 
+# 3a) Kairon / FluxVM prerequisites, read straight from the cluster (kubectl locally, else over SSH).
+echo; echo "Kairon / FluxVM prerequisites:"; hr
+GATE_FAILED=0
+KCTL=()
+if command -v kubectl >/dev/null 2>&1 && kubectl get nodes >/dev/null 2>&1; then
+  KCTL=(kubectl)
+elif ssh -o BatchMode=yes -o ConnectTimeout=10 "${DEPLOY_USER:-root}@${HOST}" 'kubectl get nodes >/dev/null 2>&1 || sudo k3s kubectl get nodes >/dev/null 2>&1' 2>/dev/null; then
+  # shellcheck disable=SC2016
+  KCTL=(ssh -o BatchMode=yes "${DEPLOY_USER:-root}@${HOST}" 'if command -v kubectl >/dev/null 2>&1 && kubectl get nodes >/dev/null 2>&1; then kubectl "$@"; else sudo k3s kubectl "$@"; fi' --)
+fi
+if (( ${#KCTL[@]} == 0 )); then
+  warn "no cluster access (kubectl locally or SSH as ${DEPLOY_USER:-root}@${HOST}) — Kairon prerequisite checks skipped"
+else
+  if "${KCTL[@]}" get crd machines.kairon.zyvor.dev >/dev/null 2>&1; then
+    ok "machines.kairon.zyvor.dev CRD present"
+  else
+    bad "machines.kairon.zyvor.dev CRD not found — install Kairon (scripts/install.sh)"; GATE_FAILED=1
+  fi
+  ready="$("${KCTL[@]}" -n kairon-system get deploy kairon-controller -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
+  if [[ "${ready:-0}" -ge 1 ]]; then ok "kairon-controller deployment ready"
+  else bad "kairon-controller deployment not ready (kubectl -n kairon-system get deploy kairon-controller)"; GATE_FAILED=1; fi
+  want="$("${KCTL[@]}" -n kairon-system get ds kairon-node -o jsonpath='{.status.desiredNumberScheduled}' 2>/dev/null || true)"
+  have="$("${KCTL[@]}" -n kairon-system get ds kairon-node -o jsonpath='{.status.numberReady}' 2>/dev/null || true)"
+  if [[ "${want:-0}" -ge 1 && "${have:-0}" -ge "${want:-0}" ]]; then ok "kairon-node DaemonSet ready (${have}/${want})"
+  else bad "kairon-node DaemonSet not ready (${have:-0}/${want:-0}) — check kairon.zyvor.dev/capable=true node labels"; GATE_FAILED=1; fi
+fi
+
 # 3) Acceptance gate — grade the cluster against the go-live requirements.
 #    Hard FAILs block sign-off (exit non-zero); WARNs are capability gaps that
 #    degrade gracefully. See docs/deploy.md.
-GATE_FAILED=0
 echo; echo "Acceptance gate (target cluster):"; hr
 caps="$(c "${BASE}/api/v1/platform/capabilities" 2>/dev/null || true)"
 if [[ -z "${caps}" || "${caps}" == *'"error"'* ]]; then
@@ -87,13 +113,11 @@ def check(cond, label, detail="", hard=True):
         mark, col = (f"{R}✘{N}", R) if hard else (f"{Y}!{N}", Y)
         print(f"  {mark} {col}{label}{N}" + (f" — {detail}" if detail else ""))
 
-print(f"\n  Platform: kubevirt={d.get('kubevirt_version')} nodes={nodes.get('count')} "
-      f"kvm_capable={nodes.get('kvm_capable')}")
+print(f"\n  Platform: nodes={nodes.get('count')} kvm_capable={nodes.get('kvm_capable')}")
 
 # --- Hard requirements: without these, VMs are not production-viable. ---
-check(bool(d.get("kubevirt_version")), "KubeVirt installed and reporting a version")
-check(nodes.get("kvm_capable", 0) > 0, "Hardware virtualization exposed to KubeVirt",
-      "no node advertises devices.kubevirt.io/kvm — VMs would need slow software emulation")
+check(nodes.get("kvm_capable", 0) > 0, "Hardware virtualization (/dev/kvm) available on a node",
+      "no node exposes /dev/kvm — FluxVM machines cannot start without it")
 
 dsc = st.get("default_storage_class")
 check(dsc is not None, "A default StorageClass exists",
@@ -111,18 +135,9 @@ if st.get("volume_snapshot_classes"):
           "snapshots will fail at bind time")
 
 # --- Capability gaps: degrade gracefully, but the customer must know. ---
-check(ops.get("cpu_memory_live_hotplug", False), "Live CPU/memory hotplug",
-      "enable KubeVirt feature gate VMLiveUpdateFeatures", hard=False)
-check(ops.get("storage_class_migration", False), "Storage-class disk migration",
-      "enable KubeVirt feature gate VolumesUpdateStrategy", hard=False)
 check(ops.get("live_migration", False), "Live migration",
       f"needs >=2 nodes (have {nodes.get('count')}) and RWX storage "
       f"(rwx_capable={st.get('rwx_capable')})", hard=False)
-check(ops.get("windows_golden_images", False), "Windows golden-image workflow",
-      "needs CDI + a shared StorageClass", hard=False)
-check(ops.get("persistent_tpm_efi", False), "Persistent TPM/EFI state (Windows 11, BitLocker)",
-      f"needs feature gate VMPersistentState + vmStateStorageClass "
-      f"(currently {st.get('vm_state_storage_class')})", hard=False)
 check(ops.get("velero_backups", False), "Velero off-cluster backups", "optional", hard=False)
 
 sc_summary = ", ".join(

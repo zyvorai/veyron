@@ -149,30 +149,6 @@ Linux templates already carry cloud-init that installs GuestKit. Cloud-init sent
 `runcmd`, `bootcmd`, `ssh_authorized_keys`, `users` and `mounts` are appended, other keys take your
 value, and a `#!` script runs once as an extra `runcmd`. GuestKit keeps working.
 
-## Cluster requirement: guest DNS with Cilium (legacy KubeVirt)
-
-On the legacy `VEYRON_VM_BACKEND=kubevirt` path, KubeVirt guests reach cluster Services (DNS, the GuestKit download, model endpoints) through the
-virt-launcher pod's NAT. With Cilium's kube-proxy replacement, socket load balancing must be
-limited to the host namespace or these packets are never translated, and guests can't resolve
-anything:
-
-```yaml
-# scripts/cluster/cilium-k3s-values.yaml
-socketLB:
-  hostNamespaceOnly: true
-```
-
-On an existing cluster without Helm:
-
-```bash
-kubectl -n kube-system patch cm cilium-config --type merge \
-  -p '{"data":{"bpf-lb-sock-hostns-only":"true"}}'
-kubectl -n kube-system rollout restart ds/cilium
-```
-
-`cilium-dbg status --verbose` should report `Socket LB Coverage: Hostns-only`. Without this,
-sandboxes never become ready and GuestKit never connects.
-
 ## Testing
 
 ```bash

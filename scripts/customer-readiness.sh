@@ -4,8 +4,8 @@
 #
 # customer-readiness.sh — one-command go-live gate for a DEPLOYED Veyron cluster.
 #
-# Runs every readiness phase (P0 node preflight → P9 optional Windows golden
-# image), auto-detects cluster shape (multi-node vs single, Velero/Prometheus/
+# Runs every readiness phase (P0 node preflight → P8 dashboard console sweep),
+# auto-detects cluster shape (multi-node vs single, Velero/Prometheus/
 # Ceph present), and emits a GO / NO-GO sign-off report. SKIP (feature N/A) and
 # WARN (advisory) never cause a false NO-GO. Destructive checks are opt-in.
 #
@@ -15,7 +15,6 @@
 # Options:
 #   --ssh-user U         enable P0 node preflight over SSH (else SKIP)
 #   --report-dir DIR     where to write readiness-report.{json,md} (default: ./readiness-report)
-#   --full               also run P9 Windows golden-image E2E (long)
 #   --allow-destructive  flip ALL opt-in destructive flags on (maintenance window)
 #
 # Full RBAC coverage (recommended): provide three keyed roles so P3 can prove
@@ -26,7 +25,7 @@
 #
 # Opt-in destructive flags (else the relevant check SKIPs):
 #   VEYRON_READY_ALLOW_DRAIN / _ALLOW_ORPHAN_DELETE / _ALLOW_HEAL /
-#   _ALLOW_UPGRADE / _ALLOW_VELERO / _ALLOW_CLONE_RBAC
+#   _ALLOW_VELERO
 #
 # Exit code mirrors the verdict: 0 = GO, 1 = NO-GO.
 set -uo pipefail
@@ -36,17 +35,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # ── Arg parsing ─────────────────────────────────────────────────────────────
 SSH_USER=""
 REPORT_DIR="./readiness-report"
-RUN_FULL=0
 POSARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --ssh-user)        SSH_USER="${2:-}"; shift 2 ;;
         --report-dir)      REPORT_DIR="${2:-}"; shift 2 ;;
-        --full)            RUN_FULL=1; shift ;;
         --allow-destructive)
             export VEYRON_READY_ALLOW_DRAIN=1 VEYRON_READY_ALLOW_ORPHAN_DELETE=1 \
-                   VEYRON_READY_ALLOW_HEAL=1 VEYRON_READY_ALLOW_UPGRADE=1 \
-                   VEYRON_READY_ALLOW_VELERO=1 VEYRON_READY_ALLOW_CLONE_RBAC=1
+                   VEYRON_READY_ALLOW_HEAL=1 \
+                   VEYRON_READY_ALLOW_VELERO=1
             shift ;;
         -h|--help)
             sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -57,7 +54,7 @@ set -- "${POSARGS[@]:-}"
 
 HOST="${1:-${DEPLOY_HOST:-}}"
 PORT="${2:-30151}"
-[[ -z "${HOST}" ]] && { echo "usage: VEYRON_API_KEY=... $0 <host> [port] [--ssh-user U] [--report-dir DIR] [--full] [--allow-destructive]" >&2; exit 2; }
+[[ -z "${HOST}" ]] && { echo "usage: VEYRON_API_KEY=... $0 <host> [port] [--ssh-user U] [--report-dir DIR] [--allow-destructive]" >&2; exit 2; }
 
 KEY="${VEYRON_API_KEY:-$(source "$(dirname "${BASH_SOURCE[0]}")/lib/api-key.sh" && veyron_require_api_key "${HOST}" 2>/dev/null)}"
 if [[ -n "${HOST}" && -z "${KEY}" ]]; then
@@ -164,7 +161,7 @@ if [[ "${P1_PASSED}" -eq 1 ]]; then
 
     # ── P3–P6 · New coverage (JSONL) ────────────────────────────────────────
     run_new_phase "P3 security & multi-tenancy" "${LOG_DIR}/p3-security.log" \
-        "${SCRIPT_DIR}/test/security-rbac-remote.sh" "${HOST}" "${PORT}" "${SSH_USER}" || true
+        "${SCRIPT_DIR}/test/security-rbac-remote.sh" "${HOST}" "${PORT}" || true
     run_new_phase "P4 data safety" "${LOG_DIR}/p4-data-safety.log" \
         "${SCRIPT_DIR}/test/data-safety-remote.sh" "${HOST}" "${PORT}" || true
     run_new_phase "P5 resilience & recovery" "${LOG_DIR}/p5-resilience.log" \
@@ -185,25 +182,12 @@ if [[ "${P1_PASSED}" -eq 1 ]]; then
         skip_phase "P8 dashboard console sweep" "P8-dashboard" "dashboard console sweep" "console_check_missing"
     fi
 
-    # ── P9 · Windows golden image (opt-in --full) ───────────────────────────
-    # test-windows-golden-image-remote.sh needs SSH+kubectl access on the node
-    # (builder-VM VNC keypress injection, sysprep polling) — same requirement
-    # as P0, so it's gated on --ssh-user too, not just --full.
-    if [[ "${RUN_FULL}" -eq 1 && -n "${SSH_USER}" && -x "${SCRIPT_DIR}/test-windows-golden-image-remote.sh" ]]; then
-        run_legacy_phase "P9 Windows golden image" "P9-windows" "${LOG_DIR}/p9-windows.log" \
-            env VEYRON_API_KEY="${KEY}" "${SCRIPT_DIR}/test-windows-golden-image-remote.sh" "${HOST}" "${SSH_USER}" "${PORT}" || true
-    else
-        skip_phase "P9 Windows golden image" "P9-windows" "Windows golden-image E2E" \
-            "$([[ "${RUN_FULL}" -eq 0 ]] && echo 'not_requested:pass --full' || { [[ -z "${SSH_USER}" ]] && echo 'no_ssh_user:pass --ssh-user U' || echo 'windows_test_missing'; })"
-    fi
 fi
 
 # ── Report generation ───────────────────────────────────────────────────────
 NODE_COUNT="${NODE_COUNT:-0}"
 CEPH="$(ceph_health 2>/dev/null || echo unknown)"
 TLS_ISS="$(tls_issuer 2>/dev/null || echo '')"
-KV_VER="$(platform_version kubevirt 2>/dev/null || echo '')"
-CDI_VER="$(platform_version cdi 2>/dev/null || echo '')"
 
 REPORT_JSON="${REPORT_DIR}/readiness-report.json"
 REPORT_MD="${REPORT_DIR}/readiness-report.md"
@@ -215,8 +199,6 @@ if command -v python3 >/dev/null 2>&1; then
         --md-out "${REPORT_MD}" \
         --host "${HOST}:${PORT}" \
         --nodes "${NODE_COUNT}" \
-        --kubevirt "${KV_VER}" --kubevirt-baseline "${KUBEVIRT_VERSION:-}" \
-        --cdi "${CDI_VER}" --cdi-baseline "${CDI_VERSION:-}" \
         --ceph "${CEPH}" --tls "${TLS_ISS}" \
         --p1-passed "${P1_PASSED}")"
     RC=$?

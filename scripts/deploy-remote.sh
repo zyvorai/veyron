@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# deploy-remote.sh — Entry point for full remote K8s deploy (API + operator)
+# deploy-remote.sh — Entry point for full remote K8s deploy (API)
 # ============================================================================
 # Delegates to deploy-all-remote.sh (rsync → build → import → CRDs → rollout).
 #
@@ -21,9 +21,8 @@
 #   DEPLOY_SSH_TIMEOUT            Seconds for SSH connect (default: 20)
 #   DEPLOY_SSH_PORT                 SSH port (default: 22)
 #   DEPLOY_SSH_PASSWORD             SSH password (uses sshpass; disables BatchMode)
-#   VEYRON_SKIP_CDI, ...         See deploy-all-remote.sh / ensure-cdi-remote.sh
 #   VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP=1  Skip apply of deploy/k8s/bootstrap/cilium-veyron-egress.yaml
-#   VEYRON_REQUIRE_KUBEVIRT=1               deploy-k8s-remote.sh: fail if KubeVirt CRD missing
+#   VEYRON_REQUIRE_KAIRON=1                 deploy-k8s-remote.sh: fail if the Kairon Machine CRD is missing
 #   VEYRON_DEPLOY_NO_CACHE=1                Force clean image rebuild (slow; default uses layer cache)
 #   VEYRON_DEPLOY_DIAGNOSTICS=1             Full cluster pod listing before deploy
 #   VEYRON_SKIP_GUESTKIT_PREP=1             Skip local guestkit rsync when guestkit/ is current

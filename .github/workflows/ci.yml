@@ -81,26 +81,6 @@ jobs:
           path: frontend/dist
           retention-days: 3
 
-  operator:
-    name: Operator (Go)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: operator
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: operator/go.mod
-          cache-dependency-path: operator/go.sum
-      - run: go vet ./...
-      - run: go test ./...
-      - uses: golangci/golangci-lint-action@v8
-        with:
-          working-directory: operator
-          version: latest
-          args: --timeout=5m
-
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
@@ -186,9 +166,9 @@ jobs:
           path: target/release/veyron
 
   integration:
-    name: Integration Tests (Kind + KubeVirt)
+    name: CLI smoke tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     if: github.ref == 'refs/heads/main' || github.event_name == 'schedule'
     needs: [build]
     steps:
@@ -200,45 +180,14 @@ jobs:
       - name: Make binary executable
         run: chmod +x ./bin/veyron
 
-      - name: Install Kind
-        run: |
-          curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.24.0/kind-linux-amd64
-          chmod +x ./kind
-          sudo mv ./kind /usr/local/bin/kind
-
-      - name: Create Kind cluster
-        run: kind create cluster --name veyron-test --wait 60s
-
-      - name: Install KubeVirt operator
-        run: |
-          source scripts/cluster/versions.env
-          kubectl create -f "https://github.com/kubevirt/kubevirt/releases/download/${KUBEVIRT_VERSION}/kubevirt-operator.yaml"
-          kubectl create -f "https://github.com/kubevirt/kubevirt/releases/download/${KUBEVIRT_VERSION}/kubevirt-cr.yaml"
-          # Enable software emulation for CI (no nested virt)
-          kubectl -n kubevirt patch kubevirt kubevirt --type=merge --patch '{"spec":{"configuration":{"developerConfiguration":{"useEmulation":true}}}}'
-          kubectl -n kubevirt wait kv kubevirt --for condition=Available --timeout=300s
-
-      - name: Run doctor check
-        run: ./bin/veyron doctor
-
       - name: Test template listing
         run: ./bin/veyron templates
 
       - name: Test profile listing
         run: ./bin/veyron profiles
 
-      - name: Test VM creation (dry-run)
-        run: ./bin/veyron generate test-vm --template ubuntu --kubevirt
-
-      - name: Test VM create, list, delete
-        run: |
-          ./bin/veyron create test-integration-vm --template ubuntu --memory 1Gi --cpus 1
-          ./bin/veyron list
-          ./bin/veyron delete test-integration-vm --yes
-
-      - name: Cleanup
-        if: always()
-        run: kind delete cluster --name veyron-test
+      - name: Test VM generation (dry-run)
+        run: ./bin/veyron generate test-vm --template ubuntu
 
   docker:
     name: Docker Build
@@ -251,17 +200,11 @@ jobs:
           repository: ${{ env.GUESTKIT_REPO }}
           ref: ${{ env.GUESTKIT_REF }}
           path: guestkit
-      - name: Read KubeVirt version
-        id: versions
-        run: |
-          source scripts/cluster/versions.env
-          echo "kubevirt=${KUBEVIRT_VERSION}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
           context: .
           push: false
           tags: veyron:ci
-          build-args: VIRTCTL_VERSION=${{ steps.versions.outputs.kubevirt }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

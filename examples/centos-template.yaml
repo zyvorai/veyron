@@ -1,6 +1,6 @@
 # Veyron VM Configuration
 # This file uses Veyron's simplified YAML format.
-# To convert to KubeVirt manifest: veyron create --from-file centos-template.yaml --output yaml --dry-run
+# To convert to a Kairon Machine manifest: veyron create --from-file centos-template.yaml --output yaml --dry-run
 name: centos-vm
 namespace: default
 cpu:

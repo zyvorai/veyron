@@ -32,7 +32,7 @@
 #   V9S_SITE            zone label for site-2 (default site-2)
 #   V9S_K3S_TOKEN       k3s join token (default: read from the server over SSH)
 #   V9S_GPU_PREFLIGHT=1 also run the GPU preflight before joining
-#   V9S_SKIP_PREFLIGHT=1 skip the KubeVirt node preflight — ONLY for mesh
+#   V9S_SKIP_PREFLIGHT=1 skip the node virtualization preflight — ONLY for mesh
 #                       rehearsals on VMs (no /dev/kvm in a guest); real
 #                       workers must pass preflight
 #
