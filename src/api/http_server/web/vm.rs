@@ -1101,6 +1101,42 @@ pub(super) async fn guest_runtime_status_handler(
     }
 }
 
+pub(super) async fn vm_network_summary_handler(
+    State(state): State<SharedState>,
+    Path((ns, name)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
+        return resp;
+    }
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        let kube = {
+            let s = state.read().await;
+            s.kube_client.clone()
+        };
+        return match crate::api::kairon_ops::machine_network(&kube, &ns, &name).await {
+            Ok(resp) => {
+                let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/network");
+                ok_json(&ApiResponse::success(&resp, &ctx.request_id))
+            }
+            Err(e) => {
+                let msg = sanitize_error(&e);
+                if msg.contains("NotFound") || msg.contains("not found") {
+                    err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name))
+                } else {
+                    err_json(500, "NETWORK_SUMMARY_FAILED", &msg)
+                }
+            }
+        };
+    }
+    let _ = &state;
+    err_json(
+        501,
+        "NOT_IMPLEMENTED",
+        "network summary is available on the Kairon backend only",
+    )
+}
+
 pub(super) async fn guest_evidence_handler(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,

@@ -1,0 +1,111 @@
+// Pure view-models for the Inspector's Guest and Network tabs.
+
+export const GUEST_TIMEOUT_MS = 8000;
+export const NA_FILTER_KEY = 'veyron.netaccess.filter';
+
+/** Why a guest read failed, in words the user can act on. */
+export function guestProblem(err) {
+  if (!err) return null;
+  const status = err.status || err.statusCode;
+  const msg = String(err.message || err);
+  if (status === 501 || status === 404 || /not implemented|not supported/i.test(msg)) {
+    return {
+      title: 'Guest details need the FluxVM guest agent',
+      hint: 'This backend does not report guest runtime data. Enable spec.guestAgent on the Machine and install the QEMU guest agent in the guest.',
+    };
+  }
+  if (/timed out/i.test(msg)) {
+    return {
+      title: 'The guest did not answer in time',
+      hint: 'The machine may still be booting or its guest agent is not running. Retry in a moment.',
+    };
+  }
+  return { title: 'Could not read the guest', hint: msg };
+}
+
+/**
+ * @param status  guest/status payload ({} when unavailable)
+ * @param row     inspector row (status, ip, os)
+ * @param error   error thrown by the status call, if any
+ */
+export function guestViewModel(status, row = {}, error = null) {
+  const s = status || {};
+  const connected = !!(s.connected || s.guest_agent_connected);
+  const running = (s.phase || row.status) === 'Running';
+  const problem = connected ? null : guestProblem(error);
+  const ip = s.guest_ip || row.ip || null;
+  const rows = [
+    ['Agent', connected ? 'Connected' : s.agent_enabled === false ? 'Not enabled' : 'Not connected'],
+    ['Guest OS', s.guest_os || row.os || null],
+    ['Address', ip],
+    ['Node', s.node || null],
+    ['Runtime', s.guest_runtime && s.guest_runtime !== 'unknown' ? s.guest_runtime : null],
+    ['Version', s.version || null],
+  ].filter(([, v]) => v);
+  let hint = null;
+  if (!connected) {
+    if (!running) hint = 'Start the VM to read anything from inside the guest.';
+    else if (s.agent_enabled === false) hint = 'No guest agent reported by this machine. Enable spec.guestAgent on the Machine and install the QEMU guest agent to get doctor, evidence and metrics.';
+    else if (s.reason) hint = `No guest agent reported: ${s.reason}`;
+    else hint = 'Doctor, evidence and guest metrics need GuestKit (Linux) or the QEMU guest agent (Windows) running inside the VM.';
+  }
+  return { connected, running, rows, hint, problem };
+}
+
+const MODE_LABEL = {
+  user: 'User-mode NAT',
+  tap: 'Bridged (tap)',
+  macvtap: 'Bridged (macvtap)',
+};
+
+const EGRESS_LABEL = {
+  loopback: 'Isolated (loopback only)',
+  allowlist: 'Allow-list',
+  audit: 'Learning (audit)',
+  open: 'Open',
+};
+
+/** View-model for the Kairon network summary (GET /vms/:ns/:name/network). */
+export function networkViewModel(net) {
+  if (!net) return null;
+  const mode = net.mode || 'user';
+  const node = net.node || null;
+  const forwards = (net.forwards || []).map((f) => {
+    const proto = String(f.protocol || 'tcp').toUpperCase();
+    const host = f.node || node;
+    return {
+      key: `${f.host_port}-${f.guest_port}-${proto}`,
+      label: `${host ? `${host}:` : ''}${f.host_port} → guest ${f.guest_port}`,
+      proto,
+    };
+  });
+  const eg = net.egress;
+  const egress = eg
+    ? {
+        label: EGRESS_LABEL[eg.mode] || String(eg.mode),
+        rules: eg.rule_count ?? 0,
+        managed: eg.mode === 'allowlist',
+      }
+    : null;
+  const flags = [];
+  if (net.anti_spoof) flags.push('Anti-spoof');
+  if (net.cilium_attach) flags.push('Cilium attach');
+  if (net.extra_interfaces) flags.push(`${net.extra_interfaces} extra interface${net.extra_interfaces === 1 ? '' : 's'}`);
+  const addrs = (net.guest_ips && net.guest_ips.length ? net.guest_ips : [net.guest_ip]).filter(Boolean);
+  return {
+    mode,
+    modeLabel: MODE_LABEL[mode] || mode,
+    nat: !!net.nat || mode === 'user',
+    mac: net.mac || null,
+    bridge: net.bridge || null,
+    address: addrs.length ? addrs.join(', ') : null,
+    node,
+    forwards,
+    egress,
+    flags,
+    natNote:
+      (net.nat || mode === 'user') && !forwards.length
+        ? 'User-mode NAT with no port forward: the guest can reach out but nothing can reach it from the node.'
+        : null,
+  };
+}

@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from './api.js';
+import { networkViewModel, NA_FILTER_KEY } from './vmTabs.js';
 import { PageHero } from './PageHero.jsx';
 import {
   DURATIONS,
@@ -756,10 +757,84 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
   );
 }
 
+/** Kairon network summary: what the Machine spec says about its NIC, forwards and egress. */
+function VmNetworkSummary({ name, net, err, onRetry }) {
+  const vm = networkViewModel(net);
+  if (!vm) {
+    return (
+      <div className="ops-block">
+        <h4>Network</h4>
+        {err ? <div className="ops-err">{err}</div> : <small className="ops-hint">Reading the network spec…</small>}
+        {err && <button className="btn sm secondary" onClick={onRetry}>Retry</button>}
+      </div>
+    );
+  }
+  const row = (k, v, mono = true) => v && (
+    <div className="ops-row"><span>{k}</span><span className={mono ? 'mono dim' : ''}>{v}</span></div>
+  );
+  return (
+    <div className="ops-block">
+      <h4>Network</h4>
+      {row('Mode', vm.modeLabel, false)}
+      {row('Bridge', vm.bridge)}
+      {row('MAC', vm.mac)}
+      {row('Guest address', vm.address)}
+      {row('Node', vm.node)}
+      {vm.forwards.length ? (
+        vm.forwards.map((f) => row(`Forward ${f.proto}`, f.label))
+      ) : (
+        <div className="ops-row"><span>Port forwards</span><span className="dim">none</span></div>
+      )}
+      {vm.natNote && <small className="ops-hint">{vm.natNote}</small>}
+      {vm.egress ? (
+        <div className="ops-row">
+          <span>Egress policy{vm.egress.managed && <small>managed by Veyron</small>}</span>
+          <span>{vm.egress.label} · {vm.egress.rules} rule{vm.egress.rules === 1 ? '' : 's'}</span>
+        </div>
+      ) : (
+        <div className="ops-row"><span>Egress policy</span><span className="dim">node default</span></div>
+      )}
+      {vm.flags.length > 0 && row('Flags', vm.flags.join(' · '), false)}
+      <div className="ops-acts" style={{ marginTop: 8 }}>
+        <a
+          className="btn sm secondary"
+          href="#/netaccess"
+          onClick={() => {
+            try { sessionStorage.setItem(NA_FILTER_KEY, name); } catch { /* storage unavailable */ }
+          }}
+        >
+          Open in Network access
+        </a>
+      </div>
+    </div>
+  );
+}
+
 /** The inspector tab. */
 export function VmNetworkAccess({ row }) {
   const ns = row.ns || 'default';
-  return <NetworkAccessPanel ns={ns} name={row.name} running={row.status === 'Running'} compact />;
+  const [net, setNet] = useState(null);
+  const [err, setErr] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    setNet(null);
+    setErr('');
+    api.getVmNetwork(ns, row.name)
+      .then((n) => { if (!cancelled) setNet(n); })
+      .catch((e) => {
+        if (cancelled) return;
+        if (e?.status === 501) setNet(false);
+        else setErr(errText(e));
+      });
+    return () => { cancelled = true; };
+  }, [ns, row.name, attempt]);
+  return (
+    <div className="ops">
+      {net !== false && <VmNetworkSummary name={row.name} net={net} err={err} onRetry={() => setAttempt((n) => n + 1)} />}
+      <NetworkAccessPanel ns={ns} name={row.name} running={row.status === 'Running'} compact />
+    </div>
+  );
 }
 
 /* ——— fleet page ——————————————————————————————————————————————————————— */
@@ -860,7 +935,15 @@ export function NetworkAccessPage() {
   const [err, setErr] = useState('');
   const [mode, setMode] = useState('all');
   const [only, setOnly] = useState('');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => {
+    try {
+      const v = sessionStorage.getItem(NA_FILTER_KEY) || '';
+      sessionStorage.removeItem(NA_FILTER_KEY);
+      return v;
+    } catch {
+      return '';
+    }
+  });
   const [sel, setSel] = useState(null);
   const [bulk, setBulk] = useState(false);
 

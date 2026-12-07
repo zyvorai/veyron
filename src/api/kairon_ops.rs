@@ -470,7 +470,12 @@ pub async fn set_windows_rdp(
     })
 }
 
-/// Probes the QEMU guest agent with a harmless `guest-fsfreeze-status`.
+/// Longest the guest probe may take before the tab reports "not reachable" instead of
+/// waiting on the node relay (whose own timeout is 30s).
+const GUEST_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// Probes the QEMU guest agent with a harmless `guest-fsfreeze-status`. Always answers
+/// within `GUEST_PROBE_TIMEOUT`; never errors on an unreachable agent.
 pub async fn guest_status(c: &KubeClient, ns: &str, name: &str) -> Result<serde_json::Value> {
     let m = Api::<Machine>::namespaced(c.client(), ns).get(name).await?;
     let enabled = m.spec.guest_agent.as_ref().is_some_and(|g| g.enabled);
@@ -479,22 +484,102 @@ pub async fn guest_status(c: &KubeClient, ns: &str, name: &str) -> Result<serde_
     } else if !enabled {
         (false, Some("spec.guestAgent.enabled is false".to_string()))
     } else {
-        match RelayTarget::for_machine(&c.client(), &m).await {
-            Ok(relay) => match relay.fsfreeze_status().await {
-                Ok(_) => (true, None),
-                Err(e) => (false, Some(format!("{e:#}"))),
-            },
-            Err(e) => (false, Some(format!("{e:#}"))),
+        let probe = async {
+            let relay = RelayTarget::for_machine(&c.client(), &m).await?;
+            relay.fsfreeze_status().await
+        };
+        match tokio::time::timeout(GUEST_PROBE_TIMEOUT, probe).await {
+            Ok(Ok(_)) => (true, None),
+            Ok(Err(e)) => (false, Some(format!("{e:#}"))),
+            Err(_) => (
+                false,
+                Some(format!(
+                    "the guest agent did not answer within {}s",
+                    GUEST_PROBE_TIMEOUT.as_secs()
+                )),
+            ),
         }
     };
-    Ok(serde_json::json!({
+    Ok(guest_status_json(&m, connected, reason))
+}
+
+/// Guest status body: the probe result plus what the Machine object itself knows.
+pub fn guest_status_json(
+    m: &Machine,
+    connected: bool,
+    reason: Option<String>,
+) -> serde_json::Value {
+    let image = &m.spec.image;
+    let os = image
+        .catalog_name
+        .as_deref()
+        .or(image.image_ref.as_deref())
+        .or(image.path.as_deref())
+        .filter(|s| !s.is_empty());
+    serde_json::json!({
         "connected": connected,
         "runtime_kind": "qga",
         "guest_agent_connected": connected,
+        "agent_enabled": m.spec.guest_agent.as_ref().is_some_and(|g| g.enabled),
         "version": serde_json::Value::Null,
         "capabilities": serde_json::Value::Null,
         "reason": reason,
-    }))
+        "phase": m.phase(),
+        "guest_os": os,
+        "guest_ip": m.guest_ip(),
+        "node": m.node(),
+    })
+}
+
+/// `GET /vms/:ns/:name/network` body for a Machine: everything its spec says about
+/// networking, in one place for the Inspector.
+pub fn network_summary(m: &Machine) -> serde_json::Value {
+    let net = m.spec.network.as_ref();
+    let mode = net.and_then(|n| n.mode.as_deref()).unwrap_or("user");
+    let node = m.node();
+    let forwards: Vec<_> = net
+        .map(|n| {
+            n.forwards
+                .iter()
+                .map(|f| {
+                    serde_json::json!({
+                        "host_port": f.host_port,
+                        "guest_port": f.guest_port,
+                        "protocol": f.protocol.as_deref().unwrap_or("tcp"),
+                        "node": node,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let egress = net.and_then(|n| n.egress.as_ref()).map(|e| {
+        serde_json::json!({
+            "mode": serde_json::to_value(e.mode).unwrap_or(serde_json::Value::Null),
+            "rule_count": e.rules.len(),
+        })
+    });
+    serde_json::json!({
+        "namespace": m.metadata.namespace,
+        "name": m.name(),
+        "running": m.is_running(),
+        "mode": mode,
+        "nat": mode == "user",
+        "bridge": net.and_then(|n| n.bridge.clone()),
+        "mac": net.and_then(|n| n.mac.clone()),
+        "guest_ip": m.guest_ip(),
+        "guest_ips": m.guest_ips(),
+        "node": node,
+        "forwards": forwards,
+        "extra_interfaces": net.map(|n| n.extra_interfaces.len()).unwrap_or(0),
+        "egress": egress,
+        "anti_spoof": net.is_some_and(|n| n.anti_spoof),
+        "cilium_attach": net.is_some_and(|n| n.cilium_attach),
+    })
+}
+
+pub async fn machine_network(c: &KubeClient, ns: &str, name: &str) -> Result<serde_json::Value> {
+    let m = Api::<Machine>::namespaced(c.client(), ns).get(name).await?;
+    Ok(network_summary(&m))
 }
 
 /// FluxVM/QEMU runtime logs for the Machine.
@@ -863,6 +948,54 @@ pub async fn delete_backup(c: &KubeClient, ns: &str, name: &str) -> Result<()> {
 mod tests {
     use super::*;
     use crate::kairon::{MachineDisk, MachineSpec, MachineVolume, NetworkSpec, PortForward};
+
+    #[test]
+    fn network_summary_maps_spec_and_status() {
+        let mut m = pvc_machine();
+        m.status = Some(crate::kairon::MachineStatus {
+            phase: Some("Running".into()),
+            node_name: Some("n1".into()),
+            guest_ip: Some("10.0.2.15".into()),
+            ..Default::default()
+        });
+        let n = m.spec.network.as_mut().unwrap();
+        n.mac = Some("52:54:00:aa:bb:cc".into());
+        n.anti_spoof = true;
+        n.egress = Some(crate::kairon::egress::EgressPolicy {
+            mode: crate::kairon::egress::EgressMode::Allowlist,
+            rules: vec![],
+        });
+        let v = network_summary(&m);
+        assert_eq!(v["mode"], "user");
+        assert_eq!(v["nat"], true);
+        assert_eq!(v["mac"], "52:54:00:aa:bb:cc");
+        assert_eq!(v["guest_ip"], "10.0.2.15");
+        assert_eq!(v["forwards"][0]["host_port"], 2222);
+        assert_eq!(v["forwards"][0]["protocol"], "tcp");
+        assert_eq!(v["forwards"][0]["node"], "n1");
+        assert_eq!(v["egress"]["mode"], "allowlist");
+        assert_eq!(v["egress"]["rule_count"], 0);
+        assert_eq!(v["anti_spoof"], true);
+        assert_eq!(v["cilium_attach"], false);
+    }
+
+    #[test]
+    fn network_summary_defaults_for_bare_machine() {
+        let m = Machine::new("a", MachineSpec::default());
+        let v = network_summary(&m);
+        assert_eq!(v["mode"], "user");
+        assert!(v["egress"].is_null());
+        assert_eq!(v["forwards"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn guest_status_json_reports_spec_facts_when_agent_is_down() {
+        let m = Machine::new("a", MachineSpec::default());
+        let v = guest_status_json(&m, false, Some("x".into()));
+        assert_eq!(v["connected"], false);
+        assert_eq!(v["phase"], "Unknown");
+        assert_eq!(v["reason"], "x");
+    }
 
     #[test]
     fn forward_expose_json_reports_host_port_only_when_forwarded() {

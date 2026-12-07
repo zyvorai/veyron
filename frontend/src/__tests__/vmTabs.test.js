@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import { guestProblem, guestViewModel, networkViewModel } from '../vmTabs.js';
+
+describe('guestViewModel', () => {
+  it('settles with an explanation when the agent is not enabled', () => {
+    const vm = guestViewModel(
+      { connected: false, agent_enabled: false, phase: 'Running', guest_os: 'ubuntu-24.04', guest_ip: '10.0.2.15' },
+      { status: 'Running' },
+    );
+    expect(vm.connected).toBe(false);
+    expect(vm.hint).toMatch(/No guest agent reported/);
+    expect(vm.rows).toContainEqual(['Guest OS', 'ubuntu-24.04']);
+    expect(vm.rows).toContainEqual(['Agent', 'Not enabled']);
+  });
+  it('says to start a stopped VM', () => {
+    expect(guestViewModel({ phase: 'Stopped' }, { status: 'Stopped' }).hint).toMatch(/Start the VM/);
+  });
+  it('shows the probe reason and connected state', () => {
+    expect(guestViewModel({ agent_enabled: true, phase: 'Running', reason: 'timeout' }).hint).toMatch(/timeout/);
+    const ok = guestViewModel({ connected: true, phase: 'Running' });
+    expect(ok.connected).toBe(true);
+    expect(ok.hint).toBeNull();
+  });
+  it('turns errors into actionable problems', () => {
+    expect(guestProblem({ status: 501, message: 'x' }).title).toMatch(/FluxVM guest agent/);
+    expect(guestProblem(new Error('Timed out after 8s')).title).toMatch(/did not answer/);
+    expect(guestProblem(null)).toBeNull();
+    expect(guestViewModel({}, {}, new Error('Timed out after 8s')).problem).toBeTruthy();
+  });
+});
+
+describe('networkViewModel', () => {
+  const net = {
+    mode: 'user',
+    nat: true,
+    mac: '52:54:00:00:00:01',
+    guest_ip: '10.0.2.15',
+    guest_ips: ['10.0.2.15'],
+    node: 'n1',
+    forwards: [{ host_port: 2222, guest_port: 22, protocol: 'tcp', node: 'n1' }],
+    egress: { mode: 'allowlist', rule_count: 3 },
+    anti_spoof: true,
+    cilium_attach: false,
+    extra_interfaces: 0,
+  };
+  it('maps mode, forwards, egress and flags', () => {
+    const vm = networkViewModel(net);
+    expect(vm.modeLabel).toBe('User-mode NAT');
+    expect(vm.forwards[0].label).toBe('n1:2222 → guest 22');
+    expect(vm.forwards[0].proto).toBe('TCP');
+    expect(vm.egress).toEqual({ label: 'Allow-list', rules: 3, managed: true });
+    expect(vm.flags).toEqual(['Anti-spoof']);
+    expect(vm.address).toBe('10.0.2.15');
+    expect(vm.natNote).toBeNull();
+  });
+  it('warns about NAT without a forward and handles no egress', () => {
+    const vm = networkViewModel({ mode: 'user', forwards: [], egress: null });
+    expect(vm.natNote).toMatch(/no port forward/);
+    expect(vm.egress).toBeNull();
+    expect(vm.address).toBeNull();
+  });
+  it('is null without data', () => {
+    expect(networkViewModel(null)).toBeNull();
+  });
+});

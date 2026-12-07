@@ -728,7 +728,9 @@ export const api = {
       body: JSON.stringify({}),
     }),
   getGuestStatus: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/status`).then(unwrap),
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/status`, { timeout: 8000 }).then(unwrap),
+  getVmNetwork: (ns, name) =>
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network`, { timeout: 8000 }).then(unwrap),
   bulkVmAction: (namespace, names, action) =>
     request('/api/v1/vms/bulk', {
       method: 'POST',
@@ -1080,7 +1082,7 @@ export const api = {
   nodeMemory: async (node) => unwrap(await request(`/api/v1/nodes/${encodeURIComponent(node)}/runtime/memory`)),
   nodeBranches: async (node) => unwrap(await request(`/api/v1/nodes/${encodeURIComponent(node)}/branches`)),
   runtimeCapabilities: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/runtime-capabilities`)),
-  guestFilesystem: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/guest-filesystem`)) || {},
+  guestFilesystem: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/guest-filesystem`, { timeout: 8000 })) || {},
   vmSecurity: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/security`)) || {},
   vmMigrations: async (ns, name) => listOf(await request(`${vmPath(ns, name)}/migrations`), 'migrations'),
   cancelVmMigration: (ns, name, mig) =>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { HardDrive, ArrowLeftRight, Stethoscope, Wrench, Upload, Download, Snowflake, Network } from 'lucide-react';
 import { api, relTime } from './api.js';
 import { Meter } from './status.jsx';
+import { guestViewModel } from './vmTabs.js';
 import { askConfirm } from './Dialogs.jsx';
 
 const label = (k) => String(k).replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -65,20 +66,28 @@ export function VmGuest({ row }) {
   const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [statusErr, setStatusErr] = useState(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setStatus(null);
+    setStatusErr(null);
     setFs(null);
     setReports({});
     setPlan(null);
     setErr('');
     (async () => {
+      let stErr = null;
       const [st, f] = await Promise.all([
-        api.getGuestStatus(ns, name).catch(() => null),
+        api.getGuestStatus(ns, name).catch((e) => {
+          stErr = e;
+          return null;
+        }),
         api.guestFilesystem(ns, name).catch(() => null),
       ]);
       if (cancelled) return;
+      setStatusErr(stErr);
       setStatus(st || {});
       setFs(f);
       if (!(st?.connected || st?.guest_agent_connected)) return;
@@ -98,10 +107,11 @@ export function VmGuest({ row }) {
     return () => {
       cancelled = true;
     };
-  }, [ns, name]);
+  }, [ns, name, attempt]);
 
   if (!status) return <div className="ops"><small className="ops-hint">Checking the guest runtime…</small></div>;
-  const connected = !!(status.connected || status.guest_agent_connected);
+  const vm = guestViewModel(status, row, statusErr);
+  const connected = vm.connected;
   const block = (k) => reports[k];
 
   return (
@@ -109,27 +119,24 @@ export function VmGuest({ row }) {
       {err && <div className="ops-err">{err}</div>}
       <div className="ops-block">
         <h4>Runtime</h4>
-        <div className="ops-row">
-          <span>Agent</span>
-          <span className={connected ? '' : 'dim'}>{connected ? 'Connected' : 'Not connected'}</span>
-        </div>
-        <div className="ops-row">
-          <span>Runtime</span>
-          <span className="mono dim">{status.guest_runtime && status.guest_runtime !== 'unknown' ? status.guest_runtime : '—'}</span>
-        </div>
-        {status.version && (
-          <div className="ops-row">
-            <span>Version</span>
-            <span className="mono dim">{status.version}</span>
+        {vm.problem && (
+          <div className="ops-err" role="alert">
+            <b>{vm.problem.title}</b>
+            <small style={{ display: 'block' }}>{vm.problem.hint}</small>
           </div>
         )}
-        {!connected && (
-          <small className="ops-hint">
-            {row.status === 'Running'
-              ? 'Doctor, evidence and guest metrics need GuestKit (Linux) or the QEMU guest agent (Windows) running inside the VM.'
-              : 'Start the VM to read anything from inside the guest.'}
-          </small>
-        )}
+        {vm.rows.map(([k, v]) => (
+          <div className="ops-row" key={k}>
+            <span>{k}</span>
+            <span className={k === 'Agent' && !connected ? 'dim' : k === 'Agent' ? '' : 'mono dim'}>{v}</span>
+          </div>
+        ))}
+        {vm.hint && <small className="ops-hint">{vm.hint}</small>}
+        <div className="ops-acts" style={{ marginTop: 8 }}>
+          <button className="btn sm secondary" onClick={() => setAttempt((n) => n + 1)}>
+            Retry
+          </button>
+        </div>
       </div>
 
       <div className="ops-block">
