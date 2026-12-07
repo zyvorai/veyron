@@ -12,9 +12,6 @@ pub struct VmQuery {
     /// Alias for `namespace` (dashboard legacy `?ns=`).
     #[serde(alias = "ns")]
     pub ns: Option<String>,
-    /// Agent sandbox VMs are left out unless asked for (or their namespace is listed).
-    #[serde(default)]
-    pub include_sandboxes: bool,
 }
 
 pub(super) async fn list_vms_handler(
@@ -473,8 +470,6 @@ pub(super) struct PutRdpExposeReq {
     /// Publish through the configured Gateway API parent (opt-in, see `api::gateway`).
     #[serde(default)]
     via_gateway: bool,
-    #[serde(default)]
-    gateway_route: Option<String>,
 }
 
 async fn kairon_put_ssh_expose(
@@ -1212,10 +1207,6 @@ pub(super) async fn unpause_vm_handler(
 pub(super) struct MigrateVmRequestBody {
     #[serde(default)]
     target_hostname: Option<String>,
-    #[serde(default)]
-    added_node_selector: Option<std::collections::BTreeMap<String, String>>,
-    #[serde(default)]
-    priority: Option<String>,
     /// Bypass the eligibility gate (KubeVirt will still enforce its own rules).
     #[serde(default)]
     force: bool,
@@ -1627,9 +1618,6 @@ pub(super) struct CreateVmRequest {
     disk_size: Option<String>,
     cloud_init: Option<String>,
     start: Option<bool>,
-    /// When true (default), create a CiliumNetworkPolicy or Kubernetes NetworkPolicy so the VM's virt-launcher pods can egress broadly (internet-friendly under default-deny Cilium).
-    #[serde(default = "default_allow_internet")]
-    allow_internet: bool,
     /// `nocloud` (default) or `configdrive` for `cloudInitConfigDrive` + Cloudbase-Init.
     #[serde(default)]
     cloud_init_delivery: Option<String>,
@@ -1850,10 +1838,6 @@ async fn apply_kairon_install_media(
 /// Namespace holding the golden-image catalog when the caller doesn't say.
 pub(super) const DEFAULT_IMAGE_NAMESPACE: &str = "vm-images";
 
-pub(super) fn default_allow_internet() -> bool {
-    true
-}
-
 #[derive(Deserialize)]
 pub(super) struct CreateVmExposeReq {
     #[serde(default)]
@@ -1864,9 +1848,6 @@ pub(super) struct CreateVmExposeReq {
     /// Publish through the configured Gateway API parent (opt-in, see `api::gateway`).
     #[serde(default)]
     via_gateway: bool,
-    /// `tcp` (default) or `tls` (SNI `<vm>.<ns>.<suffix>`); only with `via_gateway`.
-    #[serde(default)]
-    gateway_route: Option<String>,
 }
 
 #[derive(Deserialize)]

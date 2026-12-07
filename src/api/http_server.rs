@@ -19,7 +19,6 @@ pub mod web {
     };
     use crate::profiles::PROFILES;
     use crate::templates::TEMPLATES;
-    use crate::tui::state::VmInfo;
     use axum::{
         Json, Router,
         body::Bytes,

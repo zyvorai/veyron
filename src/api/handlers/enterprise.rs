@@ -9,7 +9,7 @@ use crate::api::{
 };
 use crate::enterprise::{
     blueprints,
-    planning::{self, Capacity, PlacementRequest},
+    planning::{self, PlacementRequest},
 };
 use crate::kube::KubeClient;
 use axum::{

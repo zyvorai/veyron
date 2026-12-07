@@ -34,7 +34,6 @@ const KEEP_HOURS: i64 = 48;
 const FULL_RES_HOURS: i64 = 6;
 const BUCKET_SECS: i64 = 1800;
 const MAX_SERIES: usize = 300;
-const FS_PER_TICK: usize = 20;
 const MEM_PER_TICK: usize = 100;
 const REALERT_HOURS: i64 = 12;
 

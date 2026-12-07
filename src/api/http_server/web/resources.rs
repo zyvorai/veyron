@@ -467,7 +467,6 @@ pub(super) struct SnapshotScheduleCreateReq {
     namespace: Option<String>,
     vm_name: String,
     cron: String,
-    snapshot_prefix: Option<String>,
     #[serde(default = "default_true")]
     enabled: bool,
     #[serde(default)]
@@ -1355,23 +1354,6 @@ pub(super) async fn health_handler() -> impl IntoResponse {
 }
 
 // ── Types ──────────────────────────────────────────────────────
-
-#[derive(Serialize)]
-pub(super) struct VmDetail {
-    #[serde(flatten)]
-    pub(super) info: VmInfo,
-    pub(super) vmi_status: Option<crate::kube::types::VirtualMachineInstanceStatus>,
-}
-
-#[derive(Serialize)]
-pub(super) struct SnapshotItem {
-    name: String,
-    vm_name: String,
-    namespace: String,
-    status: String,
-    ready: bool,
-    age: String,
-}
 
 #[derive(Serialize)]
 pub(super) struct EventItem {
