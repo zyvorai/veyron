@@ -78,6 +78,13 @@ impl Machine {
         self.phase() == "Running"
     }
 
+    /// The controller has finished powering the guest off. `Stopped` and `Halted` are
+    /// the two settled off phases; anything else (`Running`, a stop in flight, a
+    /// pending or unknown phase) is not safe to power back on from.
+    pub fn is_stopped(&self) -> bool {
+        matches!(self.phase(), "Stopped" | "Halted")
+    }
+
     /// `spec.powerState`, defaulting to `Running` the way kairon-controller does.
     pub fn power_state(&self) -> &str {
         self.spec
@@ -311,5 +318,28 @@ mod tests {
         });
         assert_eq!(m.printable_status(), "Running");
         assert_eq!(m.guest_ip().as_deref(), Some("10.1.1.1"));
+    }
+
+    #[test]
+    fn only_settled_off_phases_count_as_stopped() {
+        let mut m = Machine::new("a", MachineSpec::default());
+        // Restart waits on this before powering back on: a stop in flight, a pending or
+        // unknown phase and Running must all keep it waiting.
+        for (phase, stopped) in [
+            ("Running", false),
+            ("Stopping", false),
+            ("Pending", false),
+            ("Paused", false),
+            ("Stopped", true),
+            ("Halted", true),
+        ] {
+            m.status = Some(MachineStatus {
+                phase: Some(phase.into()),
+                ..Default::default()
+            });
+            assert_eq!(m.is_stopped(), stopped, "{phase}");
+        }
+        m.status = None;
+        assert!(!m.is_stopped(), "unknown phase is not stopped");
     }
 }

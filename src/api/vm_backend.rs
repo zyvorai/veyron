@@ -681,14 +681,16 @@ mod kairon {
     }
 
     /// Kairon has no restart verb: power off, wait for the controller to report the
-    /// machine stopped, then power back on.
+    /// machine Stopped or Halted, then power back on. Powering on while the stop is
+    /// still in flight (any phase that is merely "not Running") leaves the machine
+    /// halted with `powerState: Running`, and the controller never starts it.
     pub(super) async fn restart(c: &KubeClient, ns: &str, name: &str) -> Result<()> {
         stop(c, ns, name).await?;
         let machines = api(c, Some(ns));
         let wait = async {
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
-                if !machines.get(name).await?.is_running() {
+                if machines.get(name).await?.is_stopped() {
                     return Ok::<_, anyhow::Error>(());
                 }
             }
