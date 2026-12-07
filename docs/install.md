@@ -9,15 +9,55 @@ curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install
 Supported servers: Ubuntu 24.04 or 26.04, Debian 12 or 13, 64-bit Intel/AMD, with virtualization switched on, at least
 8 GB of memory (16 GB or more recommended) and 40 GB of free disk. The server must reach github.com and ghcr.io.
 
-When it finishes it prints two things:
+When it finishes it prints the address, the admin sign-in and a setup code:
 
 ```
   Open:  https://<server-ip>:30151/console
+
+  Sign in:
+    Username:  admin
+    Password:  <24 random characters>
+
+  Save this now. It is shown only once.
+  A copy is saved on this server in /root/veyron-admin-credentials.txt (readable by root only).
+
   Setup code:  4F7K-92QD
 ```
 
 Open the address (the browser warns about the certificate; that is expected on a new server) and enter the setup code in
-the setup wizard. Nothing else is printed: no passwords or tokens.
+the setup wizard. No tokens or API keys are printed.
+
+## Your first sign-in
+
+1. Open the address the installer printed. The user name is `admin`.
+2. The password is the one shown at the end of the installer, and also saved in `/root/veyron-admin-credentials.txt` on
+   the server (mode 0600, root only; read it with `sudo cat /root/veyron-admin-credentials.txt`). The installer shows it
+   only once; running it again never prints or changes it.
+3. On a brand-new install the setup wizard opens first and lets you choose your own admin password there.
+4. Lost it? Anyone with administrator (root) access to the server can read it with:
+
+   ```bash
+   sudo k3s kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.admin-password}' | base64 -d; echo
+   ```
+
+5. Forgot it, or it was seen by someone it should not have been? Reset it (below).
+
+The sign-in page has the same steps under **Where is my password?**.
+
+### Reset the admin password
+
+Run on the server:
+
+```bash
+sudo bash scripts/reset-admin-password.sh
+# or, without a copy of the repository:
+curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/reset-admin-password.sh | sudo bash
+```
+
+It generates a new random password, stores it in the Secret `veyron-api-key`, restarts the API (about a minute) and prints
+the new password once. It is never written to a log or put on a command line. If `/root/veyron-admin-credentials.txt`
+exists it is updated. If you installed with `curl | bash`, the script is also at
+`/var/lib/veyron-installer/src/scripts/reset-admin-password.sh`. Tested by `bash scripts/tests/reset-admin-password.test.sh`.
 
 ## What it does
 
@@ -33,7 +73,7 @@ the setup wizard. Nothing else is printed: no passwords or tokens.
 4. **Links them**: creates the `veyron-kairon` Secret from `kairon-system/kairon-console-token`
    (`https://{node_ip}:8090`, TLS verification off, which is fine for a lab; the same as `scripts/deploy-all-remote.sh`).
    The Veyron operator is installed **only** if KubeVirt CRDs exist; without them it crash-loops.
-5. **Waits for health**, then prints the address and the setup code.
+5. **Waits for health**, then prints the address, the admin sign-in (password once, also saved in `/root/veyron-admin-credentials.txt`) and the setup code.
 
 ## Options
 
@@ -58,7 +98,7 @@ Every step checks whether it is already done and working, and skips if so. Re-ru
 data: existing Secrets (keys, setup code, HTTPS certificate) are kept, Helm releases are not upgraded behind your back, volumes are untouched.
 Progress is recorded in `/var/lib/veyron-installer/state`; the real state of the server is always re-checked, so a stale file never
 causes a skip. A failed run says what went wrong; fix it and run the same command again. Everything is logged to
-`/var/log/veyron-install.log` (the log never contains the setup code, keys or tokens).
+`/var/log/veyron-install.log` (the log never contains the setup code, the admin password, keys or tokens).
 
 ## For the setup wizard: the setup code Secret
 
@@ -100,7 +140,7 @@ Secret>` to use your own, and `tls.extraSANs` to add the node IP or DNS name to 
 
 ## Tests
 
-`bash scripts/tests/install.test.sh` runs the installer against fake `k3s`, `helm`, `curl`, `systemctl`, `apt-get`, `podman`
+`bash scripts/tests/install.test.sh` (and `scripts/tests/reset-admin-password.test.sh`) run the installer against fake `k3s`, `helm`, `curl`, `systemctl`, `apt-get`, `podman`
 and a fake root directory: preflight failures, a fresh install, idempotent re-run, repair, resume after failure, `--check`,
 `--uninstall`, flag parsing and the `curl | bash` bootstrap. It runs in `make scripts-lint` and CI. It checks the installer's logic, not that the real
 k3s, FluxVM and Kairon installs work; that needs a clean machine.

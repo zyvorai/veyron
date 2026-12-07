@@ -32,10 +32,11 @@ scripts-lint: ## Syntax-check shell scripts + shellcheck the customer-readiness 
 	  for f in scripts/customer-readiness.sh scripts/lib/test-helpers.sh scripts/test/*.sh; do \
 	    shellcheck -S error "$$f" || fail=1; \
 	  done; \
-	  for f in scripts/install.sh scripts/lib/installer/*.sh scripts/tests/*.sh; do \
+	  for f in scripts/install.sh scripts/reset-admin-password.sh scripts/lib/installer/*.sh scripts/tests/*.sh; do \
 	    shellcheck -x -P SCRIPTDIR "$$f" || fail=1; \
 	  done; \
 	else echo "shellcheck not installed — ran bash -n only"; fi; \
+	bash scripts/tests/reset-admin-password.test.sh >/dev/null || { echo "reset-admin-password tests failed (run: bash scripts/tests/reset-admin-password.test.sh)" >&2; fail=1; }; \
 	bash scripts/tests/install.test.sh >/dev/null || { echo "installer tests failed (run: bash scripts/tests/install.test.sh)" >&2; fail=1; }; \
 	if [ $$fail -eq 0 ]; then echo "scripts-lint: OK"; else echo "scripts-lint: FAILED" >&2; exit 1; fi
 

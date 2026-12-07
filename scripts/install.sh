@@ -8,7 +8,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install.sh | sudo bash -s -- --check
 #
 # No Kubernetes, FluxVM or Kairon knowledge needed. It checks the server, fixes known problems, installs everything,
-# waits until it is healthy, then prints the address to open and a one-time setup code. Safe to run again: it repairs
+# waits until it is healthy, then prints the address to open, the admin sign-in (password shown once, also saved in /root/veyron-admin-credentials.txt) and a one-time setup code. Safe to run again: it repairs
 # what is missing and never deletes data. Log: /var/log/veyron-install.log. Details: docs/install.md.
 #
 # Options:
@@ -169,6 +169,8 @@ do_install() {
     say "Veyron is ready."
     say ""
     say "  Open:  https://$(server_address):${NODE_PORT}/console"
+    print_first_signin "https://$(server_address):${NODE_PORT}/console"
+    say ""
     if setup_code_used; then
         say "  Setup was already completed on this server; sign in with the account you created."
     else
@@ -178,7 +180,7 @@ do_install() {
         say "  Enter the setup code on the first screen. Your browser will warn about the certificate; that is expected."
     fi
     printf '%s========================================%s\n' "${C_BLD}" "${C_OFF}"
-    _log "install finished; setup code shown on screen only"
+    _log "install finished; setup code and admin password shown on screen only"
 }
 
 main() {
