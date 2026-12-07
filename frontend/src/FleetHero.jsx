@@ -30,9 +30,8 @@ export function FleetHero({ hosts, vms, onVm, onHost }) {
     }
     let list = hosts.map((h) => ({ host: h, vms: byHost.get(h.name) || [] }));
     list.sort((a, b) => b.vms.length - a.vms.length);
-    let overflow = 0;
     if (list.length > MAX_HOSTS) {
-      overflow = list.length - (MAX_HOSTS - 1);
+      const overflow = list.length - (MAX_HOSTS - 1);
       const rest = list.slice(MAX_HOSTS - 1);
       list = list.slice(0, MAX_HOSTS - 1);
       list.push({
