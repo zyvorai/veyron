@@ -477,6 +477,34 @@ subjects:
     name: veyron
     namespace: ${NS}
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: veyron-session-key
+  namespace: ${NS}
+rules:
+  - apiGroups: ['']
+    resources: ['secrets']
+    resourceNames: ['veyron-session-key']
+    verbs: ['get']
+  - apiGroups: ['']
+    resources: ['secrets']
+    verbs: ['create']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: veyron-session-key
+  namespace: ${NS}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: veyron-session-key
+subjects:
+  - kind: ServiceAccount
+    name: veyron
+    namespace: ${NS}
+---
 apiVersion: v1
 kind: Secret
 metadata:

@@ -74,3 +74,11 @@ describe('limit range form', () => {
     expect(validateLrForm({ 'min.memory': 'x' })[0]).toMatch(/valid/);
   });
 });
+
+import { quotaHero } from '../quotaMath.js';
+describe('quotaHero', () => {
+  it('does not count namespaces without a quota as quotas', () => {
+    expect(quotaHero([{ noQuota: true }, { noQuota: true }])).toEqual([[0, 'quotas'], [2, 'namespaces without a quota']]);
+    expect(quotaHero([{ name: 'q' }, { noQuota: true }])[0][0]).toBe(1);
+  });
+});

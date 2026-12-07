@@ -28,6 +28,7 @@ pub mod guest_prometheus {
 }
 pub mod kubevirt_subresources;
 pub mod migration_guard;
+pub mod session_key;
 pub mod status;
 pub mod storage_caps;
 pub mod types;

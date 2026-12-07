@@ -84,6 +84,11 @@ describe('platform mappers', () => {
     expect(q).toMatchObject({ cpu: '—', vms: '0 / 3' });
   });
 
+  it('takes the VM count from the effective used map so Info matches the Quota tab', () => {
+    const q = mapQuota({ name: 'q', namespace: 'n', vm_limit: 50, vm_count: 0, used: { 'count/machines.kairon.zyvor.dev': '3' } }, 0);
+    expect(q.vms).toBe('3 / 50');
+  });
+
   it('maps CRDs and workloads', () => {
     expect(mapCustomResource({ name: 'addons.k3s.cattle.io', kind: 'Addon', instance_count: 0 }, 0)).toMatchObject({ name: 'Addon', count: 0 });
     expect(mapWorkload({ name: 'w', workload_type: 'Deployment', replicas: 2, ready_replicas: 1, status: 'Ready' }, 0).ready).toBe('1/2');
