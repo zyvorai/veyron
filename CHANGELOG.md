@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-07
+
 ### Changed
 
 - **No fixed default password or API key any more (behaviour change).** A first install by the Helm chart, the deploy
