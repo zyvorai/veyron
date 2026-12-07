@@ -9,7 +9,7 @@ export function forwardPort(info) {
 export function sshForwardCommand(info) {
   const port = forwardPort(info);
   if (!port || !info.node) return '';
-  return `ssh -p ${port} <user>@${info.node}`;
+  return `ssh -p ${port} ${info.ssh_user || '<user>'}@${info.node}`;
 }
 
 export function ForwardAccess({ info, ssh = false }) {

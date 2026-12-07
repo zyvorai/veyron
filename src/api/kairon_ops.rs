@@ -40,6 +40,9 @@ pub struct SnapshotRecord {
     pub namespace: String,
     pub status: String,
     pub ready: bool,
+    /// Why the snapshot failed or is stuck (`status.message`), when the controller says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub age: String,
     /// `disk` (MachineSnapshot) or `vm-state` (FluxVM checkpoint).
     pub kind: &'static str,
@@ -85,6 +88,9 @@ fn disk_record(s: &MachineSnapshot) -> SnapshotRecord {
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| if ready { "Ready" } else { "Pending" }.to_string()),
         ready,
+        reason: st
+            .and_then(|s| s.message.clone())
+            .filter(|m| !m.trim().is_empty()),
         age: age_since(s.metadata.creation_timestamp.as_ref().map(|t| t.0)),
         kind: "disk",
     }
@@ -98,6 +104,7 @@ fn checkpoint_record(cm: &ConfigMap) -> Option<SnapshotRecord> {
         namespace: cm.metadata.namespace.clone().unwrap_or_default(),
         status: "Ready".to_string(),
         ready: true,
+        reason: None,
         age: age_since(cm.metadata.creation_timestamp.as_ref().map(|t| t.0)),
         kind: "vm-state",
     })
@@ -803,11 +810,28 @@ pub fn forward_json(vm: &str, guest_port: u16, node: &str, host_port: u16) -> se
     })
 }
 
+/// The login user a Machine was created with (`spec.cloudInit.user`), when known.
+pub fn machine_ssh_user(m: &Machine) -> Option<String> {
+    m.spec
+        .cloud_init
+        .as_ref()
+        .and_then(|c| c.user.as_deref())
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_string)
+}
+
 /// `forward_json` for the Machine's forward to `guest_port`, or `None` when it has none.
 pub fn forward_expose_json(m: &Machine, guest_port: u16) -> Option<serde_json::Value> {
     match expose_target(m, guest_port) {
         Ok(ExposeTarget::Forward { node, host_port }) => {
-            Some(forward_json(m.name(), guest_port, &node, host_port))
+            let mut v = forward_json(m.name(), guest_port, &node, host_port);
+            if guest_port == 22 {
+                if let Some(user) = machine_ssh_user(m) {
+                    v["ssh_user"] = serde_json::Value::String(user);
+                }
+            }
+            Some(v)
         }
         _ => None,
     }
@@ -1010,6 +1034,30 @@ mod tests {
         assert_eq!(v["node"], "n1");
         assert_eq!(v["ports"][0]["node_port"], 2222);
         assert!(forward_expose_json(&m, 3389).is_none());
+        assert!(v.get("ssh_user").is_none(), "unknown user is omitted");
+    }
+
+    #[test]
+    fn forward_expose_json_carries_the_cloud_init_user() {
+        let mut m = pvc_machine();
+        m.status = Some(crate::kairon::MachineStatus {
+            node_name: Some("n1".into()),
+            ..Default::default()
+        });
+        m.spec.cloud_init = Some(crate::kairon::CloudInitSpec {
+            user: Some("ubuntu".into()),
+            ..Default::default()
+        });
+        let v = forward_expose_json(&m, 22).expect("forward for 22");
+        assert_eq!(v["ssh_user"], "ubuntu");
+        m.spec.cloud_init.as_mut().unwrap().user = Some("  ".into());
+        assert!(
+            forward_expose_json(&m, 22)
+                .unwrap()
+                .get("ssh_user")
+                .is_none(),
+            "blank user is unknown"
+        );
     }
 
     #[test]
