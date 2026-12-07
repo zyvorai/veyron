@@ -284,32 +284,6 @@ spec:
       serviceAccountName: veyron
       securityContext:
         fsGroup: 10001
-      initContainers:
-        - name: gen-cert
-          image: alpine/openssl:3.3.2
-          command: ["/bin/sh", "-c"]
-          args:
-            - |
-              openssl req -x509 -nodes -days 3650 \
-                -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
-                -keyout /certs/tls.key -out /certs/tls.crt \
-                -subj "/CN=veyron/O=veyron" \
-                -addext "subjectAltName=DNS:veyron-api,DNS:veyron-api.veyron-system.svc,DNS:localhost,IP:127.0.0.1"
-              chmod 600 /certs/tls.key && chmod 644 /certs/tls.crt
-          securityContext:
-            runAsUser: 10001
-            runAsGroup: 10001
-            runAsNonRoot: true
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            seccompProfile:
-              type: RuntimeDefault
-            capabilities:
-              drop:
-                - ALL
-          volumeMounts:
-            - name: tls-certs
-              mountPath: /certs
       containers:
         - name: veyron
           # Deploy scripts substitute the built tag (deploy-all-remote: veyron:<Cargo version>).
@@ -454,8 +428,12 @@ spec:
             - name: image-store
               mountPath: /var/lib/veyron/image-store
       volumes:
+        # Created once by the deploy script / installer (never regenerated), so the browser keeps trusting
+        # the same certificate across restarts and upgrades. Delete the Secret to rotate it.
         - name: tls-certs
-          emptyDir: {}
+          secret:
+            secretName: veyron-tls
+            defaultMode: 0440
         - name: tmp
           emptyDir: {}
         - name: image-store

@@ -40,7 +40,7 @@ the monitoring chart).
 | `service.type`, `service.port`, `service.nodePort` | `NodePort`, `5151`, `30151` | |
 | `api.host`, `api.port` | `0.0.0.0`, `5151` | Passed to `veyron api-serve` |
 | `api.namespace` | `default` | Sets `VEYRON_NAMESPACE`: where the `veyron-users` Secret and the SOC and settings ConfigMaps live (not the release namespace) |
-| `tls.enabled`, `tls.autoGenerate`, `tls.existingSecret` | `true`, `true`, `""` | Auto-generated certificates are self-signed (init container, new on every pod start). Use `existingSecret` (`tls.crt`, `tls.key`) for a real one |
+| `tls.enabled`, `tls.autoGenerate`, `tls.existingSecret` | `true`, `true`, `""` | The generated certificate is self-signed and created once in Secret `<release>-tls` (reused on `helm upgrade` through `lookup`, kept on uninstall; delete it to rotate). Set `existingSecret` (`tls.crt`, `tls.key`) for a real one. `tls.extraSANs` adds names or IPs (e.g. the node IP) |
 | `auth.apiKey` | random | Primary key, role `admin` (`VEYRON_API_KEY`). Kept from an existing Secret on upgrade |
 | `auth.adminUser`, `auth.adminPassword` | `admin`, random | Console bootstrap account. `auth.bootstrapAdminSync` (`"1"`) resets its password from the Secret on every start |
 | `auth.labDefaultCredentials` | `false` | Labs only: a first install uses the well-known `Admin@321` for an empty `apiKey` / `adminPassword` |

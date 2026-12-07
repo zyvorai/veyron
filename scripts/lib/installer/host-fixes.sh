@@ -15,12 +15,12 @@ NODE_UID=65532   # the Kairon node and console run as this user
 
 # ---- packages ----
 verify_packages() {
-    have podman && have curl && have setfacl && have update-ca-certificates && have git
+    have podman && have curl && have setfacl && have update-ca-certificates && have git && have openssl
 }
 apply_packages() {
     export DEBIAN_FRONTEND=noninteractive
     run apt-get update -qq || true
-    run apt-get install -y -qq podman curl ca-certificates acl git
+    run apt-get install -y -qq podman curl ca-certificates acl git openssl
 }
 
 # ---- container image names: short names like "alpine" resolve to docker.io ----

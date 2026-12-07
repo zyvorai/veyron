@@ -55,7 +55,7 @@ If the public Veyron image is not published yet, the image step fails with a mes
 ## Safe to run again
 
 Every step checks whether it is already done and working, and skips if so. Re-running repairs what is missing and never deletes
-data: existing Secrets (keys, setup code) are kept, Helm releases are not upgraded behind your back, volumes are untouched.
+data: existing Secrets (keys, setup code, HTTPS certificate) are kept, Helm releases are not upgraded behind your back, volumes are untouched.
 Progress is recorded in `/var/lib/veyron-installer/state`; the real state of the server is always re-checked, so a stale file never
 causes a skip. A failed run says what went wrong; fix it and run the same command again. Everything is logged to
 `/var/log/veyron-install.log` (the log never contains the setup code, keys or tokens).
@@ -70,6 +70,33 @@ The installer creates one Secret per install, kept on re-runs:
 | `code` | 8 characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, grouped `XXXX-XXXX` (compare case-insensitively, ignore the dash) |
 | `created-at` | UTC time, RFC 3339 |
 | `used` | `"false"`. The wizard sets it to `"true"` when setup completes; the code is then no longer valid and the installer stops printing it. |
+
+## The HTTPS certificate
+
+Veyron serves HTTPS with a self-signed certificate that is created **once** and kept in the Secret `veyron-tls`
+(`kubernetes.io/tls`, namespace `veyron-system`, mounted at `/certs/tls.crt` and `/certs/tls.key`). It is reused across pod
+restarts, upgrades and re-runs of the installer or deploy scripts, so your browser only warns the first time. It is valid
+10 years for `veyron-api`, `veyron-api.veyron-system.svc`, `localhost`, `127.0.0.1` and this server's address. An existing
+Secret is never overwritten.
+
+Rotate it (browsers will warn once more):
+
+```bash
+k3s kubectl -n veyron-system delete secret veyron-tls
+# re-run the installer (or the deploy script) to create a fresh one, then:
+k3s kubectl -n veyron-system rollout restart deployment/veyron-api
+```
+
+Use your own certificate: replace the Secret with one you own, then restart.
+
+```bash
+k3s kubectl -n veyron-system delete secret veyron-tls --ignore-not-found
+k3s kubectl -n veyron-system create secret tls veyron-tls --cert=fullchain.pem --key=privkey.pem
+k3s kubectl -n veyron-system rollout restart deployment/veyron-api
+```
+
+With the Helm chart: the chart creates `<release>-tls` the same way (kept across `helm upgrade`); set `tls.existingSecret=<your
+Secret>` to use your own, and `tls.extraSANs` to add the node IP or DNS name to the generated one.
 
 ## Tests
 

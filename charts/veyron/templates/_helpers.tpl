@@ -71,3 +71,12 @@ Image tag
 {{- define "veyron.imageTag" -}}
 {{- default .Chart.AppVersion .Values.image.tag }}
 {{- end }}
+
+{{/* Name of the Secret holding tls.crt / tls.key: yours (tls.existingSecret) or the chart-managed one. */}}
+{{- define "veyron.tlsSecretName" -}}
+{{- if .Values.tls.existingSecret -}}
+{{- .Values.tls.existingSecret -}}
+{{- else -}}
+{{- printf "%s-tls" (include "veyron.fullname" .) -}}
+{{- end -}}
+{{- end -}}

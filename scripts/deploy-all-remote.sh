@@ -525,6 +525,11 @@ fi
 # default, so TLS verification is off here (lab); put the CA in the Secret for production.
 deploy_ssh "${REMOTE}" "if ! ${K8S_CMD} -n ${NAMESPACE} get secret veyron-kairon >/dev/null 2>&1 && ${K8S_CMD} -n kairon-system get secret kairon-console-token >/dev/null 2>&1; then echo 'Linking Veyron to the Kairon node relay (Secret veyron-kairon)'; kc_token=\$(${K8S_CMD} -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d); ${K8S_CMD} -n ${NAMESPACE} create secret generic veyron-kairon --from-literal=VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' --from-literal=VEYRON_KAIRON_NODE_TLS_INSECURE=1 --from-literal=KAIRON_NODE_CONSOLE_TOKEN=\"\$kc_token\"; fi" 2>&1
 
+# Persistent API TLS cert (Secret veyron-tls, mounted at /certs). Created once, never overwritten: a fresh
+# self-signed cert on every pod start made every browser warn again after each deploy. Delete the Secret to rotate.
+if [[ "${HOST}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then TLS_SAN_EXTRA="IP:${HOST}"; else TLS_SAN_EXTRA="DNS:${HOST}"; fi
+deploy_ssh "${REMOTE}" "if ! ${K8S_CMD} -n ${NAMESPACE} get secret veyron-tls >/dev/null 2>&1; then echo 'Creating persistent API TLS Secret veyron-tls (delete it to rotate)'; tlsdir=\$(mktemp -d); openssl req -x509 -nodes -days 3650 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout \"\$tlsdir/tls.key\" -out \"\$tlsdir/tls.crt\" -subj '/CN=veyron/O=veyron' -addext 'subjectAltName=DNS:veyron-api,DNS:veyron-api.${NAMESPACE}.svc,DNS:localhost,IP:127.0.0.1,${TLS_SAN_EXTRA}' && ${K8S_CMD} -n ${NAMESPACE} create secret tls veyron-tls --cert=\"\$tlsdir/tls.crt\" --key=\"\$tlsdir/tls.key\"; rc=\$?; rm -rf \"\$tlsdir\"; exit \$rc; fi" 2>&1
+
 # Apply Veyron API deployment
 deploy_ssh "${REMOTE}" "sed 's#image: docker.io/library/veyron:.*#image: ${VEYRON_IMAGE}#' ${DEPLOY_DIR}/deploy/k8s.yaml | ${K8S_CMD} apply -f -" 2>&1
 
