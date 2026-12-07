@@ -210,22 +210,19 @@ async fn handler(State(state): State<SharedState>, Query(q): Query<Q>) -> Json<V
     let cluster = gather_cluster(&client).await;
     #[allow(unused_mut)]
     let mut machines: Vec<MachineFacts> = Vec::new();
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let scope = q.namespace.unwrap_or(default_ns);
-        let api: Api<crate::kairon::Machine> = if scope == "all" {
-            Api::all(client.clone())
-        } else {
-            Api::namespaced(client.clone(), &scope)
-        };
-        let classes = claim_classes(&client, (scope != "all").then_some(scope.as_str())).await;
-        if let Ok(list) = api.list(&ListParams::default()).await {
-            for m in &list.items {
-                let ns = m.namespace().to_string();
-                machines.push(caps::machine_facts(m, &|claim| {
-                    classes.get(&(ns.clone(), claim.to_string())).cloned()
-                }));
-            }
+    let scope = q.namespace.unwrap_or(default_ns);
+    let api: Api<crate::kairon::Machine> = if scope == "all" {
+        Api::all(client.clone())
+    } else {
+        Api::namespaced(client.clone(), &scope)
+    };
+    let classes = claim_classes(&client, (scope != "all").then_some(scope.as_str())).await;
+    if let Ok(list) = api.list(&ListParams::default()).await {
+        for m in &list.items {
+            let ns = m.namespace().to_string();
+            machines.push(caps::machine_facts(m, &|claim| {
+                classes.get(&(ns.clone(), claim.to_string())).cloned()
+            }));
         }
     }
     #[cfg(not(feature = "kairon"))]

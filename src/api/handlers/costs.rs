@@ -107,47 +107,11 @@ async fn compute_cost_entries(
     let s = state.read().await;
 
     // Kairon: workloads are `Machine`s, not KubeVirt VirtualMachines, so price those.
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let machines = list_machines_for_cost(s.client(), scope).await;
-        return (
-            cost_entries_from_machines(&machines.0, &machines.1),
-            VmrogueFeatureContext::costs_list(),
-        );
-    }
-
-    let vms = s.client().list_vms_for_scope(scope).await;
-    let client = s.client().client();
-
-    if crate::api::integrations::cost_backend() == "opencost" {
-        match crate::api::opencost::vm_costs_from_opencost(&client, &vms).await {
-            Ok(oc) if oc.iter().any(|(_, _, c)| *c > 0.0) => {
-                let costs: Vec<CostEntry> = oc
-                    .into_iter()
-                    .map(|(namespace, vm_name, total_cost)| CostEntry {
-                        vm_name,
-                        namespace,
-                        cpu_cost: 0.0,
-                        memory_cost: 0.0,
-                        storage_cost: 0.0,
-                        network_cost: 0.0,
-                        total_cost: round2(total_cost),
-                        currency: "USD".to_string(),
-                        period: "monthly".to_string(),
-                    })
-                    .collect();
-                return (costs, VmrogueFeatureContext::costs_opencost());
-            }
-            Ok(_) | Err(_) => {
-                log::warn!("OpenCost unavailable; falling back to static rates");
-            }
-        }
-    }
-
-    (
-        cost_entries_from_vms(&vms),
+    let machines = list_machines_for_cost(s.client(), scope).await;
+    return (
+        cost_entries_from_machines(&machines.0, &machines.1),
         VmrogueFeatureContext::costs_list(),
-    )
+    );
 }
 
 /// Machines in scope plus the custom instance types needed to size those that name one.
@@ -413,12 +377,9 @@ async fn list_budgets(
     // Build namespace -> total cost mapping
     let mut namespace_costs: std::collections::HashMap<String, f64> =
         std::collections::HashMap::new();
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let (machines, types) = list_machines_for_cost(s.client(), "all").await;
-        for e in cost_entries_from_machines(&machines, &types) {
-            *namespace_costs.entry(e.namespace).or_default() += e.total_cost;
-        }
+    let (machines, types) = list_machines_for_cost(s.client(), "all").await;
+    for e in cost_entries_from_machines(&machines, &types) {
+        *namespace_costs.entry(e.namespace).or_default() += e.total_cost;
     }
     for vm in &vms {
         let ns = vm

@@ -493,13 +493,6 @@ async fn batch_route(
     auth: Option<axum::Extension<crate::api::auth_context::AuthContext>>,
     Json(batch): Json<BatchRequest>,
 ) -> (StatusCode, Json<Value>) {
-    if !crate::api::vm_backend::is_kairon() {
-        return envelope(Err(err(
-            StatusCode::NOT_IMPLEMENTED,
-            "KAIRON_REQUIRED",
-            "VM imports land on Kairon Machines; unset VEYRON_VM_BACKEND or set it to kairon",
-        )));
-    }
     let (client, ns) = {
         let s = state.read().await;
         (s.client().client(), s.namespace.clone())

@@ -453,9 +453,6 @@ mod routes {
         kube: &crate::kube::KubeClient,
         ns: &str,
     ) -> Option<(BTreeMap<String, String>, bool)> {
-        if !crate::api::vm_backend::is_kairon() {
-            return None;
-        }
         #[cfg(feature = "kairon")]
         {
             let machines = Api::<crate::kairon::Machine>::namespaced(kube.client(), ns)

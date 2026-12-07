@@ -54,15 +54,7 @@ pub(crate) fn ok(status: StatusCode, data: Value) -> Reply {
 }
 
 pub(crate) fn require_kairon() -> Result<(), (StatusCode, Json<Value>)> {
-    if crate::api::vm_backend::is_kairon() {
-        Ok(())
-    } else {
-        Err(fail(
-            StatusCode::NOT_IMPLEMENTED,
-            "KAIRON_REQUIRED",
-            "the image catalog is Kairon's MachineImage; on KubeVirt use /api/v1/images/upload and /publish",
-        ))
-    }
+    Ok(())
 }
 
 /// Catalog and upload names: DNS-1123 subdomain-ish, so they work as CR names.

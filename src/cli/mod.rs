@@ -469,22 +469,7 @@ pub enum Commands {
         name: String,
     },
 
-    /// Freeze guest filesystems via QEMU guest agent (for consistent backups)
-    GuestFreeze {
-        /// VM / VMI name
-        name: String,
-    },
-    /// Unfreeze guest filesystems
-    GuestUnfreeze {
-        /// VM / VMI name
-        name: String,
-    },
-    /// ACPI soft reboot via guest agent
-    GuestSoftreboot {
-        /// VM / VMI name
-        name: String,
-    },
-    /// Hotplug a PVC onto a running VM (`virtctl addvolume`)
+    /// Hotplug a PVC onto a running VM (`spec.disks`)
     VolumeAdd {
         /// VM name
         name: String,
@@ -495,7 +480,7 @@ pub enum Commands {
         #[arg(long)]
         pvc: String,
     },
-    /// Remove a hotplug volume (`virtctl removevolume`)
+    /// Remove a hotplug volume (`spec.disks`)
     VolumeRemove {
         /// VM name
         name: String,

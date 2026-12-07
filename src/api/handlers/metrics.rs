@@ -196,28 +196,11 @@ async fn get_vm_metrics(
     };
     // A Kairon Machine carries its usage in status.resourceUsage (kairon-node samples it); the collector below only
     // knows KubeVirt and Prometheus, so on the Kairon backend it always failed and the console said "No live metrics".
-    if crate::api::vm_backend::selected() != crate::api::vm_backend::BackendKind::KubeVirt {
-        let detail = crate::api::vm_backend::VmBackend::for_client(s.client())
-            .get(&metrics_ns, &vm)
-            .await
-            .ok();
-        return Json(detail.as_ref().and_then(|d| machine_usage(&vm, d)));
-    }
-    let collector = crate::monitoring::metrics::MetricsCollector::new(metrics_ns);
-
-    match collector.collect(&vm).await {
-        Ok(m) => Json(Some(MetricsResponse {
-            vm_name: vm,
-            cpu_usage_percent: m.cpu.usage_percent,
-            memory_usage_percent: m.memory.usage_percent,
-            disk_read_bytes: m.disk.read_bytes_per_sec,
-            disk_write_bytes: m.disk.write_bytes_per_sec,
-            network_rx_bytes: m.network.rx_bytes_per_sec,
-            network_tx_bytes: m.network.tx_bytes_per_sec,
-            timestamp: m.timestamp.to_rfc3339(),
-        })),
-        Err(_) => Json(None),
-    }
+    let detail = crate::api::vm_backend::VmBackend::for_client(s.client())
+        .get(&metrics_ns, &vm)
+        .await
+        .ok();
+    return Json(detail.as_ref().and_then(|d| machine_usage(&vm, d)));
 }
 
 /// CPU and memory percentages from a Kairon Machine's `status.resourceUsage` and its requested memory, or None when

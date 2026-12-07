@@ -42,23 +42,21 @@ pub fn kubevirt_only(method: &Method, path: &str) -> Option<&'static str> {
 }
 
 pub async fn middleware(req: Request, next: Next) -> Response {
-    if crate::api::vm_backend::is_kairon() {
-        if let Some(feature) = kubevirt_only(req.method(), req.uri().path()) {
-            return (
-                StatusCode::NOT_IMPLEMENTED,
-                Json(serde_json::json!({
-                    "success": false,
-                    "error": {
-                        "code": "KUBEVIRT_ONLY",
-                        "message": format!(
-                            "{feature} is KubeVirt-only; this Veyron runs VMs on Kairon. \
-                             Use the per-VM /api/v1/vms routes instead."
-                        ),
-                    },
-                })),
-            )
-                .into_response();
-        }
+    if let Some(feature) = kubevirt_only(req.method(), req.uri().path()) {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(serde_json::json!({
+                "success": false,
+                "error": {
+                    "code": "KUBEVIRT_ONLY",
+                    "message": format!(
+                        "{feature} is KubeVirt-only; this Veyron runs VMs on Kairon. \
+                         Use the per-VM /api/v1/vms routes instead."
+                    ),
+                },
+            })),
+        )
+            .into_response();
     }
     next.run(req).await
 }

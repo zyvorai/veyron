@@ -88,12 +88,6 @@ fn err(status: StatusCode, msg: impl Into<String>) -> Response {
 
 /// Resolve the relay for a running Machine; 501 when the backend is not Kairon.
 async fn target(state: &SharedState, ns: &str, name: &str) -> Result<RelayTarget, Response> {
-    if !crate::api::vm_backend::is_kairon() {
-        return Err(err(
-            StatusCode::NOT_IMPLEMENTED,
-            "this operation requires the Kairon backend",
-        ));
-    }
     let kube = { state.read().await.kube_client.clone() };
     let m = kube::Api::<crate::kairon::Machine>::namespaced(kube.client(), ns)
         .get(name)
@@ -457,12 +451,6 @@ async fn vm_events(
 }
 
 async fn node_target(state: &SharedState, node: &str) -> Result<RelayTarget, Response> {
-    if !crate::api::vm_backend::is_kairon() {
-        return Err(err(
-            StatusCode::NOT_IMPLEMENTED,
-            "this operation requires the Kairon backend",
-        ));
-    }
     if node.is_empty() || node.len() > 253 {
         return Err(err(StatusCode::BAD_REQUEST, "invalid node name"));
     }
@@ -511,12 +499,6 @@ fn template_names(reply: &Value) -> Vec<String> {
 /// it only where it exists.
 async fn all_sandbox_templates(State(state): State<SharedState>) -> Reply {
     use k8s_openapi::api::core::v1::Node;
-    if !crate::api::vm_backend::is_kairon() {
-        return Err(err(
-            StatusCode::NOT_IMPLEMENTED,
-            "this operation requires the Kairon backend",
-        ));
-    }
     let kube = { state.read().await.kube_client.clone() };
     let nodes = kube::Api::<Node>::all(kube.client())
         .list(&kube::api::ListParams::default().labels("kairon.zyvor.dev/capable=true"))

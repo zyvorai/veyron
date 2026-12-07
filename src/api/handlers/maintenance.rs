@@ -67,12 +67,6 @@ fn kube_err(e: impl std::fmt::Display) -> Response {
 }
 
 async fn kairon_client(state: &SharedState) -> Result<crate::kube::KubeClient, Response> {
-    if !crate::api::vm_backend::is_kairon() {
-        return Err(err(
-            StatusCode::NOT_IMPLEMENTED,
-            "node maintenance and rebalancing move VMs through Kairon MachineMigrations and need the Kairon backend; the KubeVirt backend should use its own eviction (cordon, then drain)",
-        ));
-    }
     Ok(state.read().await.kube_client.clone())
 }
 

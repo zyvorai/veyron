@@ -248,26 +248,12 @@ impl KubeClient {
 
     /// List all VMs in a namespace
     pub async fn list_vms(&self, namespace: &str) -> Result<Vec<VirtualMachine>> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vms(namespace).await;
-        }
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-        let lp = ListParams::default();
-        let vm_list = vms.list(&lp).await?;
-        Ok(vm_list.items)
+        return self.list_machines_as_vms(namespace).await;
     }
 
     /// List all VMs across all namespaces
     pub async fn list_all_vms(&self) -> Result<Vec<VirtualMachine>> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vms("all").await;
-        }
-        let vms: Api<VirtualMachine> = Api::all(self.client.clone());
-        let lp = ListParams::default();
-        let vm_list = vms.list(&lp).await?;
-        Ok(vm_list.items)
+        return self.list_machines_as_vms("all").await;
     }
 
     /// List VMs in one namespace, or cluster-wide when `scope` is `"all"`.
@@ -277,28 +263,7 @@ impl KubeClient {
     /// `VirtualMachine` shape (`kairon::compat::machine_as_vm`), so every advisor, scanner and
     /// dashboard written against KubeVirt objects sees real data. The result is read-only.
     pub async fn list_vms_for_scope(&self, scope: &str) -> Vec<VirtualMachine> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vms(scope).await.unwrap_or_default();
-        }
-        if scope == "all" {
-            match self.list_all_vms().await {
-                Ok(v) => v,
-                Err(_) => {
-                    let mut out = Vec::new();
-                    if let Ok(namespaces) = self.list_namespaces().await {
-                        for ns in namespaces.into_iter().filter_map(|n| n.metadata.name) {
-                            if let Ok(mut vms) = self.list_vms(&ns).await {
-                                out.append(&mut vms);
-                            }
-                        }
-                    }
-                    out
-                }
-            }
-        } else {
-            self.list_vms(scope).await.unwrap_or_default()
-        }
+        return self.list_machines_as_vms(scope).await.unwrap_or_default();
     }
 
     /// Machines in `scope` (one namespace or `"all"`) as read-only `VirtualMachine` projections.
@@ -426,18 +391,46 @@ impl KubeClient {
         Ok(())
     }
 
+    async fn machine(&self, namespace: &str, name: &str) -> Result<crate::kairon::Machine> {
+        Ok(Api::<crate::kairon::Machine>::namespaced(self.client.clone(), namespace)
+            .get(name)
+            .await?)
+    }
+
+    /// Whether the Machine is running.
+    pub async fn is_running(&self, namespace: &str, name: &str) -> Result<bool> {
+        Ok(self.machine(namespace, name).await?.is_running())
+    }
+
+    /// First guest IP of a running Machine.
+    pub async fn get_vm_ip(&self, namespace: &str, name: &str) -> Result<Option<String>> {
+        Ok(self.machine(namespace, name).await?.guest_ip())
+    }
+
+    /// Node a Machine runs on, if placed.
+    pub async fn get_vm_node(&self, namespace: &str, name: &str) -> Result<Option<String>> {
+        Ok(self
+            .machine(namespace, name)
+            .await?
+            .node()
+            .map(str::to_string))
+    }
+
+    pub async fn get_vm_ip_and_node(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Result<(Option<String>, Option<String>)> {
+        let m = self.machine(namespace, name).await?;
+        Ok((m.guest_ip(), m.node().map(str::to_string)))
+    }
+
     /// Get a specific VM
     pub async fn get_vm(&self, namespace: &str, name: &str) -> Result<VirtualMachine> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
-            let m = api.get(name).await?;
-            return crate::kairon::compat::machine_as_vm(&m)
-                .ok_or_else(|| anyhow::anyhow!("Machine {namespace}/{name} could not be read"));
-        }
-        let vms: Api<VirtualMachine> = self.vm_api(namespace);
-        let vm = vms.get(name).await?;
-        Ok(vm)
+        let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
+        let m = api.get(name).await?;
+        return crate::kairon::compat::machine_as_vm(&m)
+            .ok_or_else(|| anyhow::anyhow!("Machine {namespace}/{name} could not be read"));
     }
 
     /// Creates or updates a `Service` whose selector targets the **virt-launcher pod**
@@ -644,125 +637,13 @@ impl KubeClient {
         }
     }
 
-    /// Check if a VM is running
-    pub async fn is_running(&self, namespace: &str, name: &str) -> Result<bool> {
-        let vm = self.get_vm(namespace, name).await?;
-        Ok(vm.status.as_ref().and_then(|s| s.ready).unwrap_or(false))
-    }
-
-    /// Get VM status string
-    pub async fn get_status(&self, namespace: &str, name: &str) -> Result<String> {
-        let vm = self.get_vm(namespace, name).await?;
-
-        if let Some(status) = &vm.status {
-            if let Some(printable) = &status.printable_status {
-                return Ok(printable.clone());
-            }
-            if status.ready.unwrap_or(false) {
-                return Ok("Running".to_string());
-            }
-            if status.created.unwrap_or(false) {
-                return Ok("Created".to_string());
-            }
-        }
-
-        if vm.spec.running.unwrap_or(false) {
-            Ok("Starting".to_string())
-        } else {
-            Ok("Stopped".to_string())
-        }
-    }
-
     /// Get the VirtualMachineInstance (running instance) for a VM
     pub async fn get_vmi(&self, namespace: &str, name: &str) -> Result<VirtualMachineInstance> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
-            let m = api.get(name).await?;
-            return crate::kairon::compat::machine_as_vmi(&m).ok_or_else(|| {
-                anyhow::anyhow!("Machine {namespace}/{name} is not running on a node")
-            });
-        }
-        let vmis: Api<VirtualMachineInstance> = Api::namespaced(self.client.clone(), namespace);
-        let vmi = vmis.get(name).await?;
-        Ok(vmi)
-    }
-
-    /// Get the IP address of a running VM via its VMI
-    pub async fn get_vm_ip(&self, namespace: &str, name: &str) -> Result<Option<String>> {
-        match self.get_vmi(namespace, name).await {
-            Ok(vmi) => {
-                if let Some(status) = &vmi.status {
-                    // Return the first non-empty IP address found
-                    for iface in &status.interfaces {
-                        if let Some(ip) = &iface.ip_address {
-                            if !ip.is_empty() {
-                                return Ok(Some(ip.clone()));
-                            }
-                        }
-                    }
-                }
-                Ok(None)
-            }
-            Err(e) => {
-                // VMI not found means VM is not running — no IP available
-                if let Some(kube::Error::Api(ae)) = e.downcast_ref::<kube::Error>() {
-                    if ae.code == 404 {
-                        return Ok(None);
-                    }
-                }
-                // Propagate real errors (auth, network, etc.)
-                Err(e)
-            }
-        }
-    }
-
-    /// Get the node a VM is running on via its VMI
-    pub async fn get_vm_node(&self, namespace: &str, name: &str) -> Result<Option<String>> {
-        match self.get_vmi(namespace, name).await {
-            Ok(vmi) => Ok(vmi.status.and_then(|s| s.node_name)),
-            Err(e) => {
-                // VMI not found means VM is not running — no node available
-                if let Some(kube::Error::Api(ae)) = e.downcast_ref::<kube::Error>() {
-                    if ae.code == 404 {
-                        return Ok(None);
-                    }
-                }
-                // Propagate real errors
-                Err(e)
-            }
-        }
-    }
-
-    /// Get both IP and node from a single VMI fetch (avoids double API call)
-    pub async fn get_vm_ip_and_node(
-        &self,
-        namespace: &str,
-        name: &str,
-    ) -> Result<(Option<String>, Option<String>)> {
-        match self.get_vmi(namespace, name).await {
-            Ok(vmi) => {
-                let ip = vmi.status.as_ref().and_then(|s| {
-                    s.interfaces.iter().find_map(|iface| {
-                        iface
-                            .ip_address
-                            .as_ref()
-                            .filter(|ip| !ip.is_empty())
-                            .cloned()
-                    })
-                });
-                let node = vmi.status.and_then(|s| s.node_name);
-                Ok((ip, node))
-            }
-            Err(e) => {
-                if let Some(kube::Error::Api(ae)) = e.downcast_ref::<kube::Error>() {
-                    if ae.code == 404 {
-                        return Ok((None, None));
-                    }
-                }
-                Err(e)
-            }
-        }
+        let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
+        let m = api.get(name).await?;
+        return crate::kairon::compat::machine_as_vmi(&m).ok_or_else(|| {
+            anyhow::anyhow!("Machine {namespace}/{name} is not running on a node")
+        });
     }
 
     /// Create a PVC for a VM disk
@@ -928,26 +809,12 @@ impl KubeClient {
 
     /// List all VMIs in a namespace
     pub async fn list_vmis(&self, namespace: &str) -> Result<Vec<VirtualMachineInstance>> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vmis(namespace).await;
-        }
-        let vmis: Api<VirtualMachineInstance> = Api::namespaced(self.client.clone(), namespace);
-        let lp = ListParams::default();
-        let vmi_list = vmis.list(&lp).await?;
-        Ok(vmi_list.items)
+        return self.list_machines_as_vmis(namespace).await;
     }
 
     /// List all VMIs cluster-wide (same VM name + namespace keys as namespaced list)
     pub async fn list_all_vmis(&self) -> Result<Vec<VirtualMachineInstance>> {
-        #[cfg(feature = "kairon")]
-        if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vmis("all").await;
-        }
-        let vmis: Api<VirtualMachineInstance> = Api::all(self.client.clone());
-        let lp = ListParams::default();
-        let vmi_list = vmis.list(&lp).await?;
-        Ok(vmi_list.items)
+        return self.list_machines_as_vmis("all").await;
     }
 
     /// VMIs in one namespace or cluster-wide (`scope == "all"`), with fan-out fallback.
@@ -970,358 +837,6 @@ impl KubeClient {
         } else {
             self.list_vmis(scope).await.unwrap_or_default()
         }
-    }
-
-    /// Guest filesystem freeze via `virtctl` (QEMU guest agent).
-    pub async fn guest_freeze(&self, namespace: &str, vmi_name: &str) -> Result<()> {
-        let output = tokio::process::Command::new("virtctl")
-            .args(["freeze", "vmi", vmi_name, "-n", namespace])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(anyhow::anyhow!(
-                "virtctl freeze failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        Ok(())
-    }
-
-    /// Unfreeze guest filesystems via `virtctl`.
-    pub async fn guest_unfreeze(&self, namespace: &str, vmi_name: &str) -> Result<()> {
-        let output = tokio::process::Command::new("virtctl")
-            .args(["unfreeze", "vmi", vmi_name, "-n", namespace])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(anyhow::anyhow!(
-                "virtctl unfreeze failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        Ok(())
-    }
-
-    /// ACPI soft reboot via guest agent (`virtctl softreboot`).
-    pub async fn guest_soft_reboot(&self, namespace: &str, vmi_name: &str) -> Result<()> {
-        let output = tokio::process::Command::new("virtctl")
-            .args(["softreboot", "vmi", vmi_name, "-n", namespace])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(anyhow::anyhow!(
-                "virtctl softreboot failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        Ok(())
-    }
-
-    /// In-guest filesystem usage via QEMU guest-agent (`df` / PowerShell) with optional Prometheus enrichment.
-    pub async fn guest_filesystem_metrics(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<guest_filesystem::GuestFilesystemResponse> {
-        let vm = self.get_vm(namespace, vm_name).await?;
-        let vmi_name = self
-            .resolve_vmi_name_for_console(namespace, vm_name)
-            .await
-            .unwrap_or_else(|_| vm_name.to_string());
-        let vmi_json = self
-            .get_vmi(namespace, &vmi_name)
-            .await
-            .ok()
-            .and_then(|v| serde_json::to_value(&v).ok());
-        let vm_json = serde_json::to_value(&vm)?;
-        let agent_up = vmi_json
-            .as_ref()
-            .is_some_and(windows_rdp::vmi_guest_agent_connected);
-
-        let mut prom_mounts = Vec::new();
-        let mut prom_sources = Vec::new();
-        if let Ok(prom_url) = std::env::var("VEYRON_PROMETHEUS_URL") {
-            if !prom_url.trim().is_empty() {
-                let (m, s) = guest_prometheus::prometheus_storage_mounts_for_vm(
-                    &self.client,
-                    prom_url.trim(),
-                    namespace,
-                    vm_name,
-                    &vm,
-                )
-                .await;
-                prom_mounts = m;
-                prom_sources = s;
-            }
-        }
-
-        if agent_up {
-            let vmi_j = vmi_json.as_ref().unwrap_or(&serde_json::Value::Null);
-            let kind = guest_runtime::detect_runtime_kind(
-                self.client.clone(),
-                namespace,
-                &vmi_name,
-                Some(&vm_json),
-                Some(vmi_j),
-            )
-            .await;
-            let windows = guest_os::detect_guest_os_family(Some(&vm_json), vmi_json.as_ref())
-                == guest_os::GuestOsFamily::Windows;
-            if kind == guest_runtime::GuestRuntimeKind::GuestKit && !windows {
-                if let Ok(mut resp) = guest_filesystem::collect_guest_filesystem_guestkit(
-                    self.client.clone(),
-                    namespace,
-                    vm_name,
-                    &vmi_name,
-                    &vm_json,
-                    vmi_j,
-                )
-                .await
-                {
-                    resp.prometheus_mounts = prom_mounts.clone();
-                    resp.sources.extend(prom_sources);
-                    return Ok(resp);
-                }
-            }
-            let mut resp = guest_filesystem::collect_guest_filesystem(
-                self.client.clone(),
-                namespace,
-                vm_name,
-                &vmi_name,
-                &vm_json,
-                vmi_j,
-            )
-            .await?;
-            resp.guest_runtime = Some(guest_runtime::runtime_kind_label(kind).to_string());
-            resp.prometheus_mounts = prom_mounts.clone();
-            resp.sources.extend(prom_sources);
-            return Ok(resp);
-        }
-
-        if !prom_mounts.is_empty() {
-            let family = guest_os::detect_guest_os_family(Some(&vm_json), vmi_json.as_ref());
-            return Ok(guest_filesystem::GuestFilesystemResponse {
-                namespace: namespace.to_string(),
-                vm_name: vm_name.to_string(),
-                vmi_name,
-                guest_agent_connected: false,
-                guest_runtime: None,
-                os_family: family.as_str().to_string(),
-                mounts: prom_mounts.clone(),
-                prometheus_mounts: prom_mounts,
-                sources: prom_sources,
-                message: Some(
-                    "Guest agent not connected — showing Prometheus PVC / exporter metrics only."
-                        .into(),
-                ),
-                exit_code: None,
-                stderr: None,
-            });
-        }
-
-        anyhow::bail!(
-            "Guest runtime is not connected and no Prometheus storage metrics were found (set VEYRON_PROMETHEUS_URL)"
-        );
-    }
-
-    async fn build_guest_context(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<guest_runtime::GuestContext> {
-        let vm = self.get_vm(namespace, vm_name).await?;
-        let vmi_name = self
-            .resolve_vmi_name_for_console(namespace, vm_name)
-            .await
-            .unwrap_or_else(|_| vm_name.to_string());
-        let vmi = self.get_vmi(namespace, &vmi_name).await?;
-        let vm_json = serde_json::to_value(&vm)?;
-        let vmi_json = serde_json::to_value(&vmi)?;
-        let mut ctx = guest_runtime::GuestContext::with_json(
-            self.client.clone(),
-            namespace,
-            vm_name,
-            &vmi_name,
-            vm_json,
-            vmi_json,
-        );
-        ctx.resolve_runtime_kind().await;
-        Ok(ctx)
-    }
-
-    /// Guest runtime status (GuestKit or QGA) for a running VM.
-    pub async fn guest_runtime_status(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<guest_runtime::GuestRuntimeStatus> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        let connected = ctx.connected();
-        let mut version = None;
-        let mut capabilities = None;
-        if connected && ctx.runtime_kind == guest_runtime::GuestRuntimeKind::GuestKit {
-            if let Ok(v) = guest_runtime::guestkit_version(&ctx).await {
-                version = v
-                    .get("version")
-                    .or_else(|| v.get("agent_version"))
-                    .and_then(|x| x.as_str())
-                    .map(str::to_string);
-            }
-            capabilities = guest_runtime::guestkit_capabilities(&ctx).await.ok();
-        }
-        Ok(guest_runtime::GuestRuntimeStatus {
-            connected,
-            runtime_kind: guest_runtime::runtime_kind_label(ctx.runtime_kind).to_string(),
-            guest_agent_connected: connected,
-            version,
-            capabilities,
-        })
-    }
-
-    /// Live GuestKit evidence snapshot (Linux GuestKit VMs).
-    pub async fn guest_evidence(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<guestkit::evidence::EvidenceSnapshot> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit evidence requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_evidence(&ctx).await
-    }
-
-    /// Live GuestKit doctor report.
-    pub async fn guest_doctor(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        target: &str,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit doctor requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_doctor(&ctx, target).await
-    }
-
-    /// Apply a GuestKit fix plan in the guest.
-    pub async fn guest_fix_plan(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        plan: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit fix-plan requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_fix_plan(&ctx, plan).await
-    }
-
-    /// Live GuestKit runtime metrics (CPU, memory, disk, network).
-    pub async fn guest_metrics(&self, namespace: &str, vm_name: &str) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit metrics require GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_metrics(&ctx).await
-    }
-
-    /// GuestKit P2V / migration readiness score for a VM.
-    pub async fn guest_migrate_score(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        target: &str,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit migrate score requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_migrate_score(&ctx, target).await
-    }
-
-    /// Run a command in the guest via GuestKit exec (replaces K8s guest-exec when unavailable).
-    pub async fn guest_exec_via_guestkit(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("GuestKit exec requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_exec(&ctx, params).await
-    }
-
-    /// Thin-provisioning reclaim (`fstrim`) via the structured GuestKit RPC.
-    pub async fn guest_storage_trim(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("Storage trim requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_storage_trim(&ctx, params).await
-    }
-
-    /// List available OS package updates via the structured GuestKit RPC.
-    pub async fn guest_packages_updates(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("Package updates require GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_packages_updates(&ctx).await
-    }
-
-    /// Install specific packages by name via the structured GuestKit RPC.
-    pub async fn guest_packages_install(
-        &self,
-        namespace: &str,
-        vm_name: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let ctx = self.build_guest_context(namespace, vm_name).await?;
-        if !ctx.connected() {
-            anyhow::bail!("Guest runtime is not connected (AgentConnected condition is not True)");
-        }
-        if ctx.runtime_kind != guest_runtime::GuestRuntimeKind::GuestKit {
-            anyhow::bail!("Package install requires GuestKit guest runtime (Linux VM)");
-        }
-        guest_runtime::guestkit_packages_install(&ctx, params).await
     }
 
     /// Read bundled GuestKit musl binary for cloud-init / platform endpoint.

@@ -63,45 +63,22 @@ async fn list_backups(
     use kube::api::{Api, ListParams};
 
     let s = state.read().await;
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let scope = query
-            .namespace
-            .clone()
-            .unwrap_or_else(|| s.namespace.clone());
-        let items = crate::api::kairon_ops::list_backups(s.client(), &scope)
-            .await
-            .map_err(|e| {
-                log::error!("failed to list backups: {e}");
-                StatusCode::INTERNAL_SERVER_ERROR
-            })?;
-        return Ok(Json(
-            items
-                .into_iter()
-                .filter_map(|v| serde_json::from_value(v).ok())
-                .collect(),
-        ));
-    }
-    let client = s.client().client();
-    let api: Api<VirtualMachineSnapshot> = match query.namespace.as_deref() {
-        Some("all") => Api::all(client),
-        Some(ns) => Api::namespaced(client, ns),
-        None => Api::namespaced(client, &s.namespace),
-    };
-
-    let results: Vec<BackupResponse> = api
-        .list(&ListParams::default())
+    let scope = query
+        .namespace
+        .clone()
+        .unwrap_or_else(|| s.namespace.clone());
+    let items = crate::api::kairon_ops::list_backups(s.client(), &scope)
         .await
         .map_err(|e| {
             log::error!("failed to list backups: {e}");
             StatusCode::INTERNAL_SERVER_ERROR
-        })?
-        .items
-        .into_iter()
-        .map(snapshot_to_backup)
-        .collect();
-
-    Ok(Json(results))
+        })?;
+    return Ok(Json(
+        items
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect(),
+    ));
 }
 
 #[cfg(feature = "web")]
@@ -122,46 +99,22 @@ async fn create_backup(
         )
     });
 
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        return match crate::api::kairon_ops::create_backup(
-            s.client(),
-            &s.namespace,
-            &req.vm_name,
-            &snapshot_name,
-        )
-        .await
-        {
-            Ok(v) => serde_json::from_value(v)
-                .map(Json)
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR),
-            Err(e) => {
-                log::error!("Failed to create backup: {e:#}");
-                Err(backup_error_status(&e))
-            }
-        };
-    }
-    let config = SnapshotConfig::new(&req.vm_name, &snapshot_name);
-
-    match manager.create_snapshot(&config).await {
-        Ok(snap) => Ok(Json(BackupResponse {
-            id: snap.name.clone(),
-            name: snap.name,
-            vm_name: snap.vm_name,
-            namespace: snap.namespace,
-            backup_type: req.backup_type.unwrap_or_else(|| "snapshot".to_string()),
-            status: snap.status.to_string(),
-            size_bytes: None,
-            compressed: req.compress,
-            encrypted: req.encrypt,
-            created_at: snap.created_at.map(|t| t.to_rfc3339()).unwrap_or_default(),
-            completed_at: None,
-        })),
+    return match crate::api::kairon_ops::create_backup(
+        s.client(),
+        &s.namespace,
+        &req.vm_name,
+        &snapshot_name,
+    )
+    .await
+    {
+        Ok(v) => serde_json::from_value(v)
+            .map(Json)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR),
         Err(e) => {
-            log::error!("Failed to create backup: {}", e);
-            Err(StatusCode::INTERNAL_SERVER_ERROR)
+            log::error!("Failed to create backup: {e:#}");
+            Err(backup_error_status(&e))
         }
-    }
+    };
 }
 
 #[cfg(feature = "web")]
@@ -170,29 +123,13 @@ async fn restore_backup(State(state): State<SharedState>, Path(id): Path<String>
     use crate::snapshots::restore::RestoreManager;
 
     let s = state.read().await;
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        return match crate::api::kairon_ops::restore_backup(s.client(), &s.namespace, &id).await {
-            Ok(_) => StatusCode::OK,
-            Err(e) => {
-                log::error!("Failed to restore backup '{id}': {e:#}");
-                backup_error_status(&e)
-            }
-        };
-    }
-    let snap_mgr = SnapshotManager::from_client(s.client().client(), &s.namespace);
-    let restore_mgr = RestoreManager::from_client(s.client().client(), &s.namespace);
-
-    match snap_mgr.get_snapshot(&id).await {
-        Ok(info) => match restore_mgr.restore_in_place(&info.vm_name, &id).await {
-            Ok(_) => StatusCode::OK,
-            Err(e) => {
-                log::error!("Failed to restore backup '{}': {}", id, e);
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
-        },
-        Err(_) => StatusCode::NOT_FOUND,
-    }
+    return match crate::api::kairon_ops::restore_backup(s.client(), &s.namespace, &id).await {
+        Ok(_) => StatusCode::OK,
+        Err(e) => {
+            log::error!("Failed to restore backup '{id}': {e:#}");
+            backup_error_status(&e)
+        }
+    };
 }
 
 #[cfg(feature = "web")]
@@ -204,37 +141,14 @@ async fn delete_backup(
 
     let s = state.read().await;
     let ns = s.namespace.clone();
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        return match crate::api::kairon_ops::delete_backup(s.client(), &ns, &id).await {
-            Ok(()) => Ok(Json(serde_json::json!({
-                "status": "deleted",
-                "id": id,
-                "namespace": ns,
-            }))),
-            Err(e) => Err(backup_error_status(&e)),
-        };
-    }
-    let manager = SnapshotManager::from_client(s.client().client(), &ns);
-    match manager.delete_snapshot(&id).await {
-        Ok(_) => Ok(Json(serde_json::json!({
+    return match crate::api::kairon_ops::delete_backup(s.client(), &ns, &id).await {
+        Ok(()) => Ok(Json(serde_json::json!({
             "status": "deleted",
             "id": id,
             "namespace": ns,
         }))),
-        Err(e) => {
-            // anyhow Display is only the outer context ("Failed to delete snapshot…");
-            // walk the chain / alternate format so kube NotFound surfaces.
-            let msg = format!("{e:#}");
-            let lower = msg.to_ascii_lowercase();
-            if lower.contains("notfound") || lower.contains("not found") {
-                Err(StatusCode::NOT_FOUND)
-            } else {
-                log::error!("Failed to delete backup '{}': {}", id, e);
-                Err(StatusCode::INTERNAL_SERVER_ERROR)
-            }
-        }
-    }
+        Err(e) => Err(backup_error_status(&e)),
+    };
 }
 
 #[cfg(feature = "kairon")]

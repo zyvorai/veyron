@@ -246,12 +246,6 @@ mod routes {
 
     /// The Machine CRD is the only exportable VM shape; KubeVirt exports stay on `/dr/export`.
     async fn kairon_client(state: &SharedState) -> Result<kube::Client, Response> {
-        if !crate::api::vm_backend::is_kairon() {
-            return Err(err(
-                StatusCode::NOT_IMPLEMENTED,
-                "manifest export is implemented for Kairon Machines only; on the KubeVirt backend use GET /dr/export",
-            ));
-        }
         Ok(state.read().await.kube_client.client())
     }
 

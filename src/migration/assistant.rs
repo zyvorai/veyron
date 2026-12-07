@@ -172,11 +172,7 @@ impl MigrationAssistant {
         // VMI phase, KubeVirt's LiveMigratable verdict, ephemeral storage).
         for vm_name in &self.selected_vms {
             match client
-                .migration_eligibility(
-                    namespace,
-                    vm_name,
-                    crate::kube::migration_guard::ClusterMigrationCaps::from_env(),
-                )
+                .migration_eligibility(namespace, vm_name)
                 .await
             {
                 Ok(elig) => {

@@ -149,41 +149,20 @@ fn label_text(labels: &Option<std::collections::BTreeMap<String, String>>) -> St
 /// match the image name (e.g. `windows-server-2022`), not KubeVirt OS labels.
 async fn vm_rows(client: &KubeClient, scope: &str) -> Vec<(String, String, String, String)> {
     #[cfg(feature = "web")]
-    if crate::api::vm_backend::is_kairon() {
-        return crate::api::vm_backend::VmBackend::for_client(client)
-            .list(scope)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|i| {
-                let ns = if i.namespace.is_empty() {
-                    "default".to_string()
-                } else {
-                    i.namespace
-                };
-                (i.name, ns, i.status, machine_label_text(i.os.as_deref()))
-            })
-            .collect();
-    }
-    client
-        .list_vms_for_scope(scope)
+    return crate::api::vm_backend::VmBackend::for_client(client)
+        .list(scope)
         .await
+        .unwrap_or_default()
         .into_iter()
-        .map(|vm| {
-            (
-                vm.metadata.name.clone().unwrap_or_default(),
-                vm.metadata
-                    .namespace
-                    .clone()
-                    .unwrap_or_else(|| "default".into()),
-                vm.status
-                    .as_ref()
-                    .and_then(|s| s.printable_status.clone())
-                    .unwrap_or_else(|| "Unknown".into()),
-                label_text(&vm.metadata.labels),
-            )
+        .map(|i| {
+            let ns = if i.namespace.is_empty() {
+                "default".to_string()
+            } else {
+                i.namespace
+            };
+            (i.name, ns, i.status, machine_label_text(i.os.as_deref()))
         })
-        .collect()
+        .collect();
 }
 
 /// `(name, namespace, status, extra text)` for every snapshot in scope. Kairon lists disk
@@ -191,86 +170,53 @@ async fn vm_rows(client: &KubeClient, scope: &str) -> Vec<(String, String, Strin
 /// text carries the source VM so searching a VM name also finds its snapshots.
 async fn snapshot_rows(client: &KubeClient, scope: &str) -> Vec<(String, String, String, String)> {
     #[cfg(all(feature = "web", feature = "kairon"))]
-    if crate::api::vm_backend::is_kairon() {
-        return crate::api::kairon_ops::list_snapshots(client, scope, None)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|s| {
-                (
-                    s.name,
-                    s.namespace,
-                    s.status,
-                    format!("vm={} kind={}", s.vm_name, s.kind),
-                )
-            })
-            .collect();
-    }
-    #[cfg(feature = "web")]
-    {
-        let raw = client.client();
-        let namespaces = if scope == "all" {
-            crate::api::handlers::namespace_scope::kubernetes_namespace_names(&raw).await
-        } else {
-            vec![scope.to_string()]
-        };
-        let mut out = Vec::new();
-        for ns in namespaces {
-            let manager = crate::snapshots::SnapshotManager::from_client(raw.clone(), &ns);
-            for s in manager.list_all_snapshots().await.unwrap_or_default() {
-                out.push((
-                    s.name,
-                    s.namespace,
-                    s.status.to_string(),
-                    format!("vm={}", s.vm_name),
-                ));
-            }
-        }
-        return out;
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (client, scope);
-        Vec::new()
-    }
+    return crate::api::kairon_ops::list_snapshots(client, scope, None)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| {
+            (
+                s.name,
+                s.namespace,
+                s.status,
+                format!("vm={} kind={}", s.vm_name, s.kind),
+            )
+        })
+        .collect();
 }
 
 /// `(name, status, extra text)` for each Kairon catalog image (cluster-scoped). Empty on KubeVirt.
 async fn image_rows(client: &KubeClient) -> Vec<(String, String, String)> {
     #[cfg(all(feature = "web", feature = "kairon"))]
-    if crate::api::vm_backend::is_kairon() {
-        use kube::api::{Api, ListParams};
-        let list = Api::<crate::kairon::CatalogImage>::all(client.client())
-            .list(&ListParams::default())
-            .await
-            .map(|l| l.items)
-            .unwrap_or_default();
-        return list
-            .iter()
-            .map(|m| {
-                let j = crate::api::handlers::machine_images::catalog_json(m);
-                let field = |k: &str| j[k].as_str().unwrap_or("").to_string();
-                (
-                    m.metadata.name.clone().unwrap_or_default(),
-                    if m.spec.deprecated {
-                        "Deprecated"
-                    } else {
-                        "Available"
-                    }
-                    .to_string(),
-                    format!(
-                        "os={} family={} version={} kind={}",
-                        field("os"),
-                        field("family"),
-                        field("version"),
-                        field("kind")
-                    ),
-                )
-            })
-            .collect();
-    }
-    let _ = client;
-    Vec::new()
+    use kube::api::{Api, ListParams};
+    let list = Api::<crate::kairon::CatalogImage>::all(client.client())
+        .list(&ListParams::default())
+        .await
+        .map(|l| l.items)
+        .unwrap_or_default();
+    return list
+        .iter()
+        .map(|m| {
+            let j = crate::api::handlers::machine_images::catalog_json(m);
+            let field = |k: &str| j[k].as_str().unwrap_or("").to_string();
+            (
+                m.metadata.name.clone().unwrap_or_default(),
+                if m.spec.deprecated {
+                    "Deprecated"
+                } else {
+                    "Available"
+                }
+                .to_string(),
+                format!(
+                    "os={} family={} version={} kind={}",
+                    field("os"),
+                    field("family"),
+                    field("version"),
+                    field("kind")
+                ),
+            )
+        })
+        .collect();
 }
 
 /// Run the search. `scope` is a namespace or `"all"`; a `ns:` filter narrows it.

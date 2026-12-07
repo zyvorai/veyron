@@ -889,53 +889,16 @@ pub async fn handle_unpause(name: String, namespace: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_guest_freeze(name: String, namespace: &str) -> Result<()> {
-    let client = crate::kube::KubeClient::new().await?;
-    client.guest_freeze(namespace, &name).await?;
-    println!(
-        "{}",
-        color::success(&format!("Guest freeze requested for '{}'", name))
-    );
-    Ok(())
-}
-
-pub async fn handle_guest_unfreeze(name: String, namespace: &str) -> Result<()> {
-    let client = crate::kube::KubeClient::new().await?;
-    client.guest_unfreeze(namespace, &name).await?;
-    println!(
-        "{}",
-        color::success(&format!("Guest unfreeze requested for '{}'", name))
-    );
-    Ok(())
-}
-
-pub async fn handle_guest_softreboot(name: String, namespace: &str) -> Result<()> {
-    let client = crate::kube::KubeClient::new().await?;
-    client.guest_soft_reboot(namespace, &name).await?;
-    println!(
-        "{}",
-        color::success(&format!("Guest soft reboot requested for '{}'", name))
-    );
-    Ok(())
-}
-
 pub async fn handle_volume_add(
     name: String,
     volume_name: String,
     pvc: String,
     namespace: &str,
 ) -> Result<()> {
-    // virtctl addvolume has no way to give the hotplugged volume an internal
-    // label distinct from the PVC it references — `--volume-name` must be
-    // the PVC's own name (see KubeClient::add_vm_volume).
-    if volume_name != pvc {
-        anyhow::bail!(
-            "volume name must equal the PVC name — virtctl addvolume can only reference a \
-             volume by its actual PVC name, it has no separate internal-label flag"
-        );
-    }
     let client = crate::kube::KubeClient::new().await?;
-    client.add_vm_volume(namespace, &name, &pvc).await?;
+    crate::api::vm_backend::VmBackend::for_client(&client)
+        .attach_disk(namespace, &name, &volume_name, &pvc)
+        .await?;
     println!(
         "{}",
         color::success(&format!(
@@ -952,8 +915,8 @@ pub async fn handle_volume_remove(
     namespace: &str,
 ) -> Result<()> {
     let client = crate::kube::KubeClient::new().await?;
-    client
-        .remove_vm_volume(namespace, &name, &volume_name)
+    crate::api::vm_backend::VmBackend::for_client(&client)
+        .detach_disk(namespace, &name, &volume_name)
         .await?;
     println!(
         "{}",
@@ -996,7 +959,7 @@ pub async fn handle_hotplug(
         .hotplug_vm_resources(namespace, &name, sockets, memory.as_deref())
         .await?;
     println!(
-        "Hotplug requested for VM '{name}' (applies live under KubeVirt LiveUpdate, else on next restart)"
+        "Hotplug requested for VM '{name}' (the controller applies it live when it can)"
     );
     Ok(())
 }
@@ -1049,7 +1012,7 @@ pub async fn handle_resize(
     let sp = spinner(&format!("Resizing VM '{}'...", name));
     let client = kube::KubeClient::new().await?;
     client
-        .update_vm_resources(namespace, &name, cpus, memory.as_deref())
+        .hotplug_vm_resources(namespace, &name, cpus, memory.as_deref())
         .await?;
     sp.finish_and_clear();
 

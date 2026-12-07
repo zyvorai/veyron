@@ -268,18 +268,6 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::vm::handle_unpause(name, &cli.namespace).await?;
         }
 
-        Commands::GuestFreeze { name } => {
-            handlers::vm::handle_guest_freeze(name, &cli.namespace).await?;
-        }
-
-        Commands::GuestUnfreeze { name } => {
-            handlers::vm::handle_guest_unfreeze(name, &cli.namespace).await?;
-        }
-
-        Commands::GuestSoftreboot { name } => {
-            handlers::vm::handle_guest_softreboot(name, &cli.namespace).await?;
-        }
-
         Commands::VolumeAdd {
             name,
             volume_name,

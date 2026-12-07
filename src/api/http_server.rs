@@ -1111,18 +1111,6 @@ pub mod web {
                     delete(delete_vm_migration_handler),
                 )
                 .route(
-                    "/api/v1/vms/:ns/:name/guest/freeze",
-                    post(guest_freeze_vm_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/unfreeze",
-                    post(guest_unfreeze_vm_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/softreboot",
-                    post(guest_softreboot_vm_handler),
-                )
-                .route(
                     "/api/v1/vms/:ns/:name/volumes/status",
                     get(vm_volume_status_handler),
                 )
@@ -1175,26 +1163,6 @@ pub mod web {
                 .route(
                     "/api/v1/vms/:ns/:name/network",
                     get(vm_network_summary_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/evidence",
-                    get(guest_evidence_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/doctor",
-                    get(guest_doctor_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/fix-plan",
-                    post(guest_fix_plan_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/metrics",
-                    get(guest_metrics_handler),
-                )
-                .route(
-                    "/api/v1/vms/:ns/:name/guest/migrate-score",
-                    get(guest_migrate_score_handler),
                 )
                 .route("/api/v1/vms/:ns/:name/guest/exec", post(guest_exec_handler))
                 .route(

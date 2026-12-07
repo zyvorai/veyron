@@ -154,112 +154,64 @@ pub async fn create_snapshot(
             ),
         ));
     }
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::is_kairon() {
-        let kube = s.kube_client.clone();
-        let soc_ns = s.namespace.clone();
-        drop(s);
-        return match crate::api::kairon_ops::create_snapshot(
-            &kube,
-            &ns,
-            &req.vm_name,
-            req.name.as_deref().filter(|n| !n.trim().is_empty()),
-        )
-        .await
-        {
-            Ok(rec) => {
-                crate::api::kairon_ops::audit(
-                    &kube,
-                    &soc_ns,
-                    "api",
-                    "snapshot.create",
-                    "success",
-                    format!("{} '{}' of {ns}/{}", rec.type_label, rec.name, req.vm_name),
-                )
-                .await;
-                Ok(Json(SnapshotResponse {
-                    id: rec.name.clone(),
-                    name: rec.name,
-                    vm_name: rec.vm_name,
-                    namespace: rec.namespace,
-                    status: rec.status,
-                    ready_to_use: rec.ready,
-                    size_bytes: None,
-                    age: rec.age,
-                    created_at: rec.created.unwrap_or_default(),
-                }))
-            }
-            Err(e) => {
-                let (code, msg) = match e.downcast_ref::<crate::api::kairon_ops::SnapshotRefusal>()
-                {
-                    Some(r) => (
-                        StatusCode::from_u16(r.status).unwrap_or(StatusCode::CONFLICT),
-                        r.message(),
-                    ),
-                    None => {
-                        let m = format!("{e:#}");
-                        let l = m.to_lowercase();
-                        let c = if l.contains("not found") {
-                            StatusCode::NOT_FOUND
-                        } else if l.contains("already exists") || l.contains("(conflict)") {
-                            StatusCode::CONFLICT
-                        } else if l.contains("(invalid)") {
-                            StatusCode::BAD_REQUEST
-                        } else {
-                            StatusCode::INTERNAL_SERVER_ERROR
-                        };
-                        (c, m)
-                    }
-                };
-                Err((code, Json(serde_json::json!({ "error": msg }))))
-            }
-        };
-    }
-    let manager = SnapshotManager::from_client(s.client().client(), &ns);
-
-    let snapshot_name = req.name.unwrap_or_else(|| {
-        format!(
-            "snap-{}-{}",
-            req.vm_name,
-            chrono::Utc::now().format("%Y%m%d%H%M%S")
-        )
-    });
-
-    let config = SnapshotConfig::new(&req.vm_name, &snapshot_name)
-        .with_description(req.description.unwrap_or_default())
-        .with_app_consistent(req.app_consistent);
-
-    match manager.create_snapshot(&config).await {
-        Ok(snap) => {
-            let created_at = snap.created_at.map(|t| t.to_rfc3339()).unwrap_or_default();
+    let kube = s.kube_client.clone();
+    let soc_ns = s.namespace.clone();
+    drop(s);
+    return match crate::api::kairon_ops::create_snapshot(
+        &kube,
+        &ns,
+        &req.vm_name,
+        req.name.as_deref().filter(|n| !n.trim().is_empty()),
+    )
+    .await
+    {
+        Ok(rec) => {
+            crate::api::kairon_ops::audit(
+                &kube,
+                &soc_ns,
+                "api",
+                "snapshot.create",
+                "success",
+                format!("{} '{}' of {ns}/{}", rec.type_label, rec.name, req.vm_name),
+            )
+            .await;
             Ok(Json(SnapshotResponse {
-                id: snap.name.clone(),
-                name: snap.name,
-                vm_name: snap.vm_name,
-                namespace: snap.namespace,
-                status: snap.status.to_string(),
-                ready_to_use: snap.ready_to_use,
-                size_bytes: snap.size.as_deref().map(crate::utils::parse_memory_bytes),
-                age: fmt_age_from_rfc3339(&created_at),
-                created_at,
+                id: rec.name.clone(),
+                name: rec.name,
+                vm_name: rec.vm_name,
+                namespace: rec.namespace,
+                status: rec.status,
+                ready_to_use: rec.ready,
+                size_bytes: None,
+                age: rec.age,
+                created_at: rec.created.unwrap_or_default(),
             }))
         }
         Err(e) => {
-            log::error!("Failed to create snapshot for VM '{}': {}", req.vm_name, e);
-            let msg = e.to_string();
-            let lower = msg.to_lowercase();
-            let status = if lower.contains("is forbidden") || lower.contains("exceeded quota") {
-                StatusCode::FORBIDDEN
-            } else if lower.contains("not found") {
-                StatusCode::NOT_FOUND
-            } else if lower.contains("already exists") || lower.ends_with("(conflict)") {
-                StatusCode::CONFLICT
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
+            let (code, msg) = match e.downcast_ref::<crate::api::kairon_ops::SnapshotRefusal>()
+            {
+                Some(r) => (
+                    StatusCode::from_u16(r.status).unwrap_or(StatusCode::CONFLICT),
+                    r.message(),
+                ),
+                None => {
+                    let m = format!("{e:#}");
+                    let l = m.to_lowercase();
+                    let c = if l.contains("not found") {
+                        StatusCode::NOT_FOUND
+                    } else if l.contains("already exists") || l.contains("(conflict)") {
+                        StatusCode::CONFLICT
+                    } else if l.contains("(invalid)") {
+                        StatusCode::BAD_REQUEST
+                    } else {
+                        StatusCode::INTERNAL_SERVER_ERROR
+                    };
+                    (c, m)
+                }
             };
-            Err((status, Json(serde_json::json!({ "error": msg }))))
+            Err((code, Json(serde_json::json!({ "error": msg }))))
         }
-    }
+    };
 }
 
 #[cfg(feature = "web")]
