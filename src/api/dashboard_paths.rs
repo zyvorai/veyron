@@ -122,6 +122,14 @@ pub fn is_rate_limit_exempt_path(path: &str, method: &str) -> bool {
     {
         return true;
     }
+    // The embedded console (HTML + hashed JS/CSS chunks) is static and costs nothing to serve.
+    // Counting it against the API budget blanks the whole page once the limit is reached,
+    // because the lazy page chunks themselves come back as 429.
+    if matches!(method, "GET" | "HEAD")
+        && (path == "/console" || path == "/console/" || path.starts_with("/console/assets/"))
+    {
+        return true;
+    }
     // Broad API prefix exemption is for high-frequency *polling*.
     // Never exempt mutating methods — many exempt prefixes (/vms, /backups, /dr,
     // /clusters, /snapshots) have expensive write sub-routes that must stay
@@ -241,6 +249,12 @@ mod tests {
     #[test]
     fn rate_limit_exempt_includes_api_polls_and_root() {
         assert!(is_rate_limit_exempt_path("/", "GET"));
+        assert!(is_rate_limit_exempt_path("/console", "GET"));
+        assert!(is_rate_limit_exempt_path(
+            "/console/assets/insights-abc.js",
+            "GET"
+        ));
+        assert!(!is_rate_limit_exempt_path("/console/assets/x.js", "POST"));
         assert!(is_rate_limit_exempt_path("/api/v1/alerts", "GET"));
         assert!(is_rate_limit_exempt_path("/api/v1/costs/summary", "GET"));
         assert!(!is_rate_limit_exempt_path("/api/v1/vms", "POST"));
