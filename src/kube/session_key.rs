@@ -37,6 +37,8 @@ pub fn signing_secret() -> Option<String> {
 }
 
 /// Where the key is kept. Injectable so the load-or-create logic is testable without a cluster.
+// Only implemented and awaited inside this crate, so no `Send` bound needs to be named on the futures.
+#[allow(async_fn_in_trait)]
 pub trait SessionKeyStore {
     /// `Ok(None)` when the Secret (or its field) does not exist.
     async fn get(&self) -> Result<Option<String>, String>;

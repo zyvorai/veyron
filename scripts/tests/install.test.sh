@@ -97,7 +97,7 @@ esac
 exit 0
 F
     # Late tools: appear when apt-get / the k3s / helm installers run.
-    for t in podman git update-ca-certificates; do
+    for t in podman git update-ca-certificates fluxctl; do
         w "${late}/${t}" <<'F'
 #!/bin/sh
 echo "$(basename "$0") $*" >>"${FAKE_STATE}/calls.log"
@@ -218,7 +218,16 @@ AA
     unset FAKE_NO_NET FAKE_PULL_FAIL FAKE_DISK_KB FAKE_APPARMOR_RC VEYRON_IMAGE VEYRON_VERSION
     LOG="${VEYRON_ROOT}/var/log/veyron-install.log"
 }
-PATH_ORIG="${PATH}"
+
+# The host may already ship tools the installer is meant to install (GitHub's Ubuntu runners have podman, helm,
+# setfacl, ...). Hide them behind a symlink copy of PATH, or the installer skips steps and never sees the fakes.
+HOSTBIN="${WORK}/hostbin"; mkdir -p "${HOSTBIN}"
+IFS=':' read -r -a HOST_DIRS <<<"${PATH}"
+for d in "${HOST_DIRS[@]}"; do
+    case "${d}" in /*) ln -s "${d}"/* "${HOSTBIN}/" 2>/dev/null ;; esac   # first directory wins, as on PATH
+done
+for t in podman git update-ca-certificates setfacl getfacl helm k3s kubectl fluxctl; do rm -f "${HOSTBIN}/${t}"; done
+PATH_ORIG="${HOSTBIN}"
 inst() { OUT="$(bash "${INSTALL}" "$@" 2>&1)"; RC=$?; }
 
 # ---------------------------------------------------------------------------------------------- tests

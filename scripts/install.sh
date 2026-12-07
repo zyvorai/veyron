@@ -192,7 +192,7 @@ main() {
         exec 9>"${STATE_DIR}/lock"
         flock -n 9 || die "Another install is already running on this server." "Wait for it to finish."
     fi
-    export PATH="/usr/local/bin:${PATH}"
+    export PATH="${ROOT}/usr/local/bin:${PATH}"
     do_install
 }
 

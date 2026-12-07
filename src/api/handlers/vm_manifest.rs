@@ -244,9 +244,9 @@ mod routes {
         }
     }
 
-    /// The Machine CRD is the only exportable VM shape; KubeVirt exports stay on `/dr/export`.
-    async fn kairon_client(state: &SharedState) -> Result<kube::Client, Response> {
-        Ok(state.read().await.kube_client.client())
+    /// The Machine CRD is the only exportable VM shape.
+    async fn kairon_client(state: &SharedState) -> kube::Client {
+        state.read().await.kube_client.client()
     }
 
     #[derive(Deserialize)]
@@ -265,10 +265,7 @@ mod routes {
         if !valid_k8s_name(&ns) || !valid_k8s_name(&name) {
             return err(StatusCode::BAD_REQUEST, "invalid namespace or name");
         }
-        let c = match kairon_client(&state).await {
-            Ok(c) => c,
-            Err(r) => return r,
-        };
+        let c = kairon_client(&state).await;
         let m = match Api::<Machine>::namespaced(c, &ns).get(&name).await {
             Ok(m) => m,
             Err(e) => return kube_err(e),
@@ -314,10 +311,7 @@ mod routes {
         if !valid_k8s_name(&q.namespace) {
             return err(StatusCode::BAD_REQUEST, "invalid namespace");
         }
-        let c = match kairon_client(&state).await {
-            Ok(c) => c,
-            Err(r) => return r,
-        };
+        let c = kairon_client(&state).await;
         let list = match Api::<Machine>::namespaced(c, &q.namespace)
             .list(&ListParams::default())
             .await
