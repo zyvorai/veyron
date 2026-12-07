@@ -46,7 +46,14 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     }
     // GET routes that hand out guest access or sensitive artifacts are not read-only:
     // the TCP tunnel, diagnostics bundles (memory dumps need Admin) and packet captures.
+    // Exported manifests carry cloud-init content (possibly credentials): Write, not ReadOnly.
+    if path.ends_with("/gitops/export") {
+        return ApiRole::Write;
+    }
     if path.contains("/vms/") {
+        if path.ends_with("/manifest") {
+            return ApiRole::Write;
+        }
         if path.ends_with("/diagnostics/memory-dump") || path.ends_with("/memory-dump") {
             return ApiRole::Admin;
         }
@@ -221,6 +228,16 @@ pub fn query_token_allowed(path: &str, is_ws_upgrade: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manifest_export_needs_write() {
+        for p in [
+            "/api/v1/vms/a/b/manifest",
+            "/api/v1/veyron/vms/a/b/manifest",
+            "/api/v1/gitops/export",
+        ] {
+            assert_eq!(min_role_for_route(&Method::GET, p), ApiRole::Write, "{p}");
+        }
+    }
     #[test]
     fn enterprise_assessments_are_readonly_but_power_is_write() {
         for prefix in ["/api/v1", "/api/v1/veyron"] {

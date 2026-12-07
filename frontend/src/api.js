@@ -895,6 +895,25 @@ export const api = {
   gitopsStatus: async () => unwrap(await request('/api/v1/gitops/status?namespace=all')) || {},
   gitopsSync: (body = { force: false, dry_run: true }) =>
     request('/api/v1/gitops/sync', { method: 'POST', body: JSON.stringify(body) }).then(unwrap),
+  gitopsExport: async (ns, { keepNode } = {}) =>
+    request(`/api/v1/gitops/export?namespace=${encodeURIComponent(ns)}${keepNode ? '&keep_node=true' : ''}`),
+  /** The Kustomize tree as a tar Blob (binary, so it bypasses the JSON `request`). */
+  gitopsExportTar: async (ns, { keepNode } = {}) => {
+    const token = getToken();
+    const q = `namespace=${encodeURIComponent(ns)}&format=tar${keepNode ? '&keep_node=true' : ''}`;
+    const r = await fetch(`/api/v1/gitops/export?${q}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (r.status === 401) onUnauthorized();
+    if (!r.ok) {
+      let msg = `HTTP ${r.status}`;
+      try {
+        msg = (await r.json()).error || msg;
+      } catch {
+        /* not JSON */
+      }
+      throw httpError(String(msg), r.status);
+    }
+    return r.blob();
+  },
   catalogStatus: async () => unwrap(await request('/api/v1/catalog/status')) || {},
   catalogSync: () => request('/api/v1/catalog/sync', { method: 'POST' }).then(unwrap),
   listCustomResources: async () =>
