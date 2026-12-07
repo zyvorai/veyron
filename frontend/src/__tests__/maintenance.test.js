@@ -3,6 +3,7 @@ import {
   memLabel,
   nodeMaintenanceState,
   vmCountsByNode,
+  withVmCounts,
   orderedItems,
   planSummary,
   progressPct,
@@ -77,5 +78,14 @@ describe('vmCountsByNode', () => {
   it('counts machines per host', () => {
     expect(vmCountsByNode([{ node: 'a' }, { node: 'a' }, { host: 'b' }, { name: 'pending' }])).toEqual({ a: 2, b: 1 });
     expect(vmCountsByNode(undefined)).toEqual({});
+  });
+});
+
+describe('withVmCounts', () => {
+  it('replaces a host row VM count with the count from the VM list', () => {
+    const rows = [{ name: 'n1', vms: 0 }, { name: 'n2', vms: 7 }];
+    const out = withVmCounts(rows, [{ node: 'n1' }, { node: 'n1' }]);
+    expect(out[0].vms).toBe(2);
+    expect(out[1].vms).toBe(7);
   });
 });
