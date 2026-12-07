@@ -68,9 +68,9 @@ pub mod kryton;
 pub mod logs;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod machine_images;
+pub mod machine_yaml;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod maintenance;
-pub mod machine_yaml;
 pub mod metrics;
 pub mod migration_policies;
 pub mod migrations;
