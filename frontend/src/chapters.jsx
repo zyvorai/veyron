@@ -493,7 +493,7 @@ export function NetraPage() {
               {!vms.length && (
                 <button type="button" disabled>
                   <b>No VMs seen by Netra</b>
-                  <span className="why">Netra lists running virt-launcher pods.</span>
+                  <span className="why">Netra lists Machines that are running on a node.</span>
                 </button>
               )}
             </div>

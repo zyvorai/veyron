@@ -262,8 +262,6 @@ fn node_patch_status(e: &anyhow::Error) -> StatusCode {
 
 #[cfg(feature = "web")]
 async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeResponse>> {
-    use crate::kube::types::VirtualMachineInstance;
-
     let kube_client = {
         let s = state.read().await;
         s.kube_client.clone()
@@ -272,10 +270,8 @@ async fn list_nodes(State(state): State<SharedState>) -> Json<Vec<NodeResponse>>
 
     // Count running VMs per node via cluster-wide VMI listing
     let mut vmi_per_node: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
-    let vmis_api: kube::api::Api<VirtualMachineInstance> =
-        kube::api::Api::all(kube_client.client());
-    if let Ok(vmi_list) = vmis_api.list(&kube::api::ListParams::default()).await {
-        for vmi in &vmi_list.items {
+    {
+        for vmi in &kube_client.list_vmis_for_scope("all").await {
             if let Some(ref status) = vmi.status {
                 if let Some(ref node) = status.node_name {
                     *vmi_per_node.entry(node.clone()).or_insert(0) += 1;

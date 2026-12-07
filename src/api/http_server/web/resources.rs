@@ -1609,12 +1609,11 @@ async fn node_usage(client: &KubeClient) -> HashMap<String, (u64, u64)> {
 }
 
 async fn vmis_per_node(client: &KubeClient) -> HashMap<String, u32> {
-    use crate::kube::types::VirtualMachineInstance;
-    let api: kube::Api<VirtualMachineInstance> = kube::Api::all(client.client());
     let mut counts = HashMap::new();
-    if let Ok(list) = api.list(&kube::api::ListParams::default()).await {
-        for node in list
-            .items
+    {
+        for node in client
+            .list_vmis_for_scope("all")
+            .await
             .iter()
             .filter_map(|v| v.status.as_ref()?.node_name.clone())
         {

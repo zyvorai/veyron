@@ -9,7 +9,7 @@
 //! real data. The projection is read-only: never write it back to the cluster.
 
 use super::Machine;
-use crate::kube::types::VirtualMachine;
+use crate::kube::types::{VirtualMachine, VirtualMachineInstance};
 use serde_json::json;
 
 /// Project a Machine onto the KubeVirt `VirtualMachine` fields read-only consumers use.
@@ -56,6 +56,38 @@ pub fn machine_as_vm(m: &Machine) -> Option<VirtualMachine> {
             "ready": m.is_running(),
             "created": m.status.is_some(),
             "printableStatus": m.printable_status(),
+        },
+    }))
+    .ok()
+}
+
+/// Project a Machine onto a `VirtualMachineInstance`: node, phase and guest addresses. Only
+/// Machines that have a node (a runtime instance exists) project; stopped ones have no VMI.
+pub fn machine_as_vmi(m: &Machine) -> Option<VirtualMachineInstance> {
+    let node = m.node()?;
+    let ips = m.guest_ips();
+    let interfaces: Vec<serde_json::Value> = if ips.is_empty() {
+        Vec::new()
+    } else {
+        vec![json!({"name": "default", "ipAddress": ips[0], "ipAddresses": ips})]
+    };
+    let mut metadata = json!({
+        "name": m.name(),
+        "namespace": m.namespace(),
+        "labels": m.metadata.labels.clone().unwrap_or_default(),
+    });
+    if let Some(ts) = &m.metadata.creation_timestamp {
+        metadata["creationTimestamp"] = json!(ts.0.to_rfc3339());
+    }
+    serde_json::from_value(json!({
+        "apiVersion": "kubevirt.io/v1",
+        "kind": "VirtualMachineInstance",
+        "metadata": metadata,
+        "spec": {"domain": {"cpu": {"cores": m.vcpus().max(1)}}},
+        "status": {
+            "phase": m.phase(),
+            "nodeName": node,
+            "interfaces": interfaces,
         },
     }))
     .ok()
@@ -114,5 +146,25 @@ mod tests {
             vm.status.unwrap().printable_status.as_deref(),
             Some("Pending")
         );
+    }
+
+    #[test]
+    fn vmi_projection_needs_a_node_and_carries_ip() {
+        let m = machine(json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "web", "namespace": "prod"},
+            "spec": {"image": {}, "resources": {"cpu": "2", "memory": "2Gi"}},
+            "status": {"phase": "Running", "nodeName": "n1", "guestIP": "10.1.2.3"}
+        }));
+        let vmi = machine_as_vmi(&m).unwrap();
+        let st = vmi.status.unwrap();
+        assert_eq!(st.node_name.as_deref(), Some("n1"));
+        assert_eq!(st.interfaces[0].ip_address.as_deref(), Some("10.1.2.3"));
+        let unplaced = machine(json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "x", "namespace": "prod"},
+            "spec": {"image": {}, "resources": {"cpu": "2", "memory": "2Gi"}}
+        }));
+        assert!(machine_as_vmi(&unplaced).is_none());
     }
 }

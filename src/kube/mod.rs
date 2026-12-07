@@ -248,6 +248,10 @@ impl KubeClient {
 
     /// List all VMs in a namespace
     pub async fn list_vms(&self, namespace: &str) -> Result<Vec<VirtualMachine>> {
+        #[cfg(feature = "kairon")]
+        if crate::api::vm_backend::is_kairon() {
+            return self.list_machines_as_vms(namespace).await;
+        }
         let vms: Api<VirtualMachine> = self.vm_api(namespace);
         let lp = ListParams::default();
         let vm_list = vms.list(&lp).await?;
@@ -256,6 +260,10 @@ impl KubeClient {
 
     /// List all VMs across all namespaces
     pub async fn list_all_vms(&self) -> Result<Vec<VirtualMachine>> {
+        #[cfg(feature = "kairon")]
+        if crate::api::vm_backend::is_kairon() {
+            return self.list_machines_as_vms("all").await;
+        }
         let vms: Api<VirtualMachine> = Api::all(self.client.clone());
         let lp = ListParams::default();
         let vm_list = vms.list(&lp).await?;
@@ -271,7 +279,7 @@ impl KubeClient {
     pub async fn list_vms_for_scope(&self, scope: &str) -> Vec<VirtualMachine> {
         #[cfg(feature = "kairon")]
         if crate::api::vm_backend::is_kairon() {
-            return self.list_machines_as_vms(scope).await;
+            return self.list_machines_as_vms(scope).await.unwrap_or_default();
         }
         if scope == "all" {
             match self.list_all_vms().await {
@@ -295,27 +303,45 @@ impl KubeClient {
 
     /// Machines in `scope` (one namespace or `"all"`) as read-only `VirtualMachine` projections.
     #[cfg(feature = "kairon")]
-    async fn list_machines_as_vms(&self, scope: &str) -> Vec<VirtualMachine> {
+    async fn list_machines_as_vms(&self, scope: &str) -> Result<Vec<VirtualMachine>> {
         let api: Api<crate::kairon::Machine> = if scope == "all" {
             Api::all(self.client.clone())
         } else {
             Api::namespaced(self.client.clone(), scope)
         };
-        match api.list(&ListParams::default()).await {
-            Ok(l) => l
-                .items
-                .iter()
-                .filter_map(crate::kairon::compat::machine_as_vm)
-                .collect(),
-            Err(e) => {
-                log::warn!("listing Machines in {scope} failed: {e}");
-                Vec::new()
-            }
-        }
+        let list = api.list(&ListParams::default()).await?;
+        Ok(list
+            .items
+            .iter()
+            .filter_map(crate::kairon::compat::machine_as_vm)
+            .collect())
+    }
+
+    /// Placed Machines as read-only `VirtualMachineInstance` projections.
+    #[cfg(feature = "kairon")]
+    async fn list_machines_as_vmis(&self, scope: &str) -> Result<Vec<VirtualMachineInstance>> {
+        let api: Api<crate::kairon::Machine> = if scope == "all" {
+            Api::all(self.client.clone())
+        } else {
+            Api::namespaced(self.client.clone(), scope)
+        };
+        let list = api.list(&ListParams::default()).await?;
+        Ok(list
+            .items
+            .iter()
+            .filter_map(crate::kairon::compat::machine_as_vmi)
+            .collect())
     }
 
     /// Get a specific VM
     pub async fn get_vm(&self, namespace: &str, name: &str) -> Result<VirtualMachine> {
+        #[cfg(feature = "kairon")]
+        if crate::api::vm_backend::is_kairon() {
+            let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
+            let m = api.get(name).await?;
+            return crate::kairon::compat::machine_as_vm(&m)
+                .ok_or_else(|| anyhow::anyhow!("Machine {namespace}/{name} could not be read"));
+        }
         let vms: Api<VirtualMachine> = self.vm_api(namespace);
         let vm = vms.get(name).await?;
         Ok(vm)
@@ -824,6 +850,14 @@ impl KubeClient {
 
     /// Get the VirtualMachineInstance (running instance) for a VM
     pub async fn get_vmi(&self, namespace: &str, name: &str) -> Result<VirtualMachineInstance> {
+        #[cfg(feature = "kairon")]
+        if crate::api::vm_backend::is_kairon() {
+            let api: Api<crate::kairon::Machine> = Api::namespaced(self.client.clone(), namespace);
+            let m = api.get(name).await?;
+            return crate::kairon::compat::machine_as_vmi(&m).ok_or_else(|| {
+                anyhow::anyhow!("Machine {namespace}/{name} is not running on a node")
+            });
+        }
         let vmis: Api<VirtualMachineInstance> = Api::namespaced(self.client.clone(), namespace);
         let vmi = vmis.get(name).await?;
         Ok(vmi)
@@ -1107,6 +1141,10 @@ impl KubeClient {
 
     /// List all VMIs in a namespace
     pub async fn list_vmis(&self, namespace: &str) -> Result<Vec<VirtualMachineInstance>> {
+        #[cfg(feature = "kairon")]
+        if crate::api::vm_backend::is_kairon() {
+            return self.list_machines_as_vmis(namespace).await;
+        }
         let vmis: Api<VirtualMachineInstance> = Api::namespaced(self.client.clone(), namespace);
         let lp = ListParams::default();
         let vmi_list = vmis.list(&lp).await?;
@@ -1115,6 +1153,10 @@ impl KubeClient {
 
     /// List all VMIs cluster-wide (same VM name + namespace keys as namespaced list)
     pub async fn list_all_vmis(&self) -> Result<Vec<VirtualMachineInstance>> {
+        #[cfg(feature = "kairon")]
+        if crate::api::vm_backend::is_kairon() {
+            return self.list_machines_as_vmis("all").await;
+        }
         let vmis: Api<VirtualMachineInstance> = Api::all(self.client.clone());
         let lp = ListParams::default();
         let vmi_list = vmis.list(&lp).await?;
