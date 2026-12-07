@@ -313,6 +313,248 @@ pub(super) fn vm_expose_status_json(svc: Option<&Service>, vm_name: &str) -> ser
     })
 }
 
+// ---------------------------------------------------------------------------
+// Gateway API (opt-in): see `crate::api::gateway`. VNC / console is intentionally
+// not routable here: it stays behind Veyron's authenticated API (console ticket + audit).
+// ---------------------------------------------------------------------------
+
+type GwResp = (StatusCode, Json<serde_json::Value>);
+
+async fn rdp_with_gateway<T: serde::Serialize>(
+    kube: &KubeClient,
+    ns: &str,
+    name: &str,
+    body: &T,
+) -> serde_json::Value {
+    let v = serde_json::to_value(body).unwrap_or_default();
+    with_gateway(kube, ns, name, crate::api::gateway::Proto::Rdp, v).await
+}
+
+fn gateway_enabled() -> bool {
+    crate::api::gateway::GatewayConfig::from_env().enabled
+}
+
+fn gw_problem(status: u16, code: &str, msg: &str) -> GwResp {
+    err_json(status, code, msg)
+}
+
+/// Validate the request and the cluster before any side effect.
+async fn gateway_preflight(
+    kube: &KubeClient,
+    ns: &str,
+    route_kind: Option<&str>,
+) -> Result<
+    (
+        crate::api::gateway::GatewayConfig,
+        crate::api::gateway::Availability,
+        crate::api::gateway::RouteKind,
+    ),
+    GwResp,
+> {
+    use crate::api::gateway as gw;
+    let cfg = gw::GatewayConfig::from_env();
+    let kind =
+        gw::RouteKind::parse(route_kind).map_err(|m| gw_problem(400, "INVALID_REQUEST", &m))?;
+    if kind == gw::RouteKind::Tls && cfg.enabled && cfg.hostname_suffix.is_none() {
+        return Err(gw_problem(
+            400,
+            "GATEWAY_HOSTNAME_SUFFIX_MISSING",
+            "a TLS route needs gateway.hostnameSuffix (SNI <vm>.<ns>.<suffix>); set it in the chart values",
+        ));
+    }
+    let avail = gw::availability(&kube.client(), &cfg, ns).await;
+    if let Some((st, code, msg)) = avail.problem(&cfg) {
+        return Err(gw_problem(st, code, &msg));
+    }
+    Ok((cfg, avail, kind))
+}
+
+/// KubeVirt: create the route to the (already existing) expose Service.
+#[allow(clippy::too_many_arguments)]
+async fn gateway_attach_route(
+    kube: &KubeClient,
+    ns: &str,
+    vm: &str,
+    proto: crate::api::gateway::Proto,
+    svc_name: &str,
+    svc_port: i32,
+    kind: crate::api::gateway::RouteKind,
+    cfg: &crate::api::gateway::GatewayConfig,
+) -> Result<serde_json::Value, GwResp> {
+    use crate::api::gateway as gw;
+    let svc = kube::Api::<k8s_openapi::api::core::v1::Service>::namespaced(kube.client(), ns)
+        .get(svc_name)
+        .await
+        .map_err(|e| {
+            gw_problem(
+                500,
+                "INTERNAL_ERROR",
+                &sanitize_error(&anyhow::Error::from(e)),
+            )
+        })?;
+    let owner = svc
+        .metadata
+        .uid
+        .as_deref()
+        .map(|uid| gw::service_owner_ref(svc_name, uid));
+    // A kind switch (tcp <-> tls) must not leave the old route behind.
+    let _ = gw::delete_routes(&kube.client(), ns, vm, proto).await;
+    let route = gw::build_route(kind, ns, vm, proto, svc_name, svc_port, cfg, owner)
+        .map_err(|m| gw_problem(400, "INVALID_REQUEST", &m))?;
+    gw::apply_route(&kube.client(), ns, kind, &route)
+        .await
+        .map_err(|e| {
+            gw_problem(
+                status_for_sanitized_error(&sanitize_error(&e)),
+                "GATEWAY_ROUTE_FAILED",
+                &sanitize_error(&e),
+            )
+        })?;
+    log::info!(
+        "audit: gateway route {} {}/{} proto={} parent={}",
+        kind.kind(),
+        ns,
+        vm,
+        proto.role(),
+        cfg.parent_display()
+    );
+    Ok(route)
+}
+
+async fn gateway_detach_route(
+    kube: &KubeClient,
+    ns: &str,
+    vm: &str,
+    proto: crate::api::gateway::Proto,
+) -> Result<(), GwResp> {
+    let cfg = crate::api::gateway::GatewayConfig::from_env();
+    if !cfg.enabled {
+        return Ok(());
+    }
+    crate::api::gateway::delete_routes(&kube.client(), ns, vm, proto)
+        .await
+        .map_err(|e| gw_problem(500, "GATEWAY_ROUTE_FAILED", &sanitize_error(&e)))?;
+    log::info!(
+        "audit: gateway route removed {}/{} proto={}",
+        ns,
+        vm,
+        proto.role()
+    );
+    Ok(())
+}
+
+/// Add the `gateway` availability block to an expose body, and when this VM has a
+/// route (KubeVirt) or gateway access (Kairon) report it as type `Gateway`.
+async fn with_gateway(
+    kube: &KubeClient,
+    ns: &str,
+    name: &str,
+    proto: crate::api::gateway::Proto,
+    mut base: serde_json::Value,
+) -> serde_json::Value {
+    use crate::api::gateway as gw;
+    let cfg = gw::GatewayConfig::from_env();
+    if !cfg.enabled {
+        base["gateway"] = gw::Availability::Disabled.json(&cfg);
+        return base;
+    }
+    let avail = gw::availability(&kube.client(), &cfg, ns).await;
+    #[cfg(feature = "kairon")]
+    if crate::api::vm_backend::is_kairon() {
+        if let Ok(m) = kube::Api::<crate::kairon::Machine>::namespaced(kube.client(), ns)
+            .get(name)
+            .await
+        {
+            if let Some(j) = serde_json::to_value(&m)
+                .ok()
+                .and_then(|m| gw::kairon_gateway_json(&m, proto, &cfg))
+            {
+                return j;
+            }
+        }
+        base["gateway"] = avail.json(&cfg);
+        return base;
+    }
+    if let Ok(Some(route)) = gw::get_route(&kube.client(), ns, name, proto).await {
+        return gw::gateway_expose_json(base, &route, name, ns, &cfg, &avail);
+    }
+    base["gateway"] = avail.json(&cfg);
+    base
+}
+
+/// Kairon: is gateway access currently on for this protocol?
+#[cfg(feature = "kairon")]
+async fn kairon_gateway_on(
+    kube: &KubeClient,
+    ns: &str,
+    name: &str,
+    proto: crate::api::gateway::Proto,
+) -> bool {
+    kube::Api::<crate::kairon::Machine>::namespaced(kube.client(), ns)
+        .get(name)
+        .await
+        .ok()
+        .and_then(|m| serde_json::to_value(&m).ok())
+        .and_then(|m| {
+            m.pointer(&format!("/spec/access/gateway/{}", proto.role()))
+                .and_then(|v| v.as_bool())
+        })
+        .unwrap_or(false)
+}
+
+/// Kairon: set `spec.access.gateway.<proto>` and report what the controller says.
+/// 501 when the CRD prunes the field (older Kairon): never fake success.
+#[cfg(feature = "kairon")]
+async fn kairon_set_gateway(
+    kube: &KubeClient,
+    ns: &str,
+    name: &str,
+    proto: crate::api::gateway::Proto,
+    on: bool,
+) -> GwResp {
+    use crate::api::gateway as gw;
+    use kube::api::{Patch, PatchParams};
+    let cfg = gw::GatewayConfig::from_env();
+    if on {
+        let avail = gw::availability(&kube.client(), &cfg, ns).await;
+        if let Some((st, code, msg)) = avail.problem(&cfg) {
+            return gw_problem(st, code, &msg);
+        }
+    }
+    let api = kube::Api::<crate::kairon::Machine>::namespaced(kube.client(), ns);
+    let patch = gw::kairon_access_patch(proto, on, gw::hostname(name, ns, &cfg).as_deref());
+    let m = match api
+        .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+    {
+        Ok(m) => m,
+        Err(e) => {
+            let msg = sanitize_error(&anyhow::Error::from(e));
+            return gw_problem(status_for_sanitized_error(&msg), "EXPOSE_FAILED", &msg);
+        }
+    };
+    let mv = serde_json::to_value(&m).unwrap_or_default();
+    if on && !gw::kairon_supports_gateway(&mv) {
+        return gw_problem(
+            501,
+            "KAIRON_GATEWAY_UNSUPPORTED",
+            gw::KAIRON_UNSUPPORTED_MSG,
+        );
+    }
+    log::info!(
+        "audit: kairon gateway access {} {}/{} proto={}",
+        if on { "on" } else { "off" },
+        ns,
+        name,
+        proto.role()
+    );
+    let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name/expose");
+    let body = gw::kairon_gateway_json(&mv, proto, &cfg).unwrap_or_else(|| {
+        serde_json::json!({"enabled": false, "service_name": null, "service_type": null, "ports": []})
+    });
+    ok_json(&ApiResponse::success(&body, &ctx.request_id))
+}
+
 pub(super) async fn get_vm_expose_handler(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
@@ -328,17 +570,29 @@ pub(super) async fn get_vm_expose_handler(
 
     #[cfg(feature = "kairon")]
     if crate::api::vm_backend::is_kairon() {
-        if let Some(body) =
-            crate::api::kairon_ops::machine_forward_json(&client, &ns, &name, 22).await
+        let body = match crate::api::kairon_ops::machine_forward_json(&client, &ns, &name, 22).await
         {
-            let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/expose");
-            return ok_json(&ApiResponse::success(&body, &ctx.request_id));
-        }
+            Some(b) => b,
+            None => vm_expose_status_json(
+                client
+                    .get_vm_expose_service(&ns, &name)
+                    .await
+                    .ok()
+                    .flatten()
+                    .as_ref(),
+                &name,
+            ),
+        };
+        let body = with_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, body).await;
+        let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/expose");
+        return ok_json(&ApiResponse::success(&body, &ctx.request_id));
     }
 
     match client.get_vm_expose_service(&ns, &name).await {
         Ok(svc) => {
             let body = vm_expose_status_json(svc.as_ref(), &name);
+            let body =
+                with_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, body).await;
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/expose");
             ok_json(&ApiResponse::success(&body, &ctx.request_id))
         }
@@ -362,8 +616,21 @@ pub(super) async fn put_vm_expose_handler(
 
     if !req.enabled {
         #[cfg(feature = "kairon")]
+        if gateway_enabled()
+            && crate::api::vm_backend::is_kairon()
+            && kairon_gateway_on(&client, &ns, &name, crate::api::gateway::Proto::Ssh).await
+        {
+            return kairon_set_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, false)
+                .await;
+        }
+        #[cfg(feature = "kairon")]
         if let Some(resp) = kairon_forward_disable_guard(&client, &ns, &name, 22).await {
             return resp;
+        }
+        if let Err(r) =
+            gateway_detach_route(&client, &ns, &name, crate::api::gateway::Proto::Ssh).await
+        {
+            return r;
         }
         match client.delete_vm_expose_service(&ns, &name).await {
             Ok(()) => {
@@ -383,8 +650,28 @@ pub(super) async fn put_vm_expose_handler(
     } else {
         #[cfg(feature = "kairon")]
         if crate::api::vm_backend::is_kairon() {
+            if req.via_gateway {
+                return kairon_set_gateway(
+                    &client,
+                    &ns,
+                    &name,
+                    crate::api::gateway::Proto::Ssh,
+                    true,
+                )
+                .await;
+            }
             return kairon_put_ssh_expose(&client, &ns, &name, req).await;
         }
+        let via_gateway = req.via_gateway;
+        let gateway_route = req.gateway_route.clone();
+        let gw_pre = if via_gateway {
+            match gateway_preflight(&client, &ns, gateway_route.as_deref()).await {
+                Ok(p) => Some(p),
+                Err(r) => return r,
+            }
+        } else {
+            None
+        };
         match client.get_vm(&ns, &name).await {
             Ok(_) => {}
             Err(e) => {
@@ -426,10 +713,30 @@ pub(super) async fn put_vm_expose_handler(
                 }
             }
         }
+        let svc_port = cfg.ports.first().map(|p| p.port).unwrap_or(22);
         match client.upsert_vm_expose_service(&ns, &name, &cfg).await {
             Ok(()) => match client.get_vm_expose_service(&ns, &name).await {
                 Ok(svc) => {
+                    if let Some((gcfg, _, kind)) = &gw_pre {
+                        if let Err(r) = gateway_attach_route(
+                            &client,
+                            &ns,
+                            &name,
+                            crate::api::gateway::Proto::Ssh,
+                            &crate::kube::vm_expose_service_name(&name),
+                            svc_port,
+                            *kind,
+                            gcfg,
+                        )
+                        .await
+                        {
+                            return r;
+                        }
+                    }
                     let body = vm_expose_status_json(svc.as_ref(), &name);
+                    let body =
+                        with_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, body)
+                            .await;
                     let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name/expose");
                     ok_json(&ApiResponse::success(&body, &ctx.request_id))
                 }
@@ -461,8 +768,20 @@ pub(super) async fn delete_vm_expose_handler(
     };
 
     #[cfg(feature = "kairon")]
+    if gateway_enabled()
+        && crate::api::vm_backend::is_kairon()
+        && kairon_gateway_on(&client, &ns, &name, crate::api::gateway::Proto::Ssh).await
+    {
+        return kairon_set_gateway(&client, &ns, &name, crate::api::gateway::Proto::Ssh, false)
+            .await;
+    }
+    #[cfg(feature = "kairon")]
     if let Some(resp) = kairon_forward_disable_guard(&client, &ns, &name, 22).await {
         return resp;
+    }
+    if let Err(r) = gateway_detach_route(&client, &ns, &name, crate::api::gateway::Proto::Ssh).await
+    {
+        return r;
     }
     match client.delete_vm_expose_service(&ns, &name).await {
         Ok(()) => {
@@ -567,6 +886,11 @@ pub(super) struct PutRdpExposeReq {
     service_type: Option<String>,
     /// Required for NodePort / LoadBalancer (pick a unique port per VM, e.g. 30100–30199).
     node_port: Option<i32>,
+    /// Publish through the configured Gateway API parent (opt-in, see `api::gateway`).
+    #[serde(default)]
+    via_gateway: bool,
+    #[serde(default)]
+    gateway_route: Option<String>,
 }
 
 pub(super) async fn rdp_context_for_vm(
@@ -836,11 +1160,13 @@ pub(super) async fn get_vm_rdp_expose_handler(
     #[cfg(feature = "kairon")]
     if crate::api::vm_backend::is_kairon() {
         let body = kairon_rdp_status(&kube, &ns, &name).await;
+        let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
         let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/rdp-expose");
         return ok_json(&ApiResponse::success(&body, &ctx.request_id));
     }
     match rdp_context_for_vm(&kube, &ns, &name).await {
         Ok(body) => {
+            let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/rdp-expose");
             ok_json(&ApiResponse::success(&body, &ctx.request_id))
         }
@@ -863,8 +1189,21 @@ pub(super) async fn put_vm_rdp_expose_handler(
 
     if !req.enabled {
         #[cfg(feature = "kairon")]
+        if gateway_enabled()
+            && crate::api::vm_backend::is_kairon()
+            && kairon_gateway_on(&kube, &ns, &name, crate::api::gateway::Proto::Rdp).await
+        {
+            return kairon_set_gateway(&kube, &ns, &name, crate::api::gateway::Proto::Rdp, false)
+                .await;
+        }
+        #[cfg(feature = "kairon")]
         if let Some(resp) = kairon_forward_disable_guard(&kube, &ns, &name, 3389).await {
             return resp;
+        }
+        if let Err(r) =
+            gateway_detach_route(&kube, &ns, &name, crate::api::gateway::Proto::Rdp).await
+        {
+            return r;
         }
         match vm_rdp::delete_rdp_expose_service(kube.client(), &ns, &name).await {
             #[cfg(feature = "kairon")]
@@ -875,6 +1214,7 @@ pub(super) async fn put_vm_rdp_expose_handler(
             }
             Ok(()) => match rdp_context_for_vm(&kube, &ns, &name).await {
                 Ok(body) => {
+                    let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
                     let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name/rdp-expose");
                     ok_json(&ApiResponse::success(&body, &ctx.request_id))
                 }
@@ -924,8 +1264,26 @@ pub(super) async fn put_vm_rdp_expose_handler(
         };
         #[cfg(feature = "kairon")]
         if crate::api::vm_backend::is_kairon() {
+            if req.via_gateway {
+                return kairon_set_gateway(
+                    &kube,
+                    &ns,
+                    &name,
+                    crate::api::gateway::Proto::Rdp,
+                    true,
+                )
+                .await;
+            }
             return kairon_put_rdp_expose(&kube, &ns, &name, svc_type, node_port).await;
         }
+        let gw_pre = if req.via_gateway {
+            match gateway_preflight(&kube, &ns, req.gateway_route.as_deref()).await {
+                Ok(p) => Some(p),
+                Err(r) => return r,
+            }
+        } else {
+            None
+        };
         if let Err(e) = kube.get_vm(&ns, &name).await {
             let msg = sanitize_error(&e);
             if msg.contains("NotFound") || msg.contains("not found") || msg.eq("Resource not found")
@@ -956,6 +1314,23 @@ pub(super) async fn put_vm_rdp_expose_handler(
         {
             Ok(()) => match rdp_context_for_vm(&kube, &ns, &name).await {
                 Ok(body) => {
+                    if let Some((gcfg, _, kind)) = &gw_pre {
+                        if let Err(r) = gateway_attach_route(
+                            &kube,
+                            &ns,
+                            &name,
+                            crate::api::gateway::Proto::Rdp,
+                            &crate::kube::windows_rdp::veyron_rdp_service_name(&name),
+                            3389,
+                            *kind,
+                            gcfg,
+                        )
+                        .await
+                        {
+                            return r;
+                        }
+                    }
+                    let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
                     let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name/rdp-expose");
                     ok_json(&ApiResponse::success(&body, &ctx.request_id))
                 }
@@ -1361,12 +1736,23 @@ pub(super) async fn delete_vm_rdp_expose_handler(
         s.kube_client.clone()
     };
     #[cfg(feature = "kairon")]
+    if gateway_enabled()
+        && crate::api::vm_backend::is_kairon()
+        && kairon_gateway_on(&kube, &ns, &name, crate::api::gateway::Proto::Rdp).await
+    {
+        return kairon_set_gateway(&kube, &ns, &name, crate::api::gateway::Proto::Rdp, false).await;
+    }
+    #[cfg(feature = "kairon")]
     if let Some(resp) = kairon_forward_disable_guard(&kube, &ns, &name, 3389).await {
         return resp;
+    }
+    if let Err(r) = gateway_detach_route(&kube, &ns, &name, crate::api::gateway::Proto::Rdp).await {
+        return r;
     }
     match vm_rdp::delete_rdp_expose_service(kube.client(), &ns, &name).await {
         Ok(()) => match rdp_context_for_vm(&kube, &ns, &name).await {
             Ok(body) => {
+                let body = rdp_with_gateway(&kube, &ns, &name, &body).await;
                 let ctx = req_ctx(HttpMethod::DELETE, "/api/v1/vms/:ns/:name/rdp-expose");
                 ok_json(&ApiResponse::success(&body, &ctx.request_id))
             }
@@ -2629,6 +3015,12 @@ pub(super) struct CreateVmExposeReq {
     service_type: Option<String>,
     #[serde(default)]
     ports: Vec<CreateVmExposePortReq>,
+    /// Publish through the configured Gateway API parent (opt-in, see `api::gateway`).
+    #[serde(default)]
+    via_gateway: bool,
+    /// `tcp` (default) or `tls` (SNI `<vm>.<ns>.<suffix>`); only with `via_gateway`.
+    #[serde(default)]
+    gateway_route: Option<String>,
 }
 
 #[derive(Deserialize)]

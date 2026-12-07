@@ -11,6 +11,7 @@ pub mod atlas;
 pub mod auth_context;
 #[cfg(feature = "web")]
 pub mod dashboard_paths;
+pub mod gateway;
 pub mod handlers;
 pub mod http_server;
 #[cfg(feature = "web")]

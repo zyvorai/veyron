@@ -231,6 +231,24 @@ spec:
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
+            {{- if .Values.gateway.enabled }}
+            - name: VEYRON_GATEWAY_ENABLED
+              value: "true"
+            - name: VEYRON_GATEWAY_PARENT_NAME
+              value: {{ required "gateway.parentRef.name is required when gateway.enabled" .Values.gateway.parentRef.name | quote }}
+            {{- with .Values.gateway.parentRef.namespace }}
+            - name: VEYRON_GATEWAY_PARENT_NAMESPACE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.gateway.parentRef.sectionName }}
+            - name: VEYRON_GATEWAY_PARENT_SECTION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.gateway.hostnameSuffix }}
+            - name: VEYRON_GATEWAY_HOSTNAME_SUFFIX
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
