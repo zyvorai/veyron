@@ -7,6 +7,7 @@ import { Table } from './Table.jsx';
 import { PageHero } from './PageHero.jsx';
 import { MachineExportBand } from './GitopsExport.jsx';
 import { askConfirm, askText } from './Dialogs.jsx';
+import { statText, anyPending, applicableAverage } from './loadingState.js';
 
 /** Loads every source independently so one slow or failing endpoint never blanks the page. */
 export function useSources(sources) {
@@ -34,7 +35,9 @@ export function useSources(sources) {
   const err = (k) => state[k]?.err;
   const loaded = (k) => k in state && !('err' in state[k]);
   const pending = (k) => (err(k) ? '—' : '…');
-  return { get, err, loaded, pending, busy, reload };
+  /** True until every named source has answered (value or error): feeds `<Specs loading>`. */
+  const loading = (...keys) => anyPending(state, keys);
+  return { get, err, loaded, pending, loading, busy, reload };
 }
 
 export function Shell({ kicker, title, lede, busy, onRefresh, children }) {
@@ -46,13 +49,14 @@ export function Shell({ kicker, title, lede, busy, onRefresh, children }) {
   );
 }
 
-export function Specs({ items }) {
+/** Stat band. `loading` shows a shimmering '—' in place of every value (never a fake zero). */
+export function Specs({ items, loading }) {
   return (
     <section className="apple-band-paper">
-      <div className="specs">
+      <div className="specs" aria-busy={loading || undefined}>
         {items.map(([label, value, warn]) => (
-          <div key={label} data-warn={warn || undefined}>
-            <b>{value == null || value === '' ? '—' : String(value)}</b>
+          <div key={label} data-warn={!loading && warn ? true : undefined} data-loading={loading || undefined}>
+            <b>{statText(value, loading)}</b>
             <span>{label}</span>
           </div>
         ))}
@@ -234,10 +238,11 @@ export function CostsPage({ user, showToast }) {
       onRefresh={s.reload}
     >
       <Specs
+        loading={s.loading('summary', 'forecast', 'costs', 'budgets')}
         items={[
           ['This month', s.loaded('summary') ? money(summary.total_cost, cur) : s.pending('summary')],
           ['Projected', s.loaded('forecast') ? money(forecast.projected_monthly, cur) : s.pending('forecast')],
-          ['Trend', forecast.trend ? titleCase(forecast.trend) : '—'],
+          ['Trend', forecast.trend ? titleCase(forecast.trend) : s.pending('forecast')],
           ['Machines priced', s.loaded('costs') ? vmRows.length : s.pending('costs')],
           ['Budgets', s.loaded('budgets') ? budgetRows.length : s.pending('budgets')],
         ]}
@@ -344,6 +349,7 @@ export function SloPage() {
       onRefresh={s.reload}
     >
       <Specs
+        loading={s.loading('objectives', 'burn')}
         items={[
           ['Objectives', s.loaded('objectives') ? objectives.length : s.pending('objectives')],
           ['Breached', s.loaded('objectives') ? breached : s.pending('objectives'), breached > 0],
@@ -493,7 +499,7 @@ export function CompliancePage() {
   const s = useSources({ status: api.complianceStatus, reports: api.complianceReports });
   const frameworks = s.get('status') || [];
   const reports = s.get('reports') || [];
-  const avg = frameworks.length ? Math.round(frameworks.reduce((a, f) => a + (f.score || 0), 0) / frameworks.length) : null;
+  const avg = applicableAverage(frameworks);
   return (
     <Shell
       kicker="Security"
@@ -503,10 +509,11 @@ export function CompliancePage() {
       onRefresh={s.reload}
     >
       <Specs
+        loading={s.loading('status')}
         items={[
-          ['Average score', avg == null ? s.pending('status') : `${avg}%`, avg != null && avg < 70],
+          ['Average score', avg == null ? (s.loaded('status') ? 'n/a' : s.pending('status')) : `${avg}%`, avg != null && avg < 70],
           ['Frameworks', s.loaded('status') ? frameworks.length : s.pending('status')],
-          ['Failing controls', s.loaded('status') ? frameworks.reduce((a, f) => a + (f.failing_controls || 0), 0) : s.pending('status'), true],
+          ['Failing controls', s.loaded('status') ? frameworks.reduce((a, f) => a + (f.failing_controls || 0), 0) : s.pending('status'), frameworks.some((f) => f.failing_controls > 0)],
         ]}
       />
       <Band wide kicker="Frameworks" title="Scores">
@@ -522,15 +529,39 @@ export function CompliancePage() {
           rows={frameworks.map((f, i) => ({
             id: f.framework || i,
             name: f.framework,
-            status: f.data_incomplete ? 'Incomplete' : f.compliant ? 'Compliant' : 'Non-compliant',
-            score: f.score ?? 0,
-            passing: `${f.passing_controls ?? 0} / ${f.total_controls ?? 0}`,
-            failing: f.failing_controls ?? 0,
+            status: f.applicable === false ? 'Not applicable' : f.data_incomplete ? 'Incomplete' : f.compliant ? 'Compliant' : 'Non-compliant',
+            score: f.applicable === false ? 'n/a' : (f.score ?? 0),
+            passing: f.applicable === false ? 'n/a' : `${f.passing_controls ?? 0} / ${f.total_controls ?? 0}`,
+            failing: f.applicable === false ? 'n/a' : (f.failing_controls ?? 0),
             checked: relTime(f.last_checked),
           }))}
           loading={!s.loaded('status')}
           error={s.err('status')}
           empty="No frameworks evaluated."
+        />
+      </Band>
+      <Band wide kicker="Controls" title="What was checked" lede="Controls that cannot apply on this install are listed with the reason and left out of every score.">
+        <DataTable
+          cols={[
+            ['framework', 'Framework'],
+            ['control', 'Control'],
+            ['status', 'Status', 'st'],
+            ['result', 'Result', 'n'],
+            ['note', 'Note'],
+          ]}
+          rows={frameworks.flatMap((f) =>
+            (f.controls || []).map((c) => ({
+              id: `${f.framework}/${c.id}`,
+              framework: f.framework,
+              control: c.title || c.id,
+              status: !c.applicable ? 'Not applicable' : c.failing_subjects?.length ? 'Failing' : 'Passing',
+              result: c.applicable ? `${c.passing} / ${c.total}` : 'n/a',
+              note: c.applicable ? (c.failing_subjects || []).slice(0, 3).join(', ') : c.reason || '',
+            })),
+          )}
+          loading={!s.loaded('status')}
+          error={s.err('status')}
+          empty="No control detail reported."
         />
       </Band>
       <Band wide kicker="Reports" title="Download">
@@ -596,6 +627,7 @@ export function HuntingPage({ user, showToast }) {
       onRefresh={s.reload}
     >
       <Specs
+        loading={s.loading('surface', 'exporters', 'playbooks')}
         items={[
           ['Internet-facing', surface.total_internet_facing ?? s.pending('surface'), surface.total_internet_facing > 0],
           ['Average risk', surface.average_risk_score ?? s.pending('surface')],

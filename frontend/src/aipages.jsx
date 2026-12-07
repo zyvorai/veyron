@@ -466,6 +466,7 @@ export function InvestigationsPage({ user, showToast }) {
       onRefresh={s.reload}
     >
       <Specs
+        loading={s.loading('items')}
         items={[
           ['Investigations', s.loaded('items') ? items.length : s.pending('items')],
           ['Last 24 h', items.filter((i) => Date.now() - Date.parse(i.created_at) < 86_400_000).length],
@@ -869,6 +870,7 @@ export function ModelsPage({ user, showToast }) {
       onRefresh={s.reload}
     >
       <Specs
+        loading={s.loading('models')}
         items={[
           ['Models', s.loaded('models') ? models.length : s.pending('models')],
           ['Ready', models.filter((m) => m.status === 'ready').length],

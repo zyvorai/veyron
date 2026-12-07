@@ -790,3 +790,10 @@ table.vt { width: 100%; border-collapse: collapse; font-size: 14px; user-select:
 .dlg-err { color: var(--danger); font-size: 12px; }
 .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px var(--space-md); }
 @media (max-width: 520px) { .dlg-foot .btn { flex: 1; } }
+
+/* Stat bands while their data loads: a dim, shimmering dash instead of a fake zero. */
+@keyframes stat-shimmer { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.7; } }
+.specs div[data-loading] b, .na-stat.loading b { color: var(--ink-3); animation: stat-shimmer 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .specs div[data-loading] b, .na-stat.loading b { animation: none; opacity: 0.5; }
+}
