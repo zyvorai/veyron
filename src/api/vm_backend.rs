@@ -119,20 +119,7 @@ pub async fn list_vm_objects(
             client.list_vms(scope_ns).await
         };
     }
-    let infos = backend.list(scope_ns).await?;
-    Ok(infos
-        .into_iter()
-        .filter_map(|i| {
-            serde_json::from_value(serde_json::json!({
-                "apiVersion": "kubevirt.io/v1",
-                "kind": "VirtualMachine",
-                "metadata": {"name": i.name, "namespace": i.namespace},
-                "spec": {"template": {"spec": {}}},
-                "status": {"ready": i.ready, "printableStatus": i.status},
-            }))
-            .ok()
-        })
-        .collect())
+    Ok(client.list_vms_for_scope(scope_ns).await)
 }
 
 impl VmBackend {

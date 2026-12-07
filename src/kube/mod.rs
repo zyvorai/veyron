@@ -264,7 +264,15 @@ impl KubeClient {
 
     /// List VMs in one namespace, or cluster-wide when `scope` is `"all"`.
     /// Falls back to per-namespace listing if cluster-scoped `list` is not permitted.
+    ///
+    /// On the Kairon backend (the default) this returns Machines projected onto the
+    /// `VirtualMachine` shape (`kairon::compat::machine_as_vm`), so every advisor, scanner and
+    /// dashboard written against KubeVirt objects sees real data. The result is read-only.
     pub async fn list_vms_for_scope(&self, scope: &str) -> Vec<VirtualMachine> {
+        #[cfg(feature = "kairon")]
+        if crate::api::vm_backend::is_kairon() {
+            return self.list_machines_as_vms(scope).await;
+        }
         if scope == "all" {
             match self.list_all_vms().await {
                 Ok(v) => v,
@@ -282,6 +290,27 @@ impl KubeClient {
             }
         } else {
             self.list_vms(scope).await.unwrap_or_default()
+        }
+    }
+
+    /// Machines in `scope` (one namespace or `"all"`) as read-only `VirtualMachine` projections.
+    #[cfg(feature = "kairon")]
+    async fn list_machines_as_vms(&self, scope: &str) -> Vec<VirtualMachine> {
+        let api: Api<crate::kairon::Machine> = if scope == "all" {
+            Api::all(self.client.clone())
+        } else {
+            Api::namespaced(self.client.clone(), scope)
+        };
+        match api.list(&ListParams::default()).await {
+            Ok(l) => l
+                .items
+                .iter()
+                .filter_map(crate::kairon::compat::machine_as_vm)
+                .collect(),
+            Err(e) => {
+                log::warn!("listing Machines in {scope} failed: {e}");
+                Vec::new()
+            }
         }
     }
 

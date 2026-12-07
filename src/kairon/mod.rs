@@ -8,6 +8,7 @@
 //! runs it on FluxVM. Veyron reads and writes these CRDs through the Kubernetes
 //! API and reaches the per-node relay (console, guest exec, logs) directly.
 
+pub mod compat;
 pub mod converter;
 #[cfg(feature = "web")]
 pub mod oci;
