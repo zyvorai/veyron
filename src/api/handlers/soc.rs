@@ -403,4 +403,6 @@ fn is_soc_audit_path(path: &str, method: &str) -> bool {
         || path.contains("/ai/proposals")
         || path.contains("/ai/models")
         || path.contains("/sandboxes")
+        || path.contains("/quotas")
+        || path.contains("/limit-ranges")
 }

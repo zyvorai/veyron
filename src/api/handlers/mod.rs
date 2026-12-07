@@ -90,6 +90,7 @@ pub mod operators;
 pub mod paqtra;
 pub mod performance;
 pub mod pods;
+pub mod quota_edit;
 pub mod quotas;
 pub mod rbac;
 pub mod rdp;
@@ -181,6 +182,7 @@ pub fn all_routes(
         .merge(clones::router(state.clone()))
         .merge(rbac::router(state.clone()))
         .merge(quotas::router(state.clone()))
+        .merge(quota_edit::router(state.clone()))
         .merge(network_policies::router(state.clone()))
         .merge(workloads::router(state.clone()))
         .merge(ingress::router(state.clone()))

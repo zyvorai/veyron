@@ -369,10 +369,13 @@ rules:
   - apiGroups: ['']
     resources: ['namespaces', 'nodes', 'pods', 'pods/log', 'events', 'persistentvolumeclaims', 'configmaps', 'resourcequotas']
     verbs: ['get', 'list', 'watch']
-  # Tenant namespace quota bootstrap/reconciliation
+  # Tenant namespace quota bootstrap/reconciliation, and the console's quota / limit-range editor
   - apiGroups: ['']
     resources: ['resourcequotas']
-    verbs: ['create', 'update', 'patch']
+    verbs: ['create', 'update', 'patch', 'delete']
+  - apiGroups: ['']
+    resources: ['limitranges']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
   - apiGroups: ['']
     resources: ['nodes']
     verbs: ['patch', 'update']
