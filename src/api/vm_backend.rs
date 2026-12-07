@@ -482,7 +482,7 @@ mod kairon {
     /// Where to reach a user-mode machine: forwarded host ports on its node, or a note that none are.
     fn access_note(m: &Machine) -> Option<String> {
         let net = m.spec.network.as_ref()?;
-        let user_mode = net.mode.as_deref().map_or(true, |mode| mode == "user");
+        let user_mode = net.mode.as_deref().is_none_or(|mode| mode == "user");
         if !user_mode {
             return None;
         }
