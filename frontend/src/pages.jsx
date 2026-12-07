@@ -960,7 +960,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
               </p>
               <dl>
                 <dt>Size</dt>
-                <dd>{preset.note}</dd>
+                <dd>{chosenType ? sizeNote(chosenType.cpus, chosenType.memory) : preset.note}</dd>
                 <dt>Template</dt>
                 <dd className="mono">{template || '—'}</dd>
                 {boot !== 'template' && (

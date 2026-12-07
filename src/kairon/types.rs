@@ -37,7 +37,9 @@ pub struct MachineSpec {
     pub instance_type_name: Option<String>,
     #[serde(default)]
     pub image: MachineImage,
-    #[serde(default)]
+    /// Omitted when unset: a Machine sized by `instanceTypeName` has no resources of its
+    /// own, and `{"cpu":"","memory":""}` is rejected by the CRD (minLength 1).
+    #[serde(default, skip_serializing_if = "MachineResources::is_unset")]
     pub resources: MachineResources,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<RuntimeSpec>,
@@ -294,6 +296,18 @@ pub struct MachineResources {
     pub cpu_pinning: bool,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+impl MachineResources {
+    /// No size of its own: nothing was asked for, so nothing should be sent.
+    pub fn is_unset(&self) -> bool {
+        self.cpu.is_empty()
+            && self.memory.is_empty()
+            && self.max_cpu.is_none()
+            && self.max_memory.is_none()
+            && !self.hugepages
+            && !self.cpu_pinning
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -936,6 +950,31 @@ pub const ALL_PLURALS: &[&str] = &[
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_instance_type_machine_serializes_without_empty_resources() {
+        // Regression: the create sheet's instance-type path sent cpu "" and memory "",
+        // which the CRD rejects (found live on demo). The size must be omitted instead.
+        let spec = MachineSpec {
+            instance_type_name: Some("u1.small".into()),
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&spec).unwrap();
+        assert!(v.get("resources").is_none(), "{v}");
+        assert_eq!(v["instanceTypeName"], "u1.small");
+
+        let sized = MachineSpec {
+            resources: MachineResources {
+                cpu: "2".into(),
+                memory: "4Gi".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&sized).unwrap();
+        assert_eq!(v["resources"]["cpu"], "2");
+        assert_eq!(v["resources"]["memory"], "4Gi");
+    }
+
     use super::*;
 
     #[test]
