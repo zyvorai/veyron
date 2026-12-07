@@ -40,6 +40,7 @@ import {
   tallies,
   toggleRule,
 } from './networkAccess.js';
+import { statText } from './loadingState.js';
 import './network-access.css';
 
 const errText = (e) => (e?.status === 501 ? 'Network access policy needs the Kairon backend.' : e?.message || String(e));
@@ -764,11 +765,12 @@ export function VmNetworkAccess({ row }) {
 
 /* ——— fleet page ——————————————————————————————————————————————————————— */
 
-function Stat({ label, value, tone, reduced, onClick, active }) {
-  const shown = useCountUp(value, reduced);
+function Stat({ label, value, tone, reduced, onClick, active, loading }) {
+  const counted = useCountUp(loading ? 0 : value, reduced);
+  const shown = loading ? statText(value, true) : counted;
   const Tag = onClick ? 'button' : 'div';
   return (
-    <Tag type={onClick ? 'button' : undefined} className={`na-stat tone-${tone}${active ? ' on' : ''}`} onClick={onClick} aria-pressed={onClick ? !!active : undefined}>
+    <Tag type={onClick ? 'button' : undefined} className={`na-stat tone-${tone}${active ? ' on' : ''}${loading ? ' loading' : ''}`} aria-busy={loading || undefined} onClick={onClick} aria-pressed={onClick ? !!active : undefined}>
       <b>{shown}</b>
       <span>{label}</span>
     </Tag>
@@ -883,6 +885,7 @@ export function NetworkAccessPage() {
     api.egressPresets().then((p) => setPresets(p?.presets || [])).catch(() => {});
   }, []);
 
+  const loading = data == null && !err;
   const items = data?.items || [];
   const t = tallies(items);
   const tiles = filterTiles(items, { mode, only, query });
@@ -895,12 +898,12 @@ export function NetworkAccessPage() {
       <section className="apple-band na-band">
         <div className="na-inner">
         <div className="na-stats">
-          <Stat label="VMs" value={t.total} tone="gray" reduced={reduced} onClick={() => { setMode('all'); setOnly(''); }} active={mode === 'all' && !only} />
-          <Stat label="Allow-list" value={t.byMode.allowlist || 0} tone="sky" reduced={reduced} onClick={() => setMode(mode === 'allowlist' ? 'all' : 'allowlist')} active={mode === 'allowlist'} />
-          <Stat label="Isolated" value={t.byMode.loopback || 0} tone="rose" reduced={reduced} onClick={() => setMode(mode === 'loopback' ? 'all' : 'loopback')} active={mode === 'loopback'} />
-          <Stat label="Learning" value={t.byMode.audit || 0} tone="amber" reduced={reduced} onClick={() => setMode(mode === 'audit' ? 'all' : 'audit')} active={mode === 'audit'} />
-          <Stat label="Open" value={t.byMode.open || 0} tone="danger" reduced={reduced} onClick={() => setMode(mode === 'open' ? 'all' : 'open')} active={mode === 'open'} />
-          <Stat label="Node default" value={t.byMode.inherit || 0} tone="gray" reduced={reduced} onClick={() => setMode(mode === 'inherit' ? 'all' : 'inherit')} active={mode === 'inherit'} />
+          <Stat loading={loading} label="VMs" value={t.total} tone="gray" reduced={reduced} onClick={() => { setMode('all'); setOnly(''); }} active={mode === 'all' && !only} />
+          <Stat loading={loading} label="Allow-list" value={t.byMode.allowlist || 0} tone="sky" reduced={reduced} onClick={() => setMode(mode === 'allowlist' ? 'all' : 'allowlist')} active={mode === 'allowlist'} />
+          <Stat loading={loading} label="Isolated" value={t.byMode.loopback || 0} tone="rose" reduced={reduced} onClick={() => setMode(mode === 'loopback' ? 'all' : 'loopback')} active={mode === 'loopback'} />
+          <Stat loading={loading} label="Learning" value={t.byMode.audit || 0} tone="amber" reduced={reduced} onClick={() => setMode(mode === 'audit' ? 'all' : 'audit')} active={mode === 'audit'} />
+          <Stat loading={loading} label="Open" value={t.byMode.open || 0} tone="danger" reduced={reduced} onClick={() => setMode(mode === 'open' ? 'all' : 'open')} active={mode === 'open'} />
+          <Stat loading={loading} label="Node default" value={t.byMode.inherit || 0} tone="gray" reduced={reduced} onClick={() => setMode(mode === 'inherit' ? 'all' : 'inherit')} active={mode === 'inherit'} />
         </div>
 
         <div className="na-toolbar">
@@ -908,9 +911,9 @@ export function NetworkAccessPage() {
             <Search size={15} aria-hidden="true" />
             <input placeholder="Filter VMs" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Filter VMs" />
           </label>
-          <button type="button" className={`na-chipbtn${only === 'blocked' ? ' on' : ''}`} onClick={() => setOnly(only === 'blocked' ? '' : 'blocked')}><ShieldAlert size={13} /> Refused flows · {t.blocked}</button>
-          <button type="button" className={`na-chipbtn${only === 'noagent' ? ' on' : ''}`} onClick={() => setOnly(only === 'noagent' ? '' : 'noagent')}><Radar size={13} /> No agent · {t.noAgent}</button>
-          <button type="button" className={`na-chipbtn${only === 'running' ? ' on' : ''}`} onClick={() => setOnly(only === 'running' ? '' : 'running')}><Globe size={13} /> Running · {t.running}</button>
+          <button type="button" className={`na-chipbtn${only === 'blocked' ? ' on' : ''}`} onClick={() => setOnly(only === 'blocked' ? '' : 'blocked')}><ShieldAlert size={13} /> Refused flows · {loading ? '—' : t.blocked}</button>
+          <button type="button" className={`na-chipbtn${only === 'noagent' ? ' on' : ''}`} onClick={() => setOnly(only === 'noagent' ? '' : 'noagent')}><Radar size={13} /> No agent · {loading ? '—' : t.noAgent}</button>
+          <button type="button" className={`na-chipbtn${only === 'running' ? ' on' : ''}`} onClick={() => setOnly(only === 'running' ? '' : 'running')}><Globe size={13} /> Running · {loading ? '—' : t.running}</button>
           <label className="na-toggle">
             <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />
             <span aria-hidden="true" />
