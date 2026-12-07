@@ -451,12 +451,12 @@ export function SettingsPage({ theme, setTheme }) {
               <div className="srow2">
                 <div>
                   <b>Theme</b>
-                  <small>Saved on this device.</small>
+                  <small>Saved on this device. Auto follows your system.</small>
                 </div>
                 <div className="seg r">
-                  {['light', 'dark'].map((x) => (
+                  {['dark', 'light', 'system'].map((x) => (
                     <button key={x} className="tb" aria-pressed={theme === x} onClick={() => setTheme(x)}>
-                      {x}
+                      {x === 'system' ? 'auto' : x}
                     </button>
                   ))}
                 </div>

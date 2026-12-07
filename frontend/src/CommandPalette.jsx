@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, CornerDownLeft, Plus, Sun, Moon, Terminal, ArrowRight, Sparkles, Filter } from 'lucide-react';
+import { Search, CornerDownLeft, Plus, Sun, Moon, Monitor, Terminal, ArrowRight, Sparkles, Filter } from 'lucide-react';
 import { api } from './api.js';
+import { nextTheme } from './theme.js';
 import { applyFilter, looksLikeQuestion, newRemoteHits } from './aisearch.js';
 import { NAV, RES_META, CHAPTER_ICONS, pageLabel, pageBlurb } from './resources.js';
 import { Status } from './status.jsx';
@@ -55,9 +56,9 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
     out.push({
       key: 'act:theme',
       group: 'Actions',
-      label: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
-      hint: 'Appearance',
-      I: theme === 'dark' ? Sun : Moon,
+      label: `Theme: ${theme} (switch to ${nextTheme(theme)})`,
+      hint: 'Appearance: dark, light or follow the system',
+      I: theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor,
       run: onToggleTheme,
     });
     for (const g of NAV) {

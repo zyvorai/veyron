@@ -5,8 +5,9 @@ import {
   Search, Plus, List, LayoutGrid, Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
 } from 'lucide-react';
 import {
-  api, getToken, clearSession, getAuthUser, getSavedTheme, setSavedTheme, UNAUTHORIZED_EVENT,
+  api, getToken, clearSession, getAuthUser, UNAUTHORIZED_EVENT,
 } from './api.js';
+import { readThemePref, writeThemePref, nextTheme, resolveTheme, systemPrefersDark, applyTheme } from './theme.js';
 import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb, pageGroup } from './resources.js';
 import { useResources } from './useResources.js';
 import { createBody, scheduleAction } from './snapshotSchedules.js';
@@ -187,14 +188,22 @@ function downloadCsv(filename, cols, rows) {
 }
 
 export default function App() {
-  const [theme, setThemeState] = useState(() => {
-    const saved = getSavedTheme();
-    return saved === 'light' ? 'light' : 'dark';
-  });
+  const [theme, setThemeState] = useState(readThemePref);
   const setTheme = useCallback((t) => {
     setThemeState(t);
-    setSavedTheme(t);
+    writeThemePref(t);
   }, []);
+  const cycleTheme = useCallback(() => setTheme(nextTheme(theme)), [theme, setTheme]);
+  // 'system' follows the OS live; the resolved value drives the whole console.
+  const [osDark, setOsDark] = useState(systemPrefersDark);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!mq) return undefined;
+    const on = (e) => setOsDark(e.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const shownTheme = resolveTheme(theme, osDark);
   const [authed, setAuthed] = useState(() => !!getToken());
   // First-run gate: the server says whether the setup wizard is still pending.
   const [setupPending, setSetupPending] = useState(false);
@@ -204,10 +213,8 @@ export default function App() {
     return () => { live = false; };
   }, []);
   useEffect(() => {
-    const shown = authed ? theme : 'light';
-    document.documentElement.setAttribute('data-theme', shown);
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', shown === 'dark' ? '#000000' : '#ffffff');
-  }, [theme, authed]);
+    applyTheme(theme);
+  }, [theme, osDark]);
 
   const [loginErr, setLoginErr] = useState('');
   const [user, setUser] = useState(() => getAuthUser());
@@ -863,7 +870,7 @@ export default function App() {
   const metrics = pageMetrics(page, res?.rows || [], { okRows, warnRows, podSummary, includeCompleted, meta: res?.meta });
 
   return (
-    <div className="vy" data-theme={theme}>
+    <div className="vy" data-theme={shownTheme}>
       {toast && (
         <div className={`toast ${toast.err ? 'err' : ''}`}>
           {toast.msg}
@@ -887,7 +894,8 @@ export default function App() {
         go={go}
         data={data}
         theme={theme}
-        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        onToggleTheme={cycleTheme}
+        onSetTheme={setTheme}
         onSearch={() => setPalette(true)}
         onAi={() => setAiOpen((o) => !o)}
         onBell={() =>
@@ -1274,7 +1282,8 @@ export default function App() {
         data={data}
         go={go}
         theme={theme}
-        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        onToggleTheme={cycleTheme}
+        onSetTheme={setTheme}
         onCreate={() => {
           setPage('vms');
           openCreate();

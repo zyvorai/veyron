@@ -68,7 +68,7 @@
 .na-btn:disabled, .na-chipbtn:disabled, .na-preset:disabled, .na-seg button:disabled { opacity: 0.5; cursor: default; }
 .na-btn.primary { background: var(--apple-blue); border-color: transparent; color: #fff; }
 .na-btn.primary:hover:not(:disabled) { background: var(--apple-blue-hover); box-shadow: 0 10px 28px -8px rgba(0, 113, 227, 0.65); }
-.na-btn.danger { background: var(--danger); border-color: transparent; color: #fff; }
+.na-btn.danger { background: var(--danger-solid); border-color: transparent; color: #fff; }
 .na-btn.danger:hover:not(:disabled) { box-shadow: 0 10px 28px -8px color-mix(in srgb, var(--danger) 70%, transparent); }
 .na-btn.shimmer { position: relative; overflow: hidden; }
 .na-btn.shimmer::after {
@@ -192,7 +192,7 @@
 .na-chip-main { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .na-chips small { color: var(--text-secondary); font-size: 11.5px; }
 .na-chips li button { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--fill-tertiary); color: var(--text-secondary); cursor: pointer; flex: none; transition: background 0.2s, color 0.2s, transform 0.25s var(--na-spring); }
-.na-chips li button:hover { background: var(--danger); color: #fff; transform: rotate(90deg); }
+.na-chips li button:hover { background: var(--danger-solid); color: #fff; transform: rotate(90deg); }
 .na-add { display: flex; gap: 8px; flex-wrap: wrap; }
 .na-add input, .na-add select, .na-search input, .na-field select, .na-confirm select {
   height: 36px; padding: 0 14px; border-radius: var(--radius-pill); border: 1px solid var(--na-edge); background: var(--fill-tertiary);
@@ -215,7 +215,7 @@
 .na-verdict.no { background: var(--danger-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 35%, transparent); }
 .na-verdict-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: #fff; flex: none; animation: naPop 0.4s var(--na-spring); }
 .na-verdict.yes .na-verdict-icon { background: var(--na-green); }
-.na-verdict.no .na-verdict-icon { background: var(--danger); }
+.na-verdict.no .na-verdict-icon { background: var(--danger-solid); }
 .na-refused { padding: 12px 14px; border-radius: var(--radius-lg); background: var(--danger-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 25%, transparent); }
 .na-refused b { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--danger); }
 .na-refused ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
@@ -305,7 +305,7 @@ button.na-stat:hover { transform: translateY(-3px); box-shadow: 0 16px 30px -18p
 .na-tile:hover { transform: translateY(-4px) scale(1.015); box-shadow: 0 18px 34px -18px color-mix(in srgb, var(--na-tone) 85%, transparent); }
 .na-tile.on { box-shadow: 0 0 0 2px var(--apple-blue), 0 18px 34px -18px rgba(0, 113, 227, 0.7); }
 .na-tile-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.na-tile-foot em { font-style: normal; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: var(--radius-pill); background: var(--danger); color: #fff; }
+.na-tile-foot em { font-style: normal; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: var(--radius-pill); background: var(--danger-solid); color: #fff; }
 .na-tile-foot svg { color: var(--na-amber); }
 .na-tile.heat-1::before, .na-tile.heat-2::before, .na-tile.heat-3::before {
   content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; border: 2px solid var(--na-danger); opacity: 0;
