@@ -14,6 +14,9 @@ import { VmResize } from './VmResize.jsx';
 import { VmProtection } from './Protection.jsx';
 import { VmYaml } from './VmYaml.jsx';
 import { ForwardAccess, forwardPort } from './ForwardAccess.jsx';
+import {
+  gatewayActive, gatewayAvailable, gatewayExposeBody, gatewayLabel, gatewayProblem,
+} from './gatewayAccess.js';
 import { POWER_ACTIONS, vmActions } from './vmActions.js';
 import { askConfirm } from './Dialogs.jsx';
 
@@ -189,7 +192,9 @@ function VmOps({ row, onDone }) {
         <div className="ops-row">
           <span>
             SSH expose
-            <small>{sshOn ? expose?.service_type || expose?.type || 'on' : 'off'}</small>
+            <small title={gatewayProblem(expose)}>
+              {sshOn ? (gatewayActive(expose) ? gatewayLabel(expose) : expose?.service_type || expose?.type || 'on') : 'off'}
+            </small>
           </span>
           {sshFwd ? (
             <ForwardAccess info={expose} ssh />
@@ -214,11 +219,23 @@ function VmOps({ row, onDone }) {
             {busy === 'SSH on' || busy === 'SSH off' ? '…' : sshOn ? 'Disable' : 'Enable'}
           </button>
           )}
+          {!sshFwd && !sshOn && (gatewayAvailable(expose) ? (
+            <button
+              className="btn sm secondary"
+              disabled={!!busy}
+              title={`Publish through gateway ${expose.gateway.parent || ''}`}
+              onClick={() => run('SSH gateway', () => api.putExpose(ns, name, gatewayExposeBody('ssh')))}
+            >
+              {busy === 'SSH gateway' ? '…' : 'Via gateway'}
+            </button>
+          ) : null          )}
         </div>
         <div className="ops-row">
           <span>
             RDP expose
-            <small>{rdpOn ? rdp?.service_type || 'ClusterIP' : 'off'}</small>
+            <small title={gatewayProblem(rdp)}>
+              {rdpOn ? (gatewayActive(rdp) ? gatewayLabel(rdp) : rdp?.service_type || 'ClusterIP') : 'off'}
+            </small>
           </span>
           {rdpFwd ? (
             <ForwardAccess info={rdp} />
@@ -242,6 +259,16 @@ function VmOps({ row, onDone }) {
             {busy.startsWith('RDP') ? '…' : rdpOn ? 'Disable' : 'Enable'}
           </button>
           )}
+          {!rdpFwd && !rdpOn && (gatewayAvailable(rdp) ? (
+            <button
+              className="btn sm secondary"
+              disabled={!!busy}
+              title={`Publish through gateway ${rdp.gateway.parent || ''}`}
+              onClick={() => run('RDP gateway', () => api.putRdpExpose(ns, name, gatewayExposeBody('rdp')))}
+            >
+              {busy === 'RDP gateway' ? '…' : 'Via gateway'}
+            </button>
+          ) : null          )}
         </div>
         <div className="ops-row">
           <span>

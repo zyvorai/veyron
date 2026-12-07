@@ -105,3 +105,25 @@ helm install veyron-operator ./charts/veyron-operator -n veyron-system \
 ```
 
 CRDs remain under **`veyron.io`**; only Kubernetes object names use the Veyron brand.
+
+## Gateway API expose (opt-in)
+
+Off by default; the Service-based SSH/RDP expose is unchanged. Enable with:
+
+```yaml
+gateway:
+  enabled: true
+  parentRef: {name: edge, namespace: gateway-system, sectionName: tcp}
+  hostnameSuffix: vm.example.com   # advertised as <vm>.<ns>.vm.example.com; required for TLS routes
+```
+
+The console then offers **Via gateway** on the SSH/RDP rows. On KubeVirt Veyron creates a
+`TCPRoute` (or a `TLSRoute` matching that SNI, `gateway_route: "tls"`) whose backendRef is the
+VM's expose Service, owned by that Service; on Kairon it merge-patches `spec.access.gateway` on the
+Machine (the Kairon controller owns the route and needs `machineGateway.enabled`) and reads
+`status.access.gateway[]` and the `GatewayReady` condition. Requires the Gateway API experimental-channel CRDs and a
+controller that Accepts the parent Gateway; otherwise the API answers 501/409 with the fix.
+RBAC for `tcproutes`/`tlsroutes`/`httproutes` (and read on `gateways`) is rendered only when enabled.
+
+VNC and the serial console are never routed through the gateway: they stay behind Veyron's
+authenticated API so every session needs a console ticket and lands in the audit log.

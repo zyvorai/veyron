@@ -122,10 +122,16 @@ rules:
   - apiGroups: ["k8s.cni.cncf.io"]
     resources: ["network-attachment-definitions"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  # Gateway API
+  {{- if .Values.gateway.enabled }}
+  # Gateway API (opt-in expose via gateway.enabled): manage only the L4/TLS routes
+  # Veyron creates, and read the parent Gateway to report Accepted/availability.
   - apiGroups: ["gateway.networking.k8s.io"]
-    resources: ["*"]
+    resources: ["tcproutes", "tlsroutes", "httproutes"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways"]
+    verbs: ["get", "list", "watch"]
+  {{- end }}
   # Chaos Mesh / Litmus
   - apiGroups: ["chaos-mesh.org", "litmuschaos.io"]
     resources: ["*"]

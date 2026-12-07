@@ -135,6 +135,19 @@ networkPolicy:
   #         - {port: 9090, protocol: TCP}
   extraEgress: []
 
+# Opt-in Gateway API integration for SSH / RDP expose ("Via gateway"). Off by default;
+# the existing Service-based expose is unchanged. Requires the Gateway API experimental
+# channel CRDs (TCPRoute / TLSRoute v1alpha2) and a controller that accepts the Gateway.
+# VNC / console is never routed: it stays behind Veyron's authenticated API.
+gateway:
+  enabled: false
+  parentRef:
+    name: ""          # required when enabled
+    namespace: ""     # defaults to the VM namespace
+    sectionName: ""   # listener to attach to (e.g. a TCP listener)
+  # Routes advertise <vm>.<ns>.<hostnameSuffix>; required for TLS (SNI) routes.
+  hostnameSuffix: ""
+
 rbac:
   create: true
   # ClusterRole name (distinct from Deployment veyron-api).
