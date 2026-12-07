@@ -14,7 +14,6 @@ FROM docker.io/library/rust:1.94-slim-bookworm AS builder
 
 # Deploy/package scripts and CI pass KUBEVIRT_VERSION from scripts/cluster/versions.env;
 # this default only applies to a bare `docker build`.
-ARG VIRTCTL_VERSION=v1.9.0
 
 # Additive cargo features on top of the default set (e.g. "trial" for the time-limited
 # client tarball — see package-binary-remote.sh --trial). Empty for every normal build,
@@ -24,10 +23,6 @@ ARG VEYRON_EXTRA_FEATURES=""
 RUN apt-get update && apt-get install -y musl-tools curl && rm -rf /var/lib/apt/lists/*
 RUN rustup target add x86_64-unknown-linux-musl
 
-# virtctl — pinned layer (no live version probe on every invalidated build)
-RUN curl -fsSL "https://github.com/kubevirt/kubevirt/releases/download/${VIRTCTL_VERSION}/virtctl-${VIRTCTL_VERSION}-linux-amd64" \
-    -o /usr/local/bin/virtctl \
-    && chmod +x /usr/local/bin/virtctl
 
 WORKDIR /build
 RUN mkdir -p /out
@@ -65,7 +60,6 @@ RUN apk add --no-cache ca-certificates
 COPY --from=builder /out/veyron /usr/local/bin/veyron
 RUN ln -sf /usr/local/bin/veyron /usr/local/bin/vmrogue
 COPY --from=builder /out/guestkit /usr/local/bin/guestkit
-COPY --from=builder /usr/local/bin/virtctl /usr/local/bin/virtctl
 
 USER 10001
 

@@ -12,13 +12,13 @@
 # on the runtime base image; alpine (matching the root Dockerfile's runtime stage) is used
 # for consistency, not because it's required.
 #
-# Build context: the EXTRACTED bundle directory itself. `virtctl` and `guestkit` are
-# optional in the bundle — `touch` empty placeholders first if yours doesn't include them
-# (COPY needs the files to exist; empty placeholders are harmless unless you use virtctl
-# console passthrough or in-guest agent auto-install):
+# Build context: the EXTRACTED bundle directory itself. `guestkit` is
+# optional in the bundle — `touch` an empty placeholder first if yours doesn't include it
+# (COPY needs the file to exist; an empty placeholder is harmless unless you use in-guest
+# agent auto-install):
 #
 #   tar xzf veyron-1.0.0-linux-amd64.tar.gz && cd veyron-1.0.0-linux-amd64
-#   touch -a virtctl guestkit   # only if your bundle didn't already include them
+#   touch -a guestkit   # only if your bundle didn't already include it
 #   docker build -f ../deployments/docker/Dockerfile.veyron-bundle -t <your-registry>/veyron:1.0.0 .
 #   docker push <your-registry>/veyron:1.0.0
 #   helm upgrade --install veyron charts/veyron \
@@ -28,9 +28,8 @@ FROM docker.io/library/alpine:3.20
 RUN apk add --no-cache ca-certificates
 
 COPY veyron /usr/local/bin/veyron
-COPY virtctl /usr/local/bin/virtctl
 COPY guestkit /usr/local/bin/guestkit
-RUN chmod +x /usr/local/bin/veyron /usr/local/bin/virtctl /usr/local/bin/guestkit && \
+RUN chmod +x /usr/local/bin/veyron /usr/local/bin/guestkit && \
     ln -sf /usr/local/bin/veyron /usr/local/bin/vmrogue
 
 USER 10001
