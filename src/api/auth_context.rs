@@ -187,11 +187,6 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path.starts_with("/api/v1/soc/playbooks/") {
         return ApiRole::Admin;
     }
-    // Publishing a golden image repoints the DataSource every future VM clones from —
-    // a bad image silently propagates to the whole fleet's next builds.
-    if path == "/api/v1/images/publish" {
-        return ApiRole::Admin;
-    }
     // Kairon's MachineImage catalog is cluster-scoped and shared by every
     // namespace; removing an upload can break images that still point at it.
     if path.starts_with("/api/v1/machine-images")
@@ -636,25 +631,6 @@ mod tests {
                 &Method::POST,
                 "/api/v1/vms/default/web/cdroms/install/eject"
             ),
-            ApiRole::Write
-        );
-    }
-
-    #[test]
-    fn admin_required_for_golden_image_publish() {
-        // Fleet-wide blast radius: repoints the DataSource every future clone uses.
-        assert_eq!(
-            min_role_for_route(&Method::POST, "/api/v1/images/publish"),
-            ApiRole::Admin
-        );
-        // ...including via the product alias prefix.
-        assert_eq!(
-            min_role_for_route(&Method::POST, "/api/v1/veyron/images/publish"),
-            ApiRole::Admin
-        );
-        // Uploading/importing an image is only Write — it publishes nothing.
-        assert_eq!(
-            min_role_for_route(&Method::POST, "/api/v1/images/upload"),
             ApiRole::Write
         );
     }

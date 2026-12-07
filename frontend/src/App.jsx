@@ -677,15 +677,6 @@ export default function App() {
               showToast(`${t.name} is already in the catalog`, true);
               return;
             }
-          } else if (a === 'delete') await api.deleteImage(t.ns || 'default', t.name);
-          else if (a === 'publish') {
-            const ds = await askText({ title: 'Publish image', message: 'DataSource catalog name', defaultValue: t.name, confirmLabel: 'Publish' });
-            if (!ds) return;
-            await api.publishImage({
-              name: t.name,
-              namespace: t.ns || 'default',
-              data_source: ds.trim(),
-            });
           } else {
             showToast(`Unsupported image action: ${a}`, true);
             return;
@@ -741,7 +732,7 @@ export default function App() {
         }
       } else if (page === 'migrations') {
         for (const t of targets) {
-          if (a === 'delete') await api.cancelMigration(t.id || t.name);
+          if (a === 'delete') await api.cancelMigration(t.ns || 'default', t.vm, t.id || t.name);
           else {
             showToast(`Unsupported migration action: ${a}`, true);
             return;

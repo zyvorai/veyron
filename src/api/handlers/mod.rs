@@ -43,7 +43,6 @@ pub mod helm;
 pub mod hpa;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod image_capture;
-pub mod images;
 #[cfg(all(feature = "web", feature = "kairon"))]
 pub mod import_events;
 #[cfg(all(feature = "web", feature = "kairon"))]
@@ -231,7 +230,6 @@ pub fn all_routes(
         .merge(tenants::router(state.clone()))
         .merge(enterprise::router(state.clone()))
         .merge(multus::router(state.clone()))
-        .merge(images::router(state.clone()))
         .merge(velero::router(state.clone()))
         .merge(setup::router(state.clone()))
         .merge(health_checks::router(state.clone()))

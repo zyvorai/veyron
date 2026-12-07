@@ -531,7 +531,6 @@ export const api = {
   listStorageClasses: () => request('/api/v1/storage/classes').then(asArray),
   listSnapshots: () => request('/api/v1/snapshots?namespace=all').then(asArray),
   listBackups: () => request('/api/v1/backups?namespace=all').then(asArray),
-  listImages: () => request('/api/v1/images/catalog').then(asArray),
   listNads: (ns = 'all') => request(`/api/v1/network/nads${nsQ(ns)}`).then(asArray),
   listTemplates: () => request('/api/v1/templates').then(asArray),
   vmAction: (ns, name, action) =>
@@ -602,9 +601,6 @@ export const api = {
     }),
   deletePod: (ns, name) =>
     request(`/api/v1/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
-  deleteImage: (ns, name) =>
-    request(`/api/v1/images/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
-  importImage: (body) => request('/api/v1/images/import', { method: 'POST', body: JSON.stringify(body) }),
   importVm: (body) => request('/api/v1/imports', { method: 'POST', body: JSON.stringify(body) }),
   listImports: (namespace = 'all') => request(`/api/v1/imports?namespace=${encodeURIComponent(namespace)}`),
   // Kairon image catalog (MachineImage) and the upload store behind it.
@@ -793,8 +789,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ notification_ids: ids }),
     }),
-  publishImage: (body) => request('/api/v1/images/publish', { method: 'POST', body: JSON.stringify(body) }),
-  listDataSources: () => request('/api/v1/images/datasources').then(asArray),
   listCatalogTemplates: async () => {
     const body = await request('/api/v1/crds/templates');
     const data = unwrap(body) || body;
@@ -844,8 +838,11 @@ export const api = {
       body: JSON.stringify({}),
     }),
   listMigrations: () => request('/api/v1/migrations').then(asArray),
-  cancelMigration: (id) =>
-    request(`/api/v1/migrations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  cancelMigration: (ns, vm, id) =>
+    request(
+      `/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(vm)}/migrations/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
   capacityHeadroom: async () => unwrap(await request('/api/v1/capacity/headroom')) || {},
   topologyMap: async () => unwrap(await request('/api/v1/topology/map')) || {},
   veleroStatus: async () => unwrap(await request('/api/v1/velero/status')) || {},
@@ -1642,6 +1639,7 @@ export function mapMigration(raw, i) {
   return {
     id,
     name: id,
+    ns: raw.namespace || 'default',
     status: raw.status || 'Unknown',
     vm: raw.vm_name || raw.vm || '—',
     source: raw.source_node || '—',
