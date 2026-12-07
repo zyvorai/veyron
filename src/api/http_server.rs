@@ -59,57 +59,6 @@ pub mod web {
         })
     }
 
-    /// Simple sliding-window rate limiter state.
-    struct RateLimiterState {
-        inner: std::sync::Mutex<RateLimiterInner>,
-        max_requests: u64,
-        window_secs: u64,
-    }
-
-    struct RateLimiterInner {
-        count: u64,
-        window_start: u64,
-    }
-
-    impl RateLimiterState {
-        fn new(max_requests: u64, window_secs: u64) -> Self {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            Self {
-                inner: std::sync::Mutex::new(RateLimiterInner {
-                    count: 0,
-                    window_start: now,
-                }),
-                max_requests,
-                window_secs,
-            }
-        }
-
-        fn check_rate_limit(&self) -> bool {
-            // `--rate-limit 0` means "disabled" (CLI help, config, Helm), not "reject everything".
-            if self.max_requests == 0 {
-                return true;
-            }
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-
-            // Reset window if expired
-            if now - inner.window_start >= self.window_secs {
-                inner.window_start = now;
-                inner.count = 1;
-                return true;
-            }
-
-            inner.count += 1;
-            inner.count <= self.max_requests
-        }
-    }
-
     /// Fixed-window limiter with one counter per key (client IP, IP+username).
     /// Bounded: when the map is full, expired windows are dropped first and, if it
     /// is still full, the oldest entry is evicted, so a flood of distinct keys
@@ -167,6 +116,75 @@ pub mod web {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs()
+    }
+
+    /// Per-client request limiter for the API. A client is the peer IP plus a hash of the
+    /// credential it presents (so several console users behind one ingress address do not share
+    /// a budget), with a looser per-IP ceiling so rotating bogus credentials cannot dodge the
+    /// limit. `X-Forwarded-For` is never used: no trusted-proxy setting exists, and the header
+    /// is client-controlled. `max_requests == 0` disables the limiter. Memory is bounded by
+    /// `KeyedRateLimiter`.
+    struct ClientRateLimiter {
+        per_client: KeyedRateLimiter,
+        per_ip: KeyedRateLimiter,
+    }
+
+    /// The per-IP ceiling is this many times the per-client budget.
+    const IP_CEILING_FACTOR: u64 = 20;
+
+    impl ClientRateLimiter {
+        fn new(max_requests: u64, window_secs: u64) -> Self {
+            Self {
+                per_client: KeyedRateLimiter::new(max_requests, window_secs),
+                per_ip: KeyedRateLimiter::new(
+                    max_requests.saturating_mul(IP_CEILING_FACTOR),
+                    window_secs,
+                ),
+            }
+        }
+
+        fn check_at(&self, ip: &str, credential: Option<&str>, now: u64) -> bool {
+            let key = match credential {
+                Some(c) => format!("{ip}|{:016x}", hash_str(c)),
+                None => ip.to_string(),
+            };
+            let a = self.per_client.check_at(&key, now);
+            let b = self.per_ip.check_at(ip, now);
+            a && b
+        }
+
+        fn check(&self, ip: &str, credential: Option<&str>) -> bool {
+            self.check_at(ip, credential, now_secs())
+        }
+    }
+
+    fn hash_str(s: &str) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        s.hash(&mut h);
+        h.finish()
+    }
+
+    /// Peer IP and presented credential (X-API-Key or Bearer token) of a request.
+    fn rate_limit_identity(request: &axum::extract::Request) -> (String, Option<String>) {
+        let ip = request
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|c| c.0.ip().to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        let h = request.headers();
+        let cred = h
+            .get("x-api-key")
+            .and_then(|v| v.to_str().ok())
+            .or_else(|| {
+                h.get(axum::http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Bearer "))
+            })
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string);
+        (ip, cred)
     }
 
     /// Login brute-force guard: a per-client-IP budget plus a tighter budget per
@@ -239,8 +257,8 @@ pub mod web {
         pub active_kube_context: Option<String>,
         pub api_key: Option<String>,
         pub api_keys: Vec<ApiKeyEntry>,
-        rate_limiter: RateLimiterState,
-        ai_rate_limiter: RateLimiterState,
+        rate_limiter: ClientRateLimiter,
+        ai_rate_limiter: ClientRateLimiter,
         login_rate_limiter: LoginRateLimiter,
     }
 
@@ -300,8 +318,8 @@ pub mod web {
                 active_kube_context,
                 api_key,
                 api_keys,
-                rate_limiter: RateLimiterState::new(rate_limit_per_minute, 60),
-                ai_rate_limiter: RateLimiterState::new(copilot::ai_rate_limit_per_min(), 60),
+                rate_limiter: ClientRateLimiter::new(rate_limit_per_minute, 60),
+                ai_rate_limiter: ClientRateLimiter::new(copilot::ai_rate_limit_per_min(), 60),
                 // Brute-force guard on the public, unauthenticated login endpoint.
                 login_rate_limiter: LoginRateLimiter::new(),
             })
@@ -318,8 +336,8 @@ pub mod web {
                 active_kube_context: None,
                 api_key: None,
                 api_keys: Vec::new(),
-                rate_limiter: RateLimiterState::new(60, 60),
-                ai_rate_limiter: RateLimiterState::new(60, 60),
+                rate_limiter: ClientRateLimiter::new(60, 60),
+                ai_rate_limiter: ClientRateLimiter::new(60, 60),
                 login_rate_limiter: LoginRateLimiter::new(),
             }
         }
@@ -878,7 +896,7 @@ pub mod web {
 
     // ── Rate limiting middleware ──────────────────────────────────
 
-    /// Middleware that enforces a global request rate limit.
+    /// Middleware that enforces a per-client request rate limit.
     async fn rate_limit_middleware(
         State(state): State<SharedState>,
         request: axum::extract::Request,
@@ -890,8 +908,9 @@ pub mod web {
             return next.run(request).await.into_response();
         }
 
+        let (ip, cred) = rate_limit_identity(&request);
         let s = state.read().await;
-        if !s.rate_limiter.check_rate_limit() {
+        if !s.rate_limiter.check(&ip, cred.as_deref()) {
             let (status, json) =
                 err_json(429, "RATE_LIMITED", "Too many requests. Please slow down.");
             return (status, json).into_response();
@@ -900,7 +919,7 @@ pub mod web {
         let method = request.method().as_str();
         if dashboard_paths::is_ai_rate_limited_path(path, method)
             && copilot::ai_mode() != AiMode::Off
-            && !s.ai_rate_limiter.check_rate_limit()
+            && !s.ai_rate_limiter.check(&ip, cred.as_deref())
         {
             let (status, json) = err_json(
                 429,
@@ -2306,12 +2325,55 @@ pub mod web {
 
         #[test]
         fn rate_limit_zero_disables_the_limiter() {
-            let off = RateLimiterState::new(0, 60);
-            assert!((0..1000).all(|_| off.check_rate_limit()));
-            let two = RateLimiterState::new(2, 60);
-            assert!(two.check_rate_limit());
-            assert!(two.check_rate_limit());
-            assert!(!two.check_rate_limit());
+            let off = ClientRateLimiter::new(0, 60);
+            assert!((0..1000).all(|_| off.check("1.1.1.1", None)));
+            let two = ClientRateLimiter::new(2, 60);
+            assert!(two.check("1.1.1.1", None));
+            assert!(two.check("1.1.1.1", None));
+            assert!(!two.check("1.1.1.1", None));
+        }
+
+        #[test]
+        fn rate_limit_is_per_client_not_global() {
+            let l = ClientRateLimiter::new(2, 60);
+            let now = 1000;
+            assert!(l.check_at("10.0.0.1", None, now));
+            assert!(l.check_at("10.0.0.1", None, now));
+            assert!(!l.check_at("10.0.0.1", None, now), "busy client is limited");
+            assert!(l.check_at("10.0.0.2", None, now), "other IP is unaffected");
+            // Same ingress IP, different users keep separate budgets.
+            assert!(l.check_at("10.0.0.9", Some("tok-a"), now));
+            assert!(l.check_at("10.0.0.9", Some("tok-a"), now));
+            assert!(!l.check_at("10.0.0.9", Some("tok-a"), now));
+            assert!(l.check_at("10.0.0.9", Some("tok-b"), now));
+            // A new window resets the budget.
+            assert!(l.check_at("10.0.0.1", None, now + 61));
+        }
+
+        #[test]
+        fn rotating_credentials_hit_the_per_ip_ceiling() {
+            let l = ClientRateLimiter::new(1, 60);
+            let ok = (0..100)
+                .filter(|i| l.check_at("10.0.0.5", Some(&format!("bogus-{i}")), 5))
+                .count();
+            assert_eq!(ok as u64, IP_CEILING_FACTOR);
+        }
+
+        #[test]
+        fn rate_limit_identity_uses_peer_and_ignores_forwarded_for() {
+            let mut req = axum::extract::Request::builder()
+                .header("x-forwarded-for", "9.9.9.9")
+                .header("authorization", "Bearer abc")
+                .body(axum::body::Body::empty())
+                .expect("request");
+            req.extensions_mut().insert(axum::extract::ConnectInfo(
+                "10.1.2.3:5555"
+                    .parse::<std::net::SocketAddr>()
+                    .expect("addr"),
+            ));
+            let (ip, cred) = rate_limit_identity(&req);
+            assert_eq!(ip, "10.1.2.3");
+            assert_eq!(cred.as_deref(), Some("abc"));
         }
 
         /// A read-only key must not reach the interactive VNC/serial consoles (403 before the

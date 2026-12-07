@@ -47,7 +47,7 @@ the monitoring chart).
 | `auth.jwtSecret`, `auth.jwtIssuer` | random 64 characters, `veyron` | Session-token signing. The random secret is kept across upgrades |
 | `auth.additionalKeys` | `""` | `VEYRON_API_KEYS`: `name:key:role,...` ([docs/api.md](../../docs/api.md#keys)) |
 | `auth.secretName` | `veyron-api-key` | |
-| `rateLimit.perMinute` | `60` | `--rate-limit`; `0` disables |
+| `rateLimit.perMinute` | `600` | `--rate-limit`, per client (peer IP + credential); `0` disables. One console session on its heaviest page makes about 70 requests a minute |
 | `imageStore.persistence`, `size`, `storageClass`, `existingClaim` | `true`, `50Gi`, `""`, `""` | Kairon image uploads. Without persistence an `emptyDir` loses uploads on restart |
 | `networkPolicy.enabled`, `networkPolicy.extraEgress` | `true`, `[]` | Ingress: the API port. Egress: DNS and the Kubernetes API (443, 6443) only, plus any `extraEgress` rules (standard `NetworkPolicyEgressRule` entries). See below |
 | `podDisruptionBudget` | enabled, `maxUnavailable: 1` | |

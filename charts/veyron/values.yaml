@@ -60,7 +60,8 @@ auth:
   secretName: "veyron-api-key"
 
 rateLimit:
-  perMinute: 60
+  # Per client (peer IP + credential). The console's heaviest page makes ~70 requests a minute.
+  perMinute: 600
 
 resources:
   requests:
