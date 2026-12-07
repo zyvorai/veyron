@@ -424,7 +424,7 @@ export function mapSnapshot(raw, i) {
     vm: raw.vm || raw.vm_name || raw.source_vm || raw.virtual_machine || '—',
     size: raw.size || '—',
     age: ageOf(raw),
-    status: raw.status || raw.ready ? 'Ready' : raw.phase || 'Unknown',
+    status: raw.status || (raw.ready ? 'Ready' : raw.phase || 'Unknown'),
   };
 }
 
