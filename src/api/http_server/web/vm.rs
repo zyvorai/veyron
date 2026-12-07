@@ -1354,6 +1354,62 @@ pub(super) async fn stop_vm_handler(
     }
 }
 
+/// Live usage for one VM, in the shape the console's CPU and memory sparklines read. A Kairon Machine carries its
+/// usage in `status.resourceUsage` (kairon-node samples it); KubeVirt VMs have no such source here, so they get null.
+pub(super) async fn vm_metrics_handler(
+    State(state): State<SharedState>,
+    Path(name): Path<String>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> impl IntoResponse {
+    let ns = params.get("namespace").map(String::as_str).unwrap_or("default");
+    if let Some(resp) = validate_k8s_params(&[("namespace", ns), ("name", &name)]) {
+        return resp;
+    }
+    let client = {
+        let s = state.read().await;
+        s.kube_client.clone()
+    };
+    let ctx = req_ctx(HttpMethod::GET, "/api/v1/metrics/:vm");
+    if vm_backend::selected() == BackendKind::KubeVirt {
+        return ok_json(&ApiResponse::success(&serde_json::Value::Null, &ctx.request_id));
+    }
+    match VmBackend::for_client(&client).get(ns, &name).await {
+        Ok(detail) => ok_json(&ApiResponse::success(&vm_usage_from_machine(&detail), &ctx.request_id)),
+        Err(e) => {
+            let msg = sanitize_error(&e);
+            if msg.contains("NotFound") || msg.contains("not found") {
+                err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name))
+            } else {
+                err_json(500, "INTERNAL_ERROR", &msg)
+            }
+        }
+    }
+}
+
+/// `status.resourceUsage` and the requested memory of a Machine as percentages and byte counts, or null when the
+/// node has not reported usage yet.
+fn vm_usage_from_machine(machine: &serde_json::Value) -> serde_json::Value {
+    let Some(usage) = machine.pointer("/status/resourceUsage").filter(|u| u.is_object()) else {
+        return serde_json::Value::Null;
+    };
+    let cpu = usage.get("cpuPercent").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let used = usage.get("memoryBytes").and_then(|v| v.as_u64()).unwrap_or(0);
+    let total = machine
+        .pointer("/info/memory")
+        .and_then(|v| v.as_str())
+        .map(crate::utils::parse_memory_bytes)
+        .unwrap_or(0);
+    let mem_pct = if total > 0 { (used as f64 / total as f64 * 100.0).min(100.0) } else { 0.0 };
+    serde_json::json!({
+        "cpu_usage_percent": cpu,
+        "memory_usage_percent": mem_pct,
+        "memory_used_bytes": used,
+        "memory_total_bytes": total,
+        "disk_read_bytes": usage.get("diskReadBytes").and_then(|v| v.as_u64()).unwrap_or(0),
+        "disk_write_bytes": usage.get("diskWriteBytes").and_then(|v| v.as_u64()).unwrap_or(0),
+    })
+}
+
 pub(super) async fn restart_vm_handler(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
@@ -3060,3 +3116,25 @@ pub(super) async fn create_vm_handler(
 }
 
 // ── Templates Endpoint ───────────────────────────────────────
+
+#[cfg(test)]
+mod metrics_tests {
+    use super::vm_usage_from_machine;
+
+    #[test]
+    fn usage_becomes_percentages() {
+        let m = serde_json::json!({
+            "info": {"memory": "2Gi"},
+            "status": {"resourceUsage": {"cpuPercent": 12.5, "memoryBytes": 1073741824u64, "diskReadBytes": 5, "diskWriteBytes": 7}}
+        });
+        let u = vm_usage_from_machine(&m);
+        assert_eq!(u["cpu_usage_percent"], 12.5);
+        assert_eq!(u["memory_usage_percent"], 50.0);
+        assert_eq!(u["disk_write_bytes"], 7);
+    }
+
+    #[test]
+    fn no_report_is_null() {
+        assert!(vm_usage_from_machine(&serde_json::json!({"info": {"memory": "2Gi"}})).is_null());
+    }
+}

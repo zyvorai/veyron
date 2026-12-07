@@ -215,12 +215,12 @@ pub fn default_endpoints() -> Vec<Endpoint> {
         // VM operations
         Endpoint::new("GET", "/api/v1/vms", "List virtual machines"),
         Endpoint::new("POST", "/api/v1/vms", "Create a virtual machine").with_auth(),
-        Endpoint::new("GET", "/api/v1/vms/:name", "Get VM details"),
-        Endpoint::new("PUT", "/api/v1/vms/:name", "Update VM configuration").with_auth(),
-        Endpoint::new("DELETE", "/api/v1/vms/:name", "Delete a VM").with_auth(),
-        Endpoint::new("POST", "/api/v1/vms/:name/start", "Start a VM").with_auth(),
-        Endpoint::new("POST", "/api/v1/vms/:name/stop", "Stop a VM").with_auth(),
-        Endpoint::new("POST", "/api/v1/vms/:name/restart", "Restart a VM").with_auth(),
+        Endpoint::new("GET", "/api/v1/vms/:ns/:name", "Get VM details"),
+        Endpoint::new("PUT", "/api/v1/vms/:ns/:name", "Update VM configuration").with_auth(),
+        Endpoint::new("DELETE", "/api/v1/vms/:ns/:name", "Delete a VM").with_auth(),
+        Endpoint::new("POST", "/api/v1/vms/:ns/:name/start", "Start a VM").with_auth(),
+        Endpoint::new("POST", "/api/v1/vms/:ns/:name/stop", "Stop a VM").with_auth(),
+        Endpoint::new("POST", "/api/v1/vms/:ns/:name/restart", "Restart a VM").with_auth(),
         Endpoint::new(
             "GET",
             "/api/v1/vms/:ns/:name/expose",
@@ -400,8 +400,8 @@ pub fn default_endpoints() -> Vec<Endpoint> {
         )
         .with_auth(),
         // Snapshots
-        Endpoint::new("GET", "/api/v1/vms/:name/snapshots", "List VM snapshots"),
-        Endpoint::new("POST", "/api/v1/vms/:name/snapshots", "Create VM snapshot").with_auth(),
+        Endpoint::new("GET", "/api/v1/snapshots/:ns/:vm", "List VM snapshots"),
+        Endpoint::new("POST", "/api/v1/snapshots/:ns/:vm/create", "Create VM snapshot").with_auth(),
         Endpoint::new(
             "POST",
             "/api/v1/snapshots/:id/restore",
