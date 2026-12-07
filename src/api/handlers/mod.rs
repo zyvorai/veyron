@@ -97,6 +97,7 @@ pub mod scheduling;
 pub mod search;
 pub mod security;
 pub mod self_healing;
+pub mod setup;
 pub mod slo;
 pub mod snapshots;
 pub mod soc;
@@ -224,6 +225,7 @@ pub fn all_routes(
         .merge(multus::router(state.clone()))
         .merge(images::router(state.clone()))
         .merge(velero::router(state.clone()))
+        .merge(setup::router(state.clone()))
         .merge(clusters::router(state.clone()))
         .merge(integrations::router(state.clone()))
         .merge(netra::router(state.clone()))

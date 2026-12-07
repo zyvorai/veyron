@@ -42,6 +42,9 @@ const AI_PAGE_COMPONENTS = {
   models: aiPage('ModelsPage'),
 };
 import { Status } from './status.jsx';
+import { SetupWizard } from './Setup.jsx';
+import { setupApi } from './api.js';
+import { shouldShowSetup } from './setupWizard.js';
 import { GlobalNav } from './GlobalNav.jsx';
 import { CommandPalette } from './CommandPalette.jsx';
 import { canAct, canMutate, normRole } from './roles.js';
@@ -189,6 +192,13 @@ export default function App() {
     setSavedTheme(t);
   }, []);
   const [authed, setAuthed] = useState(() => !!getToken());
+  // First-run gate: the server says whether the setup wizard is still pending.
+  const [setupPending, setSetupPending] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setupApi.status().then((s) => live && setSetupPending(shouldShowSetup(s))).catch(() => {});
+    return () => { live = false; };
+  }, []);
   useEffect(() => {
     const shown = authed ? theme : 'light';
     document.documentElement.setAttribute('data-theme', shown);
@@ -811,6 +821,17 @@ export default function App() {
   }, [rows, res, role]);
 
   useFocusTrap(inspRef, !!(showInsp && focusRow));
+
+  if (setupPending) {
+    return (
+      <SetupWizard
+        onFinished={(hash) => {
+          if (hash) window.location.hash = hash;
+          window.location.reload();
+        }}
+      />
+    );
+  }
 
   if (!authed) {
     return <Login onSubmit={onLogin} error={loginErr} />;
