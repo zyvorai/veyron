@@ -12,6 +12,7 @@ Kubernetes API.
 | Run Veyron, Kairon and FluxVM together on one Apple Silicon Mac | [macos-server.md](macos-server.md) |
 | How the pieces fit | [architecture.md](architecture.md) |
 | Deploy to a cluster, Helm, client tarball, trial builds | [deploy.md](deploy.md) |
+| Serve the console at a hostname through the Setura gateway (optional) | [setura.md](setura.md) |
 | API keys, roles, routes | [api.md](api.md) |
 | Single sign-on with Keycloak, Okta, Auth0 or Azure AD | [sso.md](sso.md) |
 | Migrate VMs from VMware, Hyper-V, Azure (h2kvm) | [migrate.md](migrate.md) |

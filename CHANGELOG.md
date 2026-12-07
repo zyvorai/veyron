@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Optional: serve the console through Setura**, Zyvor's Gateway API gateway ([docs/setura.md](docs/setura.md)). Chart
+  values `console.gateway.*` and installer variables `VEYRON_GATEWAY_HOST` / `VEYRON_GATEWAY_TLS_SECRET`; Setura verifies
+  Veyron's certificate with a `BackendTLSPolicy`. Off by default; NodePort installs are unchanged.
+
 ### Removed
 
 - **KubeVirt and CDI support.** Veyron is Kairon-only: VMs are Kairon `Machine`s on the FluxVM

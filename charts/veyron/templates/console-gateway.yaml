@@ -1,0 +1,151 @@
+{{- /* Console and API through Setura (console.gateway.*), see docs/setura.md. */}}
+{{- $cg := ((.Values.console).gateway) | default dict }}
+{{- if $cg.enabled }}
+{{- $name := include "veyron.fullname" . }}
+{{- $host := required "console.gateway.host is required when console.gateway.enabled" $cg.host }}
+{{- if or (regexMatch "^[0-9.]+$" $host) (contains ":" $host) (contains "/" $host) }}
+{{- fail (printf "console.gateway.host must be a DNS name without scheme or port (Gateway API hostnames cannot be IP addresses), got %q" $host) }}
+{{- end }}
+{{- $create := $cg.createGateway }}
+{{- $gw := $cg.gatewayName | default $name }}
+{{- $tlsSecret := $cg.tlsSecretName }}
+{{- if and $create (not $tlsSecret) (not $cg.allowPlaintext) }}
+{{- fail "console.gateway.tlsSecretName is required (sign-in and consoles must not travel unencrypted); set console.gateway.allowPlaintext=true to serve plain HTTP anyway" }}
+{{- end }}
+{{- if and (not $create) (not $cg.gatewayName) }}
+{{- fail "console.gateway.gatewayName is required when console.gateway.createGateway=false" }}
+{{- end }}
+{{- $redirect := and $create $tlsSecret }}
+{{- $btls := $cg.backendTLS | default dict }}
+{{- $caName := $btls.caConfigMapName | default (printf "%s-ca" $name) }}
+{{- if $create }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ $gw }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "veyron.labels" . | nindent 4 }}
+spec:
+  gatewayClassName: {{ $cg.gatewayClassName | quote }}
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      hostname: {{ $host | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- if $tlsSecret }}
+    - name: https
+      protocol: HTTPS
+      port: {{ $cg.httpsPort | int }}
+      hostname: {{ $host | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ $tlsSecret | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- end }}
+{{- end }}
+{{- /* One rule for everything: console, API, SSE and the VNC/serial WebSockets (Setura passes Upgrade requests).
+       No timeouts on purpose: timeouts.request would also cut open console sessions, and Setura has none by default. */}}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}-console
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "veyron.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ $gw }}
+      {{- if not $create }}
+      {{- with $cg.gatewayNamespace }}
+      namespace: {{ . | quote }}
+      {{- end }}
+      {{- with $cg.sectionName }}
+      sectionName: {{ . | quote }}
+      {{- end }}
+      {{- else }}
+      sectionName: {{ ternary "https" "http" (not (empty $tlsSecret)) }}
+      {{- end }}
+  hostnames:
+    - {{ $host | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ $name }}
+          port: {{ .Values.service.port | int }}
+{{- if $redirect }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}-console-redirect
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "veyron.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ $gw }}
+      sectionName: http
+  hostnames:
+    - {{ $host | quote }}
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            port: {{ $cg.publicHttpsPort | default $cg.httpsPort | int }}
+            statusCode: 301
+{{- end }}
+{{- if .Values.tls.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "veyron.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: {{ $name }}
+  validation:
+    hostname: {{ $btls.hostname | default (printf "%s.%s.svc" $name .Release.Namespace) | quote }}
+    caCertificateRefs:
+      - group: ""
+        kind: ConfigMap
+        name: {{ $caName | quote }}
+{{- end }}
+{{- if and .Values.tls.enabled .Values.tls.existingSecret (not $btls.caConfigMapName) }}
+{{- $s := lookup "v1" "Secret" .Release.Namespace .Values.tls.existingSecret }}
+{{- $data := dict }}
+{{- if $s }}{{- $data = $s.data | default dict }}{{- end }}
+{{- $ca := index $data "ca.crt" | default (index $data "tls.crt") }}
+{{- if not $ca }}
+{{- fail (printf "cannot read the certificate from Secret %s/%s (helm template and Argo CD cannot): create a ConfigMap with key ca.crt and set console.gateway.backendTLS.caConfigMapName" .Release.Namespace .Values.tls.existingSecret) }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $caName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "veyron.labels" . | nindent 4 }}
+data:
+  ca.crt: {{ $ca | b64dec | quote }}
+{{- end }}
+{{- end }}
