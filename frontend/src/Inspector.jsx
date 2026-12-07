@@ -321,27 +321,6 @@ function VmOps({ row, onDone }) {
           <button
             className="btn sm secondary"
             disabled={!!busy}
-            onClick={() => run('Soft reboot', () => api.guestSoftReboot(ns, name))}
-          >
-            Soft reboot
-          </button>
-          <button
-            className="btn sm secondary"
-            disabled={!!busy}
-            onClick={() => run('Freeze', () => api.guestFreeze(ns, name))}
-          >
-            Freeze
-          </button>
-          <button
-            className="btn sm secondary"
-            disabled={!!busy}
-            onClick={() => run('Unfreeze', () => api.guestUnfreeze(ns, name))}
-          >
-            Unfreeze
-          </button>
-          <button
-            className="btn sm secondary"
-            disabled={!!busy}
             onClick={async () => {
               if (!(await askConfirm({ title: 'Please confirm', message: `Patch OS packages inside ${name}?`, confirmLabel: 'Patch' }))) return;
               run('Guest patch', () => api.guestPatch(ns, name, { snapshot_first: true }));

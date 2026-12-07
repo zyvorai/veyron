@@ -716,21 +716,6 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ strategy }),
     }),
-  guestSoftReboot: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/softreboot`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
-  guestFreeze: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/freeze`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
-  guestUnfreeze: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/unfreeze`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
   getGuestStatus: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/status`, { timeout: 8000 }).then(unwrap),
   getVmNetwork: (ns, name) =>
@@ -991,12 +976,6 @@ export const api = {
   listIngresses: async () => listOf(await request('/api/v1/ingress?namespace=all'), 'ingresses'),
 
   // Per-VM extras
-  guestDoctor: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/guest/doctor`, { timeout: 45_000 })),
-  guestEvidence: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/guest/evidence`, { timeout: 45_000 })),
-  guestFixPlan: async (ns, name) =>
-    unwrap(await request(`${vmPath(ns, name)}/guest/fix-plan`, { method: 'POST', body: '{}' })),
-  guestMetrics: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/guest/metrics`, { timeout: 45_000 })),
-  guestMigrateScore: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/guest/migrate-score`, { timeout: 45_000 })),
   // Kairon relay (FluxVM) features — 501 on the KubeVirt backend.
   putGuestFile: async (ns, name, path, bytes, mode) => {
     let bin = '';
@@ -1100,9 +1079,6 @@ export const api = {
     }),
   hotremoveVolume: (ns, name, volumeName) =>
     request(`${vmPath(ns, name)}/volumes/hotremove`, { method: 'POST', body: JSON.stringify({ volume_name: volumeName }) }),
-  dataDiskDefaults: async (ns, name) => unwrap(await request(`${vmPath(ns, name)}/storage/data-disk/defaults`)) || {},
-  addDataDisk: async (ns, name, body) =>
-    unwrap(await request(`${vmPath(ns, name)}/storage/data-disk`, { method: 'POST', body: JSON.stringify(body) })),
 
   // Veyron AI
   aiStatus: async () => unwrap(await request('/api/v1/ai/status')) || {},
