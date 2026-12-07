@@ -12,6 +12,7 @@ import { QuotaEditor, LimitRangeEditor } from './QuotaEditor.jsx';
 import { VmResize } from './VmResize.jsx';
 import { VmProtection } from './Protection.jsx';
 import { VmYaml } from './VmYaml.jsx';
+import { ForwardAccess, forwardPort } from './ForwardAccess.jsx';
 
 /** Tab strip that scrolls sideways when the tabs outgrow the panel, with edge fades hinting at what is cut off. */
 function ITabs({ names, tab, onPick }) {
@@ -169,6 +170,8 @@ function VmOps({ row, onDone }) {
 
   const sshOn = !!(expose?.enabled || expose?.service);
   const rdpOn = !!(rdp?.enabled || rdp?.service);
+  const sshFwd = forwardPort(expose) !== null;
+  const rdpFwd = forwardPort(rdp) !== null;
   const inetOn = !!(inet?.enabled || inet?.allowed || inet?.policy);
   const drifted = !!(drift?.drift_detected);
 
@@ -184,6 +187,9 @@ function VmOps({ row, onDone }) {
             SSH expose
             <small>{sshOn ? expose?.service_type || expose?.type || 'on' : 'off'}</small>
           </span>
+          {sshFwd ? (
+            <ForwardAccess info={expose} ssh />
+          ) : (
           <button
             className="btn sm secondary"
             disabled={!!busy}
@@ -203,12 +209,16 @@ function VmOps({ row, onDone }) {
           >
             {busy === 'SSH on' || busy === 'SSH off' ? '…' : sshOn ? 'Disable' : 'Enable'}
           </button>
+          )}
         </div>
         <div className="ops-row">
           <span>
             RDP expose
             <small>{rdpOn ? rdp?.service_type || 'ClusterIP' : 'off'}</small>
           </span>
+          {rdpFwd ? (
+            <ForwardAccess info={rdp} />
+          ) : (
           <button
             className="btn sm secondary"
             disabled={!!busy}
@@ -227,6 +237,7 @@ function VmOps({ row, onDone }) {
           >
             {busy.startsWith('RDP') ? '…' : rdpOn ? 'Disable' : 'Enable'}
           </button>
+          )}
         </div>
         <div className="ops-row">
           <span>

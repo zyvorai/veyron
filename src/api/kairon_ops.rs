@@ -718,6 +718,33 @@ pub fn forward_json(vm: &str, guest_port: u16, node: &str, host_port: u16) -> se
     })
 }
 
+/// `forward_json` for the Machine's forward to `guest_port`, or `None` when it has none.
+pub fn forward_expose_json(m: &Machine, guest_port: u16) -> Option<serde_json::Value> {
+    match expose_target(m, guest_port) {
+        Ok(ExposeTarget::Forward { node, host_port }) => {
+            Some(forward_json(m.name(), guest_port, &node, host_port))
+        }
+        _ => None,
+    }
+}
+
+/// Forward-backed expose for a live Machine; `None` on no forward or lookup failure.
+pub async fn machine_forward_json(
+    c: &KubeClient,
+    ns: &str,
+    name: &str,
+    guest_port: u16,
+) -> Option<serde_json::Value> {
+    let m = Api::<Machine>::namespaced(c.client(), ns)
+        .get(name)
+        .await
+        .ok()?;
+    forward_expose_json(&m, guest_port)
+}
+
+/// Message for refusing to disable a forward-backed expose.
+pub const FORWARD_DISABLE_MSG: &str = "This access is a port forward set when the machine was created; it can be changed by recreating the machine.";
+
 // ---------------------------------------------------------------------------
 // Backups (MachineBackup / MachineBackupRestore)
 // ---------------------------------------------------------------------------
@@ -836,6 +863,21 @@ pub async fn delete_backup(c: &KubeClient, ns: &str, name: &str) -> Result<()> {
 mod tests {
     use super::*;
     use crate::kairon::{MachineDisk, MachineSpec, MachineVolume, NetworkSpec, PortForward};
+
+    #[test]
+    fn forward_expose_json_reports_host_port_only_when_forwarded() {
+        let mut m = pvc_machine();
+        m.status = Some(crate::kairon::MachineStatus {
+            node_name: Some("n1".into()),
+            ..Default::default()
+        });
+        let v = forward_expose_json(&m, 22).expect("forward for 22");
+        assert_eq!(v["enabled"], true);
+        assert_eq!(v["service_type"], "HostPort");
+        assert_eq!(v["node"], "n1");
+        assert_eq!(v["ports"][0]["node_port"], 2222);
+        assert!(forward_expose_json(&m, 3389).is_none());
+    }
 
     #[test]
     fn expose_prefers_forwards_and_refuses_nat_only_guests() {
