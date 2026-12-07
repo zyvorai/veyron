@@ -1,0 +1,25 @@
+/**
+ * Firing alerts as issues, not events. A single cause (a pod that could not schedule while its predecessor still held
+ * the host port) fires one alert per pod, so Mission Control used to say "18 things need a look" for one thing.
+ * Alerts are grouped by name + source; each group becomes one row carrying how many alerts it stands for.
+ */
+export function groupFiringAlerts(rows) {
+  const groups = new Map();
+  for (const a of rows || []) {
+    if (/resolved/i.test(String(a.status || ''))) continue;
+    const key = `${a.name || 'Alert'}|${a.source || ''}`;
+    const g = groups.get(key) || { ...a, count: 0, latest: a.fired_at || '' };
+    g.count += 1;
+    if ((a.fired_at || '') > g.latest) {
+      g.latest = a.fired_at;
+      g.message = a.message;
+    }
+    groups.set(key, g);
+  }
+  return [...groups.values()].map((g) => ({
+    ...g,
+    id: g.id,
+    name: g.count > 1 ? `${g.name} ×${g.count}` : g.name,
+    why: String(g.message || g.name).slice(0, 120),
+  }));
+}

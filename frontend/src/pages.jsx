@@ -10,6 +10,7 @@ import {
 import { Status } from './status.jsx';
 import { api, loginErrorMessage } from './api.js';
 import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
+import { groupFiringAlerts } from './alertGroups.js';
 import { PasswordHelp } from './PasswordHelp.jsx';
 import { LogsPanel } from './LogsPanel.jsx';
 
@@ -35,7 +36,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
     ...(data.pvcs?.rows || []).filter((p) => p.status === 'Pending').map((p) => ['pvcs', p]),
   ];
   // Firing alerts count too; before this, Mission Control could say "Operational" with an alert firing.
-  const firing = (data.alerts?.rows || []).filter((a) => !/resolved/i.test(String(a.status || '')));
+  const firing = groupFiringAlerts(data.alerts?.rows);
   attn.push(...firing.map((a) => ['alerts', { ...a, status: 'Degraded' }]));
   const hot = hosts.filter((h) => (h.cpu ?? 0) >= HOT_PCT || (h.mem ?? 0) >= HOT_PCT);
   for (const h of hot) {
@@ -56,7 +57,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
   const measured = hosts.filter((h) => h.cpu != null);
   const cpuAvg = measured.length ? Math.round(measured.reduce((a, h) => a + h.cpu, 0) / measured.length) : null;
   const memGiB = vms.filter((v) => v.status === 'Running').reduce((a, v) => a + (Number(v.ram) || 0), 0);
-  const alertCount = (data.alerts?.rows || []).length + attn.length;
+  const alertCount = (data.alerts?.rows || []).length + attn.filter(([k]) => k !== 'alerts').length;
   const series = useSeries({ run, cpu: cpuAvg ?? 0, mem: memGiB, alerts: alertCount });
 
   const needs = attnRows.length;
