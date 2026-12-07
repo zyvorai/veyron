@@ -39,6 +39,7 @@ pub mod gpus;
 pub mod gryvia;
 pub mod guest_ops;
 pub mod health;
+pub mod health_checks;
 pub mod heatmap;
 pub mod helm;
 pub mod hpa;
@@ -235,6 +236,7 @@ pub fn all_routes(
         .merge(images::router(state.clone()))
         .merge(velero::router(state.clone()))
         .merge(setup::router(state.clone()))
+        .merge(health_checks::router(state.clone()))
         .merge(clusters::router(state.clone()))
         .merge(integrations::router(state.clone()))
         .merge(netra::router(state.clone()))

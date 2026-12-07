@@ -34,6 +34,7 @@ const INSIGHTS = {
   clusters: insight('ClustersPage'),
   storagehealth: insight('StorageHealthPage'),
   cilium: insight('CiliumPage'),
+  health: lazy(() => import('./HealthPage.jsx').then((m) => ({ default: m.HealthPage }))),
 };
 const aiPage = (name) => lazy(() => import('./aipages.jsx').then((m) => ({ default: m[name] })));
 const AI_PAGE_COMPONENTS = {
