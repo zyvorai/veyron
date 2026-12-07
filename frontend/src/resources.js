@@ -4,7 +4,7 @@ import {
   Lightbulb, ListTree, Siren, ShieldAlert, ScrollText, Boxes, Ship, Gauge, Puzzle, Layers,
   Unlink, CalendarClock, Route, Wallet, Target, FileText, ClipboardCheck, Crosshair, Users,
   GitBranch, Globe, HeartPulse, Shuffle, Sparkles, ClipboardList, SearchCheck, Container, BrainCircuit,
-  ShieldCheck,
+  ShieldCheck, Wrench,
 } from 'lucide-react';
 
 /** Schema only — rows come from the API. */
@@ -690,6 +690,7 @@ export const NAV = [
       ['pods', null, 'Workloads running next to your VMs.'],
       ['workloads', null, 'Deployments, StatefulSets and DaemonSets.'],
       ['migrations', null, 'Live migrations in flight.'],
+      ['maintenance', null, 'Evacuate a host, then rebalance.'],
     ],
   },
   {
@@ -800,11 +801,11 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
-  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
+  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
 ]);
 
 export const CHAPTER_ICONS = {
@@ -815,6 +816,7 @@ export const CHAPTER_ICONS = {
   netra: Radar,
   paqtra: Waypoints,
   netaccess: ShieldCheck,
+  maintenance: Wrench,
   gryvia: Cpu,
   costs: Wallet,
   slo: Target,

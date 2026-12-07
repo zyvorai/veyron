@@ -810,12 +810,35 @@ async fn migration_advice(State(state): State<SharedState>) -> Response {
         Ok(c) => c,
         Err(r) => return r,
     };
+    let (advice, nodes) = match compute_advice(&c).await {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    Json(json!({
+        "advice": advice,
+        "nodes": nodes,
+        "note": "Advice only. Run each entry's request with POST /vms/:ns/:name/migrate, or apply with POST /kairon/advice/migrations/apply.",
+    }))
+    .into_response()
+}
+
+/// Sample every node that hosts a Machine and run the advisor over it. Shared with the
+/// rebalance apply route so both see exactly the same advice.
+pub(crate) async fn compute_advice(
+    c: &kube::Client,
+) -> Result<
+    (
+        Vec<crate::kairon::advisor::Advice>,
+        Vec<crate::kairon::advisor::NodeLoad>,
+    ),
+    Response,
+> {
     let machines = match Api::<Machine>::all(c.clone())
         .list(&ListParams::default())
         .await
     {
         Ok(l) => l.items,
-        Err(e) => return kube_err(e),
+        Err(e) => return Err(kube_err(e)),
     };
     let mut node_names: Vec<String> = machines
         .iter()
@@ -839,15 +862,10 @@ async fn migration_advice(State(state): State<SharedState>) -> Response {
         .collect();
     let mut nodes = Vec::new();
     for n in &node_names {
-        nodes.push(sample_node(&c, n).await);
+        nodes.push(sample_node(c, n).await);
     }
     let advice = crate::kairon::advisor::advise(&nodes, &vms);
-    Json(json!({
-        "advice": advice,
-        "nodes": nodes,
-        "note": "Advice only. Run each entry's request with POST /vms/:ns/:name/migrate.",
-    }))
-    .into_response()
+    Ok((advice, nodes))
 }
 
 #[cfg(test)]

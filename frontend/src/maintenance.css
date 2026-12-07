@@ -1,0 +1,29 @@
+/* Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+   SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+
+   Maintenance page: uses the console tokens so both themes work. */
+.mt-page { padding-bottom: 48px; }
+.mt-inner { width: 100%; max-width: var(--page-max); margin: 0 auto; padding: 8px var(--page-gutter) 28px; display: grid; gap: 18px; min-width: 0; }
+.mt-card { border: 1px solid var(--hairline-1); border-radius: 18px; padding: 18px 20px; background: var(--bg-elevated); display: grid; gap: 12px; min-width: 0; }
+.mt-card h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+.mt-hint { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.45; }
+.mt-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.mt-table th { text-align: left; font-weight: 600; color: var(--text-secondary); padding: 6px 10px; border-bottom: 1px solid var(--hairline-1); }
+.mt-table td { padding: 8px 10px; border-bottom: 1px solid var(--hairline-1); vertical-align: top; }
+.mt-table tr.bad td { background: var(--danger-bg); }
+.mt-table tr.skipped td { color: var(--text-tertiary); }
+.mt-table .why { color: var(--text-secondary); }
+.mt-table .mono, .mt-mig .mono { font-family: var(--font-mono); font-size: 12.5px; }
+.mt-acts { white-space: nowrap; text-align: right; }
+.mt-acts .btn + .btn { margin-left: 8px; }
+.mt-bar { height: 6px; border-radius: 99px; background: var(--fill-tertiary); overflow: hidden; min-width: 80px; }
+.mt-bar > div { height: 100%; background: var(--apple-blue); transition: width 0.4s var(--ease-apple); }
+.mt-progress { display: grid; gap: 6px; margin-top: 8px; }
+.mt-mig { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; }
+.mt-tally { display: flex; gap: 8px; flex-wrap: wrap; }
+.mt-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
+.mt-modal { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); padding: 24px; }
+.mt-sheet { width: min(860px, 100%); max-height: 90vh; overflow: auto; border-radius: 20px; background: var(--bg-elevated); border: 1px solid var(--hairline-1); padding: 22px 24px; display: grid; gap: 14px; }
+.mt-sheet h3 { margin: 0; font-size: 18px; font-weight: 600; }
+.mt-sheet .acts { display: flex; justify-content: flex-end; gap: 10px; }
+@media (prefers-reduced-motion: reduce) { .mt-bar > div { transition: none; } }
