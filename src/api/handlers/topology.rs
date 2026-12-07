@@ -44,7 +44,6 @@ pub struct TopologyQuery {
 
 /// Machines live in the namespaces of the people who created them, not in Veyron's own
 /// namespace, so without an explicit namespace the Kairon map covers all of them.
-#[cfg(feature = "kairon")]
 fn kairon_topology_scope(requested: Option<&str>) -> &str {
     requested.filter(|n| !n.is_empty()).unwrap_or("all")
 }
@@ -156,7 +155,6 @@ async fn get_topology_map(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "kairon")]
     #[test]
     fn kairon_map_defaults_to_all_namespaces() {
         assert_eq!(super::kairon_topology_scope(None), "all");

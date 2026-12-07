@@ -1,7 +1,7 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod agent_sessions;
 pub mod alerts;
 #[cfg(feature = "web")]
@@ -17,7 +17,7 @@ pub mod cilium;
 pub mod clusters;
 pub mod compliance;
 pub mod compute;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod containers;
 pub mod copilot;
 pub mod costs;
@@ -41,32 +41,32 @@ pub mod health_checks;
 pub mod heatmap;
 pub mod helm;
 pub mod hpa;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod image_capture;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod import_events;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod import_lifecycle;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod import_mappings;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod import_plans;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod import_validate;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod imports;
 pub mod incidents;
 pub mod ingress;
 pub mod instance_types;
 pub mod integrations;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod kairon_ext;
 pub mod kryton;
 pub mod logs;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod machine_images;
 pub mod machine_yaml;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod maintenance;
 pub mod metrics;
 pub mod migrations;
@@ -77,7 +77,7 @@ pub mod namespaces;
 #[cfg(feature = "web")]
 pub mod netra;
 pub mod network;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod network_access;
 pub mod network_policies;
 pub mod nodes;
@@ -93,7 +93,7 @@ pub mod quotas;
 pub mod rbac;
 pub mod rdp;
 pub mod recommendations;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod relay_ops;
 pub mod scheduling;
 pub mod search;
@@ -103,7 +103,7 @@ pub mod setup;
 pub mod slo;
 #[cfg(feature = "web")]
 pub mod snapshot_capabilities;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod snapshot_policy;
 pub mod snapshots;
 pub mod soc;
@@ -113,12 +113,10 @@ pub mod tenants;
 pub mod topology;
 pub mod traces;
 pub mod velero;
-#[cfg(feature = "kairon")]
 pub mod vm_fork;
 pub mod vm_manifest;
-#[cfg(feature = "kairon")]
 pub mod vm_media;
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 pub mod vm_resize;
 pub mod webhooks;
 pub mod windows;
@@ -238,7 +236,6 @@ pub fn all_routes(
         .merge(netra::router(state.clone()))
         .merge(paqtra::router(state.clone()))
         .merge(gryvia::router(state.clone()));
-    #[cfg(feature = "kairon")]
     let router = router
         .merge(imports::router(state.clone()))
         .merge(import_mappings::router(state.clone()))

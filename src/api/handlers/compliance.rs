@@ -195,21 +195,6 @@ pub fn findings_for(status: &ComplianceStatus) -> Vec<ComplianceFinding> {
         .collect()
 }
 
-pub const CIS_CONTROLS: &[&str] = &[
-    "resource-limits",
-    "eviction-strategy",
-    "rng-device",
-    "tpm-device",
-    "no-host-network",
-    "network-policies",
-    "rbac-configured",
-];
-pub const NIST_CONTROLS: &[&str] = &[
-    "resource-limits",
-    "no-host-network",
-    "network-policies",
-    "rbac-configured",
-];
 /// Kairon Machine checks added on top of the shared ones.
 pub const CIS_CONTROLS_KAIRON: &[&str] = &[
     "resource-limits",
@@ -250,76 +235,10 @@ fn cluster_control(
     )
 }
 
-/// Controls for the KubeVirt backend. `(name, passed)` per VM. With no VMs the
-/// historical behaviour is kept: each control counts as one failing instance.
-#[allow(clippy::too_many_arguments)]
-pub fn kubevirt_controls(
-    resource_limits: Vec<(String, bool)>,
-    eviction: Vec<(String, bool)>,
-    rng: Vec<(String, bool)>,
-    tpm: Vec<(String, bool)>,
-    no_host_net: Vec<(String, bool)>,
-    names: &[String],
-    has_np: bool,
-    has_rbac: bool,
-) -> Vec<ControlResult> {
-    let mk = |id: &str, title: &str, sev: &str, v: Vec<(String, bool)>| {
-        let v = if v.is_empty() {
-            vec![("no VirtualMachines in scope".to_string(), false)]
-        } else {
-            v
-        };
-        ControlResult::over_subjects(id, title, sev, v, "")
-    };
-    let cluster = |id: &str, title: &str, sev: &str, present: bool| {
-        let v = if names.is_empty() {
-            vec![("no VirtualMachines in scope".to_string(), false)]
-        } else {
-            names.iter().map(|n| (n.clone(), present)).collect()
-        };
-        ControlResult::over_subjects(id, title, sev, v, "")
-    };
-    vec![
-        mk(
-            "resource-limits",
-            "Resource limits set",
-            "medium",
-            resource_limits,
-        ),
-        mk(
-            "eviction-strategy",
-            "Eviction strategy set",
-            "low",
-            eviction,
-        ),
-        mk("rng-device", "virtio-rng device present", "low", rng),
-        mk("tpm-device", "vTPM device present", "medium", tpm),
-        mk(
-            "no-host-network",
-            "Host networking not used",
-            "high",
-            no_host_net,
-        ),
-        cluster(
-            "network-policies",
-            "NetworkPolicies defined",
-            "high",
-            has_np,
-        ),
-        cluster(
-            "rbac-configured",
-            "RBAC role bindings configured",
-            "high",
-            has_rbac,
-        ),
-    ]
-}
-
-const NA_KUBEVIRT: &str = "KubeVirt-specific";
+const NA_NOT_KAIRON: &str = "Not applicable to Kairon Machines";
 
 /// Controls for the Kairon backend, from `Machine` objects. `np_present` / `rbac_present`
 /// are `false` when the cluster has none or the lookup failed (the caller warns).
-#[cfg(feature = "kairon")]
 pub fn kairon_controls(
     machines: &[crate::kairon::Machine],
     np_present: bool,
@@ -406,14 +325,14 @@ pub fn kairon_controls(
             "Eviction strategy set",
             "low",
             format!(
-                "{NA_KUBEVIRT}: Kairon Machines have no evictionStrategy; the controller reschedules them"
+                "{NA_NOT_KAIRON}: Kairon Machines have no evictionStrategy; the controller reschedules them"
             ),
         ),
         ControlResult::not_applicable(
             "rng-device",
             "virtio-rng device present",
             "low",
-            format!("{NA_KUBEVIRT}: Kairon Machines expose no per-VM RNG device setting"),
+            format!("{NA_NOT_KAIRON}: Kairon Machines expose no per-VM RNG device setting"),
         ),
         ControlResult::over_subjects("tpm-device", "vTPM device present", "medium", tpm, none),
         ControlResult::over_subjects(
@@ -427,7 +346,7 @@ pub fn kairon_controls(
             "no-host-network",
             "Host networking not used",
             "high",
-            format!("{NA_KUBEVIRT}: there is no pod host-network mode for Machines"),
+            format!("{NA_NOT_KAIRON}: there is no pod host-network mode for Machines"),
         ),
         ControlResult::over_subjects(
             "egress-policy",
@@ -520,111 +439,35 @@ async fn compute_compliance_statuses(
         }
     };
 
-    #[cfg(feature = "kairon")]
-    if crate::api::vm_backend::selected() == crate::api::vm_backend::BackendKind::Kairon {
-        let api: kube::api::Api<crate::kairon::Machine> =
-            if namespace_scope::is_all_namespaces(scope) {
-                kube::api::Api::all(kube.clone())
-            } else {
-                kube::api::Api::namespaced(kube.clone(), scope)
-            };
-        let machines = match api.list(&kube::api::ListParams::default()).await {
-            Ok(l) => l.items,
-            Err(e) => {
-                warnings.push(format!("Machines could not be listed: {e}"));
-                Vec::new()
-            }
+    let api: kube::api::Api<crate::kairon::Machine> =
+        if namespace_scope::is_all_namespaces(scope) {
+            kube::api::Api::all(kube.clone())
+        } else {
+            kube::api::Api::namespaced(kube.clone(), scope)
         };
-        let controls = kairon_controls(&machines, np_present, rbac_present);
-        return vec![
-            score_framework(
-                "CIS Benchmark",
-                CIS_CONTROLS_KAIRON,
-                &controls,
-                &now,
-                &warnings,
-            ),
-            score_framework(
-                "NIST SP 800-190",
-                NIST_CONTROLS_KAIRON,
-                &controls,
-                &now,
-                &warnings,
-            ),
-        ];
-    }
-
-    let vms = client.list_vms_for_scope(scope).await;
-    let names: Vec<String> = vms
-        .iter()
-        .map(|vm| {
-            format!(
-                "{}/{}",
-                vm.metadata.namespace.as_deref().unwrap_or("-"),
-                vm.metadata.name.as_deref().unwrap_or("?")
-            )
-        })
-        .collect();
-    let per_vm = |f: &dyn Fn(&crate::kube::types::VirtualMachine) -> bool| -> Vec<(String, bool)> {
-        vms.iter()
-            .zip(&names)
-            .map(|(vm, n)| (n.clone(), f(vm)))
-            .collect()
+    let machines = match api.list(&kube::api::ListParams::default()).await {
+        Ok(l) => l.items,
+        Err(e) => {
+            warnings.push(format!("Machines could not be listed: {e}"));
+            Vec::new()
+        }
     };
-    let resource_limits = per_vm(&|vm| {
-        vm.spec
-            .template
-            .spec
-            .domain
-            .resources
-            .limits
-            .as_ref()
-            .map(|m| !m.is_empty())
-            .unwrap_or(false)
-    });
-    let eviction = per_vm(&|vm| vm.spec.template.spec.eviction_strategy.is_some());
-    let rng = per_vm(&|vm| {
-        vm.spec
-            .template
-            .spec
-            .domain
-            .devices
-            .as_ref()
-            .and_then(|d| d.rng.as_ref())
-            .is_some()
-    });
-    let tpm = per_vm(&|vm| {
-        vm.spec
-            .template
-            .spec
-            .domain
-            .devices
-            .as_ref()
-            .and_then(|d| d.tpm.as_ref())
-            .is_some()
-    });
-    let no_host_net = per_vm(&|vm| {
-        !vm.spec
-            .template
-            .spec
-            .networks
-            .as_ref()
-            .map(|nets| nets.iter().any(|n| n.name == "host"))
-            .unwrap_or(false)
-    });
-    let controls = kubevirt_controls(
-        resource_limits,
-        eviction,
-        rng,
-        tpm,
-        no_host_net,
-        &names,
-        np_present,
-        rbac_present,
-    );
+    let controls = kairon_controls(&machines, np_present, rbac_present);
     vec![
-        score_framework("CIS Benchmark", CIS_CONTROLS, &controls, &now, &warnings),
-        score_framework("NIST SP 800-190", NIST_CONTROLS, &controls, &now, &warnings),
+        score_framework(
+            "CIS Benchmark",
+            CIS_CONTROLS_KAIRON,
+            &controls,
+            &now,
+            &warnings,
+        ),
+        score_framework(
+            "NIST SP 800-190",
+            NIST_CONTROLS_KAIRON,
+            &controls,
+            &now,
+            &warnings,
+        ),
     ]
 }
 
@@ -668,7 +511,7 @@ async fn list_compliance_reports(
     Json(reports)
 }
 
-#[cfg(all(test, feature = "kairon"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::kairon::egress::{EgressMode, EgressPolicy};
@@ -685,12 +528,12 @@ mod tests {
     }
 
     #[test]
-    fn kubevirt_only_controls_are_not_applicable_on_kairon() {
+    fn vm_only_controls_are_not_applicable_on_kairon() {
         let c = kairon_controls(&[machine("a", MachineSpec::default())], true, true);
         for id in ["eviction-strategy", "rng-device", "no-host-network"] {
             let r = by_id(&c, id);
             assert!(!r.applicable, "{id}");
-            assert!(r.reason.as_deref().unwrap().contains("KubeVirt"));
+            assert!(r.reason.as_deref().unwrap().contains("Kairon"));
         }
     }
 
@@ -785,17 +628,4 @@ mod tests {
         assert_eq!(f[0].control_id, "resource-limits");
     }
 
-    #[test]
-    fn kubevirt_without_vms_keeps_historical_failing_count() {
-        let c = kubevirt_controls(vec![], vec![], vec![], vec![], vec![], &[], true, true);
-        let cis = score_framework("CIS Benchmark", CIS_CONTROLS, &c, "now", &[]);
-        let nist = score_framework("NIST SP 800-190", NIST_CONTROLS, &c, "now", &[]);
-        assert_eq!(
-            (cis.total_controls, cis.failing_controls, cis.score),
-            (7, 7, 0)
-        );
-        assert_eq!((nist.total_controls, nist.failing_controls), (4, 4));
-        assert_eq!(findings_for(&cis).len(), 7);
-        assert!(cis.applicable);
-    }
 }

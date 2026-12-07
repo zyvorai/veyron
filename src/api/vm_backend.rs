@@ -9,24 +9,11 @@ use crate::kube::KubeClient;
 use crate::tui::state::VmInfo;
 use anyhow::Result;
 
-/// The VM engine. Kept as an enum so API responses keep reporting a `backend` string.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackendKind {
-    Kairon,
-}
-
-impl BackendKind {
-    pub fn as_str(self) -> &'static str {
-        "kairon"
-    }
-}
-
-pub fn selected() -> BackendKind {
-    BackendKind::Kairon
-}
+/// The VM engine name, reported as `backend` in API responses.
+pub const BACKEND: &str = "kairon";
 
 /// Log the engine at startup and warn when the Machine CRD is missing.
-pub async fn resolve(client: &kube::Client) -> BackendKind {
+pub async fn resolve(client: &kube::Client) {
     use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
     let crd = "machines.kairon.zyvor.dev";
     let crds = kube::Api::<CustomResourceDefinition>::all(client.clone());
@@ -35,11 +22,6 @@ pub async fn resolve(client: &kube::Client) -> BackendKind {
         Ok(None) => log::warn!("CRD {crd} is not installed; VM routes will fail until it is"),
         Err(e) => log::warn!("could not check CRD {crd}: {e}"),
     }
-    BackendKind::Kairon
-}
-
-pub fn is_kairon() -> bool {
-    true
 }
 
 /// VM lifecycle operations on Kairon Machines.
@@ -65,10 +47,6 @@ pub async fn list_vm_objects(
 impl VmBackend {
     pub fn for_client(client: &KubeClient) -> Self {
         VmBackend(client.clone())
-    }
-
-    pub fn kind(&self) -> BackendKind {
-        BackendKind::Kairon
     }
 
     pub async fn list(&self, scope_ns: &str) -> Result<Vec<VmInfo>> {
@@ -780,7 +758,6 @@ mod kairon {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "kairon")]
     #[test]
     fn os_names_are_readable() {
         for (raw, want) in [
@@ -798,7 +775,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "kairon")]
     #[test]
     fn nat_machines_show_how_to_reach_them() {
         use crate::kairon::{Machine, MachineSpec, NetworkSpec, PortForward};
@@ -829,7 +805,6 @@ mod tests {
         assert!(kairon::machine_info(&m).access.is_none());
     }
 
-    #[cfg(feature = "kairon")]
     #[test]
     fn machine_security_and_management_fields() {
         use crate::kairon::{Machine, MachineSpec, SecuritySpec};
@@ -845,27 +820,6 @@ mod tests {
         assert_eq!(kairon::machine_info(&m).veyron_managed, Some(false));
     }
 
-    #[cfg(feature = "kairon")]
-    #[test]
-    fn defaults_to_kairon_and_never_falls_back() {
-        for v in [
-            None,
-            Some(""),
-            Some("auto"),
-            Some(" Kairon "),
-            Some("bogus"),
-        ] {
-            assert_eq!(parse_backend(v), BackendKind::Kairon, "{v:?}");
-        }
-        assert_eq!(BackendKind::Kairon.as_str(), "kairon");
-    }
-
-    #[test]
-    fn kubevirt_only_when_explicit() {
-        assert_eq!(parse_backend(Some("KubeVirt")), BackendKind::KubeVirt);
-    }
-
-    #[cfg(feature = "kairon")]
     fn running(name: &str) -> crate::kairon::Machine {
         use crate::kairon::{Machine, MachineSpec, MachineStatus};
         let mut m = Machine::new(name, MachineSpec::default());
@@ -878,7 +832,6 @@ mod tests {
         m
     }
 
-    #[cfg(feature = "kairon")]
     #[test]
     fn stop_halts_realized_machines_to_keep_their_disk() {
         let mut m = running("web");
@@ -887,7 +840,6 @@ mod tests {
         assert_eq!(kairon::stop_state(&m), crate::kairon::POWER_STOPPED);
     }
 
-    #[cfg(feature = "kairon")]
     #[test]
     fn clone_refuses_pvc_machines_and_resets_identity() {
         let mut m = running("web");
@@ -904,7 +856,6 @@ mod tests {
         assert!(kairon::clone_machine(&m, "web-3").is_err());
     }
 
-    #[cfg(feature = "kairon")]
     #[test]
     fn migration_blocks_stopped_and_passthrough_machines() {
         let m = running("gpu");
@@ -935,7 +886,6 @@ mod tests {
         assert!(kairon::migration_for(&off, &MigrateRequest::default()).is_err());
     }
 
-    #[cfg(feature = "kairon")]
     #[test]
     fn machine_maps_to_vm_info() {
         use crate::kairon::{Machine, MachineSpec, MachineStatus};

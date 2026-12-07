@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 //! Reserve VM capacity with ConfigMap resourceVersion CAS across API replicas.
 //! Ambiguous creates retain reservations until inventory observes the VM or an administrator reviews them.
-use crate::api::vm_backend::selected;
 use crate::{
     config::VMConfig,
     enterprise::planning::{Capacity, quantity},
@@ -10,7 +9,6 @@ use crate::{
 };
 use anyhow::{Result, anyhow, bail};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, ResourceQuota};
-#[cfg(feature = "kairon")]
 use kube::api::ListParams;
 use kube::{Api, api::PostParams};
 use serde::{Deserialize, Serialize};
@@ -194,7 +192,7 @@ pub async fn reserve(client: &KubeClient, config: &VMConfig) -> Result<()> {
         .as_ref()
         .and_then(|l| l.get("veyron.io/vm-backend"))
         .map(String::as_str)
-        != Some(selected().as_str())
+        != Some(crate::api::vm_backend::BACKEND)
     {
         bail!(
             "managed namespace backend label is missing or mismatched; inspect inventory before adopting"
@@ -222,11 +220,7 @@ pub async fn reserve(client: &KubeClient, config: &VMConfig) -> Result<()> {
         memory_bytes: get("limits.memory", false)?,
         gpu: get("requests.nvidia.com/gpu", false)?,
     };
-    let count_key = if selected().as_str() == "kairon" {
-        "count/machines.kairon.zyvor.dev"
-    } else {
-        "count/virtualmachines.kubevirt.io"
-    };
+    let count_key = "count/machines.kairon.zyvor.dev";
     let max_vms = get(count_key, false)?;
     let request = config_size(config)?;
     let api = Api::<ConfigMap>::namespaced(client.client(), &config.namespace);
@@ -250,29 +244,17 @@ pub async fn reserve(client: &KubeClient, config: &VMConfig) -> Result<()> {
             None => bail!("tenant admission ledger corrupt"),
         };
         let mut inventory = BTreeMap::new();
-        if selected().as_str() == "kairon" {
-            #[cfg(feature = "kairon")]
-            for vm in Api::<crate::kairon::Machine>::namespaced(client.client(), &config.namespace)
-                .list(&ListParams::default())
-                .await?
-                .items
-            {
-                let name = vm
-                    .metadata
-                    .name
-                    .clone()
-                    .ok_or_else(|| anyhow!("Machine missing name"))?;
-                inventory.insert(name, object_size(&serde_json::to_value(vm)?, true)?);
-            }
-        } else {
-            for vm in client.list_vms(&config.namespace).await? {
-                let name = vm
-                    .metadata
-                    .name
-                    .clone()
-                    .ok_or_else(|| anyhow!("VM missing name"))?;
-                inventory.insert(name, object_size(&serde_json::to_value(vm)?, false)?);
-            }
+        for vm in Api::<crate::kairon::Machine>::namespaced(client.client(), &config.namespace)
+            .list(&ListParams::default())
+            .await?
+            .items
+        {
+            let name = vm
+                .metadata
+                .name
+                .clone()
+                .ok_or_else(|| anyhow!("Machine missing name"))?;
+            inventory.insert(name, object_size(&serde_json::to_value(vm)?, true)?);
         }
         ledger
             .pending

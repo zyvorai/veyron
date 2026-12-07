@@ -195,21 +195,17 @@ pub fn below_usage(
 
 /// Keys tenant admission (`tenant_admission::reserve`) reads from `tenant-quota`.
 /// Removing one makes every VM create in that tenant fail, so they cannot be dropped.
-pub fn tenant_required_keys(kairon: bool) -> [&'static str; 4] {
+pub fn tenant_required_keys() -> [&'static str; 4] {
     [
         "limits.cpu",
         "limits.memory",
         "requests.nvidia.com/gpu",
-        if kairon {
-            "count/machines.kairon.zyvor.dev"
-        } else {
-            "count/virtualmachines.kubevirt.io"
-        },
+        "count/machines.kairon.zyvor.dev",
     ]
 }
 
-pub fn missing_tenant_keys(hard: &BTreeMap<String, String>, kairon: bool) -> Vec<&'static str> {
-    tenant_required_keys(kairon)
+pub fn missing_tenant_keys(hard: &BTreeMap<String, String>) -> Vec<&'static str> {
+    tenant_required_keys()
         .into_iter()
         .filter(|k| !hard.contains_key(*k))
         .collect()
@@ -453,7 +449,6 @@ mod routes {
         kube: &crate::kube::KubeClient,
         ns: &str,
     ) -> Option<(BTreeMap<String, String>, bool)> {
-        #[cfg(feature = "kairon")]
         {
             let machines = Api::<crate::kairon::Machine>::namespaced(kube.client(), ns)
                 .list(&ListParams::default())
@@ -477,11 +472,6 @@ mod routes {
                 machine_usage(cpu, mem, gpu, machines.items.len() as u64),
                 partial,
             ))
-        }
-        #[cfg(not(feature = "kairon"))]
-        {
-            let _ = (kube, ns);
-            None
         }
     }
 
@@ -576,7 +566,7 @@ mod routes {
             return invalid(e);
         }
         if tenant && name == "tenant-quota" {
-            let missing = missing_tenant_keys(&body.hard, crate::api::vm_backend::is_kairon());
+            let missing = missing_tenant_keys(&body.hard);
             if !missing.is_empty() {
                 return invalid(vec![format!(
                     "tenant-quota must keep {}: VM admission in a tenant namespace reads them",
@@ -904,14 +894,10 @@ mod tests {
             ("requests.nvidia.com/gpu", "0"),
             ("count/machines.kairon.zyvor.dev", "1"),
         ]);
-        assert!(missing_tenant_keys(&full, true).is_empty());
-        assert_eq!(
-            missing_tenant_keys(&full, false),
-            ["count/virtualmachines.kubevirt.io"]
-        );
+        assert!(missing_tenant_keys(&full).is_empty());
         let mut cut = full.clone();
         cut.remove("limits.cpu");
-        assert_eq!(missing_tenant_keys(&cut, true), ["limits.cpu"]);
+        assert_eq!(missing_tenant_keys(&cut), ["limits.cpu"]);
     }
 
     fn item(t: &str) -> LimitItem {

@@ -219,7 +219,7 @@ async fn file_get(
 }
 
 /// A missing Machine is a 404; anything else on the relay path is a bad gateway.
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 fn relay_status(e: &anyhow::Error) -> StatusCode {
     let msg = format!("{e:#}");
     if msg.contains("NotFound") || msg.contains("not found") {

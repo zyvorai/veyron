@@ -103,7 +103,7 @@ jobs:
       - name: Run clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Run clippy (kairon backend)
-        run: cargo clippy --features kairon --all-targets -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
 
   audit:
     name: Security Audit
@@ -136,7 +136,7 @@ jobs:
       - name: Run tests
         run: cargo test
       - name: Run Kairon tests
-        run: cargo test --features kairon
+        run: cargo test
 
   build:
     name: Build (${{ matrix.os }})

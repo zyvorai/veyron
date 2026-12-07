@@ -5,11 +5,11 @@ use crate::api::{
     auth_context::AuthContext,
     http_server::web::{ApiRole, SharedState},
     tenant_scope,
-    vm_backend::{VmBackend, selected},
+    vm_backend::VmBackend,
 };
 use crate::enterprise::{
     blueprints,
-    planning::{self, Capacity, PlacementNode, PlacementRequest},
+    planning::{self, Capacity, PlacementRequest},
 };
 use crate::kube::KubeClient;
 use axum::{
@@ -18,7 +18,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod};
+use k8s_openapi::api::core::v1::ConfigMap;
 use kube::{
     Api,
     api::{DeleteParams, ListParams, PostParams},
@@ -60,7 +60,7 @@ pub fn router(state: SharedState) -> Router {
 }
 async fn capabilities() -> Json<Value> {
     Json(
-        json!({"backend":selected().as_str(),"execution":{"start":true,"stop":true,"snapshot":false,"restore":false,"blueprint":false,"maintenance":false,"migration":false,"gpu":false,"fleet":false},"assessments":["blueprint","maintenance","migration","gpu","recovery","fleet"],"placement_live_inventory":selected().as_str()=="kubevirt","power_success":"observed controller state, not application health"}),
+        json!({"backend":crate::api::vm_backend::BACKEND,"execution":{"start":true,"stop":true,"snapshot":false,"restore":false,"blueprint":false,"maintenance":false,"migration":false,"gpu":false,"fleet":false},"assessments":["blueprint","maintenance","migration","gpu","recovery","fleet"],"placement_live_inventory":false,"power_success":"observed controller state, not application health"}),
     )
 }
 async fn blueprint(
@@ -92,124 +92,15 @@ async fn fleet(Json(e): Json<Vec<planning::FleetCluster>>) -> Json<planning::Ass
     Json(planning::fleet(&e))
 }
 
-fn resources(
-    map: Option<&BTreeMap<String, k8s_openapi::apimachinery::pkg::api::resource::Quantity>>,
-) -> Result<Capacity, String> {
-    let mut r = Capacity::default();
-    if let Some(map) = map {
-        r.cpu_millis = map
-            .get("cpu")
-            .map(|q| planning::quantity(&q.0, true))
-            .transpose()?
-            .unwrap_or(0);
-        r.memory_bytes = map
-            .get("memory")
-            .map(|q| planning::quantity(&q.0, false))
-            .transpose()?
-            .unwrap_or(0);
-        r.gpu = map
-            .get("nvidia.com/gpu")
-            .map(|q| planning::quantity(&q.0, false))
-            .transpose()?
-            .unwrap_or(0);
-    }
-    Ok(r)
-}
-fn add(total: &mut Capacity, r: &Capacity) -> Result<(), String> {
-    total.cpu_millis = total
-        .cpu_millis
-        .checked_add(r.cpu_millis)
-        .ok_or("CPU overflow")?;
-    total.memory_bytes = total
-        .memory_bytes
-        .checked_add(r.memory_bytes)
-        .ok_or("memory overflow")?;
-    total.gpu = total.gpu.checked_add(r.gpu).ok_or("GPU overflow")?;
-    Ok(())
-}
+/// Placement needs per-node accounting of Machine reservations, which Kairon does not expose
+/// yet, so Veyron refuses instead of guessing from Pod requests.
 async fn placement(
-    State(state): State<SharedState>,
-    Json(req): Json<PlacementRequest>,
+    State(_state): State<SharedState>,
+    Json(_req): Json<PlacementRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    if selected().as_str() != "kubevirt" {
-        return Err(error(
-            StatusCode::NOT_IMPLEMENTED,
-            "Kairon reservation accounting is not implemented; refusing optimistic placement",
-        ));
-    }
-    let client = state.read().await.client().client();
-    let nodes = Api::<Node>::all(client.clone())
-        .list(&ListParams::default())
-        .await
-        .map_err(upstream)?;
-    let pods = Api::<Pod>::all(client)
-        .list(&ListParams::default())
-        .await
-        .map_err(upstream)?;
-    let mut used: BTreeMap<String, Capacity> = BTreeMap::new();
-    for pod in pods.items {
-        if pod
-            .status
-            .as_ref()
-            .and_then(|s| s.phase.as_deref())
-            .is_some_and(|p| matches!(p, "Succeeded" | "Failed"))
-        {
-            continue;
-        }
-        let Some(spec) = pod.spec else { continue };
-        let Some(node) = spec.node_name else { continue };
-        // Summing all init containers is conservative (Kubernetes normally takes a max).
-        for c in spec
-            .containers
-            .iter()
-            .chain(spec.init_containers.iter().flatten())
-        {
-            let r = resources(c.resources.as_ref().and_then(|r| r.requests.as_ref()))
-                .map_err(upstream)?;
-            add(used.entry(node.clone()).or_default(), &r).map_err(upstream)?;
-        }
-        add(
-            used.entry(node).or_default(),
-            &resources(spec.overhead.as_ref()).map_err(upstream)?,
-        )
-        .map_err(upstream)?;
-    }
-    let mut inventory = Vec::new();
-    for n in nodes.items {
-        let mut available =
-            resources(n.status.as_ref().and_then(|s| s.allocatable.as_ref())).map_err(upstream)?;
-        if let Some(r) = used.get(n.metadata.name.as_deref().unwrap_or("")) {
-            available.subtract(r);
-        }
-        let ready = n
-            .status
-            .as_ref()
-            .and_then(|s| s.conditions.as_ref())
-            .is_some_and(|cs| cs.iter().any(|c| c.type_ == "Ready" && c.status == "True"));
-        let schedulable = !n
-            .spec
-            .as_ref()
-            .and_then(|s| s.unschedulable)
-            .unwrap_or(false);
-        let tainted = n
-            .spec
-            .as_ref()
-            .and_then(|s| s.taints.as_ref())
-            .is_some_and(|ts| {
-                ts.iter()
-                    .any(|t| matches!(t.effect.as_str(), "NoSchedule" | "NoExecute"))
-            });
-        inventory.push(PlacementNode {
-            name: n.metadata.name.unwrap_or_default(),
-            available,
-            ready,
-            schedulable,
-            tainted,
-            labels: n.metadata.labels.unwrap_or_default(),
-        });
-    }
-    Ok(Json(
-        json!({"candidates":planning::placement(&inventory,&req).map_err(bad)?,"execution_supported":false,"warnings":["Point-in-time Pod requests; conservative init-container accounting. GPU accounting covers nvidia.com/gpu only. No CPU-model, NUMA, CSI or application checks."]}),
+    Err(error(
+        StatusCode::NOT_IMPLEMENTED,
+        "Kairon reservation accounting is not implemented; refusing optimistic placement",
     ))
 }
 
@@ -350,7 +241,7 @@ async fn submit(
         namespace: req.namespace.clone(),
         vm: req.vm,
         action: req.action,
-        backend: selected().as_str().into(),
+        backend: crate::api::vm_backend::BACKEND.into(),
         context,
         request_hash: hash.clone(),
         phase: Phase::Queued,

@@ -166,7 +166,7 @@ else
   CARGO_PROFILE="deploy"
 fi
 BUILD_TIMEOUT="${VEYRON_DEPLOY_BUILD_TIMEOUT:-3600}"
-# Extra cargo features, e.g. VEYRON_DEPLOY_FEATURES=kairon for VEYRON_VM_BACKEND=kairon.
+# Extra cargo features, e.g. VEYRON_DEPLOY_FEATURES=trial.
 FEATURES_ARG=""
 if [[ -n "${VEYRON_DEPLOY_FEATURES:-}" ]]; then
   FEATURES_ARG="--features ${VEYRON_DEPLOY_FEATURES}"

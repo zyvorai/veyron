@@ -144,10 +144,10 @@ npm --prefix frontend test
 npm --prefix frontend run lint
 npm --prefix frontend run build
 cargo fmt --package veyron -- --check
-RUST_MIN_STACK=8388608 cargo test --features kairon
+RUST_MIN_STACK=8388608 cargo test
 cargo check --no-default-features
 cargo clippy --all-targets -- -D warnings
-cargo clippy --features kairon --all-targets -- -D warnings
+cargo clippy --all-targets -- -D warnings
 make scripts-lint
 ```
 

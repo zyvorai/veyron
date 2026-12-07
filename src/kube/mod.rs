@@ -239,7 +239,6 @@ impl KubeClient {
     }
 
     /// Machines in `scope` (one namespace or `"all"`) as read-only `VirtualMachine` projections.
-    #[cfg(feature = "kairon")]
     async fn list_machines_as_vms(&self, scope: &str) -> Result<Vec<VirtualMachine>> {
         let api: Api<crate::kairon::Machine> = if scope == "all" {
             Api::all(self.client.clone())
@@ -255,7 +254,6 @@ impl KubeClient {
     }
 
     /// Placed Machines as read-only `VirtualMachineInstance` projections.
-    #[cfg(feature = "kairon")]
     async fn list_machines_as_vmis(&self, scope: &str) -> Result<Vec<VirtualMachineInstance>> {
         let api: Api<crate::kairon::Machine> = if scope == "all" {
             Api::all(self.client.clone())
@@ -892,17 +890,6 @@ impl KubeClient {
             virtctl_note: VIRTCTL,
         }
     }
-
-    // ── Windows VirtIO CD auto-attach (containerDisk) ────────────────────────
-
-    /// Default virtio-win container disk — attached as SATA CD-ROM for Windows VMs.
-    /// Override with `VEYRON_VIRTIO_WIN_CONTAINER_DISK`.
-    ///
-    /// Pinned by digest, not tag: this disk carries the storage/network drivers
-    /// every Windows guest binds to, so a floating tag would change the driver set
-    /// under running fleets. Digest is the multi-arch OCI index for v1.8.1 and is
-    /// kept in sync with `scripts/cluster/versions.env`.
-    const VIRTIO_WIN_CONTAINER_DISK: &'static str = "quay.io/kubevirt/virtio-container-disk@sha256:6b823946eb7493347a93d6daa16b4101a68e16a0ee1766e01ac3adf82e4b5838";
 
     // ── RDP masquerade port auto-patch ────────────────────────────────────────
 

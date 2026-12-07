@@ -225,14 +225,8 @@ async fn handler(State(state): State<SharedState>, Query(q): Query<Q>) -> Json<V
             }));
         }
     }
-    #[cfg(not(feature = "kairon"))]
-    let _ = (q, default_ns);
     let mut out = body(&cluster, &machines);
-    #[cfg(feature = "kairon")]
-    let kairon = crate::api::vm_backend::is_kairon();
-    #[cfg(not(feature = "kairon"))]
-    let kairon = false;
-    out["kairon"] = json!(kairon);
+    out["kairon"] = json!(true);
     Json(out)
 }
 

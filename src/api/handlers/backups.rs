@@ -151,7 +151,6 @@ async fn delete_backup(
     };
 }
 
-#[cfg(feature = "kairon")]
 fn backup_error_status(e: &anyhow::Error) -> StatusCode {
     let msg = format!("{e:#}").to_ascii_lowercase();
     if msg.contains("notfound") || msg.contains("not found") {

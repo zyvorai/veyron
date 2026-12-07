@@ -117,7 +117,7 @@ async fn bootstrap_tenant_namespace(
                 .as_ref()
                 .and_then(|l| l.get("veyron.io/vm-backend"))
                 .map(String::as_str)
-                != Some(crate::api::vm_backend::selected().as_str())
+                != Some(crate::api::vm_backend::BACKEND)
             {
                 return Err("existing namespace needs an explicit matching veyron.io/vm-backend label; inspect inventory before adopting".into());
             }
@@ -137,7 +137,7 @@ async fn bootstrap_tenant_namespace(
             labels.insert(TENANT_NS_LABEL.to_string(), tenant_id.to_string());
             labels.insert(
                 "veyron.io/vm-backend".into(),
-                crate::api::vm_backend::selected().as_str().into(),
+                crate::api::vm_backend::BACKEND.into(),
             );
             labels.insert("veyron.io/managed-by".to_string(), "veyron".to_string());
             let ns = Namespace {
@@ -163,12 +163,7 @@ async fn bootstrap_tenant_namespace(
         hard.insert("limits.cpu".to_string(), Quantity(cpu.to_string()));
         hard.insert("limits.memory".to_string(), Quantity(memory.to_string()));
         hard.insert(
-            if crate::api::vm_backend::selected().as_str() == "kairon" {
-                "count/machines.kairon.zyvor.dev"
-            } else {
-                "count/virtualmachines.kubevirt.io"
-            }
-            .to_string(),
+            "count/machines.kairon.zyvor.dev".to_string(),
             Quantity(max_vms.to_string()),
         );
         hard.insert(

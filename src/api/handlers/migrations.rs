@@ -35,7 +35,6 @@ pub fn router(state: SharedState) -> Router {
 }
 
 /// Row for a Kairon `MachineMigration`, in the shape the Migrations page renders.
-#[cfg(feature = "kairon")]
 pub(crate) fn kairon_migration_row(m: &crate::kairon::MachineMigration) -> MigrationResponse {
     let st = m.status.as_ref();
     let phase = st
@@ -96,7 +95,6 @@ pub(crate) fn kairon_migration_row(m: &crate::kairon::MachineMigration) -> Migra
 }
 
 /// All `MachineMigration`s, newest first. A missing CRD (404) is an empty list.
-#[cfg(feature = "kairon")]
 async fn list_kairon_migrations(client: kube::Client) -> Vec<MigrationResponse> {
     let api: Api<crate::kairon::MachineMigration> = Api::all(client);
     match api.list(&ListParams::default()).await {
@@ -122,7 +120,7 @@ async fn list_migrations(State(state): State<SharedState>) -> Json<Vec<Migration
     Json(list_kairon_migrations(s.client().client()).await)
 }
 
-#[cfg(all(test, feature = "kairon"))]
+#[cfg(test)]
 mod kairon_tests {
     use super::*;
     use crate::kairon::{MachineMigration, MachineMigrationSpec, MachineMigrationStatus};

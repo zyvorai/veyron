@@ -115,7 +115,7 @@ async fn compute_cost_entries(
 }
 
 /// Machines in scope plus the custom instance types needed to size those that name one.
-#[cfg(all(feature = "web", feature = "kairon"))]
+#[cfg(feature = "web")]
 async fn list_machines_for_cost(
     c: &crate::kube::KubeClient,
     scope: &str,
@@ -148,7 +148,6 @@ async fn list_machines_for_cost(
 /// vCPU count and memory (GiB) a Machine is priced on: its resolved `spec.resources`, else the
 /// instance type it names (a namespace's custom type first, then a built-in size). `None` when
 /// neither is known yet, so the Machine is not priced rather than priced at a made-up size.
-#[cfg(feature = "kairon")]
 pub(crate) fn machine_size(
     m: &crate::kairon::Machine,
     types: &[crate::kairon::MachineInstanceType],
@@ -186,7 +185,6 @@ pub(crate) fn machine_size(
 }
 
 /// Price Kairon Machines from their resolved size with the same rate table as KubeVirt VMs.
-#[cfg(feature = "kairon")]
 pub(crate) fn cost_entries_from_machines(
     machines: &[crate::kairon::Machine],
     types: &[crate::kairon::MachineInstanceType],
@@ -513,7 +511,7 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-#[cfg(all(test, feature = "kairon"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::kairon::{

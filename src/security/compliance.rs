@@ -5,7 +5,6 @@
 
 use crate::kube::VirtualMachine;
 use chrono::{DateTime, Utc};
-use kube::ResourceExt;
 use serde::{Deserialize, Serialize};
 
 /// Compliance check

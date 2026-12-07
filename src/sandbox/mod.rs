@@ -323,7 +323,6 @@ pub async fn op_exec(
         return Err(OpError(400, "command is required".into()));
     }
     let mut sb = find(client, role, subject, id).await?;
-    #[cfg(feature = "kairon")]
     if sb.status == "paused" {
         agent::wake(client, &sb)
             .await
@@ -336,7 +335,6 @@ pub async fn op_exec(
             format!("Sandbox {id} is {}; try again shortly", sb.status),
         ));
     }
-    #[cfg(feature = "kairon")]
     let checkpoint = agent::checkpoint_before_exec(client, &sb).await;
     let result = exec(client, &sb, command, timeout_secs.clamp(1, 900)).await;
     {
@@ -400,7 +398,6 @@ pub async fn op_fork(
             ),
         ));
     }
-    #[cfg(feature = "kairon")]
     {
         let made = agent::fork(client, &sb, count)
             .await
@@ -426,11 +423,6 @@ pub async fn op_fork(
         note_use();
         Ok(made)
     }
-    #[cfg(not(feature = "kairon"))]
-    {
-        let _ = sb;
-        unreachable!("require_kairon_backend returned an error")
-    }
 }
 
 pub async fn op_pick(
@@ -444,7 +436,6 @@ pub async fn op_pick(
     let sb = find(client, role, subject, id).await?;
     // The survivor must be reachable by this caller too.
     find(client, role, subject, keep).await?;
-    #[cfg(feature = "kairon")]
     {
         let deleted = agent::pick(client, &sb, keep)
             .await
@@ -462,14 +453,8 @@ pub async fn op_pick(
         .await;
         Ok(deleted)
     }
-    #[cfg(not(feature = "kairon"))]
-    {
-        let _ = (sb, keep);
-        unreachable!("require_kairon_backend returned an error")
-    }
 }
 
-#[cfg(feature = "kairon")]
 pub async fn op_checkpoints(
     client: &kube::Client,
     role: &ApiRole,
@@ -482,7 +467,6 @@ pub async fn op_checkpoints(
         .map_err(|e| OpError(502, e.to_string()))
 }
 
-#[cfg(feature = "kairon")]
 pub async fn op_undo(
     client: &kube::Client,
     role: &ApiRole,
@@ -510,7 +494,6 @@ pub async fn op_undo(
     Ok(restored)
 }
 
-#[cfg(feature = "kairon")]
 pub async fn op_pin(
     client: &kube::Client,
     role: &ApiRole,
@@ -538,7 +521,6 @@ pub async fn op_pin(
     Ok(())
 }
 
-#[cfg(feature = "kairon")]
 pub async fn op_ledger(
     client: &kube::Client,
     role: &ApiRole,
@@ -843,7 +825,6 @@ struct NameReq {
     name: Option<String>,
 }
 
-#[cfg(feature = "kairon")]
 async fn checkpoints_handler(
     State(state): State<SharedState>,
     Extension(auth): Extension<AuthContext>,
@@ -856,7 +837,6 @@ async fn checkpoints_handler(
     }
 }
 
-#[cfg(feature = "kairon")]
 async fn undo_handler(
     State(state): State<SharedState>,
     Extension(auth): Extension<AuthContext>,
@@ -871,7 +851,6 @@ async fn undo_handler(
     }
 }
 
-#[cfg(feature = "kairon")]
 async fn pin_handler(
     State(state): State<SharedState>,
     Extension(auth): Extension<AuthContext>,
@@ -888,7 +867,6 @@ async fn pin_handler(
     }
 }
 
-#[cfg(feature = "kairon")]
 async fn ledger_handler(
     State(state): State<SharedState>,
     Extension(auth): Extension<AuthContext>,
@@ -901,24 +879,6 @@ async fn ledger_handler(
     }
 }
 
-#[cfg(not(feature = "kairon"))]
-async fn checkpoints_handler() -> Response {
-    err(OpError(501, "KAIRON_REQUIRED".into()))
-}
-#[cfg(not(feature = "kairon"))]
-async fn undo_handler() -> Response {
-    err(OpError(501, "KAIRON_REQUIRED".into()))
-}
-#[cfg(not(feature = "kairon"))]
-async fn pin_handler() -> Response {
-    err(OpError(501, "KAIRON_REQUIRED".into()))
-}
-#[cfg(not(feature = "kairon"))]
-async fn ledger_handler() -> Response {
-    err(OpError(501, "KAIRON_REQUIRED".into()))
-}
-
-#[cfg(feature = "kairon")]
 async fn egress_target(
     state: &SharedState,
     auth: &AuthContext,
@@ -933,7 +893,6 @@ async fn egress_target(
     Ok((client, sb))
 }
 
-#[cfg(feature = "kairon")]
 async fn egress_get_handler(
     State(state): State<SharedState>,
     Extension(auth): Extension<AuthContext>,
@@ -951,7 +910,6 @@ async fn egress_get_handler(
     }
 }
 
-#[cfg(feature = "kairon")]
 async fn egress_put_handler(
     State(state): State<SharedState>,
     Extension(auth): Extension<AuthContext>,
@@ -968,7 +926,6 @@ async fn egress_put_handler(
     }
 }
 
-#[cfg(feature = "kairon")]
 async fn egress_delete_handler(
     State(state): State<SharedState>,
     Extension(auth): Extension<AuthContext>,
@@ -982,19 +939,6 @@ async fn egress_delete_handler(
         Ok(removed) => ok(json!({"sandbox": sb.id, "removed": removed})),
         Err(e) => err(OpError(502, e.to_string())),
     }
-}
-
-#[cfg(not(feature = "kairon"))]
-async fn egress_get_handler() -> Response {
-    err(OpError(501, "KAIRON_REQUIRED".into()))
-}
-#[cfg(not(feature = "kairon"))]
-async fn egress_put_handler() -> Response {
-    err(OpError(501, "KAIRON_REQUIRED".into()))
-}
-#[cfg(not(feature = "kairon"))]
-async fn egress_delete_handler() -> Response {
-    err(OpError(501, "KAIRON_REQUIRED".into()))
 }
 
 pub fn tool_specs() -> Vec<ToolSpec> {
@@ -1140,17 +1084,12 @@ pub async fn invoke_tool(ctx: &ToolCtx, name: &str, args: &Value) -> ToolOutput 
             }
         }
         "sandbox_undo" => {
-            #[cfg(feature = "kairon")]
             {
                 let ck = s_arg(args, "checkpoint").filter(|c| !c.is_empty());
                 match op_undo(&client, &ctx.role, &ctx.subject, id, ck).await {
                     Ok(restored) => out(true, json!({"restored": restored})),
                     Err(e) => fail(e),
                 }
-            }
-            #[cfg(not(feature = "kairon"))]
-            {
-                fail(OpError(501, "KAIRON_REQUIRED".into()))
             }
         }
         "sandbox_exec" => {

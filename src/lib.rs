@@ -88,7 +88,6 @@ pub mod sandbox;
 pub mod operator_crds;
 
 // Kairon VM platform CRDs (kairon.zyvor.dev)
-#[cfg(feature = "kairon")]
 pub mod kairon;
 
 // Features ported from v9s

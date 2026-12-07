@@ -3,11 +3,9 @@
 
 #[cfg(feature = "web")]
 use axum::{
-    Json, Router,
-    extract::{Path, Query, State},
+    Json,
+    extract::{Query, State},
     http::StatusCode,
-    response::IntoResponse,
-    routing::{delete, get, post},
 };
 use serde::{Deserialize, Serialize};
 
@@ -16,9 +14,6 @@ use crate::api::http_server::web::SharedState;
 
 #[cfg(feature = "web")]
 use super::namespace_scope::{self, DashboardNamespaceQuery};
-#[cfg(feature = "web")]
-#[cfg(feature = "web")]
-use kube;
 
 /// Snapshot response
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,25 +153,4 @@ pub async fn export_snapshots(
         "snapshots": snapshots,
         "export_format": "kairon_snapshot_list",
     })))
-}
-
-#[cfg(feature = "web")]
-fn fmt_age_from_rfc3339(ts: &str) -> String {
-    if ts.is_empty() {
-        return "—".to_string();
-    }
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
-        let now = chrono::Utc::now();
-        let secs = (now - dt.with_timezone(&chrono::Utc)).num_seconds().max(0) as u64;
-        if secs < 120 {
-            return "just now".to_string();
-        } else if secs < 3600 {
-            return format!("{}m ago", secs / 60);
-        } else if secs < 86400 {
-            return format!("{}h ago", secs / 3600);
-        } else {
-            return format!("{}d ago", secs / 86400);
-        }
-    }
-    "—".to_string()
 }

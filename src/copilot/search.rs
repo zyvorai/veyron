@@ -169,7 +169,7 @@ async fn vm_rows(client: &KubeClient, scope: &str) -> Vec<(String, String, Strin
 /// snapshots plus VM-state checkpoints; KubeVirt lists `VirtualMachineSnapshot`s. The extra
 /// text carries the source VM so searching a VM name also finds its snapshots.
 async fn snapshot_rows(client: &KubeClient, scope: &str) -> Vec<(String, String, String, String)> {
-    #[cfg(all(feature = "web", feature = "kairon"))]
+    #[cfg(feature = "web")]
     return crate::api::kairon_ops::list_snapshots(client, scope, None)
         .await
         .unwrap_or_default()
@@ -187,7 +187,7 @@ async fn snapshot_rows(client: &KubeClient, scope: &str) -> Vec<(String, String,
 
 /// `(name, status, extra text)` for each Kairon catalog image (cluster-scoped). Empty on KubeVirt.
 async fn image_rows(client: &KubeClient) -> Vec<(String, String, String)> {
-    #[cfg(all(feature = "web", feature = "kairon"))]
+    #[cfg(feature = "web")]
     use kube::api::{Api, ListParams};
     let list = Api::<crate::kairon::CatalogImage>::all(client.client())
         .list(&ListParams::default())

@@ -1073,7 +1073,6 @@ pub mod web {
             .merge(crate::ai::api::long_lived_router(state.clone()))
             .merge(crate::mcp::server::router(state.clone()))
             .merge(crate::sandbox::router(state.clone()));
-        #[cfg(feature = "kairon")]
         let long_lived_ws = long_lived_ws.merge(
             crate::api::handlers::machine_images::transfer_router(state.clone()),
         );
@@ -1316,9 +1315,6 @@ pub mod web {
                     StatusCode::REQUEST_TIMEOUT,
                     std::time::Duration::from_secs(request_timeout_secs),
                 ));
-        #[cfg(feature = "kairon")]
-        let timed_rest =
-            timed_rest.layer(middleware::from_fn(crate::api::kairon_guard::middleware));
 
         Router::new()
             .merge(long_lived_ws)
@@ -1430,7 +1426,6 @@ pub mod web {
                     log::warn!("self-healing tick: {}", e);
                 }
                 // End timed network-access changes whose time is up (Kairon backend).
-                #[cfg(feature = "kairon")]
                 {
                     let (kube_for_egress, api_ns) = {
                         let s = schedule_state.read().await;

@@ -92,7 +92,7 @@ pub async fn readiness_check(
     };
 
     // VM engine availability (Kairon Machines, or KubeVirt on a legacy opt-in)
-    let backend = crate::api::vm_backend::selected().as_str();
+    let backend = crate::api::vm_backend::BACKEND;
     let vm_check = match crate::api::vm_backend::VmBackend::for_client(s.client())
         .list(&scope)
         .await

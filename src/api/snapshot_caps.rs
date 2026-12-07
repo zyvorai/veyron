@@ -410,7 +410,6 @@ pub fn valid_tag(tag: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(feature = "kairon")]
 pub fn machine_facts(
     m: &crate::kairon::Machine,
     classes_by_claim: &dyn Fn(&str) -> Option<String>,
@@ -670,7 +669,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "kairon")]
     #[test]
     fn machine_facts_from_a_machine() {
         let mut m = crate::kairon::Machine::new("vdemo", Default::default());

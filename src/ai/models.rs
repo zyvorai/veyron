@@ -32,7 +32,6 @@ use super::registry::safe_name;
 use crate::api::auth_context::AuthContext;
 use crate::api::http_server::web::SharedState;
 use crate::copilot::LlmConfig;
-use crate::kube::types::VirtualMachine;
 
 pub const MODEL_LABEL: &str = "veyron.io/ai-model";
 const ANN_RUNTIME: &str = "veyron.io/ai-runtime";

@@ -108,7 +108,6 @@ pub(super) async fn list_templates_handler() -> impl IntoResponse {
 
 /// A refused snapshot answers 409/501 with the plain reason and fix; anything else goes
 /// through the usual sanitizer.
-#[cfg(feature = "kairon")]
 fn snapshot_error(e: &anyhow::Error, code: &str) -> (StatusCode, Json<serde_json::Value>) {
     if let Some(r) = e.downcast_ref::<crate::api::kairon_ops::SnapshotRefusal>() {
         return err_json(r.status, "SNAPSHOT_UNAVAILABLE", &r.message());
@@ -560,7 +559,6 @@ pub(super) async fn delete_snapshot_schedule_handler(
     }
 }
 
-#[cfg(feature = "kairon")]
 fn kairon_schedule_err(code: &str, e: &anyhow::Error) -> (StatusCode, Json<serde_json::Value>) {
     let msg = sanitize_error(e);
     let lower = msg.to_lowercase();
@@ -576,7 +574,6 @@ fn kairon_schedule_err(code: &str, e: &anyhow::Error) -> (StatusCode, Json<serde
 
 /// Native `MachineSnapshotSchedule` rows plus any legacy ConfigMap schedules, which
 /// kairon-controller does not run and the legacy tick skips on Kairon, flagged as such.
-#[cfg(feature = "kairon")]
 async fn kairon_list_schedules(
     state: &SharedState,
     filter_ns: Option<String>,
@@ -630,7 +627,6 @@ async fn kairon_list_schedules(
     ok_json(&ApiResponse::success(&rows, &ctx.request_id))
 }
 
-#[cfg(feature = "kairon")]
 async fn kairon_create_schedule(
     state: &SharedState,
     ns: &str,
@@ -649,7 +645,6 @@ async fn kairon_create_schedule(
     kairon_schedule_created(&kube, ns, &sreq).await
 }
 
-#[cfg(feature = "kairon")]
 async fn kairon_schedule_created(
     kube: &crate::kube::KubeClient,
     ns: &str,
@@ -673,7 +668,6 @@ async fn kairon_schedule_created(
 }
 
 /// `PUT /snapshot-schedules/:ns/:cm_name`: change cadence, retention or pause/resume.
-#[cfg(feature = "kairon")]
 pub(super) async fn update_snapshot_schedule_handler(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
@@ -693,7 +687,6 @@ pub(super) async fn update_snapshot_schedule_handler(
 }
 
 /// `POST /snapshot-schedules/:ns/:cm_name/run`: snapshot every matching VM on the controller's next tick.
-#[cfg(feature = "kairon")]
 pub(super) async fn run_snapshot_schedule_handler(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
@@ -715,16 +708,6 @@ pub(super) async fn run_snapshot_schedule_handler(
         }
         Err(e) => kairon_schedule_err("RUN_FAILED", &e),
     }
-}
-
-#[cfg(not(feature = "kairon"))]
-pub(super) async fn update_snapshot_schedule_handler() -> impl IntoResponse {
-    err_json(501, "NOT_IMPLEMENTED", "needs the Kairon backend")
-}
-
-#[cfg(not(feature = "kairon"))]
-pub(super) async fn run_snapshot_schedule_handler() -> impl IntoResponse {
-    err_json(501, "NOT_IMPLEMENTED", "needs the Kairon backend")
 }
 
 // ── Cluster Resources ────────────────────────────────────────
