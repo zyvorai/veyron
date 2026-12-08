@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (open dialogs close when the page changes)
+
+- A confirmation or form stayed open, still able to act, after Back, a link or an edited address moved the console to
+  another page. It is now cancelled. Result notices stay.
+
 ### Fixed
 
 
