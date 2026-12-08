@@ -124,6 +124,8 @@ async fn get_incident_timeline(
             s.client().list_events(&namespace).await.unwrap_or_default()
         };
 
+        let live = crate::ai::incidents::Live::load(&s.client().client()).await;
+
         for event in &events {
             if event.type_.as_deref() != Some("Warning") {
                 continue;
@@ -158,16 +160,21 @@ async fn get_incident_timeline(
             };
 
             // VM-related events get the vm_name extracted from the object name
-            let vm_name = if obj_kind == "VirtualMachineInstance" || obj_kind == "VirtualMachine" {
-                Some(obj.to_string())
-            } else if obj.starts_with("virt-launcher-") {
-                Some(obj.trim_start_matches("virt-launcher-").to_string())
-            } else {
-                None
-            };
+            let vm_name = (obj_kind == "Machine").then(|| obj.to_string());
 
-            // Consider events older than 1h as resolved (simplified heuristic)
-            let resolved = age_hours > 1;
+            // Resolved: the object is gone, or the event is over an hour old (a simple heuristic).
+            let resolved = age_hours > 1
+                || live.gone(&crate::ai::incidents::Target {
+                    kind: match obj_kind {
+                        "Machine" => "vm",
+                        "Node" => "node",
+                        _ => "object",
+                    }
+                    .to_string(),
+                    namespace: ev_ns.to_string(),
+                    name: obj.to_string(),
+                    object_kind: obj_kind.to_string(),
+                });
 
             let id = format!("{}-{}-{}", ev_ns, obj, ts.timestamp());
 

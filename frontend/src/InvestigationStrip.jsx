@@ -15,18 +15,21 @@ export function InvestigationStrip({ onOpen }) {
       live = false;
     };
   }, []);
-  if (!items?.length) return null;
+  const open = (items || []).filter((i) => !i.resolved);
+  if (!open.length) return null;
   return (
     <section className="ai-strip" aria-label="AI investigations">
       <div className="ai-strip-h">
         <Sparkles size={14} />
-        <b>Investigation</b>
-        <span className="ai-muted">Veyron AI looked into the latest incidents</span>
+        <b>Investigations</b>
+        <span className="ai-muted">
+          {open.length > 3 ? `Latest 3 of ${open.length}` : open.length} about objects that still exist
+        </span>
         <button type="button" className="btn sm secondary" onClick={onOpen}>
           All investigations <ArrowRight size={12} />
         </button>
       </div>
-      {items.slice(0, 3).map((inv) => (
+      {open.slice(0, 3).map((inv) => (
         <button type="button" key={inv.id} className="ai-strip-item" onClick={onOpen}>
           <span className="ai-sev" data-sev={inv.severity}>
             {inv.severity}
