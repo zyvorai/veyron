@@ -69,8 +69,13 @@ pub fn machine_from_config(config: &VMConfig) -> Result<Machine> {
     }
 
     if let Some(ci) = &config.cloud_init {
-        let parsed = parse_cloud_config(&ci.user_data);
+        let mut parsed = parse_cloud_config(&ci.user_data);
         if parsed != CloudInitSpec::default() {
+            // FluxVM names an unnamed guest "fluxvm-vm". Windows is left alone, as in kaironctl.
+            let windows = config.labels.get("os").is_some_and(|os| os == "windows");
+            if parsed.hostname.is_none() && !windows {
+                parsed.hostname = hostname_for(&config.name);
+            }
             spec.cloud_init = Some(parsed);
         }
     }
@@ -361,6 +366,12 @@ fn network_spec(config: &VMConfig) -> Option<NetworkSpec> {
     } else {
         Some(net)
     }
+}
+
+/// `name` as a guest hostname (one DNS label): dots become hyphens, 63 characters at most.
+fn hostname_for(name: &str) -> Option<String> {
+    let label: String = name.replace('.', "-").chars().take(63).collect();
+    Some(label.trim_matches('-').to_string()).filter(|l| !l.is_empty())
 }
 
 /// Lower a `#cloud-config` document onto Kairon's structured `cloudInit`.
@@ -671,6 +682,35 @@ mod tests {
         assert_eq!(ci.packages, vec!["nginx"]);
         assert_eq!(ci.run_cmd, vec!["systemctl enable --now nginx", "echo hi"]);
         assert_eq!(ci.write_files[0].path, "/etc/motd");
+    }
+
+    #[test]
+    fn guest_hostname_defaults_to_the_machine_name() {
+        let host = |cfg: &VMConfig| {
+            machine_from_config(cfg)
+                .unwrap()
+                .spec
+                .cloud_init
+                .and_then(|c| c.hostname)
+        };
+        let linux = |ci: &str| {
+            VMConfigBuilder::new("web.prod-1")
+                .add_container_disk("rootdisk", "quay.io/containerdisks/ubuntu:24.04", 1)
+                .cloud_init(ci)
+                .build()
+        };
+        assert_eq!(
+            host(&linux("#cloud-config\nuser: ubuntu\n")).as_deref(),
+            Some("web-prod-1")
+        );
+        assert_eq!(
+            host(&linux("#cloud-config\nhostname: chosen\n")).as_deref(),
+            Some("chosen")
+        );
+        let mut windows = linux("#cloud-config\nuser: admin\n");
+        windows.labels.insert("os".into(), "windows".into());
+        assert_eq!(host(&windows), None);
+        assert_eq!(hostname_for(&"a".repeat(80)).map(|h| h.len()), Some(63));
     }
 
     #[test]

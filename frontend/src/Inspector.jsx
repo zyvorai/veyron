@@ -1,4 +1,5 @@
 import { forkDisabledReason } from './forkGate.js';
+import { startingNote } from './startingNote.js';
 import { useEffect, useRef, useState, useContext } from 'react';
 import {
   Play, Square, Pause, ArrowLeftRight, Terminal, Camera, Trash2, RefreshCw,
@@ -486,6 +487,11 @@ function factRows(res, row) {
   return (res.insp || []).filter(([, k]) => k !== 'reason' || row.reason).map(([l, k]) => [l, row[k]]);
 }
 
+export function StartingNote({ row }) {
+  const note = startingNote(row);
+  return note ? <p className="ops-hint starting-note" role="status">{note}</p> : null;
+}
+
 export function Facts({ rows }) {
   return (
     <div className="form">
@@ -630,7 +636,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
         <div className="insp-h">
           <h2>{row.name}</h2>
           <div className="kind">
-            {res.kind}
+            {isVm ? 'Machine' : res.kind}
             {row.status && (
               <>
                 {' · '}
@@ -656,6 +662,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
           )}
         </div>
         <RemedyPanel kind={res.kind} row={row} vms={vms} onChanged={onChanged} />
+        {isVm && <StartingNote row={row} />}
         <ErrorHelp message={opError} ns={row.ns} name={isVm ? row.name : undefined} onChanged={onChanged} />
         {res.spark && <Vitals row={row} live={live} />}
         {isVm ? (

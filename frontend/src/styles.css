@@ -422,6 +422,7 @@ table.vt { width: 100%; border-collapse: collapse; font-size: 14px; user-select:
 .ops-row small { display: block; color: var(--ink-3); font-size: 11px; margin-top: 2px; }
 .ops-val { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .ops-hint { display: block; color: var(--ink-3); font-size: 12px; margin-bottom: 8px; }
+.starting-note { margin: 8px 0; padding: 0 4px; }
 .ops-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .ops-fields {
   display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;
