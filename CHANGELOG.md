@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 
 - A confirmation or form stayed open, still able to act, after Back, a link or an edited address moved the console to
   another page. It is now cancelled. Result notices stay.
+- The create form and the console sheet close too. The create form used to come back on returning to its page.
 
 ### Fixed
 
