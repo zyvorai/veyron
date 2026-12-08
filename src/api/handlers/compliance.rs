@@ -243,6 +243,45 @@ pub(crate) fn has_resource_limits(m: &crate::kairon::Machine) -> bool {
     (!r.cpu.is_empty() && !r.memory.is_empty()) || m.spec.instance_type_name.is_some()
 }
 
+/// The controls in [`kairon_controls`] that judge one Machine's own spec. The security
+/// findings and posture score are exactly the failures of these.
+pub const MACHINE_CONTROL_IDS: &[&str] = &[
+    "resource-limits",
+    "tpm-device",
+    "secure-boot",
+    "egress-policy",
+    "anti-spoof",
+];
+
+/// How to fix a failing Machine control with what the Machine CRD actually has.
+pub fn remediation(control_id: &str) -> Option<&'static str> {
+    Some(match control_id {
+        "resource-limits" => {
+            "Set spec.resources.cpu and spec.resources.memory, or spec.instanceTypeName, on the Machine."
+        }
+        "tpm-device" => {
+            "Set spec.security.tpm: true (qemu or cloud-hypervisor backend). It applies when the Machine's runtime is created, so set it on a new or replacement Machine; rebuilding the runtime of an image-booted Machine discards its disk."
+        }
+        "secure-boot" => {
+            "Set spec.security.secureBoot: true (qemu backend only) with a UEFI guest image. It applies when the Machine's runtime is created, so set it on a new or replacement Machine; rebuilding the runtime of an image-booted Machine discards its disk. Enrolled Secure Boot keys are configured on the FluxVM node."
+        }
+        "egress-policy" => {
+            "On the Network access page, change the VM's outbound policy (spec.network.egress.mode) from open to allowlist or loopback."
+        }
+        "anti-spoof" => "Set spec.network.antiSpoof: true on the Machine.",
+        _ => return None,
+    })
+}
+
+/// Whether the Machine's hypervisor can be one of `allowed` (lower case, no separators).
+/// An unreported or `auto` backend counts: Kairon's default is qemu.
+fn backend_may_be(m: &crate::kairon::Machine, allowed: &[&str]) -> bool {
+    m.backend().is_none_or(|b| {
+        let b = b.to_ascii_lowercase().replace(['-', '_'], "");
+        b == "auto" || allowed.contains(&b.as_str())
+    })
+}
+
 /// Controls for the Kairon backend, from `Machine` objects. `np_present` / `rbac_present`
 /// are `false` when the cluster has none or the lookup failed (the caller warns).
 pub fn kairon_controls(
@@ -276,12 +315,15 @@ pub fn kairon_controls(
         .iter()
         .map(|m| (name(m), has_resource_limits(m)))
         .collect();
-    let tpm = machines
+    // Kairon refuses these settings on other backends, so those Machines are not judged.
+    let tpm: Vec<_> = machines
         .iter()
+        .filter(|m| backend_may_be(m, &["qemu", "cloudhypervisor"]))
         .map(|m| (name(m), m.spec.security.as_ref().is_some_and(|s| s.tpm)))
         .collect();
-    let secure_boot = machines
+    let secure_boot: Vec<_> = machines
         .iter()
+        .filter(|m| backend_may_be(m, &["qemu"]))
         .map(|m| {
             (
                 name(m),
@@ -335,13 +377,27 @@ pub fn kairon_controls(
             "low",
             format!("{NA_NOT_KAIRON}: Kairon Machines expose no per-VM RNG device setting"),
         ),
-        ControlResult::over_subjects("tpm-device", "vTPM device present", "medium", tpm, none),
+        ControlResult::over_subjects(
+            "tpm-device",
+            "vTPM device present",
+            "medium",
+            tpm,
+            if machines.is_empty() {
+                none
+            } else {
+                "no Machines in scope on a backend with a vTPM (qemu, cloud-hypervisor)"
+            },
+        ),
         ControlResult::over_subjects(
             "secure-boot",
             "Secure Boot enabled",
             "medium",
             secure_boot,
-            none,
+            if machines.is_empty() {
+                none
+            } else {
+                "no Machines in scope on the qemu backend, the only one with Secure Boot"
+            },
         ),
         ControlResult::not_applicable(
             "no-host-network",
@@ -611,6 +667,37 @@ mod tests {
         assert_eq!((spoof.passing, spoof.total), (0, 1));
         assert_eq!(by_id(&c, "network-policies").passing, 3);
         assert_eq!(by_id(&c, "rbac-configured").passing, 0);
+    }
+
+    #[test]
+    fn tpm_and_secure_boot_only_judge_backends_that_support_them() {
+        let on = |name: &str, backend: &str| {
+            machine(
+                name,
+                MachineSpec {
+                    runtime: Some(crate::kairon::RuntimeSpec {
+                        backend: Some(backend.into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+        };
+        let c = kairon_controls(
+            &[
+                on("q", "qemu"),
+                on("c", "cloud-hypervisor"),
+                on("f", "firecracker"),
+                on("s", "flux-vm"),
+            ],
+            true,
+            true,
+        );
+        assert_eq!(by_id(&c, "tpm-device").total, 2);
+        assert_eq!(by_id(&c, "secure-boot").total, 1);
+        let c = kairon_controls(&[on("f", "firecracker")], true, true);
+        assert!(!by_id(&c, "tpm-device").applicable);
+        assert!(!by_id(&c, "secure-boot").applicable);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 use axum::{
     Json, Router,
     extract::{Query, State},
+    http::StatusCode,
     routing::get,
 };
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "web")]
 use crate::api::http_server::web::SharedState;
 
+use super::compliance;
 use super::feature_context::VmrogueFeatureContext;
 #[cfg(feature = "web")]
 use super::namespace_scope::{self, DashboardNamespaceQuery};
@@ -39,7 +41,6 @@ pub struct SecurityFinding {
     pub description: String,
     pub resource: String,
     pub recommendation: String,
-    pub detected_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,76 +57,61 @@ pub fn router(state: SharedState) -> Router {
         .with_state(state)
 }
 
-#[cfg(feature = "web")]
-async fn get_security_posture(
-    State(state): State<SharedState>,
-    Query(q): Query<DashboardNamespaceQuery>,
-) -> Json<SecurityPosture> {
-    let (kube_client, default_ns) = {
-        let s = state.read().await;
-        (s.kube_client.clone(), s.namespace.clone())
-    };
-    let scope = namespace_scope::resolve_opt(q.namespace.clone(), &default_ns);
-    let vms = kube_client.list_vms_for_scope(&scope).await;
-
-    let mut critical = 0u32;
-    let mut high = 0u32;
-    let mut medium = 0u32;
-    let mut low = 0u32;
-
-    for vm in &vms {
-        let vmi_spec = &vm.spec.template.spec;
-        let domain = &vmi_spec.domain;
-        let devices = domain.devices.as_ref();
-
-        // Critical: privileged access via host networking, hostPID, or hostIPC
-        let uses_host_network = vmi_spec
-            .networks
-            .as_ref()
-            .map(|nets| nets.iter().any(|n| n.name == "host"))
-            .unwrap_or(false);
-        if uses_host_network {
-            critical += 1;
+/// Configuration findings: one per Machine failing a per-Machine compliance control, with
+/// the same rules and severities as the Compliance page.
+pub fn config_findings(machines: &[crate::kairon::Machine]) -> Vec<SecurityFinding> {
+    // The cluster-wide flags only affect controls that are not per-Machine.
+    let mut findings = Vec::new();
+    for control in compliance::kairon_controls(machines, true, true) {
+        if !compliance::MACHINE_CONTROL_IDS.contains(&control.id.as_str()) {
+            continue;
         }
-
-        // High: no resource limits (resource exhaustion risk)
-        let has_resources = domain
-            .resources
-            .requests
-            .as_ref()
-            .map(|m| !m.is_empty())
-            .unwrap_or(false)
-            || domain
-                .resources
-                .limits
-                .as_ref()
-                .map(|m| !m.is_empty())
-                .unwrap_or(false);
-        if !has_resources {
-            high += 1;
-        }
-
-        // Medium: no TPM device
-        let has_tpm = devices.and_then(|d| d.tpm.as_ref()).is_some();
-        if !has_tpm {
-            medium += 1;
-        }
-
-        // Low: no RNG device
-        let has_rng = devices.and_then(|d| d.rng.as_ref()).is_some();
-        if !has_rng {
-            low += 1;
+        let (title, category) = match control.id.as_str() {
+            "resource-limits" => ("No resource limits set", "Resource"),
+            "tpm-device" => ("No vTPM device", "Configuration"),
+            "secure-boot" => ("Secure Boot not enabled", "Configuration"),
+            "egress-policy" => ("Outbound network access is open", "Network"),
+            "anti-spoof" => ("Anti-spoofing is off", "Network"),
+            _ => (control.title.as_str(), "Configuration"),
+        };
+        for subject in &control.failing_subjects {
+            findings.push(SecurityFinding {
+                id: format!("SEC-{:04}", findings.len() + 1),
+                severity: title_case(&control.severity),
+                category: category.to_string(),
+                title: title.to_string(),
+                description: format!(
+                    "Machine '{subject}' fails the compliance control \"{}\"",
+                    control.title
+                ),
+                resource: subject.clone(),
+                recommendation: compliance::remediation(&control.id)
+                    .unwrap_or_default()
+                    .to_string(),
+            });
         }
     }
+    findings
+}
 
-    let total = critical + high + medium + low;
-    let score = if total == 0 {
-        100
-    } else {
-        let deductions = critical * 20 + high * 10 + medium * 5 + low * 2;
-        100u8.saturating_sub(deductions.min(100) as u8)
-    };
+fn title_case(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+        .unwrap_or_default()
+}
 
+/// Counts and score of `findings`, so the posture always agrees with the findings list.
+pub fn posture_from(findings: &[SecurityFinding]) -> SecurityPosture {
+    let count = |sev: &str| findings.iter().filter(|f| f.severity == sev).count() as u32;
+    let (critical, high, medium, low) = (
+        count("Critical"),
+        count("High"),
+        count("Medium"),
+        count("Low"),
+    );
+    let deductions = critical * 20 + high * 10 + medium * 5 + low * 2;
+    let score = 100u8.saturating_sub(deductions.min(100) as u8);
     let risk_level = match score {
         90..=100 => "Low",
         70..=89 => "Medium",
@@ -133,135 +119,67 @@ async fn get_security_posture(
         _ => "Critical",
     }
     .to_string();
-
-    let trivy_enabled = std::env::var("VEYRON_TRIVY_URL")
-        .map(|u| !u.trim().is_empty())
-        .unwrap_or(false);
-
-    Json(SecurityPosture {
-        veyron_context: if trivy_enabled {
-            VmrogueFeatureContext::security_trivy()
-        } else {
-            VmrogueFeatureContext::security_config()
-        },
+    SecurityPosture {
+        veyron_context: VmrogueFeatureContext::security_config(),
         overall_score: score,
         risk_level,
-        total_findings: total,
+        total_findings: critical + high + medium + low,
         critical_findings: critical,
         high_findings: high,
         medium_findings: medium,
         low_findings: low,
-    })
+    }
+}
+
+/// A failed list is an error, not an empty (and therefore perfect) fleet.
+#[cfg(feature = "web")]
+async fn machines_in_scope(
+    state: &SharedState,
+    q: DashboardNamespaceQuery,
+) -> Result<Vec<crate::kairon::Machine>, (StatusCode, String)> {
+    let (kube_client, default_ns) = {
+        let s = state.read().await;
+        (s.kube_client.clone(), s.namespace.clone())
+    };
+    let scope = namespace_scope::resolve_opt(q.namespace, &default_ns);
+    crate::api::vm_backend::list_machines(&kube_client, &scope)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("Machines could not be listed: {e}"),
+            )
+        })
+}
+
+#[cfg(feature = "web")]
+async fn get_security_posture(
+    State(state): State<SharedState>,
+    Query(q): Query<DashboardNamespaceQuery>,
+) -> Result<Json<SecurityPosture>, (StatusCode, String)> {
+    let machines = machines_in_scope(&state, q).await?;
+    let mut posture = posture_from(&config_findings(&machines));
+    if std::env::var("VEYRON_TRIVY_URL").is_ok_and(|u| !u.trim().is_empty()) {
+        posture.veyron_context = VmrogueFeatureContext::security_trivy();
+    }
+    Ok(Json(posture))
 }
 
 #[cfg(feature = "web")]
 async fn list_security_findings(
     State(state): State<SharedState>,
     Query(q): Query<DashboardNamespaceQuery>,
-) -> Json<SecurityFindingsResponse> {
-    let (kube_client, default_ns) = {
-        let s = state.read().await;
-        (s.kube_client.clone(), s.namespace.clone())
-    };
-    let scope = namespace_scope::resolve_opt(q.namespace.clone(), &default_ns);
-    let vms = kube_client.list_vms_for_scope(&scope).await;
-    let now = chrono::Utc::now().to_rfc3339();
-    let mut findings = Vec::new();
-    let mut id_counter = 0u32;
-
-    for vm in &vms {
-        let vm_name = vm.metadata.name.as_deref().unwrap_or("unknown");
-        let vm_ns = vm.metadata.namespace.as_deref().unwrap_or(scope.as_str());
-        let vmi_spec = &vm.spec.template.spec;
-        let domain = &vmi_spec.domain;
-        let devices = domain.devices.as_ref();
-
-        // Critical: host network access
-        let uses_host_network = vmi_spec
-            .networks
-            .as_ref()
-            .map(|nets| nets.iter().any(|n| n.name == "host"))
-            .unwrap_or(false);
-        if uses_host_network {
-            id_counter += 1;
-            findings.push(SecurityFinding {
-                id: format!("SEC-{:04}", id_counter),
-                severity: "Critical".to_string(),
-                category: "Network".to_string(),
-                title: "Host network access enabled".to_string(),
-                description: format!(
-                    "VM '{}' uses the host network, bypassing network isolation",
-                    vm_name
-                ),
-                resource: format!("{}/{}", vm_ns, vm_name),
-                recommendation:
-                    "Remove host network binding and use a dedicated VM network interface"
-                        .to_string(),
-                detected_at: now.clone(),
-            });
-        }
-
-        if devices.and_then(|d| d.rng.as_ref()).is_none() {
-            id_counter += 1;
-            findings.push(SecurityFinding {
-                id: format!("SEC-{:04}", id_counter),
-                severity: "Low".to_string(),
-                category: "Configuration".to_string(),
-                title: "No RNG device configured".to_string(),
-                description: format!("VM '{}' does not have a virtio-rng device", vm_name),
-                resource: format!("{}/{}", vm_ns, vm_name),
-                recommendation: "Add an RNG device for secure random number generation".to_string(),
-                detected_at: now.clone(),
-            });
-        }
-
-        if devices.and_then(|d| d.tpm.as_ref()).is_none() {
-            id_counter += 1;
-            findings.push(SecurityFinding {
-                id: format!("SEC-{:04}", id_counter),
-                severity: "Medium".to_string(),
-                category: "Configuration".to_string(),
-                title: "No TPM device configured".to_string(),
-                description: format!("VM '{}' does not have a TPM device", vm_name),
-                resource: format!("{}/{}", vm_ns, vm_name),
-                recommendation: "Add a TPM device for enhanced security".to_string(),
-                detected_at: now.clone(),
-            });
-        }
-
-        let has_limits = domain
-            .resources
-            .limits
-            .as_ref()
-            .map(|m| !m.is_empty())
-            .unwrap_or(false);
-        if !has_limits {
-            id_counter += 1;
-            findings.push(SecurityFinding {
-                id: format!("SEC-{:04}", id_counter),
-                severity: "High".to_string(),
-                category: "Resource".to_string(),
-                title: "No resource limits set".to_string(),
-                description: format!(
-                    "VM '{}' has no resource limits, risking resource exhaustion",
-                    vm_name
-                ),
-                resource: format!("{}/{}", vm_ns, vm_name),
-                recommendation: "Set CPU and memory limits to prevent resource exhaustion"
-                    .to_string(),
-                detected_at: now.clone(),
-            });
-        }
-    }
+) -> Result<Json<SecurityFindingsResponse>, (StatusCode, String)> {
+    let machines = machines_in_scope(&state, q).await?;
+    let mut findings = config_findings(&machines);
 
     let trivy_url = std::env::var("VEYRON_TRIVY_URL")
         .ok()
         .filter(|u| !u.trim().is_empty());
     let mut used_trivy = false;
     if let Some(ref base) = trivy_url {
-        for vm in &vms {
-            let vm_name = vm.metadata.name.as_deref().unwrap_or("unknown");
-            let vm_ns = vm.metadata.namespace.as_deref().unwrap_or(scope.as_str());
+        for m in &machines {
+            let (vm_name, vm_ns) = (m.name(), m.namespace());
             let scan = crate::security::scan::VulnerabilityScanner::scan(
                 &crate::security::scan::ScanConfig::new(
                     vm_name,
@@ -269,10 +187,9 @@ async fn list_security_findings(
                 ),
             );
             for vuln in &scan.vulnerabilities {
-                id_counter += 1;
                 used_trivy = true;
                 findings.push(SecurityFinding {
-                    id: format!("SEC-{:04}", id_counter),
+                    id: format!("SEC-{:04}", findings.len() + 1),
                     severity: match vuln.severity {
                         crate::security::Severity::Critical => "Critical",
                         crate::security::Severity::High => "High",
@@ -292,19 +209,172 @@ async fn list_security_findings(
                         .unwrap_or_else(|| {
                             "Apply vendor patches or rebuild the golden image".to_string()
                         }),
-                    detected_at: now.clone(),
                 });
             }
             let _ = base;
         }
     }
 
-    Json(SecurityFindingsResponse {
+    Ok(Json(SecurityFindingsResponse {
         veyron_context: if used_trivy {
             VmrogueFeatureContext::security_trivy()
         } else {
             VmrogueFeatureContext::security_config()
         },
         findings,
-    })
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kairon::{Machine, MachineResources, MachineSpec, SecuritySpec};
+
+    fn machine(name: &str, security: Option<SecuritySpec>) -> Machine {
+        let mut m = Machine::new(
+            name,
+            MachineSpec {
+                resources: MachineResources {
+                    cpu: "2".into(),
+                    memory: "4Gi".into(),
+                    ..Default::default()
+                },
+                security,
+                ..Default::default()
+            },
+        );
+        m.metadata.namespace = Some("default".into());
+        m
+    }
+
+    #[test]
+    fn findings_agree_with_compliance_and_skip_what_a_machine_cannot_have() {
+        let machines = [machine("a", None), machine("b", None)];
+        let f = config_findings(&machines);
+        let titles: Vec<&str> = f.iter().map(|f| f.title.as_str()).collect();
+        // Both have CPU and memory set, and there is no per-VM RNG setting.
+        assert!(!titles.iter().any(|t| t.contains("resource limits")));
+        assert!(!titles.iter().any(|t| t.contains("RNG")));
+        assert_eq!(
+            titles,
+            [
+                "No vTPM device",
+                "No vTPM device",
+                "Secure Boot not enabled",
+                "Secure Boot not enabled",
+            ]
+        );
+        assert!(f.iter().all(|f| f.severity == "Medium"));
+        assert!(
+            f.iter()
+                .all(|f| f.recommendation.contains("spec.security."))
+        );
+        assert_eq!(f[0].resource, "default/a");
+
+        let controls = compliance::kairon_controls(&machines, true, true);
+        let failing: usize = controls.iter().map(|c| c.failing_subjects.len()).sum();
+        assert_eq!(f.len(), failing);
+
+        let p = posture_from(&f);
+        assert_eq!((p.total_findings, p.medium_findings), (4, 4));
+        assert_eq!((p.overall_score, p.risk_level.as_str()), (80, "Medium"));
+    }
+
+    #[test]
+    fn a_hardened_machine_has_no_findings() {
+        let secure = SecuritySpec {
+            secure_boot: true,
+            tpm: true,
+        };
+        let f = config_findings(&[machine("a", Some(secure))]);
+        assert!(f.is_empty(), "{f:?}");
+        assert_eq!(posture_from(&f).overall_score, 100);
+    }
+
+    #[test]
+    fn every_machine_control_has_a_remediation() {
+        for id in compliance::MACHINE_CONTROL_IDS {
+            assert!(compliance::remediation(id).is_some(), "{id}");
+        }
+    }
+}
+
+/// Through the routes, against a fake API server, so it holds the handlers themselves to the rules.
+#[cfg(all(test, feature = "web"))]
+mod route_tests {
+    use super::*;
+    use crate::api::http_server::web::WebState;
+    use axum::body::Body;
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    async fn get_json(uri: &str, status: u16, reply: Value) -> (u16, Value) {
+        let svc = tower::service_fn(move |_: axum::http::Request<kube::client::Body>| {
+            let body = serde_json::to_vec(&reply).unwrap();
+            async move {
+                Ok::<_, std::convert::Infallible>(
+                    axum::http::Response::builder()
+                        .status(status)
+                        .body(kube::client::Body::from(body))
+                        .unwrap(),
+                )
+            }
+        });
+        let mut st = WebState::for_router_test();
+        st.kube_client = crate::kube::KubeClient::from_client(kube::Client::new(svc, "default"));
+        let app = router(std::sync::Arc::new(tokio::sync::RwLock::new(st)));
+        let req = axum::http::Request::builder()
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        let code = resp.status().as_u16();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    fn two_machines() -> Value {
+        let m = |name: &str| {
+            json!({
+                "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+                "metadata": {"name": name, "namespace": "default"},
+                "spec": {"image": {}, "resources": {"cpu": "2", "memory": "4Gi"}}
+            })
+        };
+        json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "MachineList",
+            "metadata": {}, "items": [m("a"), m("b")]
+        })
+    }
+
+    #[tokio::test]
+    async fn findings_route_reports_only_what_a_machine_can_fix() {
+        let (code, v) = get_json("/security/findings?namespace=all", 200, two_machines()).await;
+        assert_eq!(code, 200);
+        let findings = v["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 4, "{v}");
+        for f in findings {
+            let title = f["title"].as_str().unwrap();
+            assert!(
+                title.contains("TPM") || title.contains("Secure Boot"),
+                "{f}"
+            );
+            assert!(f.get("detected_at").is_none(), "{f}");
+        }
+        let (_, p) = get_json("/security/posture?namespace=all", 200, two_machines()).await;
+        assert_eq!(p["total_findings"], 4, "{p}");
+        assert_eq!(p["overall_score"], 80, "{p}");
+    }
+
+    #[tokio::test]
+    async fn an_unlistable_cluster_is_not_a_perfect_score() {
+        let denied = json!({
+            "kind": "Status", "apiVersion": "v1", "status": "Failure",
+            "reason": "Forbidden", "message": "forbidden", "code": 403
+        });
+        let (code, _) = get_json("/security/posture", 403, denied).await;
+        assert_eq!(code, 502);
+    }
 }
