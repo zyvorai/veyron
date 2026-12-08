@@ -72,6 +72,7 @@ import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash } from './r
 import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupTargetError } from './backups.js';
+import { BackupSchedules } from './BackupSchedules.jsx';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
 
@@ -1275,6 +1276,9 @@ export default function App() {
                 <div className="page-snap-banner">
                   <SnapshotBanner />
                 </div>
+              )}
+              {page === 'backups' && (
+                <BackupSchedules role={role} machines={(data.vms?.rows || []).map((v) => `${v.ns}/${v.name}`)} onToast={showToast} />
               )}
               {page === 'schedules' && (
                 <div className="page-snap-banner">

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Scheduled backups.** The Backups page and `/api/v1/backup-schedules` create, list and delete Kairon
+  `MachineBackupPolicy` schedules (incremental and full copies to S3; experimental in Kairon). A schedule is refused
+  when the Machine, its node or the named Secret cannot support it. Needs an S3 bucket, a labelled credentials Secret
+  and Kairon's `node.cbtBackup.enabled=true`; changing schedules needs the Admin role. Backups now report their
+  `backup_type` as `incremental` or `synthetic-full` where that applies, not always `full`.
+
 ### Changed
 
 - **VM usage comes from Kairon, and only what Kairon measures (API and CLI behaviour change).** The collector looked

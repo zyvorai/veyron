@@ -158,6 +158,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path == "/api/v1/gitops/sync" || path == "/api/v1/catalog/sync" {
         return ApiRole::Admin;
     }
+    // A backup schedule sends VM disks to whatever S3 endpoint it names.
+    if path.starts_with("/api/v1/backup-schedules") {
+        return ApiRole::Admin;
+    }
     // Quotas and limit ranges decide what a project may run: Admin, like tenants.
     if path.starts_with("/api/v1/quotas") || path.starts_with("/api/v1/limit-ranges") {
         return ApiRole::Admin;
@@ -237,6 +241,22 @@ pub fn query_token_allowed(path: &str, is_ws_upgrade: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn backup_schedules_are_admin_to_change_and_readable_by_all() {
+        let role = |m: Method, p: &str| min_role_for_route(&m, p);
+        assert_eq!(
+            role(Method::POST, "/api/v1/backup-schedules"),
+            ApiRole::Admin
+        );
+        assert_eq!(
+            role(Method::DELETE, "/api/v1/veyron/backup-schedules/ns/x"),
+            ApiRole::Admin
+        );
+        assert_eq!(
+            role(Method::GET, "/api/v1/backup-schedules"),
+            ApiRole::ReadOnly
+        );
+    }
     #[test]
     fn quota_and_limit_range_writes_are_admin_only() {
         for p in [

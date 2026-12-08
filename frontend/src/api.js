@@ -541,6 +541,9 @@ export const api = {
   listStorageClasses: () => request('/api/v1/storage/classes').then(asArray),
   listSnapshots: () => request('/api/v1/snapshots?namespace=all').then(asArray),
   listBackups: () => request('/api/v1/backups?namespace=all').then(asArray),
+  listBackupSchedules: async () => unwrap(await request('/api/v1/backup-schedules?namespace=all')) || {},
+  createBackupSchedule: async (body) =>
+    unwrap(await request('/api/v1/backup-schedules', { method: 'POST', body: JSON.stringify(body) })),
   listNads: (ns = 'all') => request(`/api/v1/network/nads${nsQ(ns)}`).then(asArray),
   listTemplates: () => request('/api/v1/templates').then(asArray),
   vmAction: (ns, name, action) => {
@@ -1657,6 +1660,8 @@ export const destructiveApi = {
     request(`/api/v1/backups/${encodeURIComponent(id)}${ns ? `?namespace=${encodeURIComponent(ns)}` : ''}`, { method: 'DELETE' }),
   restoreBackup: (id, ns = '') =>
     request(`/api/v1/backups/${encodeURIComponent(id)}/restore${ns ? `?namespace=${encodeURIComponent(ns)}` : ''}`, { method: 'POST', body: JSON.stringify({}) }),
+  deleteBackupSchedule: (ns, name) =>
+    request(`/api/v1/backup-schedules/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deletePvc: (ns, name) =>
     request(`/api/v1/storage/pvcs/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   rebootNode: (name) =>

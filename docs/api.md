@@ -132,7 +132,7 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
 | Console | `GET /vms/:ns/:name/vnc`, `/serial` (WebSocket, `write` role, ticket required) |
 | Guests | `GET /vms/:ns/:name/guest/{status,evidence,doctor,fix-plan}`, `/guest-filesystem`, `POST /vms/:ns/:name/guest/patch` |
 | VM disks | `GET /vms/:ns/:name/volumes/status`, `POST …/volumes/{hotplug,hotremove}`, `POST …/storage/data-disk` (+ `/defaults`), `GET …/migrations` |
-| Data | `/snapshots`, `/snapshot-schedules`, `/backups`, `/clones`, `/storage/{usage,pools,orphans}`, `/velero/*`, `/atlas/*` |
+| Data | `/snapshots`, `/snapshot-schedules`, `/backups`, `/backup-schedules`, `/clones`, `/storage/{usage,pools,orphans}`, `/velero/*`, `/atlas/*` |
 | Images | `/images`, `/images/catalog` (upload and publish go through the Kairon image catalog below) |
 | Image catalog (Kairon) | `GET/POST /machine-images`, `DELETE /machine-images/:name`, `PUT /image-store/:name` (raw body upload), `GET /image-store`, `DELETE /image-store/:name` |
 | Imports | `GET/POST /imports`, `GET/DELETE /imports/:ns/:name`, `POST /imports/:ns/:name/retry`, `POST /imports/validate`, `POST /imports/batch`, `POST /imports/csv-to-json` — boot a migrated disk (h2kvm) on Kairon from a URL + SHA-256; see [migrate.md](migrate.md) |
@@ -210,6 +210,33 @@ curl -sk -X POST -H "X-API-Key: $VEYRON_API_KEY" \
 `GET /api/v1/vms` lists the remaining drive names as `cdroms` for Kairon VMs, and the console shows
 an **Eject media** action on VMs that still have one. Removal only: attaching new media to an
 existing VM is not supported.
+
+#### Scheduled backups
+
+`/api/v1/backup-schedules` manages Kairon `MachineBackupPolicy` objects: kairon-controller takes
+incremental and full copies of a Machine's disks to your S3 bucket and applies retention. Kairon
+marks this experimental. It needs:
+
+- an S3-compatible bucket;
+- a Secret in the Machine's namespace with `accessKeyId` and `secretAccessKey` (and, for encryption,
+  one with a 32-byte `key`), labelled `kairon.zyvor.dev/backup-credentials=true`;
+- Kairon installed with `node.cbtBackup.enabled=true`, which Veyron cannot check;
+- a node labelled `kairon.zyvor.dev/cbt=true` (kairon-node sets it) and a Machine that boots from
+  an image.
+
+`GET` returns the schedules and a `prerequisites` object. `POST` and `DELETE` need the Admin role,
+because a schedule sends VM disks to the endpoint it names. Veyron takes Secret names, never
+credentials. Deleting a schedule keeps the backups already taken; nothing prunes them afterwards.
+
+```bash
+curl -sk -X POST -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \
+  "https://$HOST:30151/api/v1/backup-schedules" \
+  -d '{"namespace":"default","vm_name":"web1","every":"1d","full_every":"7d","keep_daily":7,
+       "s3":{"endpoint":"https://s3.example.com","bucket":"vm-backups","credentials_secret":"s3-backup"}}'
+
+curl -sk -X DELETE -H "X-API-Key: $VEYRON_API_KEY" \
+  "https://$HOST:30151/api/v1/backup-schedules/default/web1-backup"
+```
 
 #### Capture a VM as a golden image
 
