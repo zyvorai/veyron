@@ -45,7 +45,8 @@ pub struct QuotaResponse {
 }
 
 /// Machines are not pods: Kubernetes enforces only the object count of a ResourceQuota on them. CPU and memory
-/// are checked by Veyron's tenant admission, which runs on creates and clones made through Veyron.
+/// are checked by Veyron's tenant admission, which runs on creates, clones, resizes, hot-plugs and YAML edits made
+/// through Veyron. Other writers (kubectl, the Kairon dashboard, controllers) are not checked.
 pub fn enforcement_of(
     hard: &std::collections::BTreeMap<String, String>,
     tenant: bool,
@@ -53,9 +54,9 @@ pub fn enforcement_of(
     let count = hard.contains_key("count/machines.kairon.zyvor.dev");
     match (tenant, count) {
         (true, true) => {
-            "VM count by Kubernetes; CPU and memory only on creates and clones through Veyron"
+            "VM count by Kubernetes; CPU and memory only on creates, clones and resizes through Veyron"
         }
-        (true, false) => "CPU and memory only on creates and clones through Veyron",
+        (true, false) => "CPU and memory only on creates, clones and resizes through Veyron",
         (false, true) => "VM count only; CPU and memory are not enforced on VMs",
         (false, false) => "Not enforced on VMs",
     }

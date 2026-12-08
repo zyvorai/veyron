@@ -82,7 +82,7 @@ export function QuotaEditor({ row, onDone }) {
       )}
       <small className="yaml-hint">
         {row.tenant
-          ? 'CPU and memory are checked when a VM is created or cloned through Veyron. kubectl, the Kairon dashboard and later resizes are not checked; a Kairon MachineQuota covers those.'
+          ? 'CPU, memory and GPU are checked when a VM is created, cloned or resized (including hot-plug and YAML edits) through Veyron. kubectl and the Kairon dashboard are not checked; a Kairon MachineQuota covers those.'
           : 'This is not a Veyron tenant: Kubernetes enforces the VM count only. Nothing enforces these CPU and memory limits on VMs; use a Kairon MachineQuota for that.'}
       </small>
       {FIELDS.map((f) => (

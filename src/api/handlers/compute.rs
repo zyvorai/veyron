@@ -89,7 +89,14 @@ async fn hotplug_vm(
             })),
         )
             .into_response(),
-        Err(e) => (StatusCode::BAD_GATEWAY, format!("hotplug failed: {e}")).into_response(),
+        Err(e) => {
+            let status = if e.is::<crate::api::tenant_admission::QuotaExceeded>() {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            (status, format!("hotplug failed: {e}")).into_response()
+        }
     }
 }
 

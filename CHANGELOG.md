@@ -25,6 +25,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Tenant quotas now apply to resizes.** CPU, memory and GPU were checked only on create and clone. Resize,
+  hot-plug (API, console, copilot plans, CLI) and YAML edits that grow a VM in a tenant namespace are now checked
+  too and answer 409 when over budget. `kubectl` and other writers outside Veyron are still not covered.
 - **Forecasts, heatmap and health scores no longer show made-up numbers (API behaviour change).** Forecasting returns
   current figures only (`predicted_value`, `confidence`, `trend`, `estimated_breach` are `null`). The heatmap uses
   metrics-server node usage; disk and network are `null`. `health_score` on the home and fleet-health APIs is `null`,

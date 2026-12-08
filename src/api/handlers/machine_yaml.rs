@@ -219,6 +219,15 @@ mod routes {
         }
     }
 
+    fn admission_err(e: &anyhow::Error) -> Response {
+        let code = if e.is::<crate::api::tenant_admission::QuotaExceeded>() {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::BAD_GATEWAY
+        };
+        err(code, format!("{e:#}"))
+    }
+
     // The Err is the ready-to-send HTTP response; boxing it would only add noise at the call sites.
     #[allow(clippy::result_large_err)]
     async fn api_for(state: &SharedState, ns: &str, name: &str) -> Result<Api<Machine>, Response> {
@@ -334,7 +343,18 @@ mod routes {
             return kube_err(e);
         }
         let changes_json: Vec<Value> = diff.iter().map(Change::to_json).collect();
+        // An edit that grows a tenant VM needs budget, like a resize.
+        let kube = state.read().await.kube_client.clone();
+        let mut target = machine.clone();
+        target.metadata.namespace = Some(ns.clone());
+        let mut current = live.clone();
+        current.metadata.namespace = Some(ns.clone());
         if body.dry_run {
+            if let Err(e) =
+                crate::api::tenant_admission::check_resize(&kube, &current, &target).await
+            {
+                return admission_err(&e);
+            }
             return Json(json!({
                 "valid": true, "applied": false, "dry_run": true,
                 "changes": changes_json, "ignored": ignored,
@@ -342,7 +362,16 @@ mod routes {
             }))
             .into_response();
         }
-        match api.replace(&name, &PostParams::default(), &machine).await {
+        let hold =
+            match crate::api::tenant_admission::reserve_resize(&kube, &current, &target).await {
+                Ok(hold) => hold,
+                Err(e) => return admission_err(&e),
+            };
+        let replaced = api.replace(&name, &PostParams::default(), &machine).await;
+        if let Some(hold) = hold {
+            hold.release().await;
+        }
+        match replaced {
             Ok(m) => Json(json!({
                 "valid": true, "applied": true, "dry_run": false,
                 "changes": changes_json, "ignored": ignored,

@@ -102,7 +102,10 @@ permissions for reconciliation. `gpu_quota` defaults to
 zero. Existing tenant quotas must include `requests.nvidia.com/gpu` and the selected
 backend's count key before creates proceed.
 
-Admission runs on creates and clones made through Veyron. It reads the namespace label `veyron.io/tenant`, quota, VM inventory and
+Admission runs on creates, clones, CPU/memory resizes (hot-plug and cold) and YAML edits that change
+`spec.resources` or `spec.deviceClaims`, when made through Veyron. A resize is checked only for what grows,
+so shrinking is always allowed; the target size is held in the ledger while the Machine is patched. Changing
+the instance type of a tenant VM through the YAML editor is refused. It reads the namespace label `veyron.io/tenant`, quota, VM inventory and
 pending ledger. It reserves capacity with ConfigMap resourceVersion CAS, so API
 replicas cannot simultaneously reserve the same remaining budget. Reservations
 are retained after a failed/ambiguous create; they are removed only when a later
@@ -117,7 +120,8 @@ instancetype sizing and unclassified host devices are rejected in managed
 namespaces. Pod resource overhead and storage size are not included in this
 VM admission budget. Kubernetes ResourceQuota still governs Pods and VM counts.
 No cluster admission webhook is installed; direct Kubernetes/CLI/operator creates
-and later hotplug/patches can bypass this Veyron budget. Use namespace RBAC and
+and patches can bypass this Veyron budget, as can Veyron features that create Machines
+by other routes (forks, agent sessions, restores into new Machines). Use namespace RBAC and
 external admission policies when quota enforcement across all writers is needed.
 
 ## Manual review

@@ -60,6 +60,15 @@ async fn kairon_client(state: &SharedState) -> Result<kube::Client, Response> {
     Ok(state.read().await.kube_client.client())
 }
 
+/// A tenant budget refusal is a conflict the user can act on; anything else is upstream.
+fn admission_status(e: &anyhow::Error) -> StatusCode {
+    if e.is::<crate::api::tenant_admission::QuotaExceeded>() {
+        StatusCode::CONFLICT
+    } else {
+        StatusCode::BAD_GATEWAY
+    }
+}
+
 fn ns_ok(ns: &str) -> Result<(), Response> {
     if rz::valid_dns_label(ns) {
         Ok(())
@@ -149,34 +158,33 @@ async fn resize_vm(
         ));
     }
 
-    let result: Result<(), String> = match (plan.mode, plan.needs_power_cycle) {
+    // A cold resize asks for budget before it stops anything. Hot resizes ask inside hotplug.
+    let hold = if plan.mode == ResizeMode::Cold {
+        let mut target = m.clone();
+        target.metadata.namespace = Some(ns.clone());
+        target.spec.resources.cpu = plan.cpus.to_string();
+        target.spec.resources.memory = plan.memory.clone();
+        match crate::api::tenant_admission::reserve_resize(&kube, &m, &target).await {
+            Ok(hold) => hold,
+            Err(e) => return err(admission_status(&e), format!("{e:#}")),
+        }
+    } else {
+        None
+    };
+
+    let result: Result<(), (StatusCode, String)> = match (plan.mode, plan.needs_power_cycle) {
         (ResizeMode::Hot, _) => backend
             .hotplug(&ns, &name, b.cpus, b.memory.as_deref())
             .await
-            .map_err(|e| format!("{e:#}")),
-        (ResizeMode::Cold, false) => patch_resources(&machines, &name, &plan).await,
-        (ResizeMode::Cold, true) => {
-            // kairon-controller treats a spec.resources change on a running Machine as a
-            // hot-plug (and refuses shrinks), so power off first and only then patch.
-            if let Err(e) = backend.stop(&ns, &name).await {
-                return err(StatusCode::BAD_GATEWAY, format!("stopping: {e:#}"));
-            }
-            if !wait_stopped(&machines, &name).await {
-                return err(
-                    StatusCode::GATEWAY_TIMEOUT,
-                    "the Machine did not reach a stopped state in time; nothing was resized \
-                     (it was asked to stop, start it again if needed)",
-                );
-            }
-            match patch_resources(&machines, &name, &plan).await {
-                Ok(()) => backend
-                    .start(&ns, &name)
-                    .await
-                    .map_err(|e| format!("resized, but starting failed: {e:#}")),
-                Err(e) => Err(e),
-            }
-        }
+            .map_err(|e| (admission_status(&e), format!("{e:#}"))),
+        (ResizeMode::Cold, false) => patch_resources(&machines, &name, &plan)
+            .await
+            .map_err(|e| (StatusCode::BAD_GATEWAY, e)),
+        (ResizeMode::Cold, true) => cold_resize(&backend, &machines, &ns, &name, &plan).await,
     };
+    if let Some(hold) = hold {
+        hold.release().await;
+    }
     match result {
         Ok(()) => Json(json!({
             "ok": true,
@@ -189,8 +197,39 @@ async fn resize_vm(
             "notes": notes,
         }))
         .into_response(),
-        Err(e) => err(StatusCode::BAD_GATEWAY, e),
+        Err((status, e)) => err(status, e),
     }
+}
+
+/// kairon-controller treats a spec.resources change on a running Machine as a hot-plug (and
+/// refuses shrinks), so power off first and only then patch.
+async fn cold_resize(
+    backend: &crate::api::vm_backend::VmBackend,
+    machines: &Api<Machine>,
+    ns: &str,
+    name: &str,
+    plan: &rz::ResizePlan,
+) -> Result<(), (StatusCode, String)> {
+    let upstream = |e: String| (StatusCode::BAD_GATEWAY, e);
+    backend
+        .stop(ns, name)
+        .await
+        .map_err(|e| upstream(format!("stopping: {e:#}")))?;
+    if !wait_stopped(machines, name).await {
+        return Err((
+            StatusCode::GATEWAY_TIMEOUT,
+            "the Machine did not reach a stopped state in time; nothing was resized \
+             (it was asked to stop, start it again if needed)"
+                .into(),
+        ));
+    }
+    patch_resources(machines, name, plan)
+        .await
+        .map_err(upstream)?;
+    backend
+        .start(ns, name)
+        .await
+        .map_err(|e| upstream(format!("resized, but starting failed: {e:#}")))
 }
 
 async fn patch_resources(
