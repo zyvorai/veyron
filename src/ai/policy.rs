@@ -570,7 +570,7 @@ async fn draft_llm(backend: &OpenAiBackend, text: &str) -> anyhow::Result<(Value
         .map(|(n, d)| format!("{n} ({d})"))
         .collect();
     let system = format!(
-        "You write VeyronPolicy guardrails for KubeVirt VMs. Each rule is a CEL expression that is TRUE when \
+        "You write VeyronPolicy guardrails for virtual machines run by Kairon. Each rule is a CEL expression that is TRUE when \
          the VM is compliant. Use only these variables:\n{}\n\
          Numbers compare across int/uint/double. A missing map key is an error, so guard label lookups: \
          `'team' in labels && labels['team'] != ''`. Scope with a Kubernetes label selector when the sentence names \

@@ -133,7 +133,7 @@ pub async fn evaluate_detections(client: &KubeClient, scope: &str) -> Vec<SocDet
                     "high",
                     "RDP exposed via NodePort",
                     &format!(
-                        "KubeVirt RDP NodePort Service `{}` exposes desktop remotely",
+                        "RDP NodePort Service `{}` exposes desktop remotely",
                         veyron_rdp_service_name(name)
                     ),
                     &format!("{ns}/{name}"),

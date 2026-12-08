@@ -108,9 +108,7 @@ pub async fn network_lens(client: &KubeClient, namespace: &str, name: &str) -> C
                 );
             }
         }
-        Ok(None) => r
-            .evidence
-            .push("No SSH expose Service (vm.kubevirt.io/name)".into()),
+        Ok(None) => r.evidence.push("No SSH expose Service".into()),
         Err(e) => r.evidence.push(format!("SSH expose lookup: {e}")),
     }
 
@@ -130,7 +128,7 @@ pub async fn network_lens(client: &KubeClient, namespace: &str, name: &str) -> C
     }
 
     if let Ok(Some(ip)) = client.get_vm_ip(namespace, name).await {
-        r.evidence.push(format!("Guest IP (VMI): {ip}"));
+        r.evidence.push(format!("Guest IP: {ip}"));
     }
 
     let allow_inet = vm

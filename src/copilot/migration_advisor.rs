@@ -84,7 +84,7 @@ pub async fn migration_advisor(client: &KubeClient, scope: &str) -> CopilotRespo
 
     if failed > 0 {
         r.recommendations.push(
-            "Check virt-launcher logs and ensure migration network bandwidth is sufficient.".into(),
+            "Check the machine's events and the migration status and ensure migration network bandwidth is sufficient.".into(),
         );
     }
     if active > 0 {
