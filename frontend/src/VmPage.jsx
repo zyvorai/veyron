@@ -1,7 +1,7 @@
 // One virtual machine on its own page (`#/vm/<namespace>/<name>[/<tab>]`).
 import { ChevronLeft, Sparkles } from 'lucide-react';
 import { Status } from './status.jsx';
-import { ActionBar, ITabs, Vitals, VmTab, useVmLive, vmTabNames } from './Inspector.jsx';
+import { ActionBar, ITabs, Vitals, VmTab, useVmLive, vmTabNames, StartingNote } from './Inspector.jsx';
 import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
 import { controlFlag } from './attention.js';
 import './vm-page.css';
@@ -51,6 +51,7 @@ export function VmPage({ route, res, row, role, loaded, loadError, onRetry, onTa
       </header>
       {loadError && <div className="ops-err" role="alert">Couldn’t refresh: {loadError}</div>}
       <RemedyPanel kind={res.kind} row={row} vms={res.rows} onChanged={onChanged} />
+      <StartingNote row={row} />
       <ErrorHelp message={opError} ns={row.ns} name={row.name} onChanged={onChanged} />
       <Vitals row={row} live={live} />
       <ITabs names={names} tab={tab} onPick={onTab} />

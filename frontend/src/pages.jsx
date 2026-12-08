@@ -14,6 +14,8 @@ import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
 import { HOT_PCT, hotHosts, overviewProblems } from './overview.js';
 import { ProblemList } from './ProblemList.jsx';
 import { preferredTemplate, sshKeyError } from './access.js';
+import { hostRoom, sizeFit } from './capacity.js';
+import { loginChoice } from './loginChoice.js';
 import { PasswordHelp } from './PasswordHelp.jsx';
 import { LogsPanel } from './LogsPanel.jsx';
 
@@ -642,6 +644,11 @@ const SIZES = [
 ];
 const FAMILY_ALIASES = /^(ubuntu|debian|fedora|centos|almalinux|rocky|opensuse|windows)$/;
 
+function FitTag({ level }) {
+  if (level === 'ok') return null;
+  return <small className="size-fit">{level === 'never' ? 'Too big for any host' : 'No room right now'}</small>;
+}
+
 /** Under the name field: why the name cannot be used, and a one-click fix. */
 export function NameProblem({ error, fix, onFix }) {
   if (!error) return null;
@@ -680,7 +687,20 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const [iso, setIso] = useState('');
   const [installSize, setInstallSize] = useState('60Gi');
   const [sshKey, setSshKey] = useState('');
-  const keyError = sshKeyError(sshKey);
+  // What the "no one can log in" box was ticked for; another image or boot source asks again.
+  const [ackFor, setAckFor] = useState('');
+  // Host room for the size warnings; stays empty when the user may not list hosts.
+  const [room, setRoom] = useState([]);
+  useEffect(() => {
+    if (!isVm) return undefined;
+    let live = true;
+    Promise.all([api.listNodes(), api.listVms()])
+      .then(([nodes, vms]) => live && setRoom(hostRoom(nodes, vms)))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [isVm]);
   // Image sheet: upload a file, or import a migrated disk by URL.
   const [mode, setMode] = useState('upload');
   const [file, setFile] = useState(null);
@@ -715,6 +735,12 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const isoImages = (catalog || []).filter((m) => m.kind === 'iso' && !m.deprecated);
   const preset = SIZES.find((s) => s.id === sizeId);
   const o = osInfo(template);
+  const login = loginChoice({ family: o.family, boot, hasKey: Boolean(sshKey.trim()) });
+  const keyError = login.method === 'key' ? sshKeyError(sshKey) : '';
+  const ackKey = `${template}|${boot}|${catalogImage}`;
+  const acked = !login.ack || ackFor === ackKey;
+  const picked = chosenType || preset;
+  const fit = sizeFit(room, picked.cpus, picked.memory);
   const [suffix] = useState(() => Math.random().toString(36).slice(2, 6));
   const suggested = `${o.family}-${suffix}`;
   const finalName = name || (isVm ? suggested : '');
@@ -732,7 +758,8 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
     progress === null &&
     (!isImport || (/^https?:\/\//.test(url.trim()) && /^(sha256:)?[0-9a-fA-F]{64}$/.test(sha256.trim()))) &&
     (!isUpload || !!file) &&
-    (!isVm || (!!template && (boot !== 'catalog' || !!catalogImage) && (boot !== 'iso' || !!iso)));
+    (!isVm ||
+      (!!template && (boot !== 'catalog' || !!catalogImage) && (boot !== 'iso' || !!iso) && !keyError && acked && fit.level !== 'never'));
   const pickFile = (f) => {
     setFile(f);
     if (!f) return;
@@ -754,7 +781,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
         sha256,
         format,
         cidr,
-        ...(isVm ? { ...(chosenType ? { instanceType } : { cpus: preset.cpus, memory: preset.memory }), boot, catalogImage, iso, sshKey } : {}),
+        ...(isVm ? { ...(chosenType ? { instanceType } : { cpus: preset.cpus, memory: preset.memory }), boot, catalogImage, iso, sshKey: login.method === 'key' ? sshKey : '' } : {}),
         ...(isImage ? { mode: isUpload ? 'upload' : 'import', file, imgKind, os: imgOs, onProgress: setProgress } : {}),
       });
     } finally {
@@ -881,43 +908,62 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 <span>2</span> Pick a size
               </h3>
               <div className="size-pick">
-                {SIZES.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className="size-opt"
-                    aria-pressed={!chosenType && sizeId === s.id}
-                    onClick={() => {
-                      setSizeId(s.id);
-                      setInstanceType('');
-                    }}
-                  >
-                    <b>{s.id}</b>
-                    <span>{s.label}</span>
-                    <small>{s.note}</small>
-                  </button>
-                ))}
+                {SIZES.map((s) => {
+                  const f = sizeFit(room, s.cpus, s.memory);
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className="size-opt"
+                      aria-pressed={!chosenType && sizeId === s.id}
+                      disabled={f.level === 'never'}
+                      title={f.why || undefined}
+                      onClick={() => {
+                        setSizeId(s.id);
+                        setInstanceType('');
+                      }}
+                    >
+                      <b>{s.id}</b>
+                      <span>{s.label}</span>
+                      <small>{s.note}</small>
+                      <FitTag level={f.level} />
+                    </button>
+                  );
+                })}
               </div>
               {typeSeries.map((g) => (
                 <div key={g.id} className="size-series">
                   <small className="ops-hint">{g.label}</small>
                   <div className="size-pick">
-                    {g.items.map((t) => (
-                      <button
-                        key={t.name}
-                        type="button"
-                        className="size-opt"
-                        aria-pressed={instanceType === t.name}
-                        title={t.installed ? t.name : `${t.name} (installed on first use)`}
-                        onClick={() => setInstanceType(instanceType === t.name ? '' : t.name)}
-                      >
-                        <b>{t.name.includes('.') ? t.name.split('.')[1] : t.name}</b>
-                        <small>{sizeNote(t.cpus, t.memory)}</small>
-                      </button>
-                    ))}
+                    {g.items.map((t) => {
+                      const f = sizeFit(room, t.cpus, t.memory);
+                      return (
+                        <button
+                          key={t.name}
+                          type="button"
+                          className="size-opt"
+                          aria-pressed={instanceType === t.name}
+                          disabled={f.level === 'never'}
+                          title={f.why || (t.installed ? t.name : `${t.name} (installed on first use)`)}
+                          onClick={() => setInstanceType(instanceType === t.name ? '' : t.name)}
+                        >
+                          <b>{t.name.includes('.') ? t.name.split('.')[1] : t.name}</b>
+                          <small>{sizeNote(t.cpus, t.memory)}</small>
+                          <FitTag level={f.level} />
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
+
+              {fit.why && (
+                <p className="ops-hint create-key-err" role={fit.level === 'never' ? 'alert' : 'status'}>
+                  {fit.why}
+                  {fit.level === 'never' ? ' Pick a smaller size.' : ''}
+                </p>
+              )}
+              {room.length > 0 && <p className="ops-hint">Greyed sizes are larger than any host can give one machine.</p>}
 
               <h3 className="create-step">
                 <span>3</span> Name it
@@ -927,7 +973,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 value={name}
                 autoFocus
                 onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && canCreate && !keyError && submit()}
+                onKeyDown={(e) => e.key === 'Enter' && canCreate && submit()}
                 placeholder={suggested}
                 aria-label="Machine name"
                 aria-invalid={Boolean(nameError)}
@@ -938,22 +984,33 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
               <NameProblem error={nameError} fix={nameFix} onFix={() => setName(nameFix)} />
 
               <h3 className="create-step">
-                <span>4</span> How will you log in? <small className="create-optional">Optional</small>
+                <span>4</span> How will you log in?
               </h3>
-              <textarea
-                className="create-key"
-                rows={3}
-                value={sshKey}
-                onChange={(e) => setSshKey(e.target.value)}
-                placeholder="Paste an SSH public key: ssh-ed25519 AAAA… you@host"
-                spellCheck={false}
-                aria-label="SSH public key"
-                aria-invalid={Boolean(keyError)}
-                aria-describedby="create-key-hint"
-              />
+              {login.method === 'key' && (
+                <textarea
+                  className="create-key"
+                  rows={3}
+                  value={sshKey}
+                  onChange={(e) => {
+                    setSshKey(e.target.value);
+                    setAckFor('');
+                  }}
+                  placeholder="Paste an SSH public key: ssh-ed25519 AAAA… you@host"
+                  spellCheck={false}
+                  aria-label="SSH public key"
+                  aria-invalid={Boolean(keyError)}
+                  aria-describedby="create-key-hint"
+                />
+              )}
               <p id="create-key-hint" className={`ops-hint${keyError ? ' create-key-err' : ''}`} role={keyError ? 'alert' : undefined}>
-                {keyError || 'Cloud images have no password. A key lets you ssh in as the image’s default user; leave it empty to use the console only.'}
+                {keyError || login.hint}
               </p>
+              {login.ack && (
+                <label className="create-ack">
+                  <input type="checkbox" checked={ackFor === ackKey} onChange={(e) => setAckFor(e.target.checked ? ackKey : '')} />
+                  <span>{login.ack}</span>
+                </label>
+              )}
             </div>
             <aside className="create-summary">
               <OsBadge name={template} size={64} />
@@ -973,14 +1030,15 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                   </>
                 )}
                 <dt>Login</dt>
-                <dd>{sshKey.trim() && !keyError ? 'SSH key' : 'Console only'}</dd>
+                <dd>{keyError ? '—' : login.summary}</dd>
                 <dt>Starts</dt>
                 <dd>Immediately</dd>
               </dl>
               <SnapshotCreateNotice />
-              <button className="btn primary create-go" disabled={!canCreate || Boolean(keyError)} onClick={submit}>
+              <button className="btn primary create-go" disabled={!canCreate} onClick={submit}>
                 Create machine
               </button>
+              {!acked && <p className="ops-hint">Add an SSH key, or tick the box under “How will you log in?”.</p>}
             </aside>
           </div>
         ) : (

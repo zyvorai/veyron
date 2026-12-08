@@ -658,3 +658,7 @@
 .create-key:focus { outline: none; border-color: var(--apple-blue); box-shadow: var(--focus-ring); }
 .create-key[aria-invalid="true"] { border-color: var(--warning-border); }
 .create-key-err { color: var(--warning-text); }
+.create-ack { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text-primary); }
+.create-ack input { margin-top: 2px; }
+.vy .size-opt:disabled { opacity: 0.45; cursor: not-allowed; }
+.size-opt small.size-fit { color: var(--warning-text); }
