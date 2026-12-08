@@ -20,7 +20,14 @@ use super::namespace_scope::{self, DashboardNamespaceQuery};
 pub struct MetricsResponse {
     pub vm_name: String,
     pub cpu_usage_percent: f64,
-    pub memory_usage_percent: f64,
+    /// Share of its memory the guest is using. Null for Kairon Machines: nothing they report is a current guest-side
+    /// reading, and `host_memory_bytes` must not stand in for one.
+    pub memory_usage_percent: Option<f64>,
+    /// Memory the host holds for the VM (Kairon `status.resourceUsage.memoryBytes`, the cgroup's `memory.current`):
+    /// guest pages plus hypervisor overhead and page cache, so it can exceed `memory_size_bytes`.
+    pub host_memory_bytes: Option<u64>,
+    /// Memory the VM is configured with.
+    pub memory_size_bytes: Option<u64>,
     pub disk_read_bytes: u64,
     pub disk_write_bytes: u64,
     pub network_rx_bytes: u64,
@@ -203,32 +210,30 @@ async fn get_vm_metrics(
     Json(detail.as_ref().and_then(|d| machine_usage(&vm, d)))
 }
 
-/// CPU and memory percentages from a Kairon Machine's `status.resourceUsage` and its requested memory, or None when
-/// the node has not reported usage yet. Network rates are not sampled for Machines and stay zero.
+/// CPU percentage and host memory from a Kairon Machine's `status.resourceUsage`, or None when the node has not
+/// reported usage yet. Network rates are not sampled for Machines and stay zero.
 fn machine_usage(vm: &str, machine: &serde_json::Value) -> Option<MetricsResponse> {
     let usage = machine
         .pointer("/status/resourceUsage")
         .filter(|u| u.is_object())?;
-    let used = usage
+    let host = usage
         .get("memoryBytes")
         .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let total = machine
+        .filter(|b| *b > 0);
+    let size = machine
         .pointer("/info/memory")
         .and_then(|v| v.as_str())
         .map(crate::utils::parse_memory_bytes)
-        .unwrap_or(0);
+        .filter(|b| *b > 0);
     Some(MetricsResponse {
         vm_name: vm.to_string(),
         cpu_usage_percent: usage
             .get("cpuPercent")
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0),
-        memory_usage_percent: if total > 0 {
-            (used as f64 / total as f64 * 100.0).min(100.0)
-        } else {
-            0.0
-        },
+        memory_usage_percent: None,
+        host_memory_bytes: host,
+        memory_size_bytes: size,
         disk_read_bytes: usage
             .get("diskReadBytes")
             .and_then(|v| v.as_u64())
@@ -320,15 +325,31 @@ mod machine_usage_tests {
     use super::machine_usage;
 
     #[test]
-    fn usage_becomes_percentages() {
+    fn usage_reports_cpu_and_host_memory() {
         let m = serde_json::json!({
             "info": {"memory": "2Gi"},
             "status": {"resourceUsage": {"cpuPercent": 12.5, "memoryBytes": 1073741824u64, "diskReadBytes": 5, "diskWriteBytes": 7}}
         });
         let u = machine_usage("vm", &m).expect("usage");
         assert_eq!(u.cpu_usage_percent, 12.5);
-        assert_eq!(u.memory_usage_percent, 50.0);
+        assert_eq!(u.host_memory_bytes, Some(1 << 30));
+        assert_eq!(u.memory_size_bytes, Some(2 << 30));
         assert_eq!(u.disk_write_bytes, 7);
+    }
+
+    /// A fresh idle 1 GiB VM whose cgroup held 1664 MB (guest pages, overhead, page cache) used to read "100%".
+    #[test]
+    fn host_footprint_above_guest_size_is_not_a_guest_percentage() {
+        let m = serde_json::json!({
+            "info": {"memory": "1Gi"},
+            "status": {"resourceUsage": {"memoryBytes": 1664u64 << 20}}
+        });
+        let u = machine_usage("vm", &m).expect("usage");
+        assert_eq!(u.memory_usage_percent, None);
+        assert_eq!(u.host_memory_bytes, Some(1664 << 20));
+        assert!(u.host_memory_bytes > u.memory_size_bytes);
+        let json = serde_json::to_value(&u).expect("json");
+        assert!(json["memory_usage_percent"].is_null());
     }
 
     #[test]
