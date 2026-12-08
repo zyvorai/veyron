@@ -3,7 +3,7 @@ import { accessCloudInit, sshForwardHint } from './access.js';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { sizeFields } from './instanceTypes.js';
 import {
-  Search, Plus, List, LayoutGrid, Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
+  Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
 } from 'lucide-react';
 import {
   api, getToken, clearSession, getAuthUser, UNAUTHORIZED_EVENT, unwrap, mapNode,
@@ -14,7 +14,7 @@ import {
 } from './powerOps.js';
 import { eligibleTargets, noTargetMessage, followMigration } from './migration.js';
 import { readThemePref, writeThemePref, nextTheme, resolveTheme, systemPrefersDark, applyTheme } from './theme.js';
-import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb, pageGroup } from './resources.js';
+import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb } from './resources.js';
 import { useResources } from './useResources.js';
 import { createBody, scheduleAction } from './snapshotSchedules.js';
 import { Table } from './Table.jsx';
@@ -60,7 +60,8 @@ import { CommandPalette } from './CommandPalette.jsx';
 import { canAct, canMutate, normRole } from './roles.js';
 import { InvestigationStrip } from './InvestigationStrip.jsx';
 import { Assistant } from './Assistant.jsx';
-import { EmptyArt, OsBadge, Reveal } from './story.jsx';
+import { OsBadge } from './story.jsx';
+import { ListToolbar, ListSummary, ListEmpty, emptyHint } from './ListChrome.jsx';
 import { useFocusTrap } from './a11y.js';
 import { askConfirm, askText, askForm, notice, DialogProvider } from './Dialogs.jsx';
 import { SnapshotBanner, ScheduleNote } from './SnapshotBanner.jsx';
@@ -1161,73 +1162,37 @@ export default function App() {
           />
         ) : res ? (
           <div className="res-page">
-            <div className="localnav">
-              <div className="localnav-inner">
-                <h1 className="localnav-title">
-                  {res.I && <res.I size={18} strokeWidth={1.9} />}
-                  {pageLabel(page)}
-                </h1>
-                <label className="tsearch">
-                  <Search size={14} />
-                  <input value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder={`Search ${res.l.toLowerCase()}`} />
-                  {qInput && (
-                    <button type="button" onClick={() => { setQInput(''); setQ(''); }} aria-label="Clear search">
-                      <X size={13} />
-                    </button>
-                  )}
-                </label>
-                <div className="seg">
-                  <button className="tb" aria-pressed={view === 'list'} onClick={() => setView('list')} aria-label="List view">
-                    <List size={15} />
-                  </button>
-                  <button className="tb" aria-pressed={view === 'grid'} onClick={() => setView('grid')} aria-label="Grid view">
-                    <LayoutGrid size={15} />
-                  </button>
-                </div>
-                {page === 'pods' && (
-                  <button
-                    className="btn sm secondary"
-                    aria-pressed={includeCompleted}
-                    onClick={() => setIncludeCompleted(!includeCompleted)}
-                    title="Completed and failed pods are hidden by default"
-                  >
-                    {includeCompleted ? 'Hide completed' : 'Include completed'}
-                  </button>
-                )}
-                <button className="tb" onClick={() => load()} title="Refresh" aria-label="Refresh">
-                  <RefreshCw size={15} className={loading ? 'spin' : ''} />
+            <ListToolbar
+              title={pageLabel(page)}
+              Icon={res.I}
+              search={`Search ${res.l.toLowerCase()}`}
+              query={qInput}
+              onQuery={(v) => { setQInput(v); if (!v) setQ(''); }}
+              view={view}
+              onView={setView}
+              extra={page === 'pods' && (
+                <button
+                  className="btn sm secondary"
+                  aria-pressed={includeCompleted}
+                  onClick={() => setIncludeCompleted(!includeCompleted)}
+                  title="Completed and failed pods are hidden by default"
+                >
+                  {includeCompleted ? 'Hide completed' : 'Include completed'}
                 </button>
-                {canMutate(role) && res.canCreate && (
-                  <button className="btn primary sm" onClick={onNew}>
-                    <Plus size={14} />
-                    New
-                  </button>
-                )}
-              </div>
-            </div>
+              )}
+              onRefresh={() => load()}
+              busy={loading}
+              onNew={canMutate(role) && res.canCreate ? onNew : undefined}
+            />
 
             <div className="list">
-              <Reveal className="res-hero">
-                <p className="kicker">{pageGroup(page) || res.kind}</p>
-                <h2>{pageLabel(page)}.</h2>
-                <p className="res-lede">{pageBlurb(page)}</p>
-                {!atlasOff && (
-                <div className="res-metrics">
-                  {metrics.map(([n, label, warn]) => (
-                    <div key={label} data-warn={(warn && n > 0) || undefined}>
-                      <b>{loaded(page) ? n.toLocaleString() : '—'}</b>
-                      <span>{label}</span>
-                    </div>
-                  ))}
-                  {q && (
-                    <div>
-                      <b>{rows.length}</b>
-                      <span>match “{q}”</span>
-                    </div>
-                  )}
-                </div>
-                )}
-              </Reveal>
+              <ListSummary
+                blurb={pageBlurb(page)}
+                metrics={atlasOff ? [] : metrics}
+                loaded={loaded(page)}
+                query={atlasOff ? '' : q}
+                matches={rows.length}
+              />
 
               {errors[page] && (
                 <div className="load-error" role="alert">
@@ -1255,41 +1220,14 @@ export default function App() {
 
               {rows.length === 0 ? (
                 errors[page] && !loaded(page) ? null : (
-                <div className="empty">
-                  <div>
-                    <EmptyArt tone={tone} />
-                    <b>
-                      {!loaded(page)
-                        ? 'Loading…'
-                        : q
-                          ? 'Nothing matches.'
-                          : atlasOff
-                            ? 'Atlas isn’t connected.'
-                            : res.empty || `No ${res.l.toLowerCase()} yet.`}
-                    </b>
-                    <p className="lede">
-                      {!loaded(page)
-                        ? 'Fetching live data from your cluster.'
-                        : q
-                          ? 'Try a different search, or clear it.'
-                          : atlasOff
-                            ? 'Set VEYRON_ATLAS_URL (and VEYRON_ATLAS_TOKEN if Atlas requires auth) on the Veyron deployment to enable Ceph snapshots and off-cluster backups.'
-                            : page === 'pods' && !includeCompleted
-                              ? 'Completed pods are hidden. Use “Include completed” to show them.'
-                              : page === 'vms'
-                            ? 'Create a machine from a current OS template. It takes about a minute.'
-                            : res.emptyHint || pageBlurb(page)}
-                    </p>
-                    {loaded(page) && !q && canMutate(role) && res.canCreate && (
-                      <div className="acts">
-                        <button className="pill" onClick={onNew}>
-                          <Plus size={16} />
-                          {page === 'vms' ? 'Create a machine' : page === 'backups' ? 'Back up a machine' : `New ${res.kind}`}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
+                  <ListEmpty
+                    tone={tone}
+                    title={!loaded(page) ? 'Loading…' : q ? 'Nothing matches.' : atlasOff ? 'Atlas isn’t connected.' : res.empty || `No ${res.l.toLowerCase()} yet.`}
+                    hint={emptyHint({
+                      loaded: loaded(page), query: q, atlasOff, page, includeCompleted,
+                      own: res.emptyHint, canNew: canMutate(role) && !!res.canCreate,
+                    })}
+                  />
                 )
               ) : view === 'grid' ? (
                 <div className="grid">

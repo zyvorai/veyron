@@ -11,7 +11,6 @@ html[data-theme="light"] { background: #fff; }
 body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"; }
 
 /* —— Display type: large, light, tight —— */
-.res-hero h2,
 .apple-chapter h2,
 .story .apple-chapter h2,
 .specs b,
@@ -26,7 +25,7 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
 .pulse-value small, .specs b small { font-weight: 300; }
 .localnav-title { font-weight: 500; letter-spacing: -0.015em; }
 .gn-mega-label, .gn-sheet button, .tile b, .apple-tile b { font-weight: 500; }
-.apple-chapter .kicker, .res-hero .kicker { letter-spacing: 0.08em; text-transform: uppercase; font-size: 11.5px; font-weight: 600; }
+.apple-chapter .kicker { letter-spacing: 0.08em; text-transform: uppercase; font-size: 11.5px; font-weight: 600; }
 .eyebrow, .sw-eyebrow, .login-shell .eyebrow { letter-spacing: 0.12em; font-weight: 600; }
 
 /* —— Frosted shell —— */
@@ -191,4 +190,4 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
 .snap-banner-acts small { color: var(--ink-3); }
 .snap-create-note { display: block; margin: 8px 0; }
 .snap-reason { color: var(--warning-text); font-size: 12px; }
-.page-snap-banner { margin: 0 32px 16px; }
+.page-snap-banner { margin: 0 0 4px; }
