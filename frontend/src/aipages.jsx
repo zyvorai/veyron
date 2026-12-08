@@ -569,6 +569,8 @@ export function SandboxesPage({ user, showToast }) {
       s.reload();
     } catch (e) {
       showToast(e.message || String(e), true);
+      // A sandbox that failed to start stays listed, with the reason.
+      s.reload();
     } finally {
       setCreating(false);
     }
@@ -590,6 +592,7 @@ export function SandboxesPage({ user, showToast }) {
     id: x.id,
     name: x.id,
     status: x.status,
+    why: x.message || '—',
     owner: x.owner,
     backend: BACKEND_LABEL[x.backend] || x.backend,
     vm: x.vm ? `${x.namespace}/${x.vm}` : '—',
@@ -673,6 +676,7 @@ export function SandboxesPage({ user, showToast }) {
           cols={[
             ['name', 'Sandbox', 'm'],
             ['status', 'Status', 'st'],
+            ...(items.some((x) => x.message) ? [['why', 'Why']] : []),
             ['owner', 'Owner'],
             ['backend', 'Backend'],
             ['vm', 'VM', 'm'],
