@@ -48,6 +48,7 @@ import {
 } from './networkAccess.js';
 import { statText } from './loadingState.js';
 import './network-access.css';
+import { useIsAdmin } from './roles.js';
 
 const errText = (e) => (e?.status === 501 ? 'Network access policy needs the Kairon backend.' : e?.message || String(e));
 
@@ -249,9 +250,11 @@ function RuleChips({ rules, onRemove, reduced }) {
         <li key={ruleKey(r)} className={leaving[ruleKey(r)] ? 'out' : ''} title={r.note || ''}>
           <span className="na-chip-main">{ruleLabel(r)}</span>
           {r.note && <small>{r.note}</small>}
-          <button type="button" aria-label={`Remove ${ruleLabel(r)}`} onClick={() => remove(r)}>
-            <X size={12} />
-          </button>
+          {onRemove && (
+            <button type="button" aria-label={`Remove ${ruleLabel(r)}`} onClick={() => remove(r)}>
+              <X size={12} />
+            </button>
+          )}
         </li>
       ))}
     </ul>
@@ -544,6 +547,8 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
   const [openFor, setOpenFor] = useState('1h');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [showWizard, setShowWizard] = useState(false);
+  // Every change of network access is an administrator decision on the server.
+  const admin = useIsAdmin();
 
   const load = useCallback(async () => {
     try {
@@ -679,6 +684,8 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
   ];
   const sorted = unknown ? 'inherit' : MODE_ORDER.includes(policy.mode) ? policy.mode : 'loopback';
 
+  const off = !!busy || !admin;
+
   return (
     <div className={`na${compact ? ' compact' : ''}`}>
       <header className="na-head">
@@ -694,22 +701,23 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
           <ShieldAlert size={18} aria-hidden="true" />
           <p>{p.message}</p>
           {p.fix && p.code !== 'open' && (
-            <button type="button" className="na-btn primary shimmer" disabled={!!busy} onClick={() => fixProblem(p)}>
+            <button type="button" className="na-btn primary shimmer" disabled={off} onClick={() => fixProblem(p)}>
               <Zap size={14} /> {p.code === 'agent_blocked' ? 'Allow platform services' : 'Fix it'}
             </button>
           )}
         </div>
       ))}
 
+      {!admin && <p className="na-hint">Only an administrator can change network access.</p>}
       {err && <p className="na-err">{err}</p>}
       {msg && <p className="na-ok" role="status"><Check size={14} /> {msg}</p>}
       {data.live_error && <p className="na-hint">{data.live_error}</p>}
 
       <FlowDiagram policy={policy} flows={flows} running={running && data.running !== false} reduced={reduced} />
 
-      {grant && <GrantRing grant={grant} onEnd={endGrant} busy={busy === 'grant'} />}
+      {grant && <GrantRing grant={grant} onEnd={endGrant} busy={busy === 'grant' || !admin} />}
 
-      <Segmented label="Network access mode" value={sorted} options={modeOptions} onChange={pickMode} disabled={!!busy} />
+      <Segmented label="Network access mode" value={sorted} options={modeOptions} onChange={pickMode} disabled={off} />
 
       {confirmOpen && (
         <div className="na-confirm" role="alertdialog" aria-label="Open this VM">
@@ -719,7 +727,7 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
               {DURATIONS.map((d) => <option key={d.id} value={d.id}>for {d.label}</option>)}
               <option value="">until I close it</option>
             </select>
-            <button type="button" className="na-btn danger" disabled={!!busy} onClick={() => { setConfirmOpen(false); save('open', putBody({ preset: 'open', expiresIn: openFor || undefined }), openFor ? `Open for ${openFor}, then it reverts.` : 'Open.'); }}>
+            <button type="button" className="na-btn danger" disabled={off} onClick={() => { setConfirmOpen(false); save('open', putBody({ preset: 'open', expiresIn: openFor || undefined }), openFor ? `Open for ${openFor}, then it reverts.` : 'Open.'); }}>
               <Unlock size={14} /> Open it
             </button>
             <button type="button" className="na-btn" onClick={() => setConfirmOpen(false)}>Cancel</button>
@@ -730,7 +738,7 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
       <h3 className="na-h">Presets</h3>
       <div className="na-presets">
         {presets.map((p) => (
-          <button key={p.id} type="button" className={`na-preset risk-${p.risk}${active?.id === p.id ? ' on' : ''}`} disabled={!!busy} onClick={() => save('preset', putBody({ preset: p.id }), `${p.title} applied.`)}>
+          <button key={p.id} type="button" className={`na-preset risk-${p.risk}${active?.id === p.id ? ' on' : ''}`} disabled={off} onClick={() => save('preset', putBody({ preset: p.id }), `${p.title} applied.`)}>
             <span className="na-preset-top">
               <b>{p.title}</b>
               <em>{p.risk === 'none' ? 'safest' : `${p.risk} risk`}</em>
@@ -744,11 +752,11 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
       </div>
 
       <h3 className="na-h">Allowed destinations <small>{policy.rules.length}</small></h3>
-      <RuleChips rules={policy.rules} onRemove={removeRule} reduced={reduced} />
-      <AddRule onAdd={addRule} disabled={!!busy} />
+      <RuleChips rules={policy.rules} onRemove={admin ? removeRule : undefined} reduced={reduced} />
+      <AddRule onAdd={addRule} disabled={off} />
 
       <h3 className="na-h">Can it reach…?</h3>
-      <ExplainBox ns={ns} name={name} onAllow={addRule} disabled={!!busy} />
+      <ExplainBox ns={ns} name={name} onAllow={addRule} disabled={off} />
 
       {summarizeFlows(flows).blocked.length > 0 && (
         <div className="na-refused">
@@ -758,7 +766,7 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
               <li key={flowLabel(f)}>
                 <span className="mono">{flowLabel(f)}</span>
                 <small>{f.packets} pkt</small>
-                <button type="button" className="na-btn sm" disabled={!!busy} onClick={() => addRule({ cidr: `${f.dst}/32`, proto: f.proto === 'udp' ? 'udp' : 'tcp', port: f.port })}>Allow</button>
+                <button type="button" className="na-btn sm" disabled={off} onClick={() => addRule({ cidr: `${f.dst}/32`, proto: f.proto === 'udp' ? 'udp' : 'tcp', port: f.port })}>Allow</button>
               </li>
             ))}
           </ul>
@@ -766,11 +774,11 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
       )}
 
       <div className="na-foot">
-        <button type="button" className="na-btn" onClick={() => setShowWizard((v) => !v)}>
+        <button type="button" className="na-btn" disabled={!admin} onClick={() => setShowWizard((v) => !v)}>
           <Sparkles size={14} /> {showWizard ? 'Hide' : 'Learn & lock down'}
         </button>
         {data.configured && (
-          <button type="button" className="na-link" disabled={!!busy} onClick={reset}>Use the node default</button>
+          <button type="button" className="na-link" disabled={off} onClick={reset}>Use the node default</button>
         )}
       </div>
       {showWizard && <LearnWizard ns={ns} name={name} platformRules={platform?.rules || []} current={policy} setErr={setErr} onDone={load} />}
@@ -1023,6 +1031,7 @@ function BulkSheet({ targets, hidden, presets, onClose, onDone }) {
 }
 
 export function NetworkAccessPage() {
+  const admin = useIsAdmin();
   const reduced = useReducedMotion();
   const [data, setData] = useState(null);
   const [presets, setPresets] = useState([]);
@@ -1093,7 +1102,9 @@ export function NetworkAccessPage() {
   }, [data, picked]);
 
   const n = targets.length;
-  const why = !n
+  const why = !admin
+    ? 'Only an administrator can change network access.'
+    : !n
     ? 'Select at least one VM to change several at once.'
     : hidden.length
       ? `${hidden.length} of ${n} selected ${hidden.length === 1 ? 'is' : 'are'} hidden by the filter. Show or unselect ${hidden.length === 1 ? 'it' : 'them'} to continue.`

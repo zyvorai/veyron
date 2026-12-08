@@ -6,6 +6,7 @@ import { askConfirm, askText, notice } from './Dialogs.jsx';
 import { InstallCommands, useCapabilityState } from './SnapshotBanner.jsx';
 import { bannerModel, canRestore, machineEntry, mechanismFor, protectionRows, protectionVerdict, quiesceHint, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import './protection.css';
+import { useIsAdmin } from './roles.js';
 
 /** "name · Failed: reason" for a recent snapshot; a failed one is never shown as ready or pending. */
 export function snapshotLine(s) {
@@ -51,6 +52,7 @@ export function ProtectionDetails({ verdict, banner, notes = [] }) {
 
 /** VM page tab: snapshots of both kinds, schedules covering the VM, and what is missing. */
 export function VmProtection({ row, canWrite }) {
+  const admin = useIsAdmin(); // the restore routes are administrator only
   const ns = row.ns || 'default';
   const { caps, failed, reload } = useCapabilityState();
   const [policy, setPolicy] = useState(null);
@@ -177,7 +179,9 @@ export function VmProtection({ row, canWrite }) {
             {canWrite && (
               <>
                 {' '}
-                <button className="btn sm secondary" onClick={() => restore(s)}>{s.kind === 'vm-state' ? 'Restore' : 'Restore to new machine'}</button>{' '}
+                {admin && (
+                  <button className="btn sm secondary" onClick={() => restore(s)}>{s.kind === 'vm-state' ? 'Restore' : 'Restore to new machine'}</button>
+                )}{' '}
                 <button className="btn sm secondary" onClick={() => remove(s)}>Delete</button>
               </>
             )}

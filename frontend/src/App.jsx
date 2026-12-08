@@ -57,7 +57,7 @@ import { setupApi } from './api.js';
 import { shouldShowSetup } from './setupWizard.js';
 import { GlobalNav } from './GlobalNav.jsx';
 import { CommandPalette } from './CommandPalette.jsx';
-import { canAct, canMutate, normRole } from './roles.js';
+import { canAct, canMutate, normRole, RoleContext } from './roles.js';
 import { InvestigationStrip } from './InvestigationStrip.jsx';
 import { Assistant } from './Assistant.jsx';
 import { OsBadge } from './story.jsx';
@@ -498,13 +498,18 @@ export default function App() {
   const onNew = () => (page === 'schedules' ? createSchedule() : page === 'backups' ? createBackupNow() : openCreate());
 
   const openConsole = useCallback((vm) => {
+    // VNC and serial are keyboard access to the guest; the server refuses them to viewers.
+    if (!canMutate(role)) {
+      showToast('Your role can view machines but not open their consoles.', true);
+      return;
+    }
     setVmRoute(null);
     setPage('vms');
     setFocus(vm.id);
     setSelected(new Set([vm.id]));
     setSheetMode('console');
     setSheet('console');
-  }, []);
+  }, [role, showToast]);
 
   const onRow = (r, e) => {
     if (e.metaKey || e.ctrlKey) {
@@ -643,7 +648,7 @@ export default function App() {
   };
 
   const act = async (a, ids = selected) => {
-    if (!canAct(role, a)) {
+    if (!canAct(role, a, res)) {
       showToast(`Your ${role} role can't ${ACT[a]?.[0]?.toLowerCase() || a}`, true);
       return;
     }
@@ -1131,6 +1136,7 @@ export default function App() {
   const metrics = pageMetrics(page, res?.rows || [], { okRows, warnRows, podSummary, includeCompleted, meta: res?.meta });
 
   return (
+    <RoleContext.Provider value={role}>
     <div className="vy" data-theme={shownTheme}>
       <DialogProvider />
       {toast && (
@@ -1405,7 +1411,7 @@ export default function App() {
                     <Table
                       cols={res.extra.cols}
                       rows={res.extra.rows}
-                      rowAction={page === 'images' && res.extra.rows.some((r) => r.stored || r.capture) ? { label: 'Delete', onClick: deleteUpload } : undefined}
+                      rowAction={page === 'images' && role === 'admin' && res.extra.rows.some((r) => r.stored || r.capture) ? { label: 'Delete', onClick: deleteUpload } : undefined}
                     />
                   </div>
                 </>
@@ -1416,7 +1422,7 @@ export default function App() {
               <div className="bulk">
                 <b>{selected.size} selected</b>
                 {res.acts
-                  .filter((a) => a !== 'console' && a !== 'logs' && canAct(role, a))
+                  .filter((a) => a !== 'console' && a !== 'logs' && canAct(role, a, res))
                   .map((a) => {
                     const [l, I] = ACT[a] || [a, Activity];
                     return (
@@ -1514,7 +1520,7 @@ export default function App() {
       {menu && res && (
         <div className="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
           {(res.acts || [])
-            .filter((a) => a !== 'delete' && canAct(role, a))
+            .filter((a) => a !== 'delete' && canAct(role, a, res))
             .map((a) => {
               const [l, I] = ACT[a] || [a, Activity];
               return (
@@ -1544,7 +1550,7 @@ export default function App() {
             <Info size={14} />
             Get info
           </button>
-          {(res.acts || []).includes('delete') && canAct(role, 'delete') && (
+          {(res.acts || []).includes('delete') && canAct(role, 'delete', res) && (
             <>
               <hr />
               <button className="danger" onClick={() => act('delete')}>
@@ -1556,5 +1562,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </RoleContext.Provider>
   );
 }

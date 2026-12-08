@@ -24,6 +24,7 @@ import { groupSeries, sizeNote } from './instanceTypes.js';
 import { Reveal, useSeries, PulseFigure, OsBadge, osInfo, EmptyArt } from './story.jsx';
 import { askConfirm, notice } from './Dialogs.jsx';
 import { machineNameError, suggestMachineName } from './machineName.js';
+import { useCanMutate } from './roles.js';
 
 function listJoin(items) {
   const xs = [...new Set(items.filter(Boolean))];
@@ -315,6 +316,7 @@ function headroomLine(h) {
 }
 
 export function SettingsPage({ theme, setTheme }) {
+  const canWrite = useCanMutate();
   const [policy, setPolicy] = useState({ enabled: false, cooldown_secs: 600 });
   const [policyBusy, setPolicyBusy] = useState(false);
   const [integrations, setIntegrations] = useState(null);
@@ -447,7 +449,7 @@ export function SettingsPage({ theme, setTheme }) {
                   className="sw r"
                   role="switch"
                   aria-checked={policy.enabled}
-                  disabled={policyBusy}
+                  disabled={policyBusy || !canWrite}
                   onClick={() => savePolicy({ ...policy, enabled: !policy.enabled })}
                 >
                   <i />
@@ -461,7 +463,7 @@ export function SettingsPage({ theme, setTheme }) {
                 <div className="r" style={{ display: 'flex', gap: 6 }}>
                   <button
                     className="btn sm secondary"
-                    disabled={policyBusy}
+                    disabled={policyBusy || !canWrite}
                     onClick={async () => {
                       setPolicyBusy(true);
                       setErr('');
@@ -480,7 +482,7 @@ export function SettingsPage({ theme, setTheme }) {
                   </button>
                   <button
                     className="btn sm warn"
-                    disabled={policyBusy}
+                    disabled={policyBusy || !canWrite}
                     onClick={async () => {
                       if (!(await askConfirm({ title: 'Restart unhealthy machines?', message: 'Every machine in any namespace that reports Failed or Unknown is powered off and on again now.', confirmLabel: 'Restart them', danger: true }))) return;
                       setPolicyBusy(true);
