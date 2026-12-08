@@ -593,6 +593,26 @@ export default function App() {
     showToast(reports.map((r) => r.message).join('; '), reports.some((r) => r.error));
   };
 
+  /** The one-click actions Overview offers next to a problem. */
+  const fixProblem = async (p) => {
+    if (p.fix.action === 'failed-pods') {
+      setIncludeCompleted(true);
+      go('pods');
+      setQInput('Failed');
+      return;
+    }
+    if (p.fix.action !== 'uncordon' || !canAct(role, 'uncordon')) return;
+    const message = `Let machines be scheduled on ${p.name} again? Check first that nobody is working on it.`;
+    if (!(await askConfirm({ title: `Uncordon ${p.name}?`, message, confirmLabel: 'Uncordon' }))) return;
+    try {
+      await api.uncordonNode(p.name);
+      showToast(`${p.name} uncordoned`);
+      await reload('hosts');
+    } catch (e) {
+      showToast(e.message || String(e), true);
+    }
+  };
+
   const act = async (a, ids = selected) => {
     if (!canAct(role, a)) {
       showToast(`Your ${role} role can't ${ACT[a]?.[0]?.toLowerCase() || a}`, true);
@@ -1118,7 +1138,7 @@ export default function App() {
       <main className="stage" data-tone={tone} data-page={page}>
         <Suspense fallback={<div className="empty"><div><b>Loading…</b></div></div>}>
         {page === 'mission' ? (
-          <Mission data={data} go={go} onCreate={openCreate} onConsole={openConsole} healthOk={healthOk} podSummary={podSummary} loaded={loaded('vms') && loaded('hosts')} loadError={errors.vms || errors.hosts} />
+          <Mission data={data} role={role} onFix={fixProblem} go={go} onCreate={openCreate} onConsole={openConsole} healthOk={healthOk} podSummary={podSummary} loaded={loaded('vms') && loaded('hosts')} loadError={errors.vms || errors.hosts} />
         ) : page === 'enterprise' ? (
           <EnterprisePage user={user} />
         ) : page === 'settings' ? (
