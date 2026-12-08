@@ -422,6 +422,9 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, [showToast]);
 
+  // The panel belongs to the page it was opened on; Back, a link or the nav closes it.
+  useEffect(() => setShowBell(false), [page, vmRoute]);
+
   const go = useCallback(
     (p, id) => {
       back.current.push(page);

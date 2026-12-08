@@ -99,6 +99,7 @@ All notable changes to this project are documented here. The format follows
 - **Incidents about pods that are gone or have recovered are resolved.** A warning for a deleted pod, or a
   FailedScheduling or Unhealthy warning for a pod that is ready now, no longer counts as open or starts an
   investigation.
+- **The notifications panel closes when the page changes.**
 - **The audit trail names what was changed.** Creating a backup, snapshot and the like showed "create" as the
   resource with no namespace; the names now come from the request (only its name and namespace fields are read).
 
