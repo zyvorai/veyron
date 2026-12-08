@@ -3,12 +3,12 @@ import { accessCloudInit, sshForwardHint } from './access.js';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { sizeFields } from './instanceTypes.js';
 import {
-  Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
+  Trash2, X, Info, RefreshCw, Download, Activity, Sparkles, ChevronRight,
 } from 'lucide-react';
 import {
   api, getToken, clearSession, getAuthUser, UNAUTHORIZED_EVENT, unwrap, mapNode,
 } from './api.js';
-import { confirmDestroy, deletePrompt, deletePlan, bulkFailures } from './destructive.js';
+import { confirmDestroy, deletePrompt, deletePlan, bulkFailures, backupRestorePlan, hostPrompt, powerPrompt } from './destructive.js';
 import {
   POWER_POLL_MS, POWER_VERBS, beginOps, ackOps, dropOps, reconcileOps, timeoutMessage, decorateRows,
 } from './powerOps.js';
@@ -68,7 +68,7 @@ import { SnapshotBanner, ScheduleNote } from './SnapshotBanner.jsx';
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { attentionItems, warnCount } from './attention.js';
-import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash } from './routes.js';
+import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupTargetError } from './backups.js';
@@ -212,6 +212,14 @@ function downloadCsv(filename, cols, rows) {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+/** Actions the server only accepts: the work goes on after the answer, so do not call it done. */
+const DONE_MESSAGE = {
+  restore: 'Restore requested; it continues in the background',
+  run: 'Requested; the status shows here',
+  reboot: 'Reboot requested',
+  resize: 'Resize requested',
+};
 
 export default function App() {
   const [theme, setThemeState] = useState(readThemePref);
@@ -417,13 +425,18 @@ export default function App() {
   const go = useCallback(
     (p, id) => {
       back.current.push(page);
-      setVmRoute(null);
+      // A machine is opened on its own page; every other resource is selected in its list.
+      const vm = p === 'vms' && id != null
+        ? vmRouteFor(id, vmsRef.current?.rows?.find((r) => r.id === id)?.status)
+        : null;
+      setVmRoute(vm);
       setPage(p);
       setSelected(id != null ? new Set([id]) : new Set());
       setFocus(id ?? null);
       setQInput('');
       setQ('');
-      if (id != null) setTimeout(() => setShowInsp(true), 0);
+      if (vm) setShowInsp(false);
+      else if (id != null) setTimeout(() => setShowInsp(true), 0);
     },
     [page],
   );
@@ -619,8 +632,7 @@ export default function App() {
       return;
     }
     if (p.fix.action !== 'uncordon' || !canAct(role, 'uncordon')) return;
-    const message = `Let machines be scheduled on ${p.name} again? Check first that nobody is working on it.`;
-    if (!(await askConfirm({ title: `Uncordon ${p.name}?`, message, confirmLabel: 'Uncordon' }))) return;
+    if (!(await askConfirm(hostPrompt('uncordon', [{ name: p.name }])))) return;
     try {
       await api.uncordonNode(p.name);
       showToast(`${p.name} uncordoned`);
@@ -663,7 +675,13 @@ export default function App() {
       return;
     }
 
-    if (page === 'vms' && POWER_VERBS[a]) return void (await runPower(a, targets));
+    if (page === 'vms' && POWER_VERBS[a]) {
+      const prompt = powerPrompt(a, targets);
+      if (prompt && !(await askConfirm({ ...prompt, danger: true }))) return;
+      return void (await runPower(a, targets));
+    }
+    // Set when a step has already said what happened, so the closing toast does not talk over it.
+    let reported = false;
 
     try {
       if (page === 'vms' && a === 'migrate') return void (await runMigrate(targets));
@@ -698,7 +716,8 @@ export default function App() {
           if (a === 'snapshot') {
             try {
               const r = await api.createSnapshot(ns, t.name);
-              showToast(unwrap(r)?.message || `Snapshot of ${t.name} created`);
+              showToast(unwrap(r)?.message || `Snapshot of ${t.name} requested`);
+              reported = true;
             } catch (e) {
               const f = snapshotFailure(e);
               if (!f.blocking) throw e;
@@ -707,7 +726,18 @@ export default function App() {
               return;
             }
           }
-          else if (a === 'clone') await api.cloneVm(ns, t.name, `${t.name}-clone`);
+          else if (a === 'clone') {
+            const name = await askText({
+              title: `Clone ${t.name}`,
+              message: `Creates a new machine with the same settings and boot image as ${ns}/${t.name}. Nothing written to its disk is copied, and machines that boot from volumes cannot be cloned.\n\nName for the new machine:`,
+              defaultValue: `${t.name}-clone`,
+              confirmLabel: 'Clone',
+            });
+            if (!name) return;
+            await api.cloneVm(ns, t.name, name.trim());
+            showToast(`Created ${name.trim()} from the settings of ${t.name}`);
+            reported = true;
+          }
           else if (a === 'fork') {
             const why = forkDisabledReason(t);
             if (why) {
@@ -744,7 +774,11 @@ export default function App() {
           }
           else if (a === 'eject') {
             const drives = t.cdroms || [];
-            if (!drives.length) continue;
+            if (!drives.length) {
+              showToast(`${t.name} has no install media to eject`, true);
+              reported = true;
+              continue;
+            }
             const cdrom = drives.length === 1
               ? ((await askConfirm({
                   title: 'Eject install media',
@@ -767,12 +801,12 @@ export default function App() {
         }
       } else if (page === 'hosts') {
         if (a === 'reboot') {
-          const prompt = deletePrompt('host', targets, { verb: 'Reboot', note: 'Each host is cordoned first.' });
-          const ok = await confirmDestroy(prompt, async (d) => {
+          const ok = await confirmDestroy(hostPrompt('reboot', targets), async (d) => {
             for (const t of targets) await d.rebootNode(t.name);
           });
           if (!ok) return;
         } else {
+          if ((a === 'cordon' || a === 'uncordon') && !(await askConfirm({ ...hostPrompt(a, targets), danger: a === 'cordon' }))) return;
           for (const t of targets) {
             if (a === 'cordon') await api.cordonNode(t.name);
             else if (a === 'uncordon') await api.uncordonNode(t.name);
@@ -805,6 +839,7 @@ export default function App() {
             }
             const r = unwrap(await api.restoreSnapshot(ns, t.name, newName));
             showToast(r?.message || `Restore of ${t.name} started`);
+            reported = true;
           } else {
             showToast(`Unsupported snapshot action: ${a}`, true);
             return;
@@ -812,8 +847,12 @@ export default function App() {
         }
       } else if (page === 'backups') {
         if (a === 'restore') {
-          const prompt = deletePrompt('backup', targets, { verb: 'Restore', note: 'Current data of the restored machine may be overwritten.' });
-          const ok = await confirmDestroy(prompt, async (d) => {
+          const plan = backupRestorePlan(targets, data.vms?.rows || []);
+          if (plan.error) {
+            showToast(plan.error, true);
+            return;
+          }
+          const ok = await confirmDestroy(plan, async (d) => {
             for (const t of targets) await d.restoreBackup(t.name || t.id, t.ns);
           });
           if (!ok) return;
@@ -850,6 +889,8 @@ export default function App() {
           if (a === 'clone') {
             const name = `${t.name}-${Date.now().toString(36).slice(-4)}`;
             await api.createVm({ name, template: t.name, namespace: 'default', start: false });
+            showToast(`Created ${name}, stopped`);
+            reported = true;
           } else {
             showToast(`Unsupported template action: ${a}`, true);
             return;
@@ -914,7 +955,7 @@ export default function App() {
         return;
       }
       await load();
-      showToast(`${ACT[a]?.[0] || a} · done`);
+      if (!reported) showToast(DONE_MESSAGE[a] || `${ACT[a]?.[0] || a} · done`);
     } catch (e) {
       showToast(e.message || String(e), true);
       // Part of a batch may have gone through before the failure.
@@ -1483,6 +1524,17 @@ export default function App() {
                 </button>
               );
             })}
+          {page === 'vms' && focus != null && (
+            <button
+              onClick={() => {
+                setMenu(null);
+                go('vms', focus);
+              }}
+            >
+              <ChevronRight size={14} />
+              Open
+            </button>
+          )}
           <button
             onClick={() => {
               setMenu(null);

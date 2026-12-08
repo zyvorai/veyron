@@ -20,6 +20,7 @@ import {
 import { POWER_ACTIONS, vmActions } from './vmActions.js';
 import { watchDismiss } from './dismiss.js';
 import { VM_TABS, vmHash } from './routes.js';
+import { canRestore } from './snapshotCaps.js';
 import { confirmDestroy } from './destructive.js';
 import { askConfirm } from './Dialogs.jsx';
 
@@ -324,7 +325,7 @@ function VmOps({ row, onDone }) {
             className="btn sm secondary"
             disabled={!!busy}
             onClick={async () => {
-              if (!(await askConfirm({ title: 'Please confirm', message: `Patch OS packages inside ${name}?`, confirmLabel: 'Patch' }))) return;
+              if (!(await askConfirm({ title: `Patch ${name}?`, message: `Takes a snapshot of ${name} first, then upgrades every package inside the guest. Services in it may restart. Nothing is patched if the snapshot fails.`, confirmLabel: 'Patch' }))) return;
               run('Guest patch', () => api.guestPatch(ns, name, { snapshot_first: true }));
             }}
           >
@@ -368,7 +369,7 @@ function VmOps({ row, onDone }) {
           disabled={!!busy}
           onClick={async () => {
             const s = parseInt(sockets, 10);
-            if (!(await askConfirm({ title: 'Please confirm', message: `Hotplug ${name} to ${s || '?'} sockets / ${memory}?`, confirmLabel: 'Hotplug' }))) return;
+            if (!(await askConfirm({ title: `Hot-plug ${name}?`, message: `Change the running machine ${name} to ${s || '?'} sockets and ${memory} of memory?`, confirmLabel: 'Hot-plug' }))) return;
             run('Hotplug', () =>
               api.hotplugVm(ns, name, {
                 sockets: Number.isFinite(s) ? s : undefined,
@@ -548,6 +549,9 @@ export function ActionBar({ res, row, role, onAct, shown }) {
   const actState = (a) => {
     const st = vmAct?.[a];
     if (st) return st;
+    if (res.kind === 'Snapshot' && a === 'restore' && !canRestore(row)) {
+      return { enabled: false, why: 'Only a Ready snapshot can be restored' };
+    }
     if (isVm && a === 'migrate' && row.powerOp) return { enabled: false, why: `${row.powerOp} wait for it to finish` };
     if (isVm && a === 'delete' && row.deleting) return { enabled: false, why: 'Already being deleted' };
     return { enabled: true, why: '' };
@@ -632,6 +636,17 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
               </>
             )}
           </div>
+          {/* In the sticky header, so it is on screen however short the window is. */}
+          {isVm && (
+            <a className="insp-full" href={vmHash(row.ns || 'default', row.name)} title={`Events, guest, network, protection${canMutate(role) ? ', YAML and operations' : ''}`}>
+              Open full page <ChevronRight size={14} />
+            </a>
+          )}
+          {res.kind === 'Snapshot' && row.vm && row.vm !== '—' && (
+            <a className="insp-full" href={vmHash(row.ns || 'default', row.vm, 'Protection')}>
+              {canRestore(row) ? `Protection of ${row.vm}` : `Take a new one from ${row.vm}`} <ChevronRight size={14} />
+            </a>
+          )}
           {onAskAi && (
             <button type="button" className="btn sm secondary insp-ai" onClick={() => onAskAi(row)}>
               <Sparkles size={12} /> Ask AI
@@ -640,13 +655,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
         </div>
         {res.spark && <Vitals row={row} live={live} />}
         {isVm ? (
-          <>
-            <Facts rows={summary} />
-            <a className="insp-full" href={vmHash(row.ns || 'default', row.name)}>
-              Open full page <ChevronRight size={14} />
-              <small>Events, guest, network, protection{canMutate(role) ? ', YAML and operations' : ''}</small>
-            </a>
-          </>
+          <Facts rows={summary} />
         ) : (
           <>
             <ITabs names={tabNames} tab={tab} onPick={setTab} />

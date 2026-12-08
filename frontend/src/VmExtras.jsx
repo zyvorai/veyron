@@ -4,6 +4,21 @@ import { api, relTime } from './api.js';
 import { Meter } from './status.jsx';
 import { filesystemNote, guestViewModel } from './vmTabs.js';
 import { confirmDestroy } from './destructive.js';
+import { askConfirm } from './Dialogs.jsx';
+
+/** Kairon deletes a machine at its maximum age, and on idle when asked to: say so before saving that. */
+export function lifecycleWarning(life, name) {
+  const when = [
+    life.maxHours && `${life.maxHours} hour(s) after it was created, even while it is in use`,
+    life.idleMin && life.action === 'Delete' && `after ${life.idleMin} idle minute(s)`,
+  ].filter(Boolean);
+  if (!when.length) return null;
+  return {
+    title: `Let ${name} be deleted automatically?`,
+    message: `Kairon will delete ${name} ${when.join(', and ')}. A maximum age that has already passed deletes it right away. This cannot be undone.`,
+    confirmLabel: 'Save',
+  };
+}
 
 const label = (k) => String(k).replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 
@@ -515,7 +530,9 @@ export function VmRelay({ row }) {
           <button
             className="btn sm secondary"
             disabled={!!busy || (!life.idleMin && !life.maxHours)}
-            onClick={() =>
+            onClick={async () => {
+              const warning = lifecycleWarning(life, name);
+              if (warning && !(await askConfirm({ ...warning, danger: true }))) return;
               run('life', async () => {
                 const body = { wakeOnConnect: true };
                 if (life.idleMin) {
@@ -525,8 +542,8 @@ export function VmRelay({ row }) {
                 if (life.maxHours) body.maxLifetimeSeconds = Math.max(60, Number(life.maxHours) * 3600);
                 await api.putLifecycle(ns, name, body);
                 setMsg('Lifecycle saved.');
-              })
-            }
+              });
+            }}
           >
             Save
           </button>

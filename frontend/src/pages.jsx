@@ -292,6 +292,13 @@ export function ConsoleHub({ vms, onOpen, onCreate, loaded = true, loadError }) 
   );
 }
 
+/** Which restarts were accepted and which were not; a failed one is never folded into a count. */
+export function healSummary(r) {
+  const failed = (r?.actions || []).filter((a) => a.error);
+  const head = `Restart requested for ${r?.healed ?? 0} of ${r?.unhealthy ?? '?'} unhealthy machine(s).`;
+  return failed.length ? `${head}\n\nNot restarted:\n${failed.map((a) => `${a.namespace}/${a.vm}: ${a.error}`).join('\n')}` : head;
+}
+
 function headroomLine(h) {
   const part = (r, label) =>
     r && typeof r.headroom === 'number' ? `${label} ${r.headroom.toLocaleString()} of ${r.total.toLocaleString()} ${r.unit} free` : null;
@@ -475,12 +482,12 @@ export function SettingsPage({ theme, setTheme }) {
                     className="btn sm warn"
                     disabled={policyBusy}
                     onClick={async () => {
-                      if (!(await askConfirm({ title: 'Please confirm', message: 'Heal unhealthy VMs now?', confirmLabel: 'Heal' }))) return;
+                      if (!(await askConfirm({ title: 'Restart unhealthy machines?', message: 'Every machine in any namespace that reports Failed or Unknown is powered off and on again now.', confirmLabel: 'Restart them', danger: true }))) return;
                       setPolicyBusy(true);
                       setErr('');
                       try {
                         const r = await api.runSelfHealing(true);
-                        await notice({ title: 'Self-healing', message: `Healed ${r?.healed ?? 0} of ${r?.unhealthy ?? '?'}` });
+                        await notice({ title: 'Self-healing', message: healSummary(r) });
                       } catch (e) {
                         setErr(e.message || String(e));
                       } finally {

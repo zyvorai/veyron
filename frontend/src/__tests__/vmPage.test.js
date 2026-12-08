@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { Inspector } from '../Inspector.jsx';
 import { VmPage } from '../VmPage.jsx';
 import { RES_META } from '../resources.js';
-import { VM_TABS, parseVmRoute, unknownRoute, vmHash } from '../routes.js';
+import { VM_TABS, parseVmRoute, unknownRoute, vmHash, vmRouteFor } from '../routes.js';
 
 const row = { id: 'default/web', name: 'web', ns: 'default', status: 'Running', cpu: 2, ram: 4, os: 'ubuntu', cdroms: [] };
 const res = { ...RES_META.vms, rows: [row] };
@@ -30,6 +30,19 @@ describe('VM route', () => {
       expect(parseVmRoute(h)).toBeNull();
       expect(unknownRoute(h)).not.toBe('');
     }
+  });
+});
+
+describe('opening a machine', () => {
+  it('lands on Events when something is wrong with it', () => {
+    for (const status of ['Failed', 'Degraded', 'Provisioning']) {
+      expect(vmRouteFor('prod/db-1', status)).toEqual({ ns: 'prod', name: 'db-1', tab: 'Events' });
+    }
+  });
+  it('lands on Info otherwise, and is not a route without a namespace', () => {
+    expect(vmRouteFor('prod/db-1', 'Running').tab).toBe('Info');
+    expect(vmRouteFor('prod/db-1', undefined).tab).toBe('Info');
+    expect(vmRouteFor('db-1', 'Failed')).toBeNull();
   });
 });
 
@@ -69,5 +82,23 @@ describe('VM full page', () => {
     expect(page({ row: undefined, loaded: false })).toContain('Loading…');
     expect(page({ row: undefined, loaded: false, loadError: 'boom' })).toContain('boom');
     expect(page({ row: undefined })).toContain('No machine default/web.');
+  });
+});
+
+describe('side panel links', () => {
+  const panel = (res, row) => renderToStaticMarkup(createElement(Inspector, { res, row, role: 'admin' }));
+
+  it('keeps "Open full page" in the sticky header, above the facts', () => {
+    const html = panel(RES_META.vms, { id: 'default/web', name: 'web', ns: 'default', status: 'Running' });
+    expect(html.indexOf('Open full page')).toBeLessThan(html.indexOf('class="spark'));
+    expect(html.indexOf('insp-h')).toBeLessThan(html.indexOf('Open full page'));
+  });
+
+  it('gives a failed snapshot a way forward and no restore', () => {
+    const html = panel(RES_META.snapshots, { id: 'default/s1', name: 's1', ns: 'default', vm: 'web', status: 'Failed', reason: 'disk full' });
+    expect(html).toContain('disk full');
+    expect(html).toContain('#/vm/default/web/protection');
+    expect(html).toContain('Take a new one from web');
+    expect(html).toMatch(/disabled=""[^>]*title="Only a Ready snapshot can be restored"|title="Only a Ready snapshot can be restored"[^>]*disabled=""/);
   });
 });

@@ -651,7 +651,7 @@ export function HuntingPage({ user, showToast }) {
                 type="button"
                 className="btn sm secondary"
                 onClick={async () => {
-                  if (!(await askConfirm({ title: 'Please confirm', message: `Trigger playbook ${p.name}? It calls its webhook now.`, confirmLabel: 'Run' }))) return;
+                  if (!(await askConfirm({ title: `Trigger ${p.name}?`, message: `Trigger playbook ${p.name}? It calls its webhook now.`, confirmLabel: 'Run' }))) return;
                   await run(showToast, () => api.triggerSocPlaybook(p.id, p.event_type), `Playbook ${p.name} triggered`);
                 }}
               >
@@ -947,7 +947,7 @@ export function GitopsPage({ user, showToast }) {
               type="button"
               className="btn sm secondary"
               onClick={async () => {
-                if (!(await askConfirm({ title: 'Please confirm', message: 'Write every embedded template and profile to the cluster catalog now?', confirmLabel: 'Write' }))) return;
+                if (!(await askConfirm({ title: 'Sync the catalog?', message: 'Writes every template and profile shipped with this release to the cluster catalog, replacing entries of the same name.', confirmLabel: 'Write' }))) return;
                 if (await run(showToast, () => api.catalogSync(), 'Catalog synced')) s.reload();
               }}
             >

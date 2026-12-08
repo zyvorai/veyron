@@ -724,7 +724,8 @@ export const api = {
       body: JSON.stringify({}),
     }),
   runSelfHealing: (heal = false) =>
-    request(`/api/v1/self-healing/run?heal=${heal ? 'true' : 'false'}`, {
+    // Without a namespace the server looks only in its own; the policy this runs beside covers all.
+    request(`/api/v1/self-healing/run?namespace=all&heal=${heal ? 'true' : 'false'}`, {
       method: 'POST',
       body: JSON.stringify({}),
     }),

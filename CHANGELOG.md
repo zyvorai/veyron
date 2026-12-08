@@ -16,6 +16,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The machine side panel's "Open full page" link sits under the title**, so it is visible on short windows. A
+  snapshot's panel links to its machine's Protection tab, and Restore is disabled unless the snapshot is Ready.
+- **Open on a machine goes to its page.** From Overview, the bell, search and the topology diagram a machine now
+  opens on its own page, on the Events tab when it is failed, degraded or still provisioning. The right-click menu
+  on the machine list gained Open.
+
+### Changed
+
 - **VM usage comes from Kairon, and only what Kairon measures (API and CLI behaviour change).** The collector looked
   for KubeVirt launcher pods and read 0% on every Machine. It now reads `status.resourceUsage`: CPU averaged since the
   VM started, host memory and disk byte totals. Guest memory %, disk and network rates, IOPS, latency, p50/p95/p99,
@@ -57,6 +65,12 @@ All notable changes to this project are documented here. The format follows
 - A failed machine list on the SLO routes returns `502` with the reason instead of looking like an empty cluster.
 - Leftover KubeVirt/virtctl wording in the console, API responses, CLI and TUI; the endpoint catalogue no longer
   lists guest freeze/soft-reboot or MigrationPolicy routes that the server does not have.
+- **Destructive actions ask first and say what happens.** Stop and restart, cordon and uncordon, ending maintenance,
+  applying a rebalance, sandbox undo and keep-one, and a lifecycle that deletes a machine are now confirmed. Backup
+  restore says that it replaces the machine's disks (and so its FluxVM checkpoints) and is refused up front unless
+  the machine is halted. Delete dialogs say what is kept. Clone says it copies settings, not disk contents.
+- **Console self-healing "Run now" looks in every namespace** (it only looked in the server's own) and names the
+  machines it could not restart. Accepted requests are no longer reported as done.
 
 ### Removed
 

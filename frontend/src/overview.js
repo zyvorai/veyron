@@ -7,7 +7,7 @@ export const HOT_PCT = 90;
 const WHY = {
   Degraded: 'Needs attention',
   Provisioning: 'Still provisioning',
-  Failed: 'Stopped unexpectedly — open to see events',
+  Failed: 'Stopped unexpectedly — Open shows its events',
   Pending: 'Waiting for capacity',
   Cordoned: 'Cordoned for maintenance',
   NotReady: 'Host not ready',

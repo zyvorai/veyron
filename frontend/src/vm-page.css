@@ -20,9 +20,8 @@
 .vy .insp-acts .btn { white-space: nowrap; padding-left: 12px; padding-right: 12px; }
 .vy .insp-acts > .btn { min-width: 0; }
 
-.insp-full { display: grid; grid-template-columns: auto auto 1fr; align-items: center; column-gap: 4px; margin: 4px var(--space-md) var(--space-md); padding: 12px 14px; border: 1px solid var(--hairline-1); border-radius: var(--radius-md); color: var(--apple-link); font-size: 14px; font-weight: 600; text-decoration: none; }
-.insp-full:hover { background: var(--hover); }
-.insp-full small { grid-column: 1 / -1; color: var(--ink-3); font-size: 12px; font-weight: 400; }
+.insp-full { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; margin-right: 10px; color: var(--apple-link); font-size: 14px; font-weight: 600; text-decoration: none; }
+.insp-full:hover { text-decoration: underline; }
 
 @media (max-width: 520px) {
   .vm-page { padding-left: 16px; padding-right: 16px; }
