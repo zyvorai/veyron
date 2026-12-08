@@ -25,6 +25,9 @@ pub struct MigrationResponse {
     pub progress_percent: u8,
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
+    /// Kairon's reason for the phase (why it failed or is blocked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 #[cfg(feature = "web")]
@@ -91,6 +94,9 @@ pub(crate) fn kairon_migration_row(m: &crate::kairon::MachineMigration) -> Migra
                 })
             })
             .flatten(),
+        message: st
+            .and_then(|s| s.message.clone())
+            .filter(|m| !m.trim().is_empty()),
     }
 }
 

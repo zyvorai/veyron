@@ -117,6 +117,7 @@ pub fn subject_from_request(path: &str, query: &str, body: &[u8]) -> Option<Audi
             parts.as_slice(),
             ["velero", _]
                 | ["auth", "users" | "api-keys"]
+                | ["backup-schedules", "credentials"]
                 | ["ai", "models"]
                 | ["costs", "budgets"]
         );

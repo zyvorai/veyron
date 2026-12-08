@@ -1,3 +1,4 @@
+import { ErrorHelp } from './RemedyPanel.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { Maximize2 } from 'lucide-react';
 import { api } from './api.js';
@@ -100,6 +101,7 @@ export function VmResize({ row, onDone }) {
         </p>
       )}
       {cur && err && <p className="ops-err">{err}</p>}
+      <ErrorHelp message={err} ns={row.ns} name={row.name} />
     </div>
   );
 }

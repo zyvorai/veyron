@@ -401,6 +401,60 @@ pub async fn create(c: &KubeClient, req: &ScheduleRequest) -> Result<Value> {
     Ok(row(&created))
 }
 
+/// S3 keys typed into the console, to be stored where kairon-node will read them.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialsRequest {
+    pub namespace: String,
+    pub name: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+}
+
+/// The labelled Secret for a request, or why it cannot be one.
+pub fn credentials_secret(req: &CredentialsRequest) -> Result<Secret> {
+    if !is_name(&req.namespace) || !is_name(&req.name) {
+        return Err(invalid(
+            "the namespace and the Secret name must be Kubernetes names",
+        ));
+    }
+    let (id, key) = (req.access_key_id.trim(), req.secret_access_key.trim());
+    if id.is_empty() || key.is_empty() {
+        return Err(invalid(
+            "both the access key ID and the secret access key are required",
+        ));
+    }
+    if id.len() > 1024 || key.len() > 1024 {
+        return Err(invalid("a key is too long"));
+    }
+    Ok(serde_json::from_value(json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": req.name,
+            "namespace": req.namespace,
+            "labels": { CREDENTIALS_LABEL: "true", LABEL_MANAGED_BY: "veyron" },
+        },
+        "type": "Opaque",
+        "stringData": { "accessKeyId": id, "secretAccessKey": key },
+    }))?)
+}
+
+/// Create only. An existing Secret is never read back, changed or labelled: labelling one would
+/// hand its contents to kairon-node.
+pub async fn create_credentials(c: &KubeClient, req: &CredentialsRequest) -> Result<Value> {
+    let secret = credentials_secret(req)?;
+    let api = Api::<Secret>::namespaced(c.client(), &req.namespace);
+    match api.create(&PostParams::default(), &secret).await {
+        Ok(_) => Ok(json!({ "namespace": req.namespace, "name": req.name })),
+        Err(kube::Error::Api(ae)) if ae.code == 409 => Err(conflict(format!(
+            "A Secret named '{}' already exists in {}; choose another name",
+            req.name, req.namespace
+        ))),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Delete the schedule. Backups it already took, and their objects in S3, stay.
 pub async fn delete(c: &KubeClient, ns: &str, name: &str) -> Result<()> {
     policies(c, Some(ns))
@@ -429,6 +483,36 @@ pub async fn delete(c: &KubeClient, ns: &str, name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_become_a_labelled_secret_and_blanks_are_refused() {
+        let mut req = CredentialsRequest {
+            namespace: "default".into(),
+            name: "s3-keys".into(),
+            access_key_id: " AKID ".into(),
+            secret_access_key: "SK".into(),
+        };
+        let secret = credentials_secret(&req).unwrap();
+        assert!(
+            secret_problem(
+                Some(&secret),
+                "s3-keys",
+                &["accessKeyId", "secretAccessKey"]
+            )
+            .is_none()
+        );
+        assert_eq!(secret.string_data.unwrap()["accessKeyId"], "AKID");
+        req.secret_access_key = "  ".into();
+        assert!(
+            credentials_secret(&req)
+                .unwrap_err()
+                .to_string()
+                .ends_with("(invalid)")
+        );
+        req.secret_access_key = "SK".into();
+        req.name = "Bad Name".into();
+        assert!(credentials_secret(&req).is_err());
+    }
 
     fn request() -> ScheduleRequest {
         serde_json::from_value(json!({

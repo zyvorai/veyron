@@ -349,6 +349,7 @@ export function mapVm(raw, i) {
     cdroms: Array.isArray(raw.cdroms) ? raw.cdroms : [],
     canFork: typeof raw.can_fork === 'boolean' ? raw.can_fork : null,
     forkBlocker: raw.fork_blocker || '',
+    message: raw.message || '',
   };
 }
 
@@ -756,16 +757,16 @@ export const api = {
   atlasStatus: async () => unwrap(await request('/api/v1/atlas/status')) || {},
   listAtlasVolumes: () => request('/api/v1/atlas/volumes').then(asArray),
   listAtlasSnapshots: () => request('/api/v1/atlas/snapshots').then(asArray),
-  restoreAtlasSnapshot: (id) =>
-    request(`/api/v1/atlas/snapshots/${encodeURIComponent(id)}/restore`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
-  cloneAtlasSnapshot: (id) =>
-    request(`/api/v1/atlas/snapshots/${encodeURIComponent(id)}/clone`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
+  restoreAtlasSnapshot: (id, body = {}) =>
+    request(`/api/v1/atlas/snapshots/${encodeURIComponent(id)}/restore`, { method: 'POST', body: JSON.stringify(body) }),
+  cloneAtlasSnapshot: (id, body = {}) =>
+    request(`/api/v1/atlas/snapshots/${encodeURIComponent(id)}/clone`, { method: 'POST', body: JSON.stringify(body) }),
+  listApiKeys: () => request('/api/v1/auth/api-keys').then(asArray),
+  createApiKey: async (body) => unwrap(await request('/api/v1/auth/api-keys', { method: 'POST', body: JSON.stringify(body) })),
+  testNotifications: async () => unwrap(await request('/api/v1/notifications/test', { method: 'POST', body: JSON.stringify({}) })),
+  createBackupCredentials: (body) =>
+    request('/api/v1/backup-schedules/credentials', { method: 'POST', body: JSON.stringify(body) }),
+  vmForks: async (ns, name) => unwrap(await request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/forks`)),
   atlasVmCephSnapshot: (ns, name) =>
     request(`/api/v1/atlas/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/ceph-snapshot`, {
       method: 'POST',
@@ -1538,6 +1539,7 @@ export function mapMigration(raw, i) {
     type: raw.migration_type || 'live',
     progress: raw.progress_percent != null ? `${raw.progress_percent}%` : '—',
     age: raw.started_at || '—',
+    reason: raw.message || '',
   };
 }
 
@@ -1688,6 +1690,11 @@ export const destructiveApi = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
+  retryImport: (ns, name) =>
+    request(`/api/v1/imports/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/retry`, { method: 'POST', body: JSON.stringify({}) }),
+  deleteImport: (ns, name) =>
+    request(`/api/v1/imports/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  revokeApiKey: (id) => request(`/api/v1/auth/api-keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteAtlasSnapshot: (id) =>
     request(`/api/v1/atlas/snapshots/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   cancelMigration: (ns, vm, id) =>

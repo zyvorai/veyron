@@ -24,6 +24,8 @@ import { canRestore } from './snapshotCaps.js';
 import { backupActionBlock } from './backups.js';
 import { confirmDestroy } from './destructive.js';
 import { askConfirm } from './Dialogs.jsx';
+import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
+import { ForksList } from './ApiOnlyPanels.jsx';
 
 /** Tab strip. It wraps rather than scrolling sideways, so no tab is ever hidden. */
 export function ITabs({ names, tab, onPick }) {
@@ -198,6 +200,7 @@ function VmOps({ row, onDone }) {
   return (
     <div className="ops">
       {err && <div className="ops-err">{err}</div>}
+      <ErrorHelp message={err} ns={ns} name={name} />
       <div className="ops-block">
         <h4>
           <Network size={13} /> Access
@@ -377,6 +380,7 @@ function VmOps({ row, onDone }) {
       </div>
 
       <VmDisks row={row} onDone={onDone} />
+      <ForksList ns={ns} name={name} />
       <VmRelay row={row} />
     </div>
   );
@@ -575,7 +579,7 @@ export function ActionBar({ res, row, role, onAct, shown }) {
 }
 
 /** The slide-over panel. For a VM it is a summary; everything else about the VM is on its own page. */
-export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'admin' }) {
+export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'admin', vms, opError, onChanged }) {
   const [tab, setTab] = useState('Info');
   const isVm = res?.kind === 'VirtualMachine';
   const live = useVmLive(res, row, { events: false });
@@ -632,6 +636,8 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
             </button>
           )}
         </div>
+        <RemedyPanel kind={res.kind} row={row} vms={vms} onChanged={onChanged} />
+        <ErrorHelp message={opError} ns={row.ns} name={isVm ? row.name : undefined} onChanged={onChanged} />
         {res.spark && <Vitals row={row} live={live} />}
         {isVm ? (
           <Facts rows={summary} />

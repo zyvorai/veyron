@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api, unwrap } from './api.js';
 import { confirmDestroy, deletePrompt } from './destructive.js';
 import { retentionLabel, protectionState } from './snapshotSchedules.js';
@@ -7,6 +7,7 @@ import { InstallCommands, useCapabilityState } from './SnapshotBanner.jsx';
 import { bannerModel, canRestore, machineEntry, mechanismFor, protectionRows, protectionVerdict, quiesceHint, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import './protection.css';
 import { useIsAdmin } from './roles.js';
+import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
 
 /** "name · Failed: reason" for a recent snapshot; a failed one is never shown as ready or pending. */
 export function snapshotLine(s) {
@@ -154,6 +155,7 @@ export function VmProtection({ row, canWrite }) {
         onRecheck={(caps || failed) && (verdict.checkpoint === 'unknown' || verdict.disk === 'unknown') ? () => reload(true) : undefined}
       />
       {err && <div className="ops-err">{err}</div>}
+      <ErrorHelp message={err} ns={ns} name={row.name} />
       {/* Full width: inside a form row it was squeezed into the label column. */}
       {msg && <p className="ops-hint" role="status">{msg}</p>}
       <div className="frow prot-row">
@@ -170,7 +172,8 @@ export function VmProtection({ row, canWrite }) {
         </div>
       ))}
       {snaps.map((s) => (
-        <div className="frow" key={`${s.kind}-${s.name}`}>
+        <Fragment key={`${s.kind}-${s.name}`}>
+        <div className="frow">
           <label>{s.type}</label>
           <span className="mono">
             {s.name} · {s.status}
@@ -188,6 +191,8 @@ export function VmProtection({ row, canWrite }) {
             )}
           </span>
         </div>
+        <RemedyPanel kind="Snapshot" row={{ ...s, ns, vm: row.name }} vms={[row]} onChanged={load} />
+        </Fragment>
       ))}
       <ProtectionDetails
         verdict={verdict}

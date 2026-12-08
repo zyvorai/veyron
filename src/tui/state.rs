@@ -122,6 +122,9 @@ pub struct VmInfo {
     /// Kairon only: why `can_fork` is false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_blocker: Option<String>,
+    /// Kairon's own account of what is wrong (or in progress), `status.message`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 const OS_LABELS: &[&str] = &[
@@ -336,6 +339,7 @@ impl VmInfo {
             backend: None,
             can_fork: None,
             fork_blocker: None,
+            message: None,
         }
     }
 

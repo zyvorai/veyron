@@ -177,6 +177,7 @@ export const RES_META = {
       ['age', 'Started', 'n'],
     ],
     insp: [
+      ['Reason', 'reason'],
       ['VM', 'vm'],
       ['Source', 'source'],
       ['Target', 'target'],

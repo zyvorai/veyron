@@ -96,6 +96,26 @@ pub fn is_live_warning(
     }
 }
 
+const RESOLVED_LABEL: &str = "veyron.io/type=alert-resolved";
+
+/// A resolved alert stays hidden until its event fires again after the resolve.
+pub fn still_resolved(resolved_at: Option<&String>, fired_at: &str) -> bool {
+    let parse = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok();
+    match resolved_at.and_then(|r| parse(r)) {
+        Some(resolved) => parse(fired_at).is_none_or(|fired| fired <= resolved),
+        None => false,
+    }
+}
+
+/// Event UIDs only: the id becomes part of a ConfigMap name.
+pub fn valid_alert_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// List alerts derived from Warning events in the namespace.
 #[cfg(feature = "web")]
 async fn list_alerts(
@@ -116,7 +136,26 @@ async fn list_alerts(
         .ok()
         .map(|p| pod_readiness(&p));
 
-    let results: Vec<AlertResponse> = events
+    // Alerts someone resolved. If they cannot be read, show everything.
+    let resolved: std::collections::HashMap<String, String> = {
+        use k8s_openapi::api::core::v1::ConfigMap;
+        let api: kube::api::Api<ConfigMap> =
+            kube::api::Api::namespaced(kube_client.client(), &default_ns);
+        api.list(&kube::api::ListParams::default().labels(RESOLVED_LABEL))
+            .await
+            .map(|l| {
+                l.items
+                    .into_iter()
+                    .filter_map(|cm| {
+                        let d = cm.data?;
+                        Some((d.get("alert_id")?.clone(), d.get("resolved_at")?.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let mut results: Vec<AlertResponse> = events
         .iter()
         .filter(|e| e.type_.as_deref() == Some("Warning"))
         .filter(|e| pods.as_ref().is_none_or(|p| is_live_warning(e, p)))
@@ -142,6 +181,7 @@ async fn list_alerts(
             }
         })
         .collect();
+    results.retain(|a| !still_resolved(resolved.get(&a.id), &a.fired_at));
 
     Json(results)
 }
@@ -218,6 +258,12 @@ async fn resolve_alert(
         (s.kube_client.client(), s.namespace.clone())
     };
     let now = chrono::Utc::now().to_rfc3339();
+    if !valid_alert_id(&id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "That is not an alert id." })),
+        );
+    }
 
     // Persist resolved state in a ConfigMap keyed by alert id
     let cm_name = format!("veyron-resolved-{}", id);
@@ -242,7 +288,25 @@ async fn resolve_alert(
     };
 
     let api: kube::api::Api<ConfigMap> = kube::api::Api::namespaced(raw_client, &default_ns);
-    let _ = api.create(&kube::api::PostParams::default(), &cm).await;
+    let saved = match api.create(&kube::api::PostParams::default(), &cm).await {
+        // Resolved before and fired again: move the resolve time forward.
+        Err(kube::Error::Api(e)) if e.code == 409 => api
+            .patch(
+                cm.metadata.name.as_deref().unwrap_or_default(),
+                &kube::api::PatchParams::default(),
+                &kube::api::Patch::Merge(serde_json::json!({ "data": { "resolved_at": now } })),
+            )
+            .await
+            .map(|_| ()),
+        other => other.map(|_| ()),
+    };
+    if let Err(e) = saved {
+        log::error!("could not record alert {id} as resolved: {e}");
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": "The alert could not be marked resolved." })),
+        );
+    }
 
     log::info!("Alert resolved: id={}", id);
     (
@@ -253,6 +317,27 @@ async fn resolve_alert(
             "resolved_at": now,
         })),
     )
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::*;
+
+    #[test]
+    fn resolved_until_it_fires_again() {
+        let at = "2026-12-08T10:00:00Z".to_string();
+        assert!(still_resolved(Some(&at), "2026-12-08T09:59:00+00:00"));
+        assert!(!still_resolved(Some(&at), "2026-12-08T10:05:00+00:00"));
+        assert!(!still_resolved(None, "2026-12-08T09:00:00Z"));
+        assert!(still_resolved(Some(&at), ""));
+    }
+
+    #[test]
+    fn alert_ids_are_uids() {
+        assert!(valid_alert_id("3f2a91bc-0000-4000-8000-abcdefabcdef"));
+        assert!(!valid_alert_id("../x"));
+        assert!(!valid_alert_id(""));
+    }
 }
 
 #[cfg(test)]

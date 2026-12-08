@@ -1,3 +1,5 @@
+import { SetupSteps } from './SetupSteps.jsx';
+import { ApiKeysPanel } from './ApiOnlyPanels.jsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Search, Trash2, Play, KeyRound, Download, RefreshCw, Plus } from 'lucide-react';
 import {
@@ -585,6 +587,7 @@ export function HuntingPage({ user, showToast }) {
           empty="No exporters."
         />
         <Note>Set VEYRON_ELASTIC_*, VEYRON_SPLUNK_*, VEYRON_SENTINEL_* or VEYRON_QRADAR_* on the deployment to push detections.</Note>
+        <SetupSteps name="siem" />
       </Band>
       <Band kicker="Hunts" title="Run a hunt">
         {s.err('exporters') ? (
@@ -844,6 +847,7 @@ export function UsersPage({ user, showToast }) {
           <Note>Only admins can see and manage console users.</Note>
         )}
       </Band>
+      <div className="page-pad"><ApiKeysPanel /></div>
       <Band kicker="Kubernetes" title="Roles">
         <DataTable
           cols={[
@@ -1071,6 +1075,7 @@ export function StorageHealthPage() {
             real filesystem usage.
           </Note>
         )}
+        {allocatedOnly && <SetupSteps name="prometheus" />}
         <DataTable
           cols={[
             ['name', 'Claim'],

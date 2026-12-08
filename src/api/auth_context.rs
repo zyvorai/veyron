@@ -257,6 +257,10 @@ mod tests {
             ApiRole::Admin
         );
         assert_eq!(
+            role(Method::POST, "/api/v1/backup-schedules/credentials"),
+            ApiRole::Admin
+        );
+        assert_eq!(
             role(Method::GET, "/api/v1/backup-schedules"),
             ApiRole::ReadOnly
         );

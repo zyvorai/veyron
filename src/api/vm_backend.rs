@@ -399,6 +399,7 @@ mod kairon {
             backend: m.backend().map(str::to_string),
             can_fork: Some(m.fork_backend_check().is_ok()),
             fork_blocker: m.fork_backend_check().err(),
+            message: m.message().map(str::to_string),
         }
     }
 
@@ -815,7 +816,24 @@ mod kairon {
         Ok(serde_json::to_value(items)?)
     }
 
+    /// Phases after which Kairon no longer reads `spec.cancel`.
+    pub(super) fn migration_finished(phase: &str) -> bool {
+        matches!(
+            phase,
+            "Succeeded" | "Completed" | "Failed" | "Cancelled" | "Canceled" | "Aborted"
+        )
+    }
+
     pub(super) async fn cancel_migration(c: &KubeClient, ns: &str, migration: &str) -> Result<()> {
+        // Patching a finished migration succeeds and changes nothing: refuse it.
+        let current = migrations(c, ns).get(migration).await?;
+        if let Some(phase) = current.status.as_ref().and_then(|s| s.phase.as_deref())
+            && migration_finished(phase)
+        {
+            anyhow::bail!(
+                "Migration '{migration}' is already {phase}; there is nothing to cancel (conflict)"
+            );
+        }
         let patch = serde_json::json!({ "spec": { "cancel": true } });
         migrations(c, ns)
             .patch(migration, &PatchParams::default(), &Patch::Merge(&patch))
@@ -827,6 +845,16 @@ mod kairon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_finished_migration_refuses_a_cancel() {
+        for p in ["Succeeded", "Failed", "Cancelled"] {
+            assert!(kairon::migration_finished(p), "{p}");
+        }
+        for p in ["Pending", "Running", "Blocked", "NeedsRecovery", "Cutover"] {
+            assert!(!kairon::migration_finished(p), "{p}");
+        }
+    }
 
     #[test]
     fn os_names_are_readable() {

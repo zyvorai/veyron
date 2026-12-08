@@ -8,6 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Fix it from the console.** Failed and blocked states (snapshots, backups, schedules, migrations, machines in
+  error, a lost FluxVM control socket, hosts, alerts, guest agent, integrations that are not set up) now say what
+  happened and offer the actions that work, or the commands a person has to run. Disruptive actions ask first.
+- UI for operations that only the API had: disk image imports, instance types, API keys, Atlas snapshot
+  restore/clone/delete, a notification test and a machine's forks. `POST /api/v1/backup-schedules/credentials`
+  (Admin) creates the labelled S3 Secret for backup schedules. Machine and migration listings include Kairon's
+  `message`. See `docs/console-coverage.md`.
+
+### Fixed
+
+- Resolving an alert now hides it until it fires again (it was recorded and ignored), and reports a failure to save.
+- Cancelling a finished migration answers 409 instead of claiming a cancellation was requested.
+- A paused snapshot schedule can be resumed from the console.
+
 - **Scheduled backups.** The Backups page and `/api/v1/backup-schedules` create, list and delete Kairon
   `MachineBackupPolicy` schedules (incremental and full copies to S3; experimental in Kairon). A schedule is refused
   when the Machine, its node or the named Secret cannot support it. Needs an S3 bucket, a labelled credentials Secret

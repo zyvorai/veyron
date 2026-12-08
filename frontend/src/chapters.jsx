@@ -1,3 +1,4 @@
+import { SetupSteps } from './SetupSteps.jsx';
 import { useEffect, useState } from 'react';
 import { Activity, Map, Cloud, Radar, Waypoints, RefreshCw, ChevronRight, Cpu } from 'lucide-react';
 import { api } from './api.js';
@@ -241,6 +242,7 @@ export function DrPage({ showToast }) {
       busy={busy === 'load'}
     >
       {err && <div className="ops-err page-err">{err}</div>}
+      {!dr.usable && /not installed|cannot store/i.test(dr.headline) && <SetupSteps name="velero" page />}
       <section className="apple-band-paper">
         <div className="apple-chapter">
           <div className="kicker">Status</div>
@@ -370,6 +372,7 @@ export function NetraPage() {
       busy={busy}
     >
       {err && <div className="ops-err page-err">{err}</div>}
+      {status && !status.api_authorized && <SetupSteps name="netra" page />}
       <section className="apple-band">
         <div className="apple-chapter">
           <div className="kicker">Connection</div>
@@ -573,6 +576,7 @@ export function PaqtraPage() {
       busy={busy}
     >
       {err && <div className="ops-err page-err">{err}</div>}
+      {status && !status.api_authorized && <SetupSteps name="paqtra" page />}
       <section className="apple-band">
         <div className="apple-chapter">
           <div className="kicker">Connection</div>
@@ -781,6 +785,7 @@ export function GryviaPage() {
       busy={busy}
     >
       {err && <div className="ops-err page-err">{err}</div>}
+      {status && !status.api_authorized && <SetupSteps name="gryvia" page />}
       <section className="apple-band">
         <div className="apple-chapter">
           <div className="kicker">Connection</div>

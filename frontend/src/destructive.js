@@ -83,6 +83,8 @@ export function backupRestorePlan(targets, machines = []) {
   };
 }
 
+const FINISHED_MIGRATION = /^(succeeded|completed|failed|cancell?ed|aborted)$/i;
+
 const nsOf = (t) => t.ns || 'default';
 const each = (targets, call) => async (d) => {
   for (const t of targets) await call(d, t);
@@ -150,11 +152,14 @@ export function deletePlan(page, targets, { onNote } = {}) {
     case 'templates':
       if (targets.some((t) => !t.catalog)) return { error: 'Builtin templates cannot be deleted' };
       return plan('template', (d, t) => d.deleteTemplate(t.name));
-    case 'migrations':
+    case 'migrations': {
+      const done = targets.find((t) => FINISHED_MIGRATION.test(t.status || ''));
+      if (done) return { error: `${done.name} is already ${done.status}; there is nothing to cancel.` };
       return plan('migration', (d, t) => d.cancelMigration(nsOf(t), t.vm, t.id || t.name), {
         verb: 'Cancel',
         note: 'The migration is stopped.',
       });
+    }
     case 'schedules':
       return plan('snapshot schedule', (d, t) => d.deleteSnapshotSchedule(t.ns, t.name), { note: 'Existing snapshots are kept.' });
     default:

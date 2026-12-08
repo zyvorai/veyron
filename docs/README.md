@@ -14,6 +14,7 @@ Kubernetes API.
 | Deploy to a cluster, Helm, client tarball, trial builds | [deploy.md](deploy.md) |
 | Serve the console at a hostname through the Setura gateway (optional) | [setura.md](setura.md) |
 | API keys, roles, routes | [api.md](api.md) |
+| What the web console can do, what it cannot yet, and decisions for the owner | [console-coverage.md](console-coverage.md) |
 | Single sign-on with Keycloak, Okta, Auth0 or Azure AD | [sso.md](sso.md) |
 | Migrate VMs from VMware, Hyper-V, Azure (h2kvm) | [migrate.md](migrate.md) |
 | GPU virtual machines | [gpu.md](gpu.md) |
