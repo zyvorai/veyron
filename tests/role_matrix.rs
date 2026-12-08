@@ -307,6 +307,8 @@ const OPEN_TO_VIEWERS: &[&str] = &[
 
 /// Routes an operator (write) must be refused.
 const ADMIN_ONLY: &[(&str, &str)] = &[
+    ("POST", "/api/v1/vms/x/x/freeze"),
+    ("POST", "/api/v1/vms/x/x/thaw"),
     ("POST", "/api/v1/backup-schedules"),
     ("DELETE", "/api/v1/backup-schedules/x/x"),
     ("GET", "/api/v1/auth/users"),

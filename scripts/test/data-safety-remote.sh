@@ -85,16 +85,15 @@ else
         fi
 
         # ---- ONLINE snapshot round-trip ----
-        # An online (running-VM) snapshot fsfreezes the guest FS via
-        # the guest agent, producing an application-consistent image. This exercises
-        # the GuestKit fsfreeze QGA path — earlier GuestKit returned a malformed
-        # freeze-status reply and wedged online snapshots InProgress.
+        # An online (running-VM) snapshot. Kairon asks the guest agent to freeze
+        # filesystems when there is one; app_consistent is not sent, because it
+        # refuses VMs that cannot be quiesced and this round-trip also runs on those.
         curl_api POST "/api/v1/snapshots/${TEST_NS}/${VM}/create" \
-            "$(printf '{"snapshot_name":"%s","app_consistent":true}' "${SNAP}")"
+            "$(printf '{"snapshot_name":"%s"}' "${SNAP}")"
         if body_success "${_CURL_BODY}"; then
             pass "POST snapshot create ${SNAP}"
             wait_snapshot_ready "${TEST_NS}" "${VM}" "${SNAP}" 360 \
-                && pass "snapshot reached ready (online app-consistent freeze)" \
+                && pass "snapshot reached ready (online)" \
                 || warn "snapshot did not report ready within 6m — restore may be slow"
 
             # Mutate: delete the marker (VM still running) so restore must bring it back.

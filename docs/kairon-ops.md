@@ -13,7 +13,8 @@ port changes on the next deploy.
 |---|---|
 | `POST /vms/:ns/:name/files/put`, `files/get` | Guest file transfer, up to 16 MiB. vsock agent first, base64 over guest exec as fallback. |
 | `POST /vms/:ns/:name/diagnostics`, `GET/DELETE …/:token`, `GET …/:token/:file` | Incident bundle. `memory-dump` is Admin. Download needs Write. |
-| `POST /vms/:ns/:name/freeze`, `thaw`, `GET frozen`, `POST quiesced-snapshot` | The snapshot always thaws, even on failure (207 when the thaw itself failed). |
+| `POST /vms/:ns/:name/freeze`, `thaw` (Admin), `GET frozen` | Host cgroup freeze: suspends the whole VMM process, so the VM and QMP stop responding until `thaw`. **Not** a filesystem freeze and no help to a snapshot. |
+| `POST /vms/:ns/:name/quiesced-snapshot` | Disk snapshot with a guest-agent filesystem freeze requested from Kairon. See [Quiesced snapshots](#quiesced-snapshots). |
 | `GET /vms/:ns/:name/pressure`, `cpuset` | Guest PSI and pinned CPUs. |
 | `GET /vms/:ns/:name/network/{effective,stats,flows,drop-reasons,drops}` | eBPF view; `stats`/`flows` 502 when the map is not pinned for the VM. |
 | `POST/GET /vms/:ns/:name/network/capture`, `GET …/capture/:token` | pcap capture (Write). |
@@ -179,5 +180,28 @@ Veyron picks the mechanism per Machine; the Snapshot button always either works 
   be scheduled; the schedules page says so.
 - Create, restore and delete write an audit event (`snapshot.create`, `snapshot.restore`, `snapshot.delete`) to the
   SOC store with the caller as actor.
-- Checkpoint names are 1-40 lowercase letters, digits and dashes. If the guest agent is enabled and the Machine is
-  Running the console mentions Quiesced snapshot (freeze, snapshot, thaw); otherwise it says nothing.
+- Checkpoint names are 1-40 lowercase letters, digits and dashes.
+
+## Quiesced snapshots
+
+`POST /vms/:ns/:name/quiesced-snapshot` (optional `{"name": "..."}`), or `"app_consistent": true` on the two
+snapshot create routes, creates a `MachineSnapshot` only when Kairon will ask the guest agent to freeze filesystems
+(`guest-fsfreeze-freeze`) for it. It answers `409` with the reason, and creates nothing, when the Machine would get a
+checkpoint instead of a disk snapshot, is not Running, has `spec.guestAgent.enabled` false, or the agent does not
+answer; and with the ordinary snapshot refusal (`409`/`501`) when no snapshot is possible. Kairon's controller then
+freezes, creates the volume snapshots and thaws. Veyron freezes nothing itself.
+
+The reply and `GET /snapshots/:ns/:vm` carry `consistency`, read from the `MachineSnapshot` status:
+
+| `consistency` | Meaning |
+|---|---|
+| `pending` | Not finished. |
+| `failed` | Phase `Failed`; see `reason`. |
+| `crash-consistent` | The status message says so. |
+| `unconfirmed` | Finished; the status does not say whether the guest was frozen. |
+
+Veyron never reports `quiesced`: if the freeze is not confirmed within 30 s Kairon continues crash-consistent and then
+overwrites that message, so the finished object looks the same either way. Snapshot schedules and ordinary disk
+snapshots of a guest-agent Machine go through the same Kairon freeze.
+
+The console mentions Quiesced snapshot when the Machine would get a disk snapshot and has the guest agent enabled.

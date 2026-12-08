@@ -329,7 +329,7 @@ EOF
             curl_api GET "/api/v1/vms/${NS}/${VM_NAME}/logs?tail=50"
             [[ "${_CURL_CODE}" == "200" ]] && pass "GET VM logs → 200" || fail "GET VM logs" "HTTP ${_CURL_CODE}: $(echo "${_CURL_BODY}" | head -c 200)"
 
-            # kairon-node relay features (FluxVM): files, quiesce, diagnostics, network, egress.
+            # kairon-node relay features (FluxVM): files, quiesced snapshot, diagnostics, network, egress.
             _payload="veyron-e2e-$$"
             _b64="$(printf '%s' "${_payload}" | base64 | tr -d '\n')"
             curl_api POST "/api/v1/vms/${NS}/${VM_NAME}/files/put" "{\"path\":\"/tmp/veyron-e2e.txt\",\"content_base64\":\"${_b64}\"}"
@@ -355,11 +355,10 @@ EOF
             fi
             curl_api POST "/api/v1/vms/${NS}/${VM_NAME}/quiesced-snapshot" '{}'
             if [[ "${_CURL_CODE}" == "200" ]]; then
-                pass "POST quiesced-snapshot → 200 (freeze/snapshot/thaw)"
-                curl_api GET "/api/v1/vms/${NS}/${VM_NAME}/frozen"
-                echo "${_CURL_BODY}" | grep -q 'true' && fail "guest still frozen after quiesced-snapshot" "$(echo "${_CURL_BODY}" | head -c 200)" || pass "guest thawed after quiesced-snapshot"
+                pass "POST quiesced-snapshot → 200 (snapshot requested)"
+                echo "${_CURL_BODY}" | grep -qE '"consistency"[[:space:]]*:[[:space:]]*"quiesced"' && fail "quiesced-snapshot claims a result it cannot know" "$(echo "${_CURL_BODY}" | head -c 200)" || pass "quiesced-snapshot claims no unproven consistency"
             else
-                skip "quiesced-snapshot (HTTP ${_CURL_CODE}; needs the QEMU guest agent)"
+                skip "quiesced-snapshot (HTTP ${_CURL_CODE}; needs a CSI disk snapshot and the QEMU guest agent)"
             fi
             curl_api POST "/api/v1/vms/${NS}/${VM_NAME}/diagnostics" '{}'
             if [[ "${_CURL_CODE}" == "200" || "${_CURL_CODE}" == "202" ]]; then

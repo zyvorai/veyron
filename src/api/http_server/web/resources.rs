@@ -339,6 +339,9 @@ pub(super) struct CreateSnapshotRequest {
     // sending it was silently given an auto-generated name.
     #[serde(alias = "name")]
     snapshot_name: Option<String>,
+    /// See `handlers::snapshots::CreateSnapshotRequest::app_consistent`.
+    #[serde(default)]
+    app_consistent: bool,
 }
 
 pub(super) async fn create_snapshot_handler(
@@ -360,7 +363,15 @@ pub(super) async fn create_snapshot_handler(
         .snapshot_name
         .as_deref()
         .filter(|n| !n.trim().is_empty());
-    return match crate::api::kairon_ops::create_snapshot(&kube, &ns, &vm, requested).await {
+    let made = crate::api::kairon_ops::create_snapshot_with(
+        &kube,
+        &ns,
+        &vm,
+        requested,
+        req.app_consistent,
+    )
+    .await;
+    match made {
         Ok(rec) => {
             crate::api::kairon_ops::audit(
                 &kube,
@@ -379,6 +390,7 @@ pub(super) async fn create_snapshot_handler(
                     "vm_name": rec.vm_name,
                     "kind": rec.kind,
                     "type": rec.type_label,
+                    "consistency": rec.consistency,
                 }),
                 &ctx.request_id,
             ))
@@ -396,7 +408,7 @@ pub(super) async fn create_snapshot_handler(
             .await;
             snapshot_error(&e, "CREATE_FAILED")
         }
-    };
+    }
 }
 
 /// Optional body of the restore call: disk snapshots restore into a new Machine.

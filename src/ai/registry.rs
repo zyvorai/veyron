@@ -482,7 +482,7 @@ pub fn builtin_tools() -> Vec<ToolSpec> {
     ));
     t.push(change(
         "quiesced_snapshot_vm",
-        "Freeze the guest filesystem, snapshot, then thaw: an application-consistent snapshot (Kairon only).",
+        "Disk snapshot with a guest-agent filesystem freeze requested from Kairon. Refused without a running guest agent. Kairon may fall back to crash-consistent and does not record which happened.",
         ApiRole::Write,
         vm_obj(),
     ));
@@ -1422,20 +1422,20 @@ pub async fn draft_change(ctx: &ToolCtx, name: &str, args: &Value) -> anyhow::Re
         }
         "quiesced_snapshot_vm" => {
             let (ns, vm) = ns_vm(args).map_err(err)?;
-            p.title = format!("Application-consistent snapshot of {ns}/{vm}");
+            p.title = format!("Snapshot of {ns}/{vm} with a guest filesystem freeze requested");
             p.blast_radius.vms = vec![format!("{ns}/{vm}")];
             p.blast_radius.reversible = true;
             p.diff.push(DiffLine {
                 target: format!("{ns}/{vm}"),
                 field: "snapshots".into(),
                 before: "—".into(),
-                after: "+ 1 quiesced snapshot (guest briefly frozen)".into(),
+                after: "+ 1 disk snapshot (guest filesystem freeze requested)".into(),
             });
             p.steps.push(step(
                 "POST",
                 format!("/api/v1/vms/{ns}/{vm}/quiesced-snapshot"),
                 Some(json!({})),
-                format!("Quiesce and snapshot {ns}/{vm}"),
+                format!("Request a quiesced snapshot of {ns}/{vm}"),
                 &w,
             ));
         }

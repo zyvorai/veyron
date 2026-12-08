@@ -68,6 +68,25 @@ pub struct SnapshotRecord {
     pub size: Option<String>,
     /// RFC 3339 creation time when known.
     pub created: Option<String>,
+    /// Disk snapshots only: what the MachineSnapshot status says, see [`disk_consistency`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consistency: Option<&'static str>,
+}
+
+/// What a MachineSnapshot's status says about consistency: `pending`, `failed`,
+/// `crash-consistent` (its message says so) or `unconfirmed`. There is no `quiesced`: Kairon
+/// records no freeze result, and a freeze that timed out ends `Succeeded` with the same status
+/// as one that worked.
+pub fn disk_consistency(phase: &str, message: &str, ready: bool) -> &'static str {
+    if phase == "Failed" {
+        "failed"
+    } else if message.contains("crash-consistent") {
+        "crash-consistent"
+    } else if ready || phase == "Succeeded" {
+        "unconfirmed"
+    } else {
+        "pending"
+    }
 }
 
 fn age_since(ts: Option<DateTime<Utc>>) -> String {
@@ -123,7 +142,13 @@ pub fn disk_record(s: &MachineSnapshot) -> SnapshotRecord {
         .and_then(|s| s.message.clone())
         .filter(|m| !m.trim().is_empty() && !ready);
     let created = s.metadata.creation_timestamp.as_ref().map(|t| t.0);
+    let consistency = disk_consistency(
+        &status,
+        st.and_then(|s| s.message.as_deref()).unwrap_or_default(),
+        ready,
+    );
     SnapshotRecord {
+        consistency: Some(consistency),
         name: s.metadata.name.clone().unwrap_or_default(),
         vm_name: s.spec.machine_name.clone(),
         namespace: s.metadata.namespace.clone().unwrap_or_default(),
@@ -151,6 +176,7 @@ pub fn checkpoint_record(cm: &ConfigMap) -> Option<SnapshotRecord> {
     let data = cm.data.as_ref()?;
     let created = record_created(cm);
     Some(SnapshotRecord {
+        consistency: None,
         name: data.get("tag")?.clone(),
         vm_name: data.get("machine")?.clone(),
         namespace: cm.metadata.namespace.clone().unwrap_or_default(),
@@ -181,6 +207,7 @@ pub fn merge_checkpoints(
             .find(|r| r.name == l.tag)
             .cloned()
             .unwrap_or_else(|| SnapshotRecord {
+                consistency: None,
                 name: l.tag.clone(),
                 vm_name: vm.to_string(),
                 namespace: ns.to_string(),
@@ -381,6 +408,62 @@ pub fn plan_snapshot(
     }
 }
 
+/// Why Kairon would not ask for a guest filesystem freeze around a snapshot of this Machine
+/// (pure). It does so only for a `MachineSnapshot` of a Running Machine with the guest agent
+/// enabled; a FluxVM checkpoint never does.
+pub fn quiesce_refusal(mech: Mechanism, m: &Machine) -> Option<SnapshotRefusal> {
+    let name = m.name();
+    let (reason, fix) = if mech != Mechanism::Disk {
+        (
+            format!(
+                "Machine '{name}' cannot get a disk snapshot here, and a checkpoint does not freeze guest filesystems."
+            ),
+            "Take an ordinary snapshot, or set up CSI disk snapshots for a PVC-backed Machine.",
+        )
+    } else if m.phase() != "Running" {
+        (
+            format!(
+                "Machine '{name}' is {}, so no guest can be frozen.",
+                m.phase()
+            ),
+            "Start it, or take an ordinary snapshot.",
+        )
+    } else if !m.spec.guest_agent.as_ref().is_some_and(|g| g.enabled) {
+        (
+            format!("Machine '{name}' has no guest agent (spec.guestAgent.enabled is false)."),
+            "Enable it and run qemu-guest-agent in the guest, or take an ordinary snapshot.",
+        )
+    } else {
+        return None;
+    };
+    Some(SnapshotRefusal {
+        status: 409,
+        reason,
+        fix: fix.to_string(),
+    })
+}
+
+/// Refuses unless Kairon will request a freeze and the guest agent answers right now.
+async fn require_quiesce(c: &KubeClient, mech: Mechanism, m: &Machine) -> Result<()> {
+    if let Some(refusal) = quiesce_refusal(mech, m) {
+        return Err(refusal.into());
+    }
+    let probe = guest_status(c, m.namespace(), m.name()).await?;
+    if probe["connected"].as_bool() != Some(true) {
+        return Err(SnapshotRefusal {
+            status: 409,
+            reason: format!(
+                "The guest agent of Machine '{}' is not answering: {}.",
+                m.name(),
+                probe["reason"].as_str().unwrap_or("no reason given")
+            ),
+            fix: "Fix the agent, or take an ordinary snapshot.".to_string(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// Takes a snapshot of `vm` with whichever mechanism works; `name` is the tag/object name
 /// (generated when `None`). Never creates an object that cannot succeed.
 pub async fn create_snapshot(
@@ -389,11 +472,26 @@ pub async fn create_snapshot(
     vm: &str,
     name: Option<&str>,
 ) -> Result<SnapshotRecord> {
+    create_snapshot_with(c, ns, vm, name, false).await
+}
+
+/// [`create_snapshot`]; `quiesce` creates nothing unless a guest freeze can be requested.
+/// Kairon takes the snapshot later and may still fall back to crash-consistent.
+pub async fn create_snapshot_with(
+    c: &KubeClient,
+    ns: &str,
+    vm: &str,
+    name: Option<&str>,
+    quiesce: bool,
+) -> Result<SnapshotRecord> {
     let m = Api::<Machine>::namespaced(c.client(), ns).get(vm).await?;
     let cluster = crate::api::handlers::snapshot_capabilities::gather_cluster(&c.client()).await;
     let facts =
         crate::api::handlers::snapshot_capabilities::machine_facts_for(&c.client(), &m).await;
     let mech = plan_snapshot(&cluster, &facts).map_err(anyhow::Error::new)?;
+    if quiesce {
+        require_quiesce(c, mech, &m).await?;
+    }
     let name = name
         .map(str::to_string)
         .unwrap_or_else(|| generated_name(vm, mech, Utc::now()));
@@ -1792,6 +1890,54 @@ mod tests {
             ..Default::default()
         });
         assert!(disk_record(&s).reason.is_none());
+    }
+
+    #[test]
+    fn consistency_is_only_what_the_status_says() {
+        assert_eq!(disk_consistency("Pending", "", false), "pending");
+        assert_eq!(
+            disk_consistency("Freezing", "requested a freeze", false),
+            "pending"
+        );
+        assert_eq!(
+            disk_consistency("Thawing", "waiting for the thaw", false),
+            "pending"
+        );
+        assert_eq!(
+            disk_consistency("Failed", "crash-consistent", false),
+            "failed"
+        );
+        let fell_back = "guest quiesce freeze did not confirm within 30s; proceeding with a crash-consistent snapshot";
+        assert_eq!(
+            disk_consistency("Freezing", fell_back, false),
+            "crash-consistent"
+        );
+        // Kairon overwrites that message, so success proves nothing about the freeze.
+        let done = "all volume snapshots are ready to use";
+        assert_eq!(disk_consistency("Succeeded", done, true), "unconfirmed");
+        assert_eq!(
+            disk_record(&new_snapshot(&pvc_machine(), "s1")).consistency,
+            Some("pending")
+        );
+    }
+
+    #[test]
+    fn quiesce_is_refused_when_kairon_would_not_freeze() {
+        let mut m = pvc_machine();
+        m.status.get_or_insert_with(Default::default).phase = Some("Running".into());
+        m.spec.guest_agent = None;
+        let why = |mech, m: &Machine| quiesce_refusal(mech, m).map(|r| (r.status, r.reason));
+        let (status, reason) = why(Mechanism::Disk, &m).unwrap();
+        assert!(
+            status == 409 && reason.contains("no guest agent"),
+            "{reason}"
+        );
+        m.spec.guest_agent = serde_json::from_value(serde_json::json!({"enabled": true})).unwrap();
+        assert!(why(Mechanism::Disk, &m).is_none());
+        let (_, reason) = why(Mechanism::Checkpoint, &m).unwrap();
+        assert!(reason.contains("checkpoint does not freeze"), "{reason}");
+        m.status.as_mut().unwrap().phase = Some("Paused".into());
+        assert!(why(Mechanism::Disk, &m).unwrap().1.contains("Paused"));
     }
 
     #[test]

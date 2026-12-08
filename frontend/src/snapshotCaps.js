@@ -140,10 +140,16 @@ export function scheduleNote(caps) {
   return 'Schedules cannot run here: Kairon schedules take disk (CSI) snapshots only, and disk snapshots are not set up on this cluster. Checkpoints cannot be scheduled; take them by hand from a machine.';
 }
 
-/** Quiesce hint: only when the guest agent is connected, otherwise nothing at all. */
+/** Quiesce hint: only for a disk snapshot of a machine with the guest agent enabled. */
 export function quiesceHint(entry) {
-  if (!entry?.guest_agent) return null;
-  return 'The guest agent is connected: use Quiesced snapshot (freeze, snapshot, thaw) under VM Ops for a filesystem-consistent copy.';
+  if (!entry?.guest_agent || entry.mechanism !== 'disk') return null;
+  return 'The guest agent is enabled: Quiesced snapshot under VM Ops asks Kairon to freeze guest filesystems for the disk snapshot.';
+}
+
+/** What to say after requesting a quiesced snapshot: it is not taken yet, and nothing is claimed about the freeze. */
+export function quiescedMessage(r) {
+  const name = r?.snapshot?.name || '';
+  return `Snapshot ${name} requested (${r?.consistency || 'pending'}). Kairon asks the guest to freeze its filesystems; if that is not confirmed in time the snapshot is crash-consistent, and its final status does not say which. Follow it under Protection.`;
 }
 
 /** Name suggested for the new machine when restoring a disk snapshot. */

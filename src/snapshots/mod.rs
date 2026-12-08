@@ -45,10 +45,8 @@ pub struct SnapshotConfig {
     pub description: Option<String>,
     pub labels: HashMap<String, String>,
     pub retention: RetentionPolicy,
-    /// Request an application-consistent (quiesced) snapshot. For a running VM
-    /// with the guest agent connected, KubeVirt's snapshot controller freezes
-    /// the guest filesystems around the online snapshot; this flag records the
-    /// intent and tags the snapshot's consistency level.
+    /// Require a guest filesystem freeze request: refused when none can be made. Kairon may
+    /// still fall back to crash-consistent.
     pub app_consistent: bool,
 }
 
@@ -64,7 +62,7 @@ impl SnapshotConfig {
         }
     }
 
-    /// Request an application-consistent (guest-quiesced) snapshot.
+    /// Require a guest filesystem freeze request, see [`SnapshotConfig::app_consistent`].
     pub fn with_app_consistent(mut self, app_consistent: bool) -> Self {
         self.app_consistent = app_consistent;
         self

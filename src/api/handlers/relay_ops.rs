@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 //! Per-VM routes backed by kairon-node's relay (FluxVM): incident diagnostics
-//! bundles, filesystem quiesce, pressure/cpuset, network observability and
+//! bundles, host process freeze, quiesced snapshots, pressure/cpuset, network observability and
 //! packet capture, egress checks and runtime capabilities. Kairon backend only.
 
 // The Err side is a ready-to-send HTTP response, returned straight to the client.
@@ -187,7 +187,11 @@ fn stream_response(resp: reqwest::Response) -> Response {
         .unwrap_or_else(|_| err(StatusCode::BAD_GATEWAY, "relay stream"))
 }
 
-// --- quiesce ----------------------------------------------------------------
+// --- host process freeze ----------------------------------------------------
+//
+// FluxVM's cgroup-v2 freezer: it suspends the whole VMM process, so the VM and its QMP socket
+// stop responding. It does not flush or freeze guest filesystems and gives a snapshot no
+// consistency. Admin only (`auth_context::min_role_for_route`).
 
 async fn freeze(State(s): State<SharedState>, Path((ns, n)): Path<(String, String)>) -> Reply {
     let t = target(&s, &ns, &n).await?;
@@ -204,42 +208,69 @@ async fn frozen(State(s): State<SharedState>, Path((ns, n)): Path<(String, Strin
     json_call(&t, Method::GET, "frozen", &[], "", None).await
 }
 
+// --- quiesced snapshot ------------------------------------------------------
+
 #[derive(Debug, Default, Deserialize)]
 struct QuiescedSnapshot {
     name: Option<String>,
 }
 
-/// freeze -> snapshot -> thaw. The thaw always runs, including after a failed snapshot.
+/// Creates a MachineSnapshot only when Kairon will request a guest-agent filesystem freeze for
+/// it; Kairon's controller then freezes, snapshots and thaws. `consistency` is what the new
+/// object's status says; poll `GET /snapshots/:ns/:vm` for later values.
 async fn quiesced_snapshot(
     State(state): State<SharedState>,
+    auth: Option<axum::Extension<crate::api::auth_context::AuthContext>>,
     Path((ns, vm)): Path<(String, String)>,
     body: Option<Json<QuiescedSnapshot>>,
 ) -> Reply {
-    let t = target(&state, &ns, &vm).await?;
-    let name = body.and_then(|Json(b)| b.name).unwrap_or_else(|| {
-        format!(
-            "quiesced-{vm}-{}",
-            chrono::Utc::now().format("%Y%m%d%H%M%S")
-        )
-    });
-    json_call(&t, Method::POST, "freeze", &[], "", None).await?;
-    let kube = { state.read().await.kube_client.clone() };
-    let snap = crate::api::kairon_ops::create_snapshot(&kube, &ns, &vm, Some(&name)).await;
-    let thawed = json_call(&t, Method::POST, "thaw", &[], "", None).await;
-    if thawed.is_err() {
-        log::error!("quiesced snapshot {ns}/{vm}: thaw failed; guest filesystems may stay frozen");
+    let (kube, soc_ns) = {
+        let s = state.read().await;
+        (s.kube_client.clone(), s.namespace.clone())
+    };
+    let actor = auth.map(|a| a.0.subject).unwrap_or_default();
+    let name = body.and_then(|Json(b)| b.name);
+    let made = crate::api::kairon_ops::create_snapshot_with(
+        &kube,
+        &ns,
+        &vm,
+        name.as_deref().filter(|n| !n.trim().is_empty()),
+        true,
+    )
+    .await;
+    let (outcome, detail) = match &made {
+        Ok(rec) => ("success", format!("quiesced '{}' of {ns}/{vm}", rec.name)),
+        Err(e) => ("failure", format!("quiesced {ns}/{vm}: {e:#}")),
+    };
+    crate::api::kairon_ops::audit(&kube, &soc_ns, &actor, "snapshot.create", outcome, detail).await;
+    match made {
+        Ok(rec) => Ok(Json(json!({
+            "consistency": rec.consistency,
+            "snapshot": rec,
+            "note": "Kairon takes this snapshot in the background and requests a guest filesystem freeze first. \
+                     If the freeze is not confirmed in time it continues crash-consistent, and the finished \
+                     MachineSnapshot status does not record which happened.",
+        }))
+        .into_response()),
+        Err(e) => Err(snapshot_failure(&e)),
     }
-    match (snap, thawed) {
-        (Ok(rec), Ok(_)) => {
-            Ok(Json(json!({"snapshot": rec, "consistency": "quiesced"})).into_response())
-        }
-        (Ok(rec), Err(_)) => Ok((
-            StatusCode::MULTI_STATUS,
-            Json(json!({"snapshot": rec, "warning": "snapshot taken but thaw failed; POST /thaw"})),
-        )
-            .into_response()),
-        (Err(e), _) => Err(err(StatusCode::BAD_GATEWAY, format!("snapshot: {e:#}"))),
+}
+
+fn snapshot_failure(e: &anyhow::Error) -> Response {
+    if let Some(r) = e.downcast_ref::<crate::api::kairon_ops::SnapshotRefusal>() {
+        let status = StatusCode::from_u16(r.status).unwrap_or(StatusCode::CONFLICT);
+        return err(status, r.message());
     }
+    let msg = format!("{e:#}");
+    let lower = msg.to_lowercase();
+    let status = if lower.contains("already exists") {
+        StatusCode::CONFLICT
+    } else if lower.contains("not found") {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    err(status, format!("snapshot: {msg}"))
 }
 
 async fn pressure(State(s): State<SharedState>, Path((ns, n)): Path<(String, String)>) -> Reply {

@@ -16,8 +16,21 @@ All notable changes to this project are documented here. The format follows
   (Admin) creates the labelled S3 Secret for backup schedules. Machine and migration listings include Kairon's
   `message`. See `docs/console-coverage.md`.
 
+### Changed
+
+- `POST /api/v1/vms/:ns/:name/freeze` and `thaw` are now **Admin** only (they were open to operators). They are
+  FluxVM's host process freeze, which suspends the whole VM; they do not freeze guest filesystems.
+- `POST /api/v1/vms/:ns/:name/quiesced-snapshot` now returns `409` and creates nothing unless the Machine gets a CSI
+  disk snapshot, is Running and its guest agent answers. `consistency` is read from the `MachineSnapshot` status
+  (`pending` at creation) instead of always `quiesced`; the `207` thaw warning is gone and default snapshot names are
+  now `<vm>-snap-<time>`. Disk snapshot listings carry `consistency`.
+- `app_consistent: true` on the snapshot create routes was ignored; it now applies the same refusals.
+
 ### Fixed
 
+- **Quiesced snapshots were not quiesced.** Veyron froze the VM's host process (not its filesystems), created the
+  snapshot object and thawed before Kairon had taken the snapshot, then reported `quiesced`. Kairon's guest-agent
+  freeze is now the only one used, and nothing reports `quiesced`.
 - Resolving an alert now hides it until it fires again (it was recorded and ignored), and reports a failure to save.
 - Cancelling a finished migration answers 409 instead of claiming a cancellation was requested.
 - A paused snapshot schedule can be resumed from the console.
