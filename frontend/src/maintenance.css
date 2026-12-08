@@ -4,7 +4,7 @@
    Maintenance page: uses the console tokens so both themes work. */
 .mt-page { padding-bottom: 48px; }
 .mt-inner { width: 100%; max-width: var(--page-max); margin: 0 auto; padding: 8px var(--page-gutter) 28px; display: grid; gap: 18px; min-width: 0; }
-.mt-card { border: 1px solid var(--hairline-1); border-radius: 18px; padding: 18px 20px; background: var(--bg-elevated); display: grid; gap: 12px; min-width: 0; }
+.mt-card { border: 1px solid var(--hairline-1); border-radius: 18px; padding: 18px 20px; background: var(--bg-elevated); display: grid; gap: 12px; min-width: 0; overflow-x: auto; }
 .mt-card h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
 .mt-hint { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.45; }
 .mt-table { width: 100%; border-collapse: collapse; font-size: 13px; }

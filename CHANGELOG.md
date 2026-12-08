@@ -95,6 +95,10 @@ All notable changes to this project are documented here. The format follows
   message (the API dropped the message and never sent a size; it now also sends `stored_on` and `consistency`). A
   backup still being copied shows as "In progress", not as healthy, and offers neither Restore nor Run now. "Back up
   a machine" is a picker with nothing preselected, and the Protection tab's success message uses the full width.
+- **More unknowns shown as unknown.** Network access no longer shows zero counts when the overview cannot be read,
+  the self-healing switch is disabled until its policy is read (and says Failed or Unknown, which is what it
+  restarts), guest commands are disabled on machines that are not running, and wide maintenance tables scroll on
+  phones.
 
 ### Removed
 
