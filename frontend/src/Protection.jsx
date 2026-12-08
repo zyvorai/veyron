@@ -154,7 +154,8 @@ export function VmProtection({ row, canWrite }) {
         onRecheck={(caps || failed) && (verdict.checkpoint === 'unknown' || verdict.disk === 'unknown') ? () => reload(true) : undefined}
       />
       {err && <div className="ops-err">{err}</div>}
-      {msg && <div className="frow"><span>{msg}</span></div>}
+      {/* Full width: inside a form row it was squeezed into the label column. */}
+      {msg && <p className="ops-hint" role="status">{msg}</p>}
       <div className="frow prot-row">
         <label>Schedule</label>
         <span><span className={`badge-pill ${st.tone}`}>{st.label}</span> <small>{st.detail}</small></span>

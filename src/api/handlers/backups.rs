@@ -27,6 +27,13 @@ pub struct BackupResponse {
     pub encrypted: bool,
     pub created_at: String,
     pub completed_at: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+    /// Where the copy is, when Kairon has reported it.
+    #[serde(default)]
+    pub stored_on: Option<String>,
+    #[serde(default)]
+    pub consistency: Option<String>,
 }
 
 /// Create backup request

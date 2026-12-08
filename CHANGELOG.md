@@ -91,6 +91,10 @@ All notable changes to this project are documented here. The format follows
   or orphan deletion, VM screen control or Velero restore.
 - **KubeVirt wording removed** from Copilot advice, the AI and MCP instructions, a SOC detection and the Windows
   setup plan, which pointed at CDI DataVolumes and an examples folder that does not exist.
+- **Backups show what they are.** The panel lists where the copy is stored, age, size, consistency and Kairon's
+  message (the API dropped the message and never sent a size; it now also sends `stored_on` and `consistency`). A
+  backup still being copied shows as "In progress", not as healthy, and offers neither Restore nor Run now. "Back up
+  a machine" is a picker with nothing preselected, and the Protection tab's success message uses the full width.
 
 ### Removed
 
