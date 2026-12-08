@@ -3,18 +3,17 @@
 
 //! Autonomous incident investigator.
 //!
-//! Every minute the Lease holder looks for new trouble (failed VMIs, broken VM
-//! states, Warning-event bursts, NotReady nodes, breached alert rules), gathers
+//! Every minute the Lease holder looks for new trouble (failed Machines, Warning-event bursts, NotReady nodes, breached alert rules), gathers
 //! evidence with the read tools, and writes a report: a timeline, a likely cause
 //! and fix proposals. Without a language model the report is the evidence plus
 //! the built-in advisors' recommendations. Reports are ConfigMaps labeled
 //! `veyron.io/type=ai-investigation` and are sent to subscribed webhooks.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use axum::{Extension, Json, extract::State, response::IntoResponse, response::Response};
-use k8s_openapi::api::core::v1::{ConfigMap, Event, Node};
+use k8s_openapi::api::core::v1::{ConfigMap, Event, Node, PersistentVolumeClaim};
 use kube::Api;
 use kube::api::{DeleteParams, ListParams, ObjectMeta, PostParams};
 use serde::{Deserialize, Serialize};
@@ -25,6 +24,7 @@ use super::llm::OpenAiBackend;
 use super::registry::{self, ToolCtx, safe_name};
 use crate::api::auth_context::{AuthContext, role_rank};
 use crate::api::http_server::web::{ApiRole, SharedState};
+use crate::kairon::Machine;
 
 pub const TYPE_LABEL: &str = "ai-investigation";
 const KEEP: usize = 100;
@@ -46,7 +46,7 @@ pub struct Investigation {
     pub title: String,
     /// critical | high | medium | low
     pub severity: String,
-    /// Human-readable trigger, e.g. "VMI Failed".
+    /// Human-readable trigger, e.g. "Machine Failed".
     pub trigger: String,
     pub target: Target,
     /// `llm` or `evidence`
@@ -70,6 +70,9 @@ pub struct Investigation {
     /// `auto` or the subject who asked.
     #[serde(default)]
     pub requested_by: String,
+    /// The object it was about no longer exists. Worked out when listing, not stored.
+    #[serde(default)]
+    pub resolved: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -182,110 +185,118 @@ fn is_sandbox_ns(ns: &str) -> bool {
     ns == crate::sandbox::namespace()
 }
 
-const BAD_VM_STATES: &[(&str, &str)] = &[
-    ("CrashLoopBackOff", "high"),
-    ("ErrorUnschedulable", "high"),
-    ("ErrImagePull", "medium"),
-    ("ImagePullBackOff", "medium"),
-    ("ErrorPvcNotFound", "high"),
-    ("ErrorDataVolumeNotFound", "high"),
-    ("DataVolumeError", "high"),
-    ("Unknown", "medium"),
-];
+/// A machine this new may still be booting, with no phase reported yet.
+const BOOT_GRACE_MIN: i64 = 5;
+
+/// Which objects exist now. `None` means the listing failed, so nothing of that kind is called gone.
+#[derive(Debug, Default)]
+pub struct Live {
+    pub machines: Option<HashSet<(String, String)>>,
+    pub nodes: Option<HashSet<String>>,
+    pub claims: Option<HashSet<(String, String)>>,
+}
+
+impl Live {
+    pub async fn load(client: &kube::Client) -> Self {
+        let lp = ListParams::default();
+        Self {
+            machines: Api::<Machine>::all(client.clone())
+                .list(&lp)
+                .await
+                .ok()
+                .map(|l| live_names(l.items.into_iter().map(|m| m.metadata))),
+            nodes: Api::<Node>::all(client.clone())
+                .list(&lp)
+                .await
+                .ok()
+                .map(|l| {
+                    l.items
+                        .into_iter()
+                        .filter_map(|n| n.metadata.name)
+                        .collect()
+                }),
+            claims: Api::<PersistentVolumeClaim>::all(client.clone())
+                .list(&lp)
+                .await
+                .ok()
+                .map(|l| live_names(l.items.into_iter().map(|c| c.metadata))),
+        }
+    }
+
+    /// True only when the object is known not to exist (or is being deleted).
+    pub fn gone(&self, t: &Target) -> bool {
+        let key = (t.namespace.clone(), t.name.clone());
+        match (t.kind.as_str(), t.object_kind.as_str()) {
+            ("vm", _) => self.machines.as_ref().is_some_and(|s| !s.contains(&key)),
+            ("node", _) => self.nodes.as_ref().is_some_and(|s| !s.contains(&t.name)),
+            ("object", "PersistentVolumeClaim") => {
+                self.claims.as_ref().is_some_and(|s| !s.contains(&key))
+            }
+            _ => false,
+        }
+    }
+}
+
+fn live_names(items: impl Iterator<Item = ObjectMeta>) -> HashSet<(String, String)> {
+    items
+        .filter(|m| m.deletion_timestamp.is_none())
+        .map(|m| (m.namespace.unwrap_or_default(), m.name.unwrap_or_default()))
+        .collect()
+}
+
+/// Trouble with one Machine: it failed, or it is meant to run and has reported no state well after creation.
+fn machine_trigger(m: &Machine, now: chrono::DateTime<chrono::Utc>) -> Option<Trigger> {
+    if m.metadata.deletion_timestamp.is_some() {
+        return None;
+    }
+    let (reason, severity, detail) = match m.phase() {
+        "Failed" => (
+            "Machine Failed",
+            "critical",
+            "The machine is in phase Failed.",
+        ),
+        "Unknown"
+            if m.power_state() == crate::kairon::POWER_RUNNING
+                && m.metadata
+                    .creation_timestamp
+                    .as_ref()
+                    .is_some_and(|t| now - t.0 >= chrono::Duration::minutes(BOOT_GRACE_MIN)) =>
+        {
+            (
+                "Machine state unknown",
+                "high",
+                "The machine is meant to be running but reports no state.",
+            )
+        }
+        _ => return None,
+    };
+    Some(Trigger {
+        target: Target {
+            kind: "vm".into(),
+            namespace: m.namespace().to_string(),
+            name: m.name().to_string(),
+            ..Default::default()
+        },
+        reason: reason.into(),
+        severity,
+        detail: detail.into(),
+    })
+}
 
 pub async fn detect(client: &kube::Client) -> Vec<Trigger> {
     let mut out = Vec::new();
 
-    let kube_client = crate::kube::KubeClient::from_client(client.clone());
-    let vm_list = kube_client.list_all_vms().await.ok();
-    // A VMI fails on purpose while its VM is being deleted; that is not an incident.
-    let live_vms: Option<std::collections::HashSet<(String, String)>> = vm_list.as_ref().map(|l| {
-        l.iter()
-            .filter(|v| v.metadata.deletion_timestamp.is_none())
-            .map(|v| {
-                (
-                    v.metadata.namespace.clone().unwrap_or_default(),
-                    v.metadata.name.clone().unwrap_or_default(),
-                )
-            })
-            .collect()
-    });
-
-    if let Ok(items) = kube_client.list_all_vmis().await {
-        for v in items {
-            let ns = v.metadata.namespace.clone().unwrap_or_default();
-            let name = v.metadata.name.clone().unwrap_or_default();
-            if is_sandbox_ns(&ns) || v.metadata.deletion_timestamp.is_some() {
-                continue;
-            }
-            let owned_by_vm = v
-                .metadata
-                .owner_references
-                .as_ref()
-                .is_some_and(|o| o.iter().any(|r| r.kind == "VirtualMachine"));
-            if owned_by_vm
-                && live_vms
-                    .as_ref()
-                    .is_some_and(|l| !l.contains(&(ns.clone(), name.clone())))
-            {
-                continue;
-            }
-            let phase = v
-                .status
-                .as_ref()
-                .and_then(|s| s.phase.clone())
-                .unwrap_or_default();
-            if phase == "Failed" || phase == "Unknown" {
-                out.push(Trigger {
-                    target: Target {
-                        kind: "vm".into(),
-                        namespace: ns,
-                        name,
-                        ..Default::default()
-                    },
-                    reason: format!("VMI {phase}"),
-                    severity: if phase == "Failed" {
-                        "critical"
-                    } else {
-                        "high"
-                    },
-                    detail: format!("The VM's running instance is in phase {phase}."),
-                });
-            }
-        }
-    }
-
-    if let Some(list) = vm_list {
-        for v in list {
-            let ns = v.metadata.namespace.clone().unwrap_or_default();
-            let name = v.metadata.name.clone().unwrap_or_default();
-            if is_sandbox_ns(&ns) || v.metadata.deletion_timestamp.is_some() {
-                continue;
-            }
-            let st = v
-                .status
-                .as_ref()
-                .and_then(|s| s.printable_status.clone())
-                .unwrap_or_default();
-            if let Some((_, sev)) = BAD_VM_STATES.iter().find(|(s, _)| *s == st) {
-                if out.iter().any(|t| {
-                    t.target.kind == "vm" && t.target.namespace == ns && t.target.name == name
-                }) {
-                    continue;
-                }
-                out.push(Trigger {
-                    target: Target {
-                        kind: "vm".into(),
-                        namespace: ns,
-                        name,
-                        ..Default::default()
-                    },
-                    reason: format!("VM {st}"),
-                    severity: sev,
-                    detail: format!("The VM reports status {st}."),
-                });
-            }
-        }
+    if let Ok(list) = Api::<Machine>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+    {
+        let now = chrono::Utc::now();
+        out.extend(
+            list.items
+                .iter()
+                .filter(|m| !is_sandbox_ns(m.namespace()))
+                .filter_map(|m| machine_trigger(m, now)),
+        );
     }
 
     let nodes: Api<Node> = Api::all(client.clone());
@@ -317,7 +328,14 @@ pub async fn detect(client: &kube::Client) -> Vec<Trigger> {
         }
     }
 
-    out.extend(event_bursts(client).await);
+    // Warning events outlive their object; a deleted one is not an incident.
+    let live = Live::load(client).await;
+    out.extend(
+        event_bursts(client)
+            .await
+            .into_iter()
+            .filter(|t| !live.gone(&t.target)),
+    );
     out.extend(alert_rule_breaches(client).await);
     out
 }
@@ -760,7 +778,7 @@ async fn analyze_rules(
         let r = crate::copilot::copilot_chat(&ctx.kube, &ctx.scope, &creq).await;
         recs.extend(r.copilot.recommendations.into_iter().take(6));
         let vm = json!({"namespace": t.target.namespace, "vm_name": t.target.name});
-        if t.reason == "VMI Failed" {
+        if t.reason == "Machine Failed" {
             fixes.push((
                 "restart_vm".to_string(),
                 vm,
@@ -987,6 +1005,7 @@ pub async fn investigate(ctx: &ToolCtx, t: &Trigger, requested_by: &str) -> Inve
         fingerprint: t.fingerprint(),
         created_at: chrono::Utc::now().to_rfc3339(),
         requested_by: requested_by.to_string(),
+        resolved: false,
     }
 }
 
@@ -1125,7 +1144,13 @@ pub async fn list_handler(State(state): State<SharedState>) -> Response {
         (s.kube_client.client(), super::ai_namespace(&s.namespace))
     };
     match list(&client, &ns).await {
-        Ok(items) => Json(json!({"success": true, "data": items})).into_response(),
+        Ok(mut items) => {
+            let live = Live::load(&client).await;
+            for inv in &mut items {
+                inv.resolved = live.gone(&inv.target);
+            }
+            Json(json!({"success": true, "data": items})).into_response()
+        }
         Err(e) => err(500, &format!("Could not list investigations: {e}")),
     }
 }
@@ -1228,12 +1253,12 @@ mod tests {
             detail: String::new(),
         };
         assert_eq!(
-            t("x", "VMI Failed").fingerprint(),
-            t("x", "VMI Failed").fingerprint()
+            t("x", "Machine Failed").fingerprint(),
+            t("x", "Machine Failed").fingerprint()
         );
         assert_ne!(
-            t("x", "VMI Failed").fingerprint(),
-            t("y", "VMI Failed").fingerprint()
+            t("x", "Machine Failed").fingerprint(),
+            t("y", "Machine Failed").fingerprint()
         );
     }
 
@@ -1259,6 +1284,55 @@ mod tests {
         assert!(compare(metric_value(&m, "cpu_usage").unwrap(), ">", 80.0));
         assert!(!compare(metric_value(&m, "vmi_failed").unwrap(), ">", 0.0));
         assert!(metric_value(&m, "made_up").is_none());
+    }
+
+    #[test]
+    fn booting_machines_are_not_incidents_but_failed_and_silent_ones_are() {
+        let now = chrono::Utc::now();
+        let machine = |age_min: i64, phase: Option<&str>| -> Machine {
+            let mut v = json!({
+                "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+                "metadata": {"name": "m", "namespace": "d",
+                    "creationTimestamp": (now - chrono::Duration::minutes(age_min)).to_rfc3339()},
+                "spec": {"image": {}, "nodeName": "n1"}
+            });
+            if let Some(p) = phase {
+                v["status"] = json!({"phase": p});
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        assert!(machine_trigger(&machine(1, None), now).is_none());
+        assert!(machine_trigger(&machine(60, Some("Running")), now).is_none());
+        assert_eq!(
+            machine_trigger(&machine(30, None), now).unwrap().reason,
+            "Machine state unknown"
+        );
+        assert_eq!(
+            machine_trigger(&machine(1, Some("Failed")), now)
+                .unwrap()
+                .reason,
+            "Machine Failed"
+        );
+    }
+
+    #[test]
+    fn only_objects_known_to_be_missing_are_gone() {
+        let vm = |name: &str| Target {
+            kind: "vm".into(),
+            namespace: "d".into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        assert!(
+            !Live::default().gone(&vm("x")),
+            "a failed listing proves nothing"
+        );
+        let live = Live {
+            machines: Some(HashSet::from([("d".to_string(), "x".to_string())])),
+            ..Default::default()
+        };
+        assert!(!live.gone(&vm("x")));
+        assert!(live.gone(&vm("y")));
     }
 
     #[test]

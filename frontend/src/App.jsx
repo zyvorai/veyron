@@ -95,7 +95,7 @@ const PAGE_METRICS = {
     [count((r) => r.status === 'Warning'), 'warnings', true],
   ],
   incidents: (rows, count, meta) => [
-    [meta?.open ?? count((r) => r.status !== 'Resolved'), 'open', true],
+    [meta?.open ?? count((r) => r.status !== 'Resolved'), 'open in the timeline', true],
     [meta?.critical ?? count((r) => /crit/i.test(r.status)), 'critical', true],
     [meta?.resolved24h ?? 0, 'resolved in 24h'],
   ],

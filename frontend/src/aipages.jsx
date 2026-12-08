@@ -393,6 +393,7 @@ function InvestigationCard({ inv, user }) {
         <span className="ai-sev">{inv.severity}</span>
         <b>{inv.title}</b>
         <small>
+          {inv.resolved ? 'Resolved: no longer exists · ' : ''}
           {inv.trigger} · {relTime(inv.created_at)}
           {inv.mode === 'llm' ? ' · AI analysis' : ' · evidence only'}
         </small>
@@ -470,7 +471,8 @@ export function InvestigationsPage({ user, showToast }) {
         items={[
           ['Investigations', s.loaded('items') ? items.length : s.pending('items')],
           ['Last 24 h', items.filter((i) => Date.now() - Date.parse(i.created_at) < 86_400_000).length],
-          ['Critical', items.filter((i) => i.severity === 'critical').length, true],
+          ['Open', items.filter((i) => !i.resolved).length],
+          ['Critical, open', items.filter((i) => !i.resolved && i.severity === 'critical').length, true],
           ['With AI analysis', items.filter((i) => i.mode === 'llm').length],
         ]}
       />
