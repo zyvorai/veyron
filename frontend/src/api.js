@@ -1,3 +1,4 @@
+import { whileSaving } from './inFlight.js';
 import { assessmentPath, operationQuery } from './enterprise.js';
 const TOKEN_STORAGE = 'veyron_auth_token';
 const USER_STORAGE = 'veyron_auth_user';
@@ -55,6 +56,8 @@ function onUnauthorized() {
 const READ_TIMEOUT_MS = 20_000;
 const WRITE_TIMEOUT_MS = 120_000;
 const HEALTH_TIMEOUT_MS = 5_000;
+/** A cut-off request says nothing about the work behind it. */
+export const TOOK_TOO_LONG = 'The server took too long to answer. The operation may still be running: check before trying again.';
 
 export function getSavedTheme() {
   try {
@@ -132,7 +135,7 @@ async function request(path, opts = {}) {
   if (!resp.ok) {
     const msg =
       (body && (typeof body.error === 'string' ? body.message || body.error : body.error?.message ?? body.message)) ||
-      `HTTP ${resp.status}`;
+      (resp.status === 408 || resp.status === 504 ? TOOK_TOO_LONG : `HTTP ${resp.status}`);
     throw httpError(String(msg), resp.status);
   }
   if (body && typeof body === 'object' && body.success === false) {
@@ -571,19 +574,21 @@ export const api = {
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/forks`),
   createVm: (body) => request('/api/v1/vms', { method: 'POST', body: JSON.stringify(body) }),
   createSnapshot: (ns, vm, snapshotName) =>
-    request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(vm)}/create`, {
-      method: 'POST',
-      body: JSON.stringify(snapshotName ? { snapshot_name: snapshotName } : {}),
-    }),
+    whileSaving(`${ns}/${vm}`, () =>
+      request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(vm)}/create`, {
+        method: 'POST',
+        body: JSON.stringify(snapshotName ? { snapshot_name: snapshotName } : {}),
+      })),
   snapshotCapabilities: (namespace = 'all') =>
     request(`/api/v1/storage/snapshot-capabilities?namespace=${encodeURIComponent(namespace)}`).then(unwrap),
   listVmSnapshots: (ns, vm) =>
     request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(vm)}`).then(asArray),
   restoreSnapshot: (ns, name, newName) =>
-    request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/restore`, {
-      method: 'POST',
-      body: JSON.stringify(newName ? { new_name: newName } : {}),
-    }),
+    whileSaving(`${ns}/snapshot:${name}`, () =>
+      request(`/api/v1/snapshots/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/restore`, {
+        method: 'POST',
+        body: JSON.stringify(newName ? { new_name: newName } : {}),
+      })),
   createBackup: ({ vm_name, namespace, name, compress = false, encrypt = false }) =>
     request('/api/v1/backups', {
       method: 'POST',
@@ -1486,6 +1491,12 @@ export function mapAlert(raw, i) {
     source: raw.source || '—',
     age: relTime(raw.fired_at || raw.age),
     firedAt: raw.fired_at || '—',
+    alert: true,
+    objectKind: raw.object_kind || '',
+    objectName: raw.object_name || '',
+    ns: raw.namespace || '',
+    about: raw.object_name ? `${raw.object_kind} ${raw.namespace ? `${raw.namespace}/` : ''}${raw.object_name}` : '—',
+    needsPowerCycle: !!raw.needs_power_cycle,
   };
 }
 

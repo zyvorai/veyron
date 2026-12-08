@@ -219,6 +219,16 @@ impl Machine {
             .and_then(|s| s.conditions.iter().find(|c| c.type_ == type_))
     }
 
+    /// FluxVM still runs this Machine's guest but cannot control it, so only a power cycle helps.
+    /// kairon-node's `RuntimeControllable=False`, or the message older versions leave.
+    pub fn control_lost(&self) -> bool {
+        const MISSING: &str = "control socket is missing";
+        matches!(self.phase(), "Running" | "Paused")
+            && (self.condition("RuntimeControllable").is_some_and(|c| {
+                c.status == "False" && c.reason.as_deref() == Some("ControlSocketMissing")
+            }) || self.message().is_some_and(|m| m.contains(MISSING)))
+    }
+
     /// Human status for tables: the phase, or the requested power state while
     /// the controller has not reported yet.
     pub fn printable_status(&self) -> String {

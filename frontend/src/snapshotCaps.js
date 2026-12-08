@@ -149,7 +149,10 @@ export function quiesceHint(entry) {
 /** What to say after requesting a quiesced snapshot: it is not taken yet, and nothing is claimed about the freeze. */
 export function quiescedMessage(r) {
   const name = r?.snapshot?.name || '';
-  return `Snapshot ${name} requested (${r?.consistency || 'pending'}). Kairon asks the guest to freeze its filesystems; if that is not confirmed in time the snapshot is crash-consistent, and its final status does not say which. Follow it under Protection.`;
+  const rule = r?.require_quiesce
+    ? 'Kairon was told to fail it if the guest filesystems cannot be frozen.'
+    : 'This cluster cannot require the freeze, so the snapshot may end up crash-consistent.';
+  return `Snapshot ${name} requested (${r?.consistency || 'pending'}). ${rule} Its Consistency under Protection says quiesced only if they were frozen.`;
 }
 
 /** Name suggested for the new machine when restoring a disk snapshot. */
@@ -195,6 +198,8 @@ export function canRestore(row) {
 export function snapshotFailure(err) {
   const status = err?.status;
   const msg = err?.message || String(err || 'Snapshot failed');
+  // Cut off, not refused: it may well be saving, so never call it failed.
+  if (status === 408 || status === 504) return { title: 'Not confirmed yet', message: msg, blocking: true };
   if (status === 409 || status === 501) return { title: status === 409 ? 'Snapshot needs a change first' : 'Snapshot is not available here', message: msg, blocking: true };
   return { title: 'Snapshot failed', message: msg, blocking: false };
 }

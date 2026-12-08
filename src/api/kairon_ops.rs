@@ -20,7 +20,7 @@
 //! cannot do it).
 
 use crate::api::snapshot_caps::{self as caps, Mechanism};
-use crate::kairon::relay::{ExecRequest, RelayTarget, VmCheckpoint};
+use crate::kairon::relay::{CHECKPOINT_CALL_LIMIT, ExecRequest, RelayTarget, VmCheckpoint};
 use crate::kairon::{
     LABEL_MANAGED_BY, Machine, MachineBackup, MachineBackupRestore, MachineBackupRestoreSpec,
     MachineBackupSpec, MachineSnapshot, MachineSnapshotRestore, MachineSnapshotRestoreSpec,
@@ -32,9 +32,11 @@ use chrono::{DateTime, Utc};
 use k8s_openapi::api::core::v1::ConfigMap;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::Api;
-use kube::api::{DeleteParams, ListParams, PostParams};
+use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::time::Duration;
 
 pub use caps::Refusal as SnapshotRefusal;
 
@@ -71,21 +73,28 @@ pub struct SnapshotRecord {
     /// Disk snapshots only: what the MachineSnapshot status says, see [`disk_consistency`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consistency: Option<&'static str>,
+    /// The stored object carries `spec.requireQuiesce`. Absent when not asked for, or when the
+    /// cluster's MachineSnapshot CRD is too old to keep it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_quiesce: Option<bool>,
 }
 
-/// What a MachineSnapshot's status says about consistency: `pending`, `failed`,
-/// `crash-consistent` (its message says so) or `unconfirmed`. There is no `quiesced`: Kairon
-/// records no freeze result, and a freeze that timed out ends `Succeeded` with the same status
-/// as one that worked.
-pub fn disk_consistency(phase: &str, message: &str, ready: bool) -> &'static str {
-    if phase == "Failed" {
-        "failed"
-    } else if message.contains("crash-consistent") {
-        "crash-consistent"
-    } else if ready || phase == "Succeeded" {
-        "unconfirmed"
-    } else {
-        "pending"
+/// What a MachineSnapshot's status says about consistency: `pending`, `failed`, `quiesced`,
+/// `crash-consistent` or `unconfirmed`. `recorded` is `status.consistency`; it is absent on an
+/// older Kairon or CRD, and then a finished snapshot proves nothing about the freeze.
+pub fn disk_consistency(
+    phase: &str,
+    recorded: Option<&str>,
+    message: &str,
+    ready: bool,
+) -> &'static str {
+    match (phase, recorded) {
+        ("Failed", _) => "failed",
+        (_, Some("quiesced")) => "quiesced",
+        (_, Some("crash-consistent")) => "crash-consistent",
+        _ if message.contains("crash-consistent") => "crash-consistent",
+        _ if ready || phase == "Succeeded" => "unconfirmed",
+        _ => "pending",
     }
 }
 
@@ -144,11 +153,19 @@ pub fn disk_record(s: &MachineSnapshot) -> SnapshotRecord {
     let created = s.metadata.creation_timestamp.as_ref().map(|t| t.0);
     let consistency = disk_consistency(
         &status,
+        st.and_then(|s| s.extra.get("consistency"))
+            .and_then(|v| v.as_str()),
         st.and_then(|s| s.message.as_deref()).unwrap_or_default(),
         ready,
     );
     SnapshotRecord {
         consistency: Some(consistency),
+        require_quiesce: s
+            .spec
+            .extra
+            .get("requireQuiesce")
+            .and_then(|v| v.as_bool())
+            .filter(|required| *required),
         name: s.metadata.name.clone().unwrap_or_default(),
         vm_name: s.spec.machine_name.clone(),
         namespace: s.metadata.namespace.clone().unwrap_or_default(),
@@ -172,22 +189,165 @@ fn record_created(cm: &ConfigMap) -> Option<DateTime<Utc>> {
         .or_else(|| cm.metadata.creation_timestamp.as_ref().map(|t| t.0))
 }
 
+// A checkpoint record's `state` while its save or restore is not known to have finished.
+const STATE_SAVING: &str = "saving";
+const STATE_RESTORING: &str = "restoring";
+const STATE_UNCONFIRMED: &str = "unconfirmed";
+const STATE_FAILED: &str = "failed";
+
+/// Whether a record's save or restore began recently enough that the node may still be at it.
+fn in_flight_age(data: &BTreeMap<String, String>) -> bool {
+    data.get("since")
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .is_some_and(|since| {
+            Utc::now().signed_duration_since(since).num_seconds()
+                < CHECKPOINT_CALL_LIMIT.as_secs() as i64
+        })
+}
+
+/// Status, readiness and reason of a checkpoint record (pure but for the clock).
+fn checkpoint_state(data: &BTreeMap<String, String>) -> (&'static str, bool, Option<String>) {
+    let note = data.get("note").cloned();
+    let unfinished = "Veyron stopped waiting before the node said whether this finished.";
+    match data.get("state").map(String::as_str) {
+        Some(STATE_SAVING) if in_flight_age(data) => (
+            "Saving",
+            false,
+            Some("Still saving; the guest is frozen until it finishes.".into()),
+        ),
+        Some(STATE_SAVING | STATE_UNCONFIRMED) => (
+            "Unconfirmed",
+            false,
+            note.or_else(|| Some(unfinished.into())),
+        ),
+        Some(STATE_RESTORING) if in_flight_age(data) => {
+            ("Restoring", false, Some("Restore still running.".into()))
+        }
+        Some(STATE_RESTORING) => (
+            "Ready",
+            true,
+            Some("The last restore was not confirmed; check the machine.".into()),
+        ),
+        Some(STATE_FAILED) => ("Failed", false, note),
+        _ => ("Ready", true, note),
+    }
+}
+
+/// True when a relay error does not show whether the node finished: it may still be working.
+/// kairon-node gives up on FluxVM after five minutes while QEMU carries on saving.
+pub fn outcome_unknown(err: &str) -> bool {
+    [
+        "deadline exceeded",
+        "Client.Timeout",
+        "timed out",
+        "context canceled",
+        "connection reset",
+        "connection closed",
+        "returned 408",
+        "returned 504",
+        "decode relay",
+    ]
+    .iter()
+    .any(|sign| err.contains(sign))
+}
+
+/// How long an HTTP request waits for a checkpoint before answering that it is still running:
+/// well inside the server's request timeout.
+pub fn checkpoint_reply_window() -> Duration {
+    let limit = std::env::var("VEYRON_HTTP_REQUEST_TIMEOUT_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(30);
+    Duration::from_secs((limit / 2).clamp(1, 20))
+}
+
+/// Runs `work` in its own task, so a request that is cut off cannot cancel it. `None` means it
+/// is still running after `reply_within`; without a limit this waits for the result.
+async fn detached<T: Send + 'static>(
+    work: impl Future<Output = Result<T>> + Send + 'static,
+    reply_within: Option<Duration>,
+) -> Result<Option<T>> {
+    let task = tokio::spawn(work);
+    let joined = match reply_within {
+        Some(limit) => match tokio::time::timeout(limit, task).await {
+            Ok(joined) => joined,
+            // Dropping the handle leaves the task running.
+            Err(_) => return Ok(None),
+        },
+        None => task.await,
+    };
+    joined.context("checkpoint task stopped")?.map(Some)
+}
+
+/// Sets (or with `None` clears) a checkpoint record's state and note.
+async fn mark_checkpoint(
+    api: &Api<ConfigMap>,
+    tag: &str,
+    state: Option<&str>,
+    note: Option<String>,
+) -> Result<ConfigMap> {
+    let patch = serde_json::json!({"data": {
+        "state": state,
+        "note": note,
+        "since": state.map(|_| Utc::now().to_rfc3339()),
+    }});
+    Ok(api
+        .patch(
+            &format!("{CHECKPOINT_PREFIX}{tag}"),
+            &PatchParams::default(),
+            &Patch::Merge(&patch),
+        )
+        .await?)
+}
+
+/// Refuses a second save or restore while one may still be running on this Machine.
+async fn refuse_if_busy(c: &KubeClient, ns: &str, vm: &str) -> Result<()> {
+    let lp =
+        ListParams::default().labels(&format!("{LABEL_TYPE}={CHECKPOINT_TYPE},{LABEL_VM}={vm}"));
+    let busy = configmaps(c, Some(ns))
+        .list(&lp)
+        .await?
+        .items
+        .into_iter()
+        .filter_map(|cm| cm.data)
+        .find(|d| {
+            d.get("machine").is_some_and(|m| m == vm)
+                && d.get("state").is_some_and(|s| s != STATE_FAILED)
+                && in_flight_age(d)
+        });
+    match busy {
+        Some(d) => Err(SnapshotRefusal {
+            status: 409,
+            reason: format!(
+                "Checkpoint '{}' of Machine '{vm}' is still being saved or restored.",
+                d.get("tag").map(String::as_str).unwrap_or_default()
+            ),
+            fix: "Watch the snapshot list; do not start another.".into(),
+        }
+        .into()),
+        None => Ok(()),
+    }
+}
+
 pub fn checkpoint_record(cm: &ConfigMap) -> Option<SnapshotRecord> {
     let data = cm.data.as_ref()?;
     let created = record_created(cm);
+    let (status, ready, reason) = checkpoint_state(data);
     Some(SnapshotRecord {
         consistency: None,
+        require_quiesce: None,
         name: data.get("tag")?.clone(),
         vm_name: data.get("machine")?.clone(),
         namespace: cm.metadata.namespace.clone().unwrap_or_default(),
-        status: "Ready".to_string(),
-        ready: true,
+        status: status.to_string(),
+        ready,
         age: age_since(created),
         kind: KIND_VM_STATE,
         type_label: TYPE_CHECKPOINT,
         size: None,
         created: created.map(|t| t.to_rfc3339()),
-        reason: None,
+        reason,
     })
 }
 
@@ -208,6 +368,7 @@ pub fn merge_checkpoints(
             .cloned()
             .unwrap_or_else(|| SnapshotRecord {
                 consistency: None,
+                require_quiesce: None,
                 name: l.tag.clone(),
                 vm_name: vm.to_string(),
                 namespace: ns.to_string(),
@@ -220,6 +381,10 @@ pub fn merge_checkpoints(
                 created: None,
                 reason: None,
             });
+        // The node lists the tag, so a save Veyron could not confirm did finish.
+        if matches!(rec.status.as_str(), "Unconfirmed" | "Failed") {
+            (rec.status, rec.ready, rec.reason) = ("Ready".into(), true, None);
+        }
         if let Some(b) = l.size_bytes.filter(|b| *b > 0) {
             rec.size = Some(human_size(b));
         }
@@ -234,6 +399,12 @@ pub fn merge_checkpoints(
         }
         out.push(rec);
     }
+    // A save still running (or not confirmed) is not in the node's list yet: keep showing it.
+    out.extend(
+        records
+            .into_iter()
+            .filter(|r| r.status != "Ready" && !live.iter().any(|l| l.tag == r.name)),
+    );
     out
 }
 
@@ -472,17 +643,22 @@ pub async fn create_snapshot(
     vm: &str,
     name: Option<&str>,
 ) -> Result<SnapshotRecord> {
-    create_snapshot_with(c, ns, vm, name, false).await
+    create_snapshot_with(c, ns, vm, name, false, None).await
 }
 
-/// [`create_snapshot`]; `quiesce` creates nothing unless a guest freeze can be requested.
-/// Kairon takes the snapshot later and may still fall back to crash-consistent.
+/// [`create_snapshot`]; `quiesce` creates nothing unless a guest freeze can be requested, and
+/// sets `spec.requireQuiesce` so that Kairon fails the snapshot rather than fall back. An older
+/// CRD drops that field (see [`SnapshotRecord::require_quiesce`]).
+///
+/// A checkpoint is saved in its own task. With `reply_within` the record may come back
+/// `Saving` or `Unconfirmed`; without it, anything but `Ready` is an error.
 pub async fn create_snapshot_with(
     c: &KubeClient,
     ns: &str,
     vm: &str,
     name: Option<&str>,
     quiesce: bool,
+    reply_within: Option<Duration>,
 ) -> Result<SnapshotRecord> {
     let m = Api::<Machine>::namespaced(c.client(), ns).get(vm).await?;
     let cluster = crate::api::handlers::snapshot_capabilities::gather_cluster(&c.client()).await;
@@ -496,13 +672,21 @@ pub async fn create_snapshot_with(
         .map(str::to_string)
         .unwrap_or_else(|| generated_name(vm, mech, Utc::now()));
     if mech == Mechanism::Disk {
+        let mut wanted = new_snapshot(&m, &name);
+        if quiesce {
+            wanted
+                .spec
+                .extra
+                .insert("requireQuiesce".into(), true.into());
+        }
         let created = snapshots(c, Some(ns))
-            .create(&PostParams::default(), &new_snapshot(&m, &name))
+            .create(&PostParams::default(), &wanted)
             .await
             .with_context(|| format!("creating MachineSnapshot {ns}/{name}"))?;
         return Ok(disk_record(&created));
     }
     caps::valid_tag(&name).map_err(|e| anyhow!("{e} (invalid)"))?;
+    refuse_if_busy(c, ns, vm).await?;
     let cm_name = format!("{CHECKPOINT_PREFIX}{name}");
     if configmaps(c, Some(ns)).get_opt(&cm_name).await?.is_some() {
         bail!("a checkpoint named '{name}' already exists for this namespace (conflict)");
@@ -513,12 +697,69 @@ pub async fn create_snapshot_with(
     {
         bail!("Machine '{vm}' already has a checkpoint named '{name}' (conflict)");
     }
-    target.vm_snapshot(&name).await?;
-    let cm = configmaps(c, Some(ns))
-        .create(&PostParams::default(), &checkpoint_configmap(&m, &name))
+    // Recorded before saving, so the save is visible and blocks a second one while it runs.
+    let mut cm = checkpoint_configmap(&m, &name);
+    let data = cm.data.get_or_insert_with(Default::default);
+    data.insert("state".into(), STATE_SAVING.into());
+    data.insert("since".into(), Utc::now().to_rfc3339());
+    let api = configmaps(c, Some(ns));
+    let saving = api
+        .create(&PostParams::default(), &cm)
         .await
-        .context("the checkpoint was taken but Veyron could not record it")?;
-    checkpoint_record(&cm).ok_or_else(|| anyhow!("checkpoint record is malformed"))
+        .context("recording the checkpoint")?;
+    let record = |cm: &ConfigMap| {
+        checkpoint_record(cm).ok_or_else(|| anyhow!("checkpoint record is malformed"))
+    };
+    let work = async move {
+        let (state, note, failure) = match target.vm_snapshot(&name).await {
+            Ok(()) => (None, None, None),
+            Err(e) => {
+                let why = format!("{e:#}");
+                log::error!("checkpoint '{name}': {why}");
+                if outcome_unknown(&why) {
+                    (
+                        Some(STATE_UNCONFIRMED),
+                        Some(format!("Not confirmed yet: {why}")),
+                        None,
+                    )
+                } else {
+                    (Some(STATE_FAILED), Some(why), Some(e))
+                }
+            }
+        };
+        let marked = mark_checkpoint(&api, &name, state, note).await;
+        match failure {
+            Some(e) => Err(e),
+            None => checkpoint_record(&marked.context("recording the checkpoint's outcome")?)
+                .ok_or_else(|| anyhow!("checkpoint record is malformed")),
+        }
+    };
+    let done = detached(work, reply_within).await?;
+    let rec = match done {
+        Some(rec) => rec,
+        None => record(&saving)?,
+    };
+    if reply_within.is_none() && !rec.ready {
+        bail!(
+            "checkpoint '{}' is not confirmed; check the snapshot list before relying on it",
+            rec.name
+        );
+    }
+    Ok(rec)
+}
+
+/// What to tell the caller who asked for a snapshot; never claims more than the record shows.
+pub fn created_message(rec: &SnapshotRecord) -> String {
+    let (label, name) = (rec.type_label, &rec.name);
+    match rec.status.as_str() {
+        "Saving" => format!(
+            "{label} '{name}' is still saving; the guest is frozen until it finishes. It shows as Ready in the list when done. Do not start another."
+        ),
+        "Unconfirmed" => format!(
+            "{label} '{name}' is not confirmed yet: the node stopped answering before it finished. Watch the list; do not start another."
+        ),
+        _ => format!("{label} '{name}' created"),
+    }
 }
 
 /// Writes a SOC audit event for a snapshot action. `soc_ns` is Veyron's own namespace.
@@ -553,7 +794,17 @@ pub async fn delete_snapshot(c: &KubeClient, ns: &str, name: &str) -> Result<Opt
     let cm_name = format!("{CHECKPOINT_PREFIX}{name}");
     if let Some(cm) = configmaps(c, Some(ns)).get_opt(&cm_name).await? {
         let mut note = None;
-        if let Some(rec) = checkpoint_record(&cm)
+        let record = checkpoint_record(&cm);
+        let status = record
+            .as_ref()
+            .map(|r| r.status.clone())
+            .unwrap_or_default();
+        if matches!(status.as_str(), "Saving" | "Restoring") {
+            bail!("checkpoint '{name}' is {status}; wait for it to finish (conflict)");
+        }
+        // There may be no data behind a save that failed or was never confirmed.
+        let maybe_empty = matches!(status.as_str(), "Failed" | "Unconfirmed");
+        if let Some(rec) = record
             && let Ok(m) = Api::<Machine>::namespaced(c.client(), ns)
                 .get(&rec.vm_name)
                 .await
@@ -567,6 +818,10 @@ pub async fn delete_snapshot(c: &KubeClient, ns: &str, name: &str) -> Result<Opt
                 let msg = format!("{e:#}");
                 if relay_route_missing(&msg) {
                     note = Some("This kairon-node cannot delete checkpoints yet (it needs the vm-snapshots relay); the record is gone but the checkpoint data stays on the node until the Machine is deleted".to_string());
+                } else if maybe_empty {
+                    note = Some(format!(
+                        "The record is gone. The node did not delete any data: {msg}"
+                    ));
                 } else {
                     return Err(e.context(format!("deleting checkpoint '{name}' on the node")));
                 }
@@ -664,6 +919,19 @@ pub async fn restore_snapshot(
     new_name: Option<&str>,
     start: bool,
 ) -> Result<serde_json::Value> {
+    restore_snapshot_with(c, ns, name, new_name, start, None).await
+}
+
+/// [`restore_snapshot`]; with `reply_within` a checkpoint restore may answer `status`
+/// `Restoring` or `Unconfirmed` while the node is still working.
+pub async fn restore_snapshot_with(
+    c: &KubeClient,
+    ns: &str,
+    name: &str,
+    new_name: Option<&str>,
+    start: bool,
+    reply_within: Option<Duration>,
+) -> Result<serde_json::Value> {
     let machines = Api::<Machine>::namespaced(c.client(), ns);
     let recorded = configmaps(c, Some(ns))
         .get_opt(&format!("{CHECKPOINT_PREFIX}{name}"))
@@ -693,17 +961,77 @@ pub async fn restore_snapshot(
                 fix: "Use a QEMU or Cloud Hypervisor Machine.".into(),
             }));
         }
-        RelayTarget::for_machine(&c.client(), &m)
-            .await?
-            .vm_restore_snapshot(name)
-            .await?;
-        return Ok(serde_json::json!({
-            "name": name,
-            "vm_name": m.name(),
-            "kind": KIND_VM_STATE,
-            "in_place": true,
-            "message": format!("VM '{}' restarted from checkpoint '{name}'", m.name()),
-        }));
+        if let Some(rec) = recorded.as_ref().and_then(checkpoint_record)
+            && !rec.ready
+        {
+            bail!(
+                "checkpoint '{name}' is {}; only a Ready one can be restored (conflict)",
+                rec.status
+            );
+        }
+        refuse_if_busy(c, ns, m.name()).await?;
+        let target = RelayTarget::for_machine(&c.client(), &m).await?;
+        let api = configmaps(c, Some(ns));
+        if recorded.is_none() {
+            // Taken outside Veyron: record it so the restore can be followed.
+            api.create(&PostParams::default(), &checkpoint_configmap(&m, name))
+                .await?;
+        }
+        mark_checkpoint(&api, name, Some(STATE_RESTORING), None).await?;
+        let (vm, tag) = (m.name().to_string(), name.to_string());
+        let answer = move |status: &str, message: String| {
+            serde_json::json!({
+                "name": tag,
+                "vm_name": vm,
+                "kind": KIND_VM_STATE,
+                "in_place": true,
+                "status": status,
+                "message": message,
+            })
+        };
+        let still = answer(
+            "Restoring",
+            format!(
+                "Restore of '{}' from checkpoint '{name}' is still running. Follow it in the snapshot list.",
+                m.name()
+            ),
+        );
+        let (vm, tag) = (m.name().to_string(), name.to_string());
+        let work = async move {
+            let (note, outcome) = match target.vm_restore_snapshot(&tag).await {
+                Ok(()) => (
+                    None,
+                    Ok(answer(
+                        "Ready",
+                        format!("VM '{vm}' restarted from checkpoint '{tag}'"),
+                    )),
+                ),
+                Err(e) => {
+                    let why = format!("{e:#}");
+                    log::error!("restore of checkpoint '{tag}': {why}");
+                    if outcome_unknown(&why) {
+                        let text = format!(
+                            "Restore of '{vm}' is not confirmed. Check the machine before restoring again."
+                        );
+                        (Some(text.clone()), Ok(answer("Unconfirmed", text)))
+                    } else {
+                        (Some(format!("Last restore failed: {why}")), Err(e))
+                    }
+                }
+            };
+            if let Err(e) = mark_checkpoint(&api, &tag, None, note).await {
+                log::error!("restore of checkpoint '{tag}': recording the outcome: {e:#}");
+            }
+            outcome
+        };
+        let out = detached(work, reply_within).await?.unwrap_or(still);
+        if reply_within.is_none() && out["status"] != "Ready" {
+            bail!(
+                "{}",
+                out["message"].as_str().unwrap_or("restore not confirmed")
+            );
+        }
+        return Ok(out);
     }
 
     let snap = snapshots(c, Some(ns)).get(name).await?;
@@ -1894,31 +2222,35 @@ mod tests {
 
     #[test]
     fn consistency_is_only_what_the_status_says() {
-        assert_eq!(disk_consistency("Pending", "", false), "pending");
+        let of = |phase, message, ready| disk_consistency(phase, None, message, ready);
+        assert_eq!(of("Pending", "", false), "pending");
+        assert_eq!(of("Freezing", "requested a freeze", false), "pending");
+        assert_eq!(of("Thawing", "waiting for the thaw", false), "pending");
+        assert_eq!(of("Failed", "crash-consistent", false), "failed");
+        let fell_back = "guest quiesce freeze did not confirm within 30s; proceeding with a crash-consistent snapshot";
+        assert_eq!(of("Freezing", fell_back, false), "crash-consistent");
+        // Without status.consistency (older Kairon) success proves nothing about the freeze.
+        let done = "all volume snapshots are ready to use";
+        assert_eq!(of("Succeeded", done, true), "unconfirmed");
+        for recorded in ["quiesced", "crash-consistent"] {
+            assert_eq!(
+                disk_consistency("Succeeded", Some(recorded), done, true),
+                recorded
+            );
+        }
         assert_eq!(
-            disk_consistency("Freezing", "requested a freeze", false),
-            "pending"
-        );
-        assert_eq!(
-            disk_consistency("Thawing", "waiting for the thaw", false),
-            "pending"
-        );
-        assert_eq!(
-            disk_consistency("Failed", "crash-consistent", false),
+            disk_consistency("Failed", Some("quiesced"), "", false),
             "failed"
         );
-        let fell_back = "guest quiesce freeze did not confirm within 30s; proceeding with a crash-consistent snapshot";
-        assert_eq!(
-            disk_consistency("Freezing", fell_back, false),
-            "crash-consistent"
-        );
-        // Kairon overwrites that message, so success proves nothing about the freeze.
-        let done = "all volume snapshots are ready to use";
-        assert_eq!(disk_consistency("Succeeded", done, true), "unconfirmed");
-        assert_eq!(
-            disk_record(&new_snapshot(&pvc_machine(), "s1")).consistency,
-            Some("pending")
-        );
+
+        let mut s = new_snapshot(&pvc_machine(), "s1");
+        assert_eq!(disk_record(&s).consistency, Some("pending"));
+        s.status = serde_json::from_value(serde_json::json!({
+            "phase": "Succeeded", "readyToUse": true, "consistency": "quiesced"
+        }))
+        .unwrap();
+        assert_eq!(disk_record(&s).consistency, Some("quiesced"));
+        assert_eq!(disk_record(&s).require_quiesce, None);
     }
 
     #[test]
@@ -1938,6 +2270,40 @@ mod tests {
         assert!(reason.contains("checkpoint does not freeze"), "{reason}");
         m.status.as_mut().unwrap().phase = Some("Paused".into());
         assert!(why(Mechanism::Disk, &m).unwrap().1.contains("Paused"));
+    }
+
+    #[test]
+    fn a_checkpoint_is_not_ready_until_something_says_so() {
+        let m = image_machine();
+        let mut cm = checkpoint_configmap(&m, "t1");
+        let set = |cm: &mut ConfigMap, state: &str, since: DateTime<Utc>| {
+            let d = cm.data.as_mut().unwrap();
+            d.insert("state".into(), state.into());
+            d.insert("since".into(), since.to_rfc3339());
+        };
+        set(&mut cm, STATE_SAVING, Utc::now());
+        let saving = checkpoint_record(&cm).unwrap();
+        assert!(saving.status == "Saving" && !saving.ready);
+        assert!(created_message(&saving).contains("still saving"));
+        // Kept while the node does not list it yet.
+        let kept = merge_checkpoints(vec![saving], &[], "default", "web");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].status, "Saving");
+        set(
+            &mut cm,
+            STATE_SAVING,
+            Utc::now() - chrono::Duration::hours(2),
+        );
+        let stale = checkpoint_record(&cm).unwrap();
+        assert_eq!(stale.status, "Unconfirmed");
+        // The node listing the tag is the evidence that confirms it.
+        let live: VmCheckpoint = serde_json::from_value(serde_json::json!({"tag": "t1"})).unwrap();
+        let done = merge_checkpoints(vec![stale], &[live], "default", "web");
+        assert!(done.len() == 1 && done[0].ready && done[0].status == "Ready");
+        assert!(outcome_unknown(
+            "returned 502: context deadline exceeded (Client.Timeout exceeded)"
+        ));
+        assert!(!outcome_unknown("returned 502: no space left on device"));
     }
 
     #[test]

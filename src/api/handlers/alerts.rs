@@ -27,6 +27,12 @@ pub struct AlertResponse {
     pub source: String,
     pub fired_at: String,
     pub resolved_at: Option<String>,
+    /// The Kubernetes object the warning is about.
+    pub object_kind: String,
+    pub object_name: String,
+    pub namespace: String,
+    /// True only while the Machine's control connection is lost.
+    pub needs_power_cycle: bool,
 }
 
 /// Create alert request
@@ -96,24 +102,119 @@ pub fn is_live_warning(
     }
 }
 
-/// A Warning event about a Machine counts only while that Machine exists (same UID when the
-/// event names one). `machines` maps `(namespace, name)` to UID.
-pub fn about_a_gone_machine(
-    ev: &k8s_openapi::api::core::v1::Event,
-    machines: &std::collections::HashMap<(String, String), String>,
-) -> bool {
+/// Kairon kinds whose current state decides whether their warnings still hold.
+const KAIRON_KINDS: [&str; 3] = ["Machine", "MachineSet", "MachineSnapshotSchedule"];
+
+/// The object a warning is about, as it is now.
+#[derive(Debug, Clone, Default)]
+pub struct Subject {
+    pub uid: String,
+    pub status: serde_json::Value,
+    /// For a Machine without the condition: what its message says.
+    pub control_lost: bool,
+}
+
+/// `(kind, namespace, name)` to the live object, plus the kinds that could be listed.
+#[derive(Debug, Default)]
+pub struct Subjects {
+    pub objects: std::collections::HashMap<(String, String, String), Subject>,
+    pub listed: std::collections::HashSet<String>,
+}
+
+fn subject_key(ev: &k8s_openapi::api::core::v1::Event) -> (String, String, String) {
     let o = &ev.involved_object;
-    if o.kind.as_deref() != Some("Machine") {
+    (
+        o.kind.clone().unwrap_or_default(),
+        o.namespace
+            .clone()
+            .or_else(|| ev.metadata.namespace.clone())
+            .unwrap_or_default(),
+        o.name.clone().unwrap_or_default(),
+    )
+}
+
+/// A warning about a deleted object (or an earlier one of the same name) is not an alert.
+pub fn about_a_gone_object(ev: &k8s_openapi::api::core::v1::Event, subjects: &Subjects) -> bool {
+    let key = subject_key(ev);
+    if !subjects.listed.contains(&key.0) {
         return false;
     }
-    let ns = o
-        .namespace
-        .clone()
-        .or_else(|| ev.metadata.namespace.clone())
-        .unwrap_or_default();
-    match machines.get(&(ns, o.name.clone().unwrap_or_default())) {
-        Some(uid) => o.uid.as_ref().is_some_and(|u| !u.is_empty() && u != uid),
+    match subjects.objects.get(&key) {
+        Some(s) => ev
+            .involved_object
+            .uid
+            .as_ref()
+            .is_some_and(|u| !u.is_empty() && u != &s.uid),
         None => true,
+    }
+}
+
+fn condition<'a>(status: &'a serde_json::Value, type_: &str) -> Option<&'a serde_json::Value> {
+    status["conditions"]
+        .as_array()?
+        .iter()
+        .find(|c| c["type"] == type_)
+}
+
+/// Whether what a Kairon warning reported is still the case. Only warnings backed by a condition
+/// (or the phase) can be cleared; without that evidence the warning stands.
+pub fn still_true(reason: &str, subject: &Subject) -> bool {
+    let status = &subject.status;
+    let holds = |type_: &str, value: &str, why: Option<&str>| {
+        condition(status, type_)
+            .is_none_or(|c| c["status"] == value && why.is_none_or(|r| c["reason"] == r))
+    };
+    match reason {
+        "ControlSocketMissing" | "RuntimeError" => {
+            holds("RuntimeControllable", "False", Some(reason))
+        }
+        "RuntimeConfigFailed" => holds("RuntimeConfigReady", "False", None),
+        "QuotaBlocked" => holds("Scheduled", "False", Some("QuotaBlocked")),
+        "ScaleDownBlocked" => holds("ScaleDownBlocked", "True", None),
+        "NoSnapshottableVolumes" => holds("MachinesSkipped", "True", None),
+        "PhaseFailed" => status["phase"].as_str().is_none_or(|p| p == "Failed"),
+        _ => true,
+    }
+}
+
+/// Whether the Machine behind this warning needs a power cycle right now.
+pub fn needs_power_cycle(reason: &str, subject: &Subject) -> bool {
+    reason == "ControlSocketMissing"
+        && match condition(&subject.status, "RuntimeControllable") {
+            Some(c) => c["status"] == "False" && c["reason"] == reason,
+            None => subject.control_lost,
+        }
+}
+
+#[cfg(feature = "web")]
+async fn list_subjects<K>(client: kube::Client, kind: &str, out: &mut Subjects)
+where
+    K: kube::Resource<DynamicType = ()> + Clone + std::fmt::Debug + Serialize,
+    K: serde::de::DeserializeOwned,
+{
+    let Ok(list) = kube::api::Api::<K>::all(client)
+        .list(&kube::api::ListParams::default())
+        .await
+    else {
+        return;
+    };
+    out.listed.insert(kind.to_string());
+    for item in list.items {
+        let value = serde_json::to_value(&item).unwrap_or_default();
+        let meta = item.meta();
+        out.objects.insert(
+            (
+                kind.to_string(),
+                meta.namespace.clone().unwrap_or_default(),
+                meta.name.clone().unwrap_or_default(),
+            ),
+            Subject {
+                uid: meta.uid.clone().unwrap_or_default(),
+                status: value["status"].clone(),
+                control_lost: serde_json::from_value::<crate::kairon::Machine>(value.clone())
+                    .is_ok_and(|m| kind == "Machine" && m.control_lost()),
+            },
+        );
     }
 }
 
@@ -157,22 +258,27 @@ async fn list_alerts(
         .ok()
         .map(|p| pod_readiness(&p));
 
-    // The same for Machines: a deleted one cannot still be failing.
-    let machines = kube::api::Api::<crate::kairon::Machine>::all(kube_client.client())
-        .list(&kube::api::ListParams::default())
-        .await
-        .ok()
-        .map(|l| {
-            l.items
-                .into_iter()
-                .map(|m| {
-                    (
-                        (m.namespace().to_string(), m.name().to_string()),
-                        m.metadata.uid.clone().unwrap_or_default(),
-                    )
-                })
-                .collect::<std::collections::HashMap<_, _>>()
-        });
+    // The same for Kairon objects: a deleted one cannot still be failing, and one that has
+    // recovered is resolved. A kind is only looked up when some warning is about it.
+    let mut subjects = Subjects::default();
+    let about = |kind: &str| {
+        events.iter().any(|e| {
+            e.type_.as_deref() == Some("Warning") && e.involved_object.kind.as_deref() == Some(kind)
+        })
+    };
+    for kind in KAIRON_KINDS.into_iter().filter(|k| about(k)) {
+        let client = kube_client.client();
+        match kind {
+            "Machine" => list_subjects::<crate::kairon::Machine>(client, kind, &mut subjects).await,
+            "MachineSet" => {
+                list_subjects::<crate::kairon::MachineSet>(client, kind, &mut subjects).await
+            }
+            _ => {
+                list_subjects::<crate::kairon::MachineSnapshotSchedule>(client, kind, &mut subjects)
+                    .await
+            }
+        }
+    }
 
     // Alerts someone resolved. If they cannot be read, show everything.
     let resolved: std::collections::HashMap<String, String> = {
@@ -197,23 +303,32 @@ async fn list_alerts(
         .iter()
         .filter(|e| e.type_.as_deref() == Some("Warning"))
         .filter(|e| pods.as_ref().is_none_or(|p| is_live_warning(e, p)))
-        .filter(|e| {
-            machines
-                .as_ref()
-                .is_none_or(|m| !about_a_gone_machine(e, m))
-        })
+        .filter(|e| !about_a_gone_object(e, &subjects))
         .map(|event| {
             let meta = &event.metadata;
+            let reason = event.reason.clone().unwrap_or_default();
+            let key = subject_key(event);
+            let subject = subjects.objects.get(&key);
+            let standing = subject.is_none_or(|s| still_true(&reason, s));
+            let (object_kind, namespace, object_name) = key;
             AlertResponse {
+                object_kind,
+                object_name,
+                namespace,
+                needs_power_cycle: subject.is_some_and(|s| needs_power_cycle(&reason, s)),
                 id: meta.uid.clone().unwrap_or_default(),
-                name: event.reason.clone().unwrap_or_default(),
+                name: reason,
                 severity: "warning".to_string(),
-                status: "firing".to_string(),
+                status: if standing { "firing" } else { "resolved" }.to_string(),
                 message: event.message.clone().unwrap_or_default(),
-                source: event
-                    .reporting_component
-                    .clone()
-                    .unwrap_or_else(|| "kubernetes".to_string()),
+                source: [
+                    event.reporting_component.clone(),
+                    event.source.as_ref().and_then(|s| s.component.clone()),
+                ]
+                .into_iter()
+                .flatten()
+                .find(|s| !s.is_empty())
+                .unwrap_or_else(|| "kubernetes".to_string()),
                 fired_at: event
                     .last_timestamp
                     .as_ref()
@@ -376,7 +491,7 @@ mod resolve_tests {
     }
 
     #[test]
-    fn events_about_deleted_machines_are_not_alerts() {
+    fn events_about_deleted_objects_are_not_alerts() {
         let ev = |name: &str, uid: &str| -> k8s_openapi::api::core::v1::Event {
             serde_json::from_value(serde_json::json!({
                 "metadata": {"namespace": "default"},
@@ -384,13 +499,39 @@ mod resolve_tests {
             }))
             .unwrap()
         };
-        let live = std::collections::HashMap::from([(
-            ("default".to_string(), "web".to_string()),
-            "u1".to_string(),
-        )]);
-        assert!(!about_a_gone_machine(&ev("web", "u1"), &live));
-        assert!(about_a_gone_machine(&ev("web", "u0"), &live));
-        assert!(about_a_gone_machine(&ev("gone", "u1"), &live));
+        let mut live = Subjects::default();
+        assert!(!about_a_gone_object(&ev("gone", "u1"), &live), "not listed");
+        live.listed.insert("Machine".into());
+        live.objects.insert(
+            ("Machine".into(), "default".into(), "web".into()),
+            Subject {
+                uid: "u1".into(),
+                ..Default::default()
+            },
+        );
+        assert!(!about_a_gone_object(&ev("web", "u1"), &live));
+        assert!(about_a_gone_object(&ev("web", "u0"), &live));
+        assert!(about_a_gone_object(&ev("gone", "u1"), &live));
+    }
+
+    #[test]
+    fn a_recovered_object_resolves_its_warning() {
+        let with = |status: &str, reason: &str| Subject {
+            status: serde_json::json!({"conditions": [
+                {"type": "RuntimeControllable", "status": status, "reason": reason}
+            ]}),
+            control_lost: true,
+            ..Default::default()
+        };
+        let broken = with("False", "ControlSocketMissing");
+        let fixed = with("True", "Controllable");
+        assert!(still_true("ControlSocketMissing", &broken));
+        assert!(needs_power_cycle("ControlSocketMissing", &broken));
+        assert!(!still_true("ControlSocketMissing", &fixed));
+        assert!(!needs_power_cycle("ControlSocketMissing", &fixed));
+        // No condition to judge by: the warning stands.
+        assert!(still_true("RuntimeConfigFailed", &fixed));
+        assert!(still_true("SomethingElse", &fixed));
     }
 
     #[test]

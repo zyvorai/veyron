@@ -21,6 +21,8 @@ use veyron::api::http_server::web::{WebState, build_router};
 struct Seen {
     created: Vec<String>,
     relay: Vec<String>,
+    required: Vec<bool>,
+    old_crd: bool,
 }
 
 type Log = Arc<Mutex<Seen>>;
@@ -57,9 +59,19 @@ async fn mock(State(log): State<Log>, req: Request) -> Response {
         let bytes = axum::body::to_bytes(req.into_body(), 1 << 20)
             .await
             .unwrap();
-        let made: Value = serde_json::from_slice(&bytes).unwrap();
+        let mut made: Value = serde_json::from_slice(&bytes).unwrap();
         let name = made["spec"]["machineName"].as_str().unwrap().to_string();
-        log.lock().await.created.push(name);
+        let mut seen = log.lock().await;
+        seen.created.push(name);
+        seen.required
+            .push(made["spec"]["requireQuiesce"] == json!(true));
+        if seen.old_crd {
+            // An API server prunes fields its CRD does not know.
+            made["spec"]
+                .as_object_mut()
+                .unwrap()
+                .remove("requireQuiesce");
+        }
         return Json(made).into_response();
     }
     if let Some((_, name)) = path.split_once("/machines/") {
@@ -186,8 +198,19 @@ fn quiesced_snapshot_refuses_or_requests_and_never_freezes_the_host() {
         assert_eq!(body["consistency"], "pending", "{body}");
         assert_eq!(body["snapshot"]["kind"], "disk", "{body}");
 
+        assert_eq!(body["require_quiesce"], true, "{body}");
+
+        log.lock().await.old_crd = true;
+        let (status, body) =
+            post(&app, &key, "/api/v1/vms/ns/ok/quiesced-snapshot", json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["require_quiesce"], false, "{body}");
+        let note = body["note"].as_str().unwrap();
+        assert!(note.contains("may be crash-consistent"), "{note}");
+
         let seen = log.lock().await;
-        assert_eq!(seen.created, ["ok"]);
+        assert_eq!(seen.created, ["ok", "ok"]);
+        assert_eq!(seen.required, [true, true]);
         assert!(
             seen.relay
                 .iter()

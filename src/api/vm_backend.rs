@@ -921,6 +921,8 @@ mod tests {
             let info = kairon::machine_info(&machine(phase, "False"));
             let control = info.control.expect(phase);
             assert_eq!(control.reason, "ControlSocketMissing");
+            assert!(machine(phase, "False").control_lost());
+            assert!(!machine(phase, "True").control_lost());
             assert_eq!(control.message, "QEMU control socket is missing: x");
             // Another status.message does not hide it.
             assert_eq!(info.message.as_deref(), Some("another note"));

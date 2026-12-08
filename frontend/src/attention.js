@@ -1,5 +1,7 @@
 // What "needs a look": one list behind the notification bell, the page headline numbers and Mission Control.
 
+import { isCheckpoint } from './snapshotCaps.js';
+
 /** A machine, pod or claim that has only just been created is allowed this long to leave a starting state. */
 export const STARTING_GRACE_MIN = 5;
 const STARTING = new Set(['Pending', 'Provisioning']);
@@ -28,8 +30,38 @@ export function isStarting(row) {
 }
 
 /** The machine shows Running but FluxVM can no longer control it. */
+// An alert row carries what its object says now; the old event's text is not the current state.
 export const lostControl = (row) =>
-  row?.control?.reason === 'ControlSocketMissing' || /control socket is missing/i.test(row?.message || '');
+  row?.alert
+    ? !!row.needsPowerCycle
+    : row?.control?.reason === 'ControlSocketMissing' || /control socket is missing/i.test(row?.message || '');
+
+/** The machine row with this name, only when FluxVM has lost control of it. */
+export const lostVm = (vms, ns, name) =>
+  (vms || []).find((v) => v.name === name && (v.ns || 'default') === (ns || 'default') && lostControl(v)) || null;
+
+export const cycleFirst = (name) => `${name} needs a power cycle first: FluxVM cannot control it.`;
+
+// Actions that go through the machine's hypervisor. Start, stop, restart and delete do not: they are the way out.
+const ON_MACHINE = ['pause', 'unpause', 'migrate', 'snapshot', 'fork', 'capture', 'eject', 'resize'];
+
+/**
+ * Why `action` on these rows of resource `kind` cannot work, or ''. `vms` are the machine rows,
+ * needed for rows that only name their machine.
+ */
+export function controlBlock(kind, action, targets, vms) {
+  const of = (t) => {
+    if (kind === 'VirtualMachine') return ON_MACHINE.includes(action) && lostControl(t) ? t.name : null;
+    const touches =
+      (kind === 'Backup' && action === 'run')
+      || (kind === 'Schedule' && action === 'run')
+      // A disk snapshot restores into a new machine; only a checkpoint rewinds this one.
+      || (kind === 'Snapshot' && action === 'restore' && isCheckpoint(t));
+    return touches && lostVm(vms, t.ns, t.vm) ? t.vm : null;
+  };
+  const names = [...new Set((targets || []).map(of).filter(Boolean))];
+  return names.map(cycleFirst).join(' ');
+}
 
 /** What the list says next to "Running" when FluxVM cannot fully control the machine; '' otherwise. */
 export const controlFlag = (row) => (lostControl(row) ? 'Needs power cycle' : row?.control ? 'Runtime error' : '');

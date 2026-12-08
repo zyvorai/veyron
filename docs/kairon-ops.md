@@ -182,6 +182,14 @@ Veyron picks the mechanism per Machine; the Snapshot button always either works 
   SOC store with the caller as actor.
 - Checkpoint names are 1-40 lowercase letters, digits and dashes.
 
+### Slow checkpoints
+
+Saving or restoring a checkpoint moves all guest memory and can take minutes, with the guest frozen. The checkpoint's
+ConfigMap is written before the save and holds its state: `Saving`, `Restoring`, `Unconfirmed` (the node stopped
+answering before it finished) or `Failed`. A checkpoint becomes `Ready` when the node's call succeeds or the node
+lists its tag. Veyron stops waiting on a node after 35 minutes. If the Veyron pod restarts mid-save, the record stays
+`Saving`, turns `Unconfirmed` after that limit, and becomes `Ready` once the node lists it.
+
 ## Quiesced snapshots
 
 `POST /vms/:ns/:name/quiesced-snapshot` (optional `{"name": "..."}`), or `"app_consistent": true` on the two
@@ -191,17 +199,22 @@ checkpoint instead of a disk snapshot, is not Running, has `spec.guestAgent.enab
 answer; and with the ordinary snapshot refusal (`409`/`501`) when no snapshot is possible. Kairon's controller then
 freezes, creates the volume snapshots and thaws. Veyron freezes nothing itself.
 
+These requests also set `spec.requireQuiesce`, so Kairon fails the snapshot instead of taking a crash-consistent one
+when the freeze is not confirmed. Ordinary disk snapshots and snapshot schedules do not set it and may fall back.
+
 The reply and `GET /snapshots/:ns/:vm` carry `consistency`, read from the `MachineSnapshot` status:
 
 | `consistency` | Meaning |
 |---|---|
-| `pending` | Not finished. |
+| `pending` | Not finished, and nothing recorded yet. |
 | `failed` | Phase `Failed`; see `reason`. |
-| `crash-consistent` | The status message says so. |
-| `unconfirmed` | Finished; the status does not say whether the guest was frozen. |
+| `quiesced` | `status.consistency`: the freeze was confirmed before the volume snapshots were requested. |
+| `crash-consistent` | `status.consistency`, or the status message, says so. |
+| `unconfirmed` | Finished with nothing recorded. |
 
-Veyron never reports `quiesced`: if the freeze is not confirmed within 30 s Kairon continues crash-consistent and then
-overwrites that message, so the finished object looks the same either way. Snapshot schedules and ordinary disk
-snapshots of a guest-agent Machine go through the same Kairon freeze.
+`status.consistency` and `spec.requireQuiesce` need Kairon with zyvor-kairon pull request 431 and its updated
+`MachineSnapshot` CRD. An older CRD drops both: the reply then has `require_quiesce: false`, the snapshot may be
+crash-consistent, and finished snapshots read `unconfirmed`. An updated CRD with an older controller keeps the field
+but ignores it, so only `quiesced` is evidence of a freeze.
 
 The console mentions Quiesced snapshot when the Machine would get a disk snapshot and has the guest agent enabled.

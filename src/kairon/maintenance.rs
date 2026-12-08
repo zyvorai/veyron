@@ -61,6 +61,8 @@ pub struct VmOnNode {
     pub pinned: bool,
     /// Target of a migration that is still active, if any.
     pub in_flight_to: Option<String>,
+    /// [`crate::kairon::Machine::control_lost`].
+    pub control_lost: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -149,6 +151,14 @@ pub fn plan(source: &str, nodes: &[NodeCap], vms: &[VmOnNode], opts: PlanOptions
                 Action::Stopped,
                 None,
                 "stopped; nothing to move".into(),
+            ));
+            continue;
+        }
+        if vm.control_lost {
+            items.push(item(
+                Action::Blocked,
+                None,
+                "needs a power cycle first: FluxVM cannot control it".into(),
             ));
             continue;
         }
@@ -330,6 +340,16 @@ mod tests {
 
     fn find<'a>(p: &'a Plan, name: &str) -> &'a PlanItem {
         p.items.iter().find(|i| i.name == name).unwrap()
+    }
+
+    #[test]
+    fn an_uncontrollable_vm_is_blocked_not_moved() {
+        let mut stuck = vm("stuck", 100);
+        stuck.control_lost = true;
+        let p = plan("a", &[], &[stuck], PlanOptions::default());
+        let item = find(&p, "stuck");
+        assert_eq!(item.action, Action::Blocked);
+        assert!(item.reason.contains("power cycle first"));
     }
 
     #[test]

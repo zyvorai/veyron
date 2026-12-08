@@ -482,7 +482,7 @@ pub fn builtin_tools() -> Vec<ToolSpec> {
     ));
     t.push(change(
         "quiesced_snapshot_vm",
-        "Disk snapshot with a guest-agent filesystem freeze requested from Kairon. Refused without a running guest agent. Kairon may fall back to crash-consistent and does not record which happened.",
+        "Disk snapshot with a guest-agent filesystem freeze requested from Kairon. Refused without a running guest agent. Kairon is told to fail rather than fall back (an older CRD may fall back to crash-consistent); read consistency to see what happened.",
         ApiRole::Write,
         vm_obj(),
     ));

@@ -730,6 +730,7 @@ mod tests {
             phase: "Running".into(),
             backend: "qemu".into(),
             claims: vec![],
+            control_lost: false,
             guest_agent: false,
         };
         let err = schedule_refusal(&k3s, &m).unwrap_err();

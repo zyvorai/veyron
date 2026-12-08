@@ -4,6 +4,7 @@ import { Maximize2 } from 'lucide-react';
 import { api } from './api.js';
 import { previewResize, resizeBody, resizeNote } from './resize.js';
 import { askConfirm } from './Dialogs.jsx';
+import { cycleFirst, lostControl } from './attention.js';
 
 const errText = (e) => (e?.status === 501 ? 'Resize needs the Kairon backend.' : e?.message || String(e));
 
@@ -11,6 +12,7 @@ const errText = (e) => (e?.status === 501 ? 'Resize needs the Kairon backend.' :
 export function VmResize({ row, onDone }) {
   const ns = row.ns || 'default';
   const name = row.name;
+  const lost = lostControl(row);
   const [cur, setCur] = useState(null);
   const [cpus, setCpus] = useState('');
   const [memory, setMemory] = useState('');
@@ -90,9 +92,10 @@ export function VmResize({ row, onDone }) {
               {note}
             </p>
           )}
-          <button className="btn sm primary" disabled={busy || !preview?.ok} onClick={apply}>
+          <button className="btn sm primary" disabled={busy || lost || !preview?.ok} onClick={apply}>
             {busy ? 'Resizing…' : preview?.ok && preview.restart ? 'Resize and restart' : 'Resize'}
           </button>
+          {lost && <p className="ops-hint" role="status">{cycleFirst(name)}</p>}
         </>
       )}
       {done && (

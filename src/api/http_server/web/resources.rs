@@ -369,6 +369,7 @@ pub(super) async fn create_snapshot_handler(
         &vm,
         requested,
         req.app_consistent,
+        Some(crate::api::kairon_ops::checkpoint_reply_window()),
     )
     .await;
     match made {
@@ -378,14 +379,20 @@ pub(super) async fn create_snapshot_handler(
                 &soc_ns,
                 &actor,
                 "snapshot.create",
-                "success",
+                // A checkpoint still saving has not succeeded yet.
+                if matches!(rec.status.as_str(), "Saving" | "Unconfirmed") {
+                    "pending"
+                } else {
+                    "success"
+                },
                 format!("{} '{}' of {ns}/{vm}", rec.type_label, rec.name),
             )
             .await;
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/snapshots/:ns/:vm/create");
             ok_json(&ApiResponse::success(
                 &serde_json::json!({
-                    "message": format!("{} '{}' created", rec.type_label, rec.name),
+                    "message": crate::api::kairon_ops::created_message(&rec),
+                    "status": rec.status,
                     "name": rec.name,
                     "vm_name": rec.vm_name,
                     "kind": rec.kind,
@@ -433,12 +440,13 @@ pub(super) async fn restore_snapshot_handler(
     };
     let actor = auth.map(|a| a.0.subject).unwrap_or_default();
     let new_name = body.and_then(|Json(b)| b.new_name);
-    return match crate::api::kairon_ops::restore_snapshot(
+    return match crate::api::kairon_ops::restore_snapshot_with(
         &kube,
         &ns,
         &name,
         new_name.as_deref(),
         true,
+        Some(crate::api::kairon_ops::checkpoint_reply_window()),
     )
     .await
     {
@@ -448,7 +456,11 @@ pub(super) async fn restore_snapshot_handler(
                 &soc_ns,
                 &actor,
                 "snapshot.restore",
-                "success",
+                if matches!(out["status"].as_str(), Some("Restoring" | "Unconfirmed")) {
+                    "pending"
+                } else {
+                    "success"
+                },
                 format!(
                     "{ns}/{name}: {}",
                     out["message"].as_str().unwrap_or("restored")

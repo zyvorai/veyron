@@ -226,6 +226,7 @@ impl Snapshot {
                     phase: m.phase().to_string(),
                     powered_off: matches!(m.power_state(), "Stopped" | "Halted"),
                     passthrough: m.has_device_claims(),
+                    control_lost: m.control_lost(),
                     pinned: m.spec.node_name.as_deref().is_some_and(|n| n == node),
                     in_flight_to: in_flight.map(|mig| {
                         migration_target(mig)

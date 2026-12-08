@@ -28,6 +28,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Disk snapshot listings report `quiesced` or `crash-consistent` from Kairon's `status.consistency`, and a required
+  quiesce (`quiesced-snapshot`, `app_consistent: true`) sets `spec.requireQuiesce`, so it now fails instead of
+  falling back. On an older CRD it still falls back and the reply says `require_quiesce: false`.
+- **A slow checkpoint was reported as failed.** The request timed out (a bare "HTTP 408") while the node was still
+  saving. Saves and restores now run apart from the request: the create and restore routes answer within 20 seconds
+  with `status` `Saving` or `Restoring`, and the list shows how it ended. The record exists from the start, a second
+  save or restore of the same machine is refused (409), and a save the node could not confirm shows `Unconfirmed`,
+  not failed. A save that did fail now leaves a `Failed` record that can be deleted. The console follows the list
+  and keeps the buttons off meanwhile.
+- **Alerts did not say what they were about and outlived their cause.** `/alerts` carries `object_kind`,
+  `object_name`, `namespace` and `needs_power_cycle`, and a warning backed by a condition or phase of a Machine,
+  MachineSet or snapshot schedule reads `resolved` once the object recovers. The console shows the object, links
+  to the machine, offers the power cycle only while it is needed, and no longer counts resolved ones.
+- Deleting a failed record from its fix panel closes the panel.
+- **No fix offers an action on a machine FluxVM cannot control.** Failed snapshot, backup, migration and schedule
+  panels offered a checkpoint or retry that could not work. These, and the matching buttons (snapshot, checkpoint
+  restore, resize, hot-plug, migrate and the like), now say it needs a power cycle first. The snapshot capability
+  answer and create route refuse checkpoints for such a machine (409), and maintenance and rebalance plans do not
+  move it.
 - **Quiesced snapshots were not quiesced.** Veyron froze the VM's host process (not its filesystems), created the
   snapshot object and thawed before Kairon had taken the snapshot, then reported `quiesced`. Kairon's guest-agent
   freeze is now the only one used, and nothing reports `quiesced`.
