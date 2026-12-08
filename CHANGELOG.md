@@ -98,7 +98,7 @@ All notable changes to this project are documented here. The format follows
 - **More unknowns shown as unknown.** Network access no longer shows zero counts when the overview cannot be read,
   the self-healing switch is disabled until its policy is read (and says Failed or Unknown, which is what it
   restarts), guest commands are disabled on machines that are not running, and wide maintenance tables scroll on
-  phones.
+  phones. A Stop submitted from the Workflow center is confirmed first.
 
 ### Removed
 

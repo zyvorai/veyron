@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { enterpriseCapabilities, enterpriseAssessment, enterpriseOperations, enterpriseSubmit, enterpriseCancel } from './api.js';
 import { ASSESSMENT_KINDS, SAMPLES, parseAssessment } from './enterprise.js';
+import { powerPrompt } from './destructive.js';
+import { askConfirm } from './Dialogs.jsx';
 import './enterprise.css';
 export default function EnterprisePage({ user }) {
   const [caps,setCaps]=useState(null);
@@ -26,7 +28,7 @@ export default function EnterprisePage({ user }) {
     <header><p className="enterprise-eyebrow">Enterprise operations</p><h1>Workflow center</h1><p>Plan changes with explicit evidence. Track power requests through the controller’s observed state.</p></header>
     {error && <p role="alert" className="enterprise-error">{error}</p>}
     <section className="enterprise-card"><h2>Backend capabilities</h2>{caps ? <><p>Active backend: <strong>{caps.backend}</strong></p><div className="enterprise-capabilities">{Object.entries(caps.execution).map(([name,ok])=><span key={name}>{name}: {ok?'Executable':'Not executable here'}</span>)}</div><p>Power completion confirms the VM state. Application health needs a separate check.</p></> : <p>{error ? 'Capabilities unavailable.' : 'Loading capabilities…'}</p>}</section>
-    <section className="enterprise-card"><h2>Power workflow</h2><form onSubmit={e=>{e.preventDefault();run(async()=>{await enterpriseSubmit({namespace,vm,action,idempotency_key:key});await refresh();});}}>
+    <section className="enterprise-card"><h2>Power workflow</h2><form onSubmit={async e=>{e.preventDefault();const prompt=powerPrompt(action,[{name:`${namespace}/${vm}`}]);if(prompt && !(await askConfirm({...prompt,danger:true})))return;run(async()=>{await enterpriseSubmit({namespace,vm,action,idempotency_key:key});await refresh();});}}>
       <div className="enterprise-fields"><label>Namespace<input disabled={busy} required value={namespace} onChange={e=>change(setNamespace,e.target.value)} /></label><label>Virtual machine<input disabled={busy} required value={vm} onChange={e=>change(setVm,e.target.value)} /></label><label>Action<select disabled={busy} value={action} onChange={e=>change(setAction,e.target.value)}><option value="start">Start</option><option value="stop">Stop</option></select></label></div>
       <p>Retrying the same request uses the same key. Changing the fields starts a new request.</p>
       <div className="enterprise-actions"><button disabled={busy || !writable} type="submit">Submit power request</button><button disabled={busy} type="button" onClick={()=>setKey(crypto.randomUUID())}>New request key</button><button disabled={busy} type="button" onClick={()=>run(refresh)}>Refresh history</button></div>
