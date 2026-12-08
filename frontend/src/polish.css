@@ -83,14 +83,9 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
 .vy .os-opt[aria-pressed="true"], .vy .size-opt[aria-pressed="true"] { background: color-mix(in srgb, var(--apple-blue) 8%, var(--bg-elevated)); }
 
 /* —— Tabs (inspector) —— */
-.itabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-.itabs::-webkit-scrollbar { display: none; }
+.itabs { flex-wrap: wrap; }
 .itabs button { flex: 1 0 auto; padding: 0 10px; white-space: nowrap; transition: background 0.2s var(--ease-apple), color 0.2s var(--ease-apple); }
 .itabs button:hover { color: var(--ink); }
-/* Edge fades: only on the side that has more tabs, so a clipped last tab is never silent. */
-.itabs[data-fade-end] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
-.itabs[data-fade-start] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
-.itabs[data-fade-start][data-fade-end] { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 
 /* —— Quiet scrollbars —— */
 * { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
@@ -176,11 +171,8 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
 .yaml-status:empty { display: none; }
 .yaml-status .yaml-msg { margin: 0; }
 .yaml-edit { min-height: min(260px, 38vh); }
-/* Tab strip: keep the active tab clear of the edge fades and the panel edge. */
-.itabs { scroll-padding-inline: 36px; }
-.itabs::after { content: ''; flex: 0 0 28px; }
 
-/* Snapshot capability banner (Snapshots page, Inspector Protection tab) */
+/* Snapshot capability banner (Snapshots page, VM page Protection tab) */
 .snap-banner { margin: 0 0 14px; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--surface-1); font-size: 13px; }
 .snap-banner.info { border-color: var(--accent-cyan); }
 .snap-banner.warn { background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning-text); }

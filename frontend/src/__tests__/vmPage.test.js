@@ -1,0 +1,73 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { Inspector } from '../Inspector.jsx';
+import { VmPage } from '../VmPage.jsx';
+import { RES_META } from '../resources.js';
+import { VM_TABS, parseVmRoute, unknownRoute, vmHash } from '../routes.js';
+
+const row = { id: 'default/web', name: 'web', ns: 'default', status: 'Running', cpu: 2, ram: 4, os: 'ubuntu', cdroms: [] };
+const res = { ...RES_META.vms, rows: [row] };
+const render = (c, props) => renderToStaticMarkup(createElement(c, props));
+const page = (extra) => render(VmPage, { route: { ns: 'default', name: 'web', tab: 'Info' }, res, row, role: 'admin', loaded: true, onAct() {}, onTab() {}, ...extra });
+const tabs = (html) => [...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1]);
+const actionRow = (html) => html.slice(html.indexOf('class="insp-acts"'));
+
+describe('VM route', () => {
+  it('round-trips every tab', () => {
+    for (const tab of VM_TABS) {
+      expect(parseVmRoute(vmHash('prod', 'db-1', tab))).toEqual({ ns: 'prod', name: 'db-1', tab });
+    }
+    expect(vmHash('prod', 'db-1')).toBe('#/vm/prod/db-1');
+  });
+  it('is registered, so it does not raise the unknown-page notice', () => {
+    expect(unknownRoute('#/vm/default/web')).toBe('');
+    expect(unknownRoute('#/vm/default/web/protection')).toBe('');
+    expect(unknownRoute('#/vms')).toBe('');
+  });
+  it('still notices a broken one', () => {
+    for (const h of ['#/vm', '#/vm/default', '#/vm/default/web/nope', '#/vm/a/b/c/d', '#/vm/%E0/web']) {
+      expect(parseVmRoute(h)).toBeNull();
+      expect(unknownRoute(h)).not.toBe('');
+    }
+  });
+});
+
+describe('VM summary panel', () => {
+  const html = render(Inspector, { res, row, onAct() {} });
+  it('has no tabs, and links to the full page', () => {
+    expect(html).not.toContain('role="tab');
+    expect(html).toContain('href="#/vm/default/web"');
+    expect(html).toContain('Open full page');
+  });
+  it('shows three main actions, the rest behind More', () => {
+    expect(actionRow(html).match(/<button/g)).toHaveLength(4);
+    expect(actionRow(html)).toContain('>More</button>');
+  });
+  it('leaves the other kinds their tabs', () => {
+    const host = { id: 'n', name: 'n', status: 'Ready' };
+    expect(tabs(render(Inspector, { res: { ...RES_META.hosts, rows: [host] }, row: host, onAct() {} }))).toEqual(['Info', 'Events']);
+  });
+});
+
+describe('VM full page', () => {
+  it('holds what the panel held', () => {
+    const html = page();
+    expect(tabs(html)).toEqual(VM_TABS);
+    expect(html).toContain('<h1>web</h1>');
+    expect(html).toContain('2 vCPU');
+    expect(html).toContain('Guest OS');
+    expect(html).toContain('href="#/vms"');
+    expect(actionRow(html)).toContain('Console');
+  });
+  it('hides YAML and Ops from readonly, also when the link names one', () => {
+    const html = page({ role: 'readonly', route: { ns: 'default', name: 'web', tab: 'Ops' } });
+    expect(tabs(html)).toEqual(['Info', 'Events', 'Guest', 'Network', 'Protection']);
+    expect(html).toMatch(/aria-selected="true"[^>]*>Info</);
+  });
+  it('says loading, failed or gone instead of showing an empty machine', () => {
+    expect(page({ row: undefined, loaded: false })).toContain('Loading…');
+    expect(page({ row: undefined, loaded: false, loadError: 'boom' })).toContain('boom');
+    expect(page({ row: undefined })).toContain('No machine default/web.');
+  });
+});

@@ -49,7 +49,7 @@ export function ProtectionDetails({ verdict, banner, notes = [] }) {
   );
 }
 
-/** Inspector tab: snapshots of both kinds, schedules covering the VM, and what is missing. */
+/** VM page tab: snapshots of both kinds, schedules covering the VM, and what is missing. */
 export function VmProtection({ row, canWrite }) {
   const ns = row.ns || 'default';
   const { caps, failed, reload } = useCapabilityState();

@@ -1,0 +1,32 @@
+/* One VM on its own page, and the summary panel's link to it. */
+.vm-page { max-width: 920px; width: 100%; margin: 0 auto; padding: 20px var(--page-gutter) 96px; min-width: 0; }
+.vm-back { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--apple-link); text-decoration: none; }
+.vm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0 0; }
+.vm-title { flex: 1 1 220px; min-width: 0; }
+.vm-title h1 { font-family: var(--mono); font-size: 26px; font-weight: 600; overflow-wrap: anywhere; }
+.vm-ai { margin-top: 8px; }
+.vm-title p { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-3); }
+.vm-page .insp-acts { padding: 0; border: 0; }
+.vm-page .insp-more-menu { top: calc(100% + 6px); bottom: auto; }
+.vm-page .spark { padding: 16px 0 0; }
+.vm-page .itabs { margin: 16px 0 0; border-radius: 18px; }
+.vm-page .vm-body { margin-top: 8px; }
+.vm-page .vm-body > * { padding-left: 0; padding-right: 0; overflow: visible; }
+.vm-page .yaml-foot { background: var(--bg-page); }
+.vm-page .yaml-edit { min-height: min(520px, 55vh); }
+
+/* A row of actions never breaks onto a second line. The global sheets load after this one, hence `.vy`. */
+.vy .insp-acts { flex-wrap: nowrap; gap: 6px; }
+.vy .insp-acts .btn { white-space: nowrap; padding-left: 12px; padding-right: 12px; }
+.vy .insp-acts > .btn { min-width: 0; }
+
+.insp-full { display: grid; grid-template-columns: auto auto 1fr; align-items: center; column-gap: 4px; margin: 4px var(--space-md) var(--space-md); padding: 12px 14px; border: 1px solid var(--hairline-1); border-radius: var(--radius-md); color: var(--apple-link); font-size: 14px; font-weight: 600; text-decoration: none; }
+.insp-full:hover { background: var(--hover); }
+.insp-full small { grid-column: 1 / -1; color: var(--ink-3); font-size: 12px; font-weight: 400; }
+
+@media (max-width: 520px) {
+  .vm-page { padding-left: 16px; padding-right: 16px; }
+  .vm-page .vm-head > .insp-acts { width: 100%; }
+  .vy .insp-acts .btn { padding-left: 10px; padding-right: 10px; font-size: 13px; }
+  .vy .insp-acts > .btn svg { display: none; }
+}
