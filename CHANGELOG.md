@@ -28,6 +28,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- FluxVM's temporary `fluxvm-before-restore-*` snapshots no longer show up as restorable checkpoints, and Veyron
+  refuses to create or restore one. A checkpoint with no memory is labelled `Checkpoint (disk only)`, not
+  `Checkpoint (RAM+disk)`.
+- A checkpoint restore of a Machine that is meant to be off is refused. It used to report success and Kairon then
+  powered the restored guest off again.
 - Disk snapshot listings report `quiesced` or `crash-consistent` from Kairon's `status.consistency`, and a required
   quiesce (`quiesced-snapshot`, `app_consistent: true`) sets `spec.requireQuiesce`, so it now fails instead of
   falling back. On an older CRD it still falls back and the reply says `require_quiesce: false`.

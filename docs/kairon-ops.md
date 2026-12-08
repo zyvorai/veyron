@@ -159,6 +159,9 @@ Veyron picks the mechanism per Machine; the Snapshot button always either works 
 | `MachineSnapshot` (CSI) | Disk (CSI) | The Machine has a PVC-backed volume **and** the cluster has the VolumeSnapshot CRDs, the snapshot-controller, a snapshot-capable CSI driver and a VolumeSnapshotClass | Always a **new** Machine on new claims (`POST /snapshots/:ns/:name/restore` with optional `{"new_name": "..."}`); the original is untouched |
 | FluxVM checkpoint (`savevm`) | Checkpoint (RAM+disk) | Everything else that is Running or Paused on QEMU or Cloud Hypervisor | **In place**: the Machine stops and starts from the checkpoint |
 
+A checkpoint FluxVM reports with `has_memory: false` is labelled `Checkpoint (disk only)`. FluxVM's temporary `fluxvm-before-restore-*` tags are never listed, and Veyron refuses to create or restore one. A checkpoint restore is refused (`409`) while `spec.powerState` is
+`Halted`, `Stopped` or `Hibernated`, because Kairon would power the restored guest off again.
+
 - `POST /snapshots/:ns/:vm/create` (and `POST /snapshots`) never creates an object that cannot succeed. When
   neither mechanism works it answers `409` (change the Machine's state, for example start it) or `501`
   (this setup cannot do it, for example Firecracker without CSI) with the plain reason and the fix.

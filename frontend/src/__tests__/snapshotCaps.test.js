@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  TYPE_CHECKPOINT, TYPE_DISK, bannerModel, canRestore, createNotice, defaultRestoreName, isCheckpoint, machineEntry,
+  TYPE_CHECKPOINT, TYPE_CHECKPOINT_DISK_ONLY, TYPE_DISK, bannerModel, canRestore, createNotice, defaultRestoreName, isCheckpoint, machineEntry,
   mechanismFor, protectionRows, quiesceHint, quiescedMessage, restorePlan, scheduleNote, snapshotFailure, typeLabel, validMachineName,
 } from '../snapshotCaps.js';
 import { mapSnapshot } from '../api.js';
@@ -104,6 +104,15 @@ describe('restore plan', () => {
     expect(p.message).toMatch(/replaced/);
     expect(p.hint).toMatch(/checkpoint of the current state first/);
     expect(p.askName).toBeUndefined();
+  });
+  it('a checkpoint without memory keeps its label and does not promise memory back', () => {
+    const row = mapSnapshot({ name: 'c', kind: 'vm-state', type: TYPE_CHECKPOINT_DISK_ONLY, status: 'Ready' }, 0);
+    expect(row.type).toBe(TYPE_CHECKPOINT_DISK_ONLY);
+    expect(isCheckpoint(row)).toBe(true);
+    const p = restorePlan(row);
+    expect(p.mode).toBe('in-place');
+    expect(p.message).toMatch(/holds no memory/);
+    expect(p.message).not.toMatch(/processes/);
   });
   it('disk snapshots restore into a new machine and ask for its name', () => {
     const p = restorePlan({ name: 's1', vm: 'db', kind: 'disk' });

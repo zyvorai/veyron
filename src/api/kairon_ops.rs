@@ -20,11 +20,13 @@
 //! cannot do it).
 
 use crate::api::snapshot_caps::{self as caps, Mechanism};
-use crate::kairon::relay::{CHECKPOINT_CALL_LIMIT, ExecRequest, RelayTarget, VmCheckpoint};
+use crate::kairon::relay::{
+    CHECKPOINT_CALL_LIMIT, ExecRequest, RelayTarget, VmCheckpoint, is_internal_tag,
+};
 use crate::kairon::{
     LABEL_MANAGED_BY, Machine, MachineBackup, MachineBackupRestore, MachineBackupRestoreSpec,
     MachineBackupSpec, MachineSnapshot, MachineSnapshotRestore, MachineSnapshotRestoreSpec,
-    MachineSnapshotSpec, POWER_RUNNING, POWER_STOPPED,
+    MachineSnapshotSpec, POWER_PAUSED, POWER_RUNNING, POWER_STOPPED,
 };
 use crate::kube::KubeClient;
 use anyhow::{Context, Result, anyhow, bail};
@@ -49,6 +51,15 @@ pub const KIND_DISK: &str = "disk";
 pub const KIND_VM_STATE: &str = "vm-state";
 pub const TYPE_DISK: &str = "Disk (CSI)";
 pub const TYPE_CHECKPOINT: &str = "Checkpoint (RAM+disk)";
+/// A checkpoint FluxVM reports with `has_memory: false`.
+pub const TYPE_CHECKPOINT_DISK_ONLY: &str = "Checkpoint (disk only)";
+
+fn checkpoint_label(has_memory: Option<bool>) -> &'static str {
+    match has_memory {
+        Some(false) => TYPE_CHECKPOINT_DISK_ONLY,
+        _ => TYPE_CHECKPOINT,
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SnapshotRecord {
@@ -63,7 +74,7 @@ pub struct SnapshotRecord {
     pub age: String,
     /// `disk` (MachineSnapshot) or `vm-state` (FluxVM checkpoint).
     pub kind: &'static str,
-    /// Human label of `kind`: "Disk (CSI)" or "Checkpoint (RAM+disk)".
+    /// Human label of `kind`: "Disk (CSI)", "Checkpoint (RAM+disk)" or "Checkpoint (disk only)".
     #[serde(rename = "type")]
     pub type_label: &'static str,
     /// Size when the platform reports it (checkpoints, from FluxVM).
@@ -301,6 +312,35 @@ async fn mark_checkpoint(
         .await?)
 }
 
+/// Notes on the record that the node saved no memory, so the label stays right while the
+/// Machine is off and the node is not asked.
+async fn remember_disk_only(api: &Api<ConfigMap>, tag: &str, has_memory: Option<bool>) {
+    if has_memory != Some(false) {
+        return;
+    }
+    let patch = serde_json::json!({"data": {"hasMemory": "false"}});
+    let name = format!("{CHECKPOINT_PREFIX}{tag}");
+    if let Err(e) = api
+        .patch(&name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+    {
+        log::warn!("checkpoint '{tag}': recording that it has no memory: {e}");
+    }
+}
+
+/// FluxVM's temporary restore tags are not the user's to create or restore.
+fn refuse_internal_tag(name: &str) -> Result<()> {
+    if is_internal_tag(name) {
+        return Err(SnapshotRefusal {
+            status: 409,
+            reason: format!("'{name}' is a temporary snapshot FluxVM uses during a restore."),
+            fix: "Pick one of the checkpoints in the snapshot list.".into(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// Refuses a second save or restore while one may still be running on this Machine.
 async fn refuse_if_busy(c: &KubeClient, ns: &str, vm: &str) -> Result<()> {
     let lp =
@@ -332,19 +372,20 @@ async fn refuse_if_busy(c: &KubeClient, ns: &str, vm: &str) -> Result<()> {
 
 pub fn checkpoint_record(cm: &ConfigMap) -> Option<SnapshotRecord> {
     let data = cm.data.as_ref()?;
+    let tag = data.get("tag").filter(|t| !is_internal_tag(t))?;
     let created = record_created(cm);
     let (status, ready, reason) = checkpoint_state(data);
     Some(SnapshotRecord {
         consistency: None,
         require_quiesce: None,
-        name: data.get("tag")?.clone(),
+        name: tag.clone(),
         vm_name: data.get("machine")?.clone(),
         namespace: cm.metadata.namespace.clone().unwrap_or_default(),
         status: status.to_string(),
         ready,
         age: age_since(created),
         kind: KIND_VM_STATE,
-        type_label: TYPE_CHECKPOINT,
+        type_label: checkpoint_label(data.get("hasMemory").and_then(|v| v.parse().ok())),
         size: None,
         created: created.map(|t| t.to_rfc3339()),
         reason,
@@ -381,6 +422,9 @@ pub fn merge_checkpoints(
                 created: None,
                 reason: None,
             });
+        if l.has_memory.is_some() {
+            rec.type_label = checkpoint_label(l.has_memory);
+        }
         // The node lists the tag, so a save Veyron could not confirm did finish.
         if matches!(rec.status.as_str(), "Unconfirmed" | "Failed") {
             (rec.status, rec.ready, rec.reason) = ("Ready".into(), true, None);
@@ -459,12 +503,15 @@ async fn live_checkpoints(
 }
 
 /// A checkpoint taken outside Veyron has no record here: find the one Machine holding the tag.
-async fn untracked_checkpoint(c: &KubeClient, ns: &str, tag: &str) -> Result<Option<Machine>> {
-    let mut holders: Vec<Machine> = live_checkpoints(c, Some(ns), None)
+async fn untracked_checkpoint(
+    c: &KubeClient,
+    ns: &str,
+    tag: &str,
+) -> Result<Option<(Machine, VmCheckpoint)>> {
+    let mut holders: Vec<(Machine, VmCheckpoint)> = live_checkpoints(c, Some(ns), None)
         .await
         .into_iter()
-        .filter(|(_, tags)| tags.iter().any(|t| t.tag == tag))
-        .map(|(m, _)| m)
+        .filter_map(|(m, tags)| Some((m, tags.into_iter().find(|t| t.tag == tag)?)))
         .collect();
     if holders.len() > 1 {
         bail!(
@@ -660,6 +707,9 @@ pub async fn create_snapshot_with(
     quiesce: bool,
     reply_within: Option<Duration>,
 ) -> Result<SnapshotRecord> {
+    if let Some(n) = name {
+        refuse_internal_tag(n)?;
+    }
     let m = Api::<Machine>::namespaced(c.client(), ns).get(vm).await?;
     let cluster = crate::api::handlers::snapshot_capabilities::gather_cluster(&c.client()).await;
     let facts =
@@ -727,6 +777,13 @@ pub async fn create_snapshot_with(
                 }
             }
         };
+        if state.is_none()
+            && let Ok(Ok(live)) =
+                tokio::time::timeout(LIVE_LIST_TIMEOUT, target.vm_snapshots()).await
+        {
+            let saved = live.iter().find(|l| l.tag == name);
+            remember_disk_only(&api, &name, saved.and_then(|l| l.has_memory)).await;
+        }
         let marked = mark_checkpoint(&api, &name, state, note).await;
         match failure {
             Some(e) => Err(e),
@@ -836,7 +893,7 @@ pub async fn delete_snapshot(c: &KubeClient, ns: &str, name: &str) -> Result<Opt
         .get_opt(name)
         .await
         .is_ok_and(|s| s.is_none())
-        && let Some(m) = untracked_checkpoint(c, ns, name).await?
+        && let Some((m, _)) = untracked_checkpoint(c, ns, name).await?
     {
         RelayTarget::for_machine(&c.client(), &m)
             .await?
@@ -909,6 +966,20 @@ fn valid_machine_name(n: &str) -> bool {
         && !n.ends_with('-')
 }
 
+/// A checkpoint restore leaves the Machine running, so `spec.powerState` must not ask for it to
+/// be off: kairon-node would power the restored guest off again.
+fn restore_power_refusal(m: &Machine) -> Option<SnapshotRefusal> {
+    let state = m.power_state();
+    (!matches!(state, POWER_RUNNING | POWER_PAUSED)).then(|| SnapshotRefusal {
+        status: 409,
+        reason: format!(
+            "Machine '{}' is set to {state}, so Kairon would power it off again right after the restore.",
+            m.name()
+        ),
+        fix: "Start the Machine, then restore.".into(),
+    })
+}
+
 /// Restores a checkpoint in place (the Machine stops and starts from it) or a disk snapshot
 /// into new claims and a new Machine named `new_name` (default `<vm>-restored-<stamp>`).
 /// `start: false` creates that new Machine stopped; a checkpoint restore ignores it.
@@ -932,10 +1003,12 @@ pub async fn restore_snapshot_with(
     start: bool,
     reply_within: Option<Duration>,
 ) -> Result<serde_json::Value> {
+    refuse_internal_tag(name)?;
     let machines = Api::<Machine>::namespaced(c.client(), ns);
     let recorded = configmaps(c, Some(ns))
         .get_opt(&format!("{CHECKPOINT_PREFIX}{name}"))
         .await?;
+    let mut untracked_memory = None;
     let checkpoint_of = match &recorded {
         Some(cm) => {
             let rec =
@@ -947,7 +1020,10 @@ pub async fn restore_snapshot_with(
             .await
             .is_ok_and(|s| s.is_none()) =>
         {
-            untracked_checkpoint(c, ns, name).await?
+            untracked_checkpoint(c, ns, name).await?.map(|(m, found)| {
+                untracked_memory = found.has_memory;
+                m
+            })
         }
         None => None,
     };
@@ -969,6 +1045,9 @@ pub async fn restore_snapshot_with(
                 rec.status
             );
         }
+        if let Some(refusal) = restore_power_refusal(&m) {
+            return Err(refusal.into());
+        }
         refuse_if_busy(c, ns, m.name()).await?;
         let target = RelayTarget::for_machine(&c.client(), &m).await?;
         let api = configmaps(c, Some(ns));
@@ -976,6 +1055,7 @@ pub async fn restore_snapshot_with(
             // Taken outside Veyron: record it so the restore can be followed.
             api.create(&PostParams::default(), &checkpoint_configmap(&m, name))
                 .await?;
+            remember_disk_only(&api, name, untracked_memory).await;
         }
         mark_checkpoint(&api, name, Some(STATE_RESTORING), None).await?;
         let (vm, tag) = (m.name().to_string(), name.to_string());
@@ -2333,6 +2413,50 @@ mod tests {
         assert_eq!(out[0].size.as_deref(), Some("3.0 MiB"));
         assert_eq!(out[1].size, None);
         assert_eq!(out[1].vm_name, "demo");
+    }
+
+    #[test]
+    fn a_checkpoint_without_memory_is_never_labelled_ram_and_disk() {
+        let m = image_machine();
+        let live: VmCheckpoint =
+            serde_json::from_value(serde_json::json!({"tag": "t1", "has_memory": false})).unwrap();
+        let mut cm = checkpoint_configmap(&m, "t1");
+        let rec = checkpoint_record(&cm).unwrap();
+        for records in [vec![rec], vec![]] {
+            let out = merge_checkpoints(records, std::slice::from_ref(&live), "default", "demo");
+            assert_eq!(out[0].type_label, TYPE_CHECKPOINT_DISK_ONLY);
+        }
+        // Remembered on the record for when the node is not asked.
+        cm.data
+            .as_mut()
+            .unwrap()
+            .insert("hasMemory".into(), "false".into());
+        assert_eq!(
+            checkpoint_record(&cm).unwrap().type_label,
+            TYPE_CHECKPOINT_DISK_ONLY
+        );
+    }
+
+    #[test]
+    fn fluxvm_temporary_restore_tags_are_hidden_and_refused() {
+        let tag = "fluxvm-before-restore-1e4942d1";
+        assert!(checkpoint_record(&checkpoint_configmap(&image_machine(), tag)).is_none());
+        let err = refuse_internal_tag(tag).unwrap_err();
+        assert_eq!(err.downcast_ref::<SnapshotRefusal>().unwrap().status, 409);
+        assert!(refuse_internal_tag("before-restore").is_ok());
+    }
+
+    #[test]
+    fn a_restore_is_refused_while_the_machine_is_meant_to_be_off() {
+        let mut m = image_machine();
+        for state in [None, Some("Running"), Some("Paused")] {
+            m.spec.power_state = state.map(str::to_string);
+            assert!(restore_power_refusal(&m).is_none(), "{state:?}");
+        }
+        for state in ["Halted", "Stopped", "Hibernated"] {
+            m.spec.power_state = Some(state.into());
+            assert_eq!(restore_power_refusal(&m).unwrap().status, 409, "{state}");
+        }
     }
 
     #[test]
