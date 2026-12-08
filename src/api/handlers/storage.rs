@@ -6,7 +6,6 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    response::IntoResponse,
     routing::{get, patch, post},
 };
 use serde::{Deserialize, Serialize};
@@ -122,50 +121,73 @@ pub struct OrphanPvc {
     pub error: Option<String>,
 }
 
-/// Orphan = a Bound PVC that no VM references AND that has no ownerReferences
-/// (so CDI/operator/snapshot-managed PVCs are never touched). Returns the
-/// candidate list without deleting.
+/// Orphan = a Bound PVC with no ownerReferences (so CDI/operator/snapshot-managed
+/// PVCs are never touched) that no Machine references and no pod mounts.
 #[cfg(feature = "web")]
-async fn find_orphan_pvcs(
-    kube: &crate::kube::KubeClient,
-    scope: &str,
+fn orphan_claims(
+    pvcs: Vec<k8s_openapi::api::core::v1::PersistentVolumeClaim>,
+    machines: &[crate::kairon::Machine],
+    pods: &[k8s_openapi::api::core::v1::Pod],
 ) -> Vec<k8s_openapi::api::core::v1::PersistentVolumeClaim> {
-    use std::collections::HashSet;
-    let vms = kube.list_vms_for_scope(scope).await;
-    let mut in_use: HashSet<String> = HashSet::new();
-    for vm in &vms {
-        let ns = vm.metadata.namespace.clone().unwrap_or_default();
-        if let Some(vols) = vm.spec.template.spec.volumes.as_ref() {
-            for v in vols {
-                if let Some(pvc) = v.persistent_volume_claim.as_ref() {
-                    in_use.insert(format!("{ns}/{}", pvc.claim_name));
-                } else if let Some(dv) = v.data_volume.as_ref() {
-                    in_use.insert(format!("{ns}/{}", dv.name));
-                }
+    let mut in_use: std::collections::HashSet<(String, String)> =
+        crate::kairon::compat::claim_owners(machines)
+            .into_keys()
+            .collect();
+    for pod in pods {
+        let ns = pod.metadata.namespace.clone().unwrap_or_default();
+        for v in pod.spec.iter().flat_map(|s| s.volumes.iter().flatten()) {
+            if let Some(claim) = v.persistent_volume_claim.as_ref() {
+                in_use.insert((ns.clone(), claim.claim_name.clone()));
             }
         }
     }
-    kube.list_pvcs_for_scope(scope)
-        .await
-        .into_iter()
+    pvcs.into_iter()
         .filter(|p| {
-            let ns = p.metadata.namespace.clone().unwrap_or_default();
-            let name = p.metadata.name.clone().unwrap_or_default();
-            let bound = p
-                .status
-                .as_ref()
-                .and_then(|s| s.phase.as_deref())
-                .map(|ph| ph == "Bound")
-                .unwrap_or(false);
+            let bound = p.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Bound");
             let owned = p
                 .metadata
                 .owner_references
                 .as_ref()
-                .map(|o| !o.is_empty())
-                .unwrap_or(false);
-            bound && !owned && !in_use.contains(&format!("{ns}/{name}"))
+                .is_some_and(|o| !o.is_empty());
+            let key = (
+                p.metadata.namespace.clone().unwrap_or_default(),
+                p.metadata.name.clone().unwrap_or_default(),
+            );
+            bound && !owned && !in_use.contains(&key)
         })
         .collect()
+}
+
+/// The orphans in `scope`, without deleting. Any failed lookup is an error: a missing
+/// list of users would make claims that are in use look orphaned.
+#[cfg(feature = "web")]
+async fn find_orphan_pvcs(
+    kube: &crate::kube::KubeClient,
+    scope: &str,
+) -> anyhow::Result<Vec<k8s_openapi::api::core::v1::PersistentVolumeClaim>> {
+    use anyhow::Context;
+    let machines = kube
+        .list_machines_strict(scope)
+        .await
+        .context("listing Machines")?;
+    let (pods, pvcs) = if scope == "all" {
+        (kube.list_all_pods().await, kube.list_all_pvcs().await)
+    } else {
+        (kube.list_pods(scope).await, kube.list_pvcs(scope).await)
+    };
+    let pods = pods.context("listing pods")?;
+    let pvcs = pvcs.context("listing volume claims")?;
+    Ok(orphan_claims(pvcs, &machines, &pods))
+}
+
+#[cfg(feature = "web")]
+fn orphan_lookup_failed(e: anyhow::Error) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::BAD_GATEWAY,
+        Json(serde_json::json!({
+            "error": format!("Cannot tell which volumes are in use, so none are listed or deleted: {e:#}")
+        })),
+    )
 }
 
 #[cfg(feature = "web")]
@@ -189,18 +211,20 @@ fn orphan_to_dto(p: &k8s_openapi::api::core::v1::PersistentVolumeClaim) -> Orpha
 async fn list_orphan_pvcs(
     State(state): State<SharedState>,
     Query(q): Query<OrphanQuery>,
-) -> impl IntoResponse {
+) -> (StatusCode, Json<serde_json::Value>) {
     let (kube, default_ns) = {
         let s = state.read().await;
         (s.kube_client.clone(), s.namespace.clone())
     };
     let scope = namespace_scope::resolve_opt(q.namespace.clone(), &default_ns);
-    let orphans: Vec<OrphanPvc> = find_orphan_pvcs(&kube, &scope)
-        .await
-        .iter()
-        .map(orphan_to_dto)
-        .collect();
-    Json(serde_json::json!({ "count": orphans.len(), "orphans": orphans }))
+    let orphans: Vec<OrphanPvc> = match find_orphan_pvcs(&kube, &scope).await {
+        Ok(found) => found.iter().map(orphan_to_dto).collect(),
+        Err(e) => return orphan_lookup_failed(e),
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({ "count": orphans.len(), "orphans": orphans })),
+    )
 }
 
 /// Reclaim orphan PVCs. Dry run unless `?confirm=true`.
@@ -208,19 +232,25 @@ async fn list_orphan_pvcs(
 async fn reclaim_orphan_pvcs(
     State(state): State<SharedState>,
     Query(q): Query<OrphanQuery>,
-) -> impl IntoResponse {
+) -> (StatusCode, Json<serde_json::Value>) {
     let (kube, default_ns) = {
         let s = state.read().await;
         (s.kube_client.clone(), s.namespace.clone())
     };
     let scope = namespace_scope::resolve_opt(q.namespace.clone(), &default_ns);
-    let candidates = find_orphan_pvcs(&kube, &scope).await;
+    let candidates = match find_orphan_pvcs(&kube, &scope).await {
+        Ok(found) => found,
+        Err(e) => return orphan_lookup_failed(e),
+    };
     if !q.confirm {
         let dto: Vec<OrphanPvc> = candidates.iter().map(orphan_to_dto).collect();
-        return Json(serde_json::json!({
-            "dry_run": true, "count": dto.len(), "orphans": dto,
-            "note": "pass ?confirm=true to delete"
-        }));
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "dry_run": true, "count": dto.len(), "orphans": dto,
+                "note": "pass ?confirm=true to delete"
+            })),
+        );
     }
     let mut results = Vec::with_capacity(candidates.len());
     for p in &candidates {
@@ -235,9 +265,12 @@ async fn reclaim_orphan_pvcs(
         results.push(dto);
     }
     let deleted = results.iter().filter(|r| r.deleted == Some(true)).count();
-    Json(serde_json::json!({
-        "dry_run": false, "count": results.len(), "deleted": deleted, "orphans": results
-    }))
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "dry_run": false, "count": results.len(), "deleted": deleted, "orphans": results
+        })),
+    )
 }
 
 #[cfg(feature = "web")]
@@ -615,5 +648,55 @@ mod capacity_tests {
     fn format_bytes_picks_binary_units() {
         assert_eq!(format_bytes(0), "0");
         assert_eq!(format_bytes(1 << 40), "1.0 TiB");
+    }
+}
+
+#[cfg(all(test, feature = "web"))]
+mod orphan_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn from<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> T {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn claims_used_by_machines_or_pods_are_not_orphans() {
+        let claim = |ns: &str, name: &str| {
+            from(json!({"metadata": {"namespace": ns, "name": name}, "status": {"phase": "Bound"}}))
+        };
+        let pvcs = vec![
+            claim("default", "boot"),
+            claim("default", "data"),
+            claim("default", "mounted"),
+            claim("default", "unused"),
+            // Same name as a used claim, in another namespace.
+            claim("other", "boot"),
+        ];
+        let machines = [from(json!({
+            "apiVersion": "kairon.zyvor.dev/v1alpha1",
+            "kind": "Machine",
+            "metadata": {"namespace": "default", "name": "web"},
+            "spec": {"image": {},
+                "volumes": [{"name": "root", "claimName": "boot"}],
+                "disks": [{"name": "d1", "claimName": "data"}]}
+        }))];
+        let pods = [from(json!({
+            "metadata": {"namespace": "default", "name": "app"},
+            "spec": {"containers": [], "volumes": [
+                {"name": "v", "persistentVolumeClaim": {"claimName": "mounted"}}
+            ]}
+        }))];
+        let found: Vec<String> = orphan_claims(pvcs, &machines, &pods)
+            .iter()
+            .map(|p| {
+                format!(
+                    "{}/{}",
+                    p.metadata.namespace.as_deref().unwrap(),
+                    p.metadata.name.as_deref().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(found, ["default/unused", "other/boot"]);
     }
 }

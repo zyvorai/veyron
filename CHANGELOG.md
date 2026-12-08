@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Orphan volumes could list, and Reclaim could delete, volumes in use.** Disks of Kairon machines were not counted,
+  nor were claims mounted by pods (including Veyron's own image store), and a failed machine lookup counted as no
+  machines. Claims used by either are now left out, and a failed lookup is an error with nothing listed or deleted.
 - A new sandbox's **Expires in** column showed `0s`; it now shows the time left.
 - After an upgrade, a console tab that was already open showed a blank page on pages not yet loaded. It now reloads
   itself once.
