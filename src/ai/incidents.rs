@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use axum::{Extension, Json, extract::State, response::IntoResponse, response::Response};
-use k8s_openapi::api::core::v1::{ConfigMap, Event, Node, PersistentVolumeClaim};
+use k8s_openapi::api::core::v1::{ConfigMap, Event, Node, PersistentVolumeClaim, Pod};
 use kube::Api;
 use kube::api::{DeleteParams, ListParams, ObjectMeta, PostParams};
 use serde::{Deserialize, Serialize};
@@ -194,6 +194,8 @@ pub struct Live {
     pub machines: Option<HashSet<(String, String)>>,
     pub nodes: Option<HashSet<String>>,
     pub claims: Option<HashSet<(String, String)>>,
+    /// Existing pods, and whether each is now ready (or has completed).
+    pub pods: Option<HashMap<(String, String), bool>>,
 }
 
 impl Live {
@@ -220,6 +222,11 @@ impl Live {
                 .await
                 .ok()
                 .map(|l| live_names(l.items.into_iter().map(|c| c.metadata))),
+            pods: Api::<Pod>::all(client.clone())
+                .list(&lp)
+                .await
+                .ok()
+                .map(|l| live_pods(l.items)),
         }
     }
 
@@ -229,12 +236,45 @@ impl Live {
         match (t.kind.as_str(), t.object_kind.as_str()) {
             ("vm", _) => self.machines.as_ref().is_some_and(|s| !s.contains(&key)),
             ("node", _) => self.nodes.as_ref().is_some_and(|s| !s.contains(&t.name)),
+            ("object", "Pod") => self.pods.as_ref().is_some_and(|p| !p.contains_key(&key)),
             ("object", "PersistentVolumeClaim") => {
                 self.claims.as_ref().is_some_and(|s| !s.contains(&key))
             }
             _ => false,
         }
     }
+
+    /// A pod that could not be scheduled or failed a probe, and is ready now, has recovered.
+    /// Crashes and other reasons are not covered: a crash-looping pod is ready between crashes.
+    pub fn recovered(&self, t: &Target, reason: &str) -> bool {
+        t.object_kind == "Pod"
+            && matches!(reason, "FailedScheduling" | "Unhealthy")
+            && self
+                .pods
+                .as_ref()
+                .is_some_and(|p| p.get(&(t.namespace.clone(), t.name.clone())) == Some(&true))
+    }
+}
+
+fn live_pods(items: Vec<Pod>) -> HashMap<(String, String), bool> {
+    items
+        .into_iter()
+        .filter(|p| p.metadata.deletion_timestamp.is_none())
+        .map(|p| {
+            let ready = p.status.as_ref().is_some_and(|s| {
+                s.phase.as_deref() == Some("Succeeded")
+                    || s.conditions
+                        .iter()
+                        .flatten()
+                        .any(|c| c.type_ == "Ready" && c.status == "True")
+            });
+            let key = (
+                p.metadata.namespace.unwrap_or_default(),
+                p.metadata.name.unwrap_or_default(),
+            );
+            (key, ready)
+        })
+        .collect()
 }
 
 fn live_names(items: impl Iterator<Item = ObjectMeta>) -> HashSet<(String, String)> {
@@ -334,7 +374,7 @@ pub async fn detect(client: &kube::Client) -> Vec<Trigger> {
         event_bursts(client)
             .await
             .into_iter()
-            .filter(|t| !live.gone(&t.target)),
+            .filter(|t| !live.gone(&t.target) && !live.recovered(&t.target, &t.reason)),
     );
     out.extend(alert_rule_breaches(client).await);
     out
@@ -1312,6 +1352,30 @@ mod tests {
                 .reason,
             "Machine Failed"
         );
+    }
+
+    #[test]
+    fn deleted_and_recovered_pods_are_not_open_incidents() {
+        let pod = |name: &str| Target {
+            kind: "object".into(),
+            namespace: "d".into(),
+            name: name.into(),
+            object_kind: "Pod".into(),
+        };
+        let live = Live {
+            pods: Some(HashMap::from([
+                (("d".to_string(), "up".to_string()), true),
+                (("d".to_string(), "down".to_string()), false),
+            ])),
+            ..Default::default()
+        };
+        assert!(live.gone(&pod("deleted")));
+        assert!(!live.gone(&pod("down")));
+        assert!(live.recovered(&pod("up"), "FailedScheduling"));
+        assert!(live.recovered(&pod("up"), "Unhealthy"));
+        assert!(!live.recovered(&pod("up"), "BackOff"));
+        assert!(!live.recovered(&pod("down"), "FailedScheduling"));
+        assert!(!Live::default().gone(&pod("deleted")));
     }
 
     #[test]

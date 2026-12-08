@@ -21,9 +21,6 @@ All notable changes to this project are documented here. The format follows
 - **Open on a machine goes to its page.** From Overview, the bell, search and the topology diagram a machine now
   opens on its own page, on the Events tab when it is failed, degraded or still provisioning. The right-click menu
   on the machine list gained Open.
-
-### Changed
-
 - **VM usage comes from Kairon, and only what Kairon measures (API and CLI behaviour change).** The collector looked
   for KubeVirt launcher pods and read 0% on every Machine. It now reads `status.resourceUsage`: CPU averaged since the
   VM started, host memory and disk byte totals. Guest memory %, disk and network rates, IOPS, latency, p50/p95/p99,
@@ -94,11 +91,16 @@ All notable changes to this project are documented here. The format follows
 - **Backups show what they are.** The panel lists where the copy is stored, age, size, consistency and Kairon's
   message (the API dropped the message and never sent a size; it now also sends `stored_on` and `consistency`). A
   backup still being copied shows as "In progress", not as healthy, and offers neither Restore nor Run now. "Back up
-  a machine" is a picker with nothing preselected, and the Protection tab's success message uses the full width.
+  a machine" (and a new backup schedule) is a picker with nothing preselected, and the Protection tab's success message uses the full width.
 - **More unknowns shown as unknown.** Network access no longer shows zero counts when the overview cannot be read,
   the self-healing switch is disabled until its policy is read (and says Failed or Unknown, which is what it
   restarts), guest commands are disabled on machines that are not running, and wide maintenance tables scroll on
   phones. A Stop submitted from the Workflow center is confirmed first.
+- **Incidents about pods that are gone or have recovered are resolved.** A warning for a deleted pod, or a
+  FailedScheduling or Unhealthy warning for a pod that is ready now, no longer counts as open or starts an
+  investigation.
+- **The audit trail names what was changed.** Creating a backup, snapshot and the like showed "create" as the
+  resource with no namespace; the names now come from the request (only its name and namespace fields are read).
 
 ### Removed
 

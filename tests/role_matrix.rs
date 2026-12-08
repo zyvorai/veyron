@@ -357,6 +357,8 @@ async fn call(
         .uri(path)
         .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
         .header(header::CONTENT_TYPE, "application/json")
+        // As browsers send it, so the audit trail reads the body and must hand it on intact.
+        .header(header::CONTENT_LENGTH, body.to_string().len())
         .body(Body::from(body.to_string()))
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
