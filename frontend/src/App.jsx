@@ -79,6 +79,7 @@ import { diagnose } from './remedies.js';
 import { runRemedy } from './remedyRun.js';
 import { AtlasSnapshotsPanel, ImportsPanel, InstanceTypesPanel, NotificationTest } from './ApiOnlyPanels.jsx';
 import { SetupSteps } from './SetupSteps.jsx';
+import { emptyFindingsTitle, scanNotice, scoreLabel } from './securityScan.js';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
 
@@ -111,7 +112,7 @@ const PAGE_METRICS = {
     [meta?.resolved24h ?? 0, 'resolved in 24h'],
   ],
   findings: (rows, count, meta) => [
-    ...(meta?.score != null ? [[meta.score, 'posture score']] : []),
+    ...(meta?.score != null ? [[meta.score, scoreLabel(meta.scope)]] : []),
     [rows.length, 'findings'],
     [count((r) => /high|critical/i.test(r.status)), 'high or critical', true],
   ],
@@ -1409,12 +1410,17 @@ export default function App() {
               )}
 
               {atlasOff && <SetupSteps name="atlas" />}
+              {page === 'findings' && loaded(page) && scanNotice(res?.meta?.scan) && (
+                <div className="snap-banner warn" role="status">
+                  <p>{scanNotice(res?.meta?.scan)}</p>
+                </div>
+              )}
 
               {rows.length === 0 ? (
                 errors[page] && !loaded(page) ? null : (
                   <ListEmpty
                     tone={tone}
-                    title={!loaded(page) ? 'Loading…' : q ? 'Nothing matches.' : atlasOff ? 'Atlas isn’t connected.' : res.empty || `No ${res.l.toLowerCase()} yet.`}
+                    title={!loaded(page) ? 'Loading…' : q ? 'Nothing matches.' : atlasOff ? 'Atlas isn’t connected.' : page === 'findings' ? emptyFindingsTitle(res.meta?.scan) : res.empty || `No ${res.l.toLowerCase()} yet.`}
                     hint={emptyHint({
                       loaded: loaded(page), query: q, atlasOff, page, includeCompleted,
                       own: res.emptyHint, canNew: canMutate(role) && !!res.canCreate && !noSchedules,

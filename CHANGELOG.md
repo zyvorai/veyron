@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Security results are no longer made up. Without a working scanner, `security-scan` and `security-assess` reported
+  invented findings (such as an OpenSSL CVE) and a score; they now fail with the reason. With `VEYRON_TRIVY_URL` set,
+  the CLI and `GET /api/v1/security/findings` panicked instead of scanning. A reply without a `vulnerabilities` list,
+  or a scanner Copilot could not reach for the fleet, no longer reads as clean.
+- `/security/findings` and `/security/posture` report `vulnerability_scan` (status and reason). `overall_score` is now
+  `null` when there are no Machines or a configured scan did not cover all of them, and `score_scope` says what a score
+  covers. The console shows the same.
+- `security-harden`, `workflow-run`, `event-list` and `event-recent` reported work or events that never happened. They
+  now fail and say so.
 - A sandbox that Kairon could not start showed `starting` with no reason. It is now `failed` with Kairon's message (also
   as `message` in the API), creating it gives up after 20 s of errors instead of 4 minutes, and the Sandboxes page no
   longer promises a start in seconds.

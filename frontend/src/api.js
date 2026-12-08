@@ -818,7 +818,10 @@ export const api = {
   complianceReports: async () => listOf(await request('/api/v1/compliance/reports?namespace=all'), 'reports'),
   auditTrail: async () => listOf(await request('/api/v1/audit/trail?namespace=all'), 'entries'),
   auditStats: async () => unwrap(await request('/api/v1/audit/stats?namespace=all')) || {},
-  securityFindings: async () => listOf(await request('/api/v1/security/findings?namespace=all'), 'findings'),
+  securityFindings: async () => {
+    const body = await request('/api/v1/security/findings?namespace=all');
+    return { findings: listOf(body, 'findings'), scan: unwrap(body)?.vulnerability_scan };
+  },
   securityPosture: async () => unwrap(await request('/api/v1/security/posture?namespace=all')) || {},
   listUsers: async () => listOf(await request('/api/v1/auth/users'), 'users'),
   createUser: (body) => request('/api/v1/auth/users', { method: 'POST', body: JSON.stringify(body) }),

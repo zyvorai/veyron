@@ -781,11 +781,12 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 containers,
                 output,
                 &cli.namespace,
-            )?;
+            )
+            .await?;
         }
 
         Commands::SecurityAssess { vm, output } => {
-            handlers::security::handle_security_assess(vm, output, &cli.namespace)?;
+            handlers::security::handle_security_assess(vm, output, &cli.namespace).await?;
         }
 
         Commands::SecurityHarden {

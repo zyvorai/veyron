@@ -22,8 +22,15 @@ use super::namespace_scope::{self, DashboardNamespaceQuery};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityPosture {
     pub veyron_context: VmrogueFeatureContext,
-    pub overall_score: u8,
+    /// `None` when there is nothing to score: no Machines, or a configured scan that did not
+    /// cover all of them.
+    pub overall_score: Option<u8>,
+    /// `Unknown` whenever there is no score.
     pub risk_level: String,
+    /// What the score covers: `configuration`, `configuration_and_vulnerabilities` or
+    /// `not_assessed`.
+    pub score_scope: String,
+    pub vulnerability_scan: VulnerabilityScanReport,
     pub total_findings: u32,
     pub critical_findings: u32,
     pub high_findings: u32,
@@ -46,7 +53,138 @@ pub struct SecurityFinding {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityFindingsResponse {
     pub veyron_context: VmrogueFeatureContext,
+    pub vulnerability_scan: VulnerabilityScanReport,
     pub findings: Vec<SecurityFinding>,
+}
+
+/// What the vulnerability scanner covered. Without `completed`, an absence of CVE findings
+/// says nothing about the Machines.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VulnerabilityScanReport {
+    /// `not_configured`, `completed`, `partial`, `unavailable` or `no_targets`.
+    pub status: String,
+    /// Why not every Machine was scanned.
+    pub reason: Option<String>,
+    pub machines_total: u32,
+    pub machines_scanned: u32,
+}
+
+impl VulnerabilityScanReport {
+    fn new(configured: bool, total: usize, failures: &[String]) -> Self {
+        let scanned = if configured {
+            total - failures.len()
+        } else {
+            0
+        };
+        let (status, reason) = if !configured {
+            (
+                "not_configured",
+                Some(crate::security::scan::NOT_CONFIGURED.to_string()),
+            )
+        } else if total == 0 {
+            ("no_targets", None)
+        } else if failures.is_empty() {
+            ("completed", None)
+        } else {
+            let status = if scanned == 0 {
+                "unavailable"
+            } else {
+                "partial"
+            };
+            (status, failures.first().cloned())
+        };
+        Self {
+            status: status.to_string(),
+            reason,
+            machines_total: total as u32,
+            machines_scanned: scanned as u32,
+        }
+    }
+}
+
+/// Longest a request waits for the scanner, kept below the API's request timeout so the
+/// reason reaches the caller.
+#[cfg(feature = "web")]
+const SCAN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Configuration findings plus whatever the scanner at `url` reports for each Machine.
+#[cfg(feature = "web")]
+async fn assess(
+    url: Option<&str>,
+    machines: &[crate::kairon::Machine],
+) -> (Vec<SecurityFinding>, VulnerabilityScanReport) {
+    use crate::security::scan::{ScanConfig, ScanType, VulnerabilityScanner};
+    use futures_util::StreamExt;
+
+    let mut findings = config_findings(machines);
+    let Some(url) = url else {
+        return (
+            findings,
+            VulnerabilityScanReport::new(false, machines.len(), &[]),
+        );
+    };
+
+    let deadline = tokio::time::Instant::now() + SCAN_DEADLINE;
+    let targets: Vec<(String, String)> = machines
+        .iter()
+        .map(|m| (m.namespace().to_string(), m.name().to_string()))
+        .collect();
+    let scans: Vec<_> = futures_util::stream::iter(targets)
+        .map(|(ns, name)| async move {
+            let config = ScanConfig::new(&name, ScanType::Quick);
+            let scan = tokio::time::timeout_at(
+                deadline,
+                VulnerabilityScanner::scan_with(Some(url), &config),
+            )
+            .await;
+            (format!("{ns}/{name}"), scan)
+        })
+        .buffered(8)
+        .collect()
+        .await;
+
+    let mut failures = Vec::new();
+    for (resource, scan) in scans {
+        let scan = match scan {
+            Ok(scan) if scan.was_scanned() => scan,
+            Ok(scan) => {
+                let why = scan.error_message.unwrap_or_default();
+                failures.push(format!("{resource}: {why}"));
+                continue;
+            }
+            Err(_) => {
+                failures.push(format!("{resource}: the scan did not finish in time"));
+                continue;
+            }
+        };
+        for vuln in scan.vulnerabilities {
+            findings.push(SecurityFinding {
+                id: format!("SEC-{:04}", findings.len() + 1),
+                severity: vuln.severity.to_string(),
+                category: "Vulnerability".to_string(),
+                title: vuln.title,
+                description: format!("{}: {}", vuln.id, vuln.description),
+                resource: resource.clone(),
+                recommendation: vuln
+                    .fixed_version
+                    .map(|v| format!("Upgrade to fixed version: {v}"))
+                    .unwrap_or_else(|| {
+                        "Apply vendor patches or rebuild the golden image".to_string()
+                    }),
+            });
+        }
+    }
+    let report = VulnerabilityScanReport::new(true, machines.len(), &failures);
+    (findings, report)
+}
+
+#[cfg(feature = "web")]
+fn context_for(report: &VulnerabilityScanReport) -> VmrogueFeatureContext {
+    if report.machines_scanned > 0 {
+        VmrogueFeatureContext::security_trivy()
+    } else {
+        VmrogueFeatureContext::security_config()
+    }
 }
 
 #[cfg(feature = "web")]
@@ -101,8 +239,12 @@ fn title_case(s: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Counts and score of `findings`, so the posture always agrees with the findings list.
-pub fn posture_from(findings: &[SecurityFinding]) -> SecurityPosture {
+/// Counts and score of `findings`, so the posture always agrees with the findings list. No
+/// score is given for what was not looked at.
+pub fn posture_from(
+    findings: &[SecurityFinding],
+    scan: VulnerabilityScanReport,
+) -> SecurityPosture {
     let count = |sev: &str| findings.iter().filter(|f| f.severity == sev).count() as u32;
     let (critical, high, medium, low) = (
         count("Critical"),
@@ -112,17 +254,27 @@ pub fn posture_from(findings: &[SecurityFinding]) -> SecurityPosture {
     );
     let deductions = critical * 20 + high * 10 + medium * 5 + low * 2;
     let score = 100u8.saturating_sub(deductions.min(100) as u8);
+    let scope = match scan.status.as_str() {
+        _ if scan.machines_total == 0 => "not_assessed",
+        "not_configured" => "configuration",
+        "completed" => "configuration_and_vulnerabilities",
+        _ => "not_assessed",
+    };
+    let score = (scope != "not_assessed").then_some(score);
     let risk_level = match score {
-        90..=100 => "Low",
-        70..=89 => "Medium",
-        50..=69 => "High",
-        _ => "Critical",
+        None => "Unknown",
+        Some(90..) => "Low",
+        Some(70..=89) => "Medium",
+        Some(50..=69) => "High",
+        Some(_) => "Critical",
     }
     .to_string();
     SecurityPosture {
         veyron_context: VmrogueFeatureContext::security_config(),
         overall_score: score,
         risk_level,
+        score_scope: scope.to_string(),
+        vulnerability_scan: scan,
         total_findings: critical + high + medium + low,
         critical_findings: critical,
         high_findings: high,
@@ -158,10 +310,11 @@ async fn get_security_posture(
     Query(q): Query<DashboardNamespaceQuery>,
 ) -> Result<Json<SecurityPosture>, (StatusCode, String)> {
     let machines = machines_in_scope(&state, q).await?;
-    let mut posture = posture_from(&config_findings(&machines));
-    if std::env::var("VEYRON_TRIVY_URL").is_ok_and(|u| !u.trim().is_empty()) {
-        posture.veyron_context = VmrogueFeatureContext::security_trivy();
-    }
+    let url = crate::security::scan::scanner_url();
+    let (findings, scan) = assess(url.as_deref(), &machines).await;
+    let context = context_for(&scan);
+    let mut posture = posture_from(&findings, scan);
+    posture.veyron_context = context;
     Ok(Json(posture))
 }
 
@@ -171,56 +324,11 @@ async fn list_security_findings(
     Query(q): Query<DashboardNamespaceQuery>,
 ) -> Result<Json<SecurityFindingsResponse>, (StatusCode, String)> {
     let machines = machines_in_scope(&state, q).await?;
-    let mut findings = config_findings(&machines);
-
-    let trivy_url = std::env::var("VEYRON_TRIVY_URL")
-        .ok()
-        .filter(|u| !u.trim().is_empty());
-    let mut used_trivy = false;
-    if let Some(ref base) = trivy_url {
-        for m in &machines {
-            let (vm_name, vm_ns) = (m.name(), m.namespace());
-            let scan = crate::security::scan::VulnerabilityScanner::scan(
-                &crate::security::scan::ScanConfig::new(
-                    vm_name,
-                    crate::security::scan::ScanType::Quick,
-                ),
-            );
-            for vuln in &scan.vulnerabilities {
-                used_trivy = true;
-                findings.push(SecurityFinding {
-                    id: format!("SEC-{:04}", findings.len() + 1),
-                    severity: match vuln.severity {
-                        crate::security::Severity::Critical => "Critical",
-                        crate::security::Severity::High => "High",
-                        crate::security::Severity::Medium => "Medium",
-                        crate::security::Severity::Low => "Low",
-                        crate::security::Severity::Info => "Info",
-                    }
-                    .to_string(),
-                    category: "Vulnerability".to_string(),
-                    title: vuln.title.clone(),
-                    description: vuln.description.clone(),
-                    resource: format!("{}/{}", vm_ns, vm_name),
-                    recommendation: vuln
-                        .fixed_version
-                        .as_ref()
-                        .map(|v| format!("Upgrade to fixed version: {v}"))
-                        .unwrap_or_else(|| {
-                            "Apply vendor patches or rebuild the golden image".to_string()
-                        }),
-                });
-            }
-            let _ = base;
-        }
-    }
-
+    let url = crate::security::scan::scanner_url();
+    let (findings, vulnerability_scan) = assess(url.as_deref(), &machines).await;
     Ok(Json(SecurityFindingsResponse {
-        veyron_context: if used_trivy {
-            VmrogueFeatureContext::security_trivy()
-        } else {
-            VmrogueFeatureContext::security_config()
-        },
+        veyron_context: context_for(&vulnerability_scan),
+        vulnerability_scan,
         findings,
     }))
 }
@@ -275,9 +383,14 @@ mod tests {
         let failing: usize = controls.iter().map(|c| c.failing_subjects.len()).sum();
         assert_eq!(f.len(), failing);
 
-        let p = posture_from(&f);
+        let p = posture_from(&f, unconfigured(2));
         assert_eq!((p.total_findings, p.medium_findings), (4, 4));
-        assert_eq!((p.overall_score, p.risk_level.as_str()), (80, "Medium"));
+        assert_eq!(
+            (p.overall_score, p.risk_level.as_str()),
+            (Some(80), "Medium")
+        );
+        assert_eq!(p.score_scope, "configuration");
+        assert_eq!(p.vulnerability_scan.status, "not_configured");
     }
 
     #[test]
@@ -288,7 +401,78 @@ mod tests {
         };
         let f = config_findings(&[machine("a", Some(secure))]);
         assert!(f.is_empty(), "{f:?}");
-        assert_eq!(posture_from(&f).overall_score, 100);
+        assert_eq!(posture_from(&f, unconfigured(1)).overall_score, Some(100));
+    }
+
+    fn unconfigured(total: usize) -> VulnerabilityScanReport {
+        VulnerabilityScanReport::new(false, total, &[])
+    }
+
+    #[test]
+    fn nothing_to_look_at_is_not_a_perfect_score() {
+        let p = posture_from(&[], unconfigured(0));
+        assert_eq!((p.overall_score, p.risk_level.as_str()), (None, "Unknown"));
+        assert_eq!(p.score_scope, "not_assessed");
+    }
+
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn a_scanner_that_fails_leaves_the_fleet_unscored_and_adds_no_findings() {
+        use crate::security::scan::tests::fake_scanner;
+        let secure = SecuritySpec {
+            secure_boot: true,
+            tpm: true,
+        };
+        let machines = [machine("a", Some(secure))];
+        let url = fake_scanner(500, "").await;
+        let (findings, scan) = assess(Some(&url), &machines).await;
+        assert!(findings.is_empty(), "{findings:?}");
+        assert_eq!(
+            (scan.status.as_str(), scan.machines_scanned),
+            ("unavailable", 0)
+        );
+        assert!(
+            scan.reason
+                .as_deref()
+                .unwrap()
+                .contains("default/a: the scanner answered HTTP 500")
+        );
+        let p = posture_from(&findings, scan);
+        assert_eq!((p.overall_score, p.risk_level.as_str()), (None, "Unknown"));
+    }
+
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn scanner_findings_count_towards_the_score() {
+        use crate::security::scan::tests::fake_scanner;
+        let url = fake_scanner(
+            200,
+            r#"{"vulnerabilities":[{"VulnerabilityID":"CVE-1","Title":"t","Severity":"CRITICAL"}]}"#,
+        )
+        .await;
+        let secure = SecuritySpec {
+            secure_boot: true,
+            tpm: true,
+        };
+        let (findings, scan) = assess(Some(&url), &[machine("a", Some(secure))]).await;
+        assert_eq!(
+            (scan.status.as_str(), scan.machines_scanned),
+            ("completed", 1)
+        );
+        assert_eq!(findings[0].resource, "default/a");
+        let p = posture_from(&findings, scan);
+        assert_eq!((p.overall_score, p.critical_findings), (Some(80), 1));
+        assert_eq!(p.score_scope, "configuration_and_vulnerabilities");
+    }
+
+    #[test]
+    fn one_unscanned_machine_makes_the_scan_partial_and_unscored() {
+        let scan = VulnerabilityScanReport::new(true, 2, &["default/b: x".to_string()]);
+        assert_eq!(
+            (scan.status.as_str(), scan.machines_scanned),
+            ("partial", 1)
+        );
+        assert_eq!(posture_from(&[], scan).overall_score, None);
     }
 
     #[test]
@@ -366,6 +550,12 @@ mod route_tests {
         let (_, p) = get_json("/security/posture?namespace=all", 200, two_machines()).await;
         assert_eq!(p["total_findings"], 4, "{p}");
         assert_eq!(p["overall_score"], 80, "{p}");
+        // The test environment has no scanner, and both routes must say so.
+        for body in [&v, &p] {
+            assert_eq!(body["vulnerability_scan"]["status"], "not_configured");
+            let reason = body["vulnerability_scan"]["reason"].as_str().unwrap();
+            assert!(reason.contains("VEYRON_TRIVY_URL is not set"), "{body}");
+        }
     }
 
     #[tokio::test]

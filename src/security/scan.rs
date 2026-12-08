@@ -148,8 +148,23 @@ impl ScanResult {
         }
     }
 
+    /// No scanner to run: nothing about the target is known.
+    pub fn not_configured(&mut self, reason: impl Into<String>) {
+        self.completed_at = Some(Utc::now());
+        self.status = ScanStatus::NotConfigured;
+        self.error_message = Some(reason.into());
+    }
+
     pub fn is_complete(&self) -> bool {
-        matches!(self.status, ScanStatus::Completed | ScanStatus::Failed)
+        matches!(
+            self.status,
+            ScanStatus::Completed | ScanStatus::Failed | ScanStatus::NotConfigured
+        )
+    }
+
+    /// Whether a scanner actually examined the target. Only then do zero findings mean anything.
+    pub fn was_scanned(&self) -> bool {
+        self.status == ScanStatus::Completed
     }
 }
 
@@ -160,6 +175,7 @@ pub enum ScanStatus {
     Running,
     Completed,
     Failed,
+    NotConfigured,
 }
 
 impl std::fmt::Display for ScanStatus {
@@ -169,6 +185,7 @@ impl std::fmt::Display for ScanStatus {
             ScanStatus::Running => write!(f, "Running"),
             ScanStatus::Completed => write!(f, "Completed"),
             ScanStatus::Failed => write!(f, "Failed"),
+            ScanStatus::NotConfigured => write!(f, "Not configured"),
         }
     }
 }
@@ -196,135 +213,120 @@ impl ScanStatistics {
     }
 }
 
+/// How long one scanner request may take.
+#[cfg(feature = "web")]
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The scanner's base URL from `VEYRON_TRIVY_URL`, if set.
+pub fn scanner_url() -> Option<String> {
+    std::env::var("VEYRON_TRIVY_URL")
+        .ok()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty())
+}
+
+/// Why nothing is scanned when no scanner is set up.
+pub const NOT_CONFIGURED: &str =
+    "no vulnerability scanner is configured: VEYRON_TRIVY_URL is not set";
+
 /// Vulnerability scanner
 pub struct VulnerabilityScanner;
 
 impl VulnerabilityScanner {
-    /// Run a vulnerability scan
-    pub fn scan(config: &ScanConfig) -> ScanResult {
+    /// Scan with the scanner named by `VEYRON_TRIVY_URL`.
+    pub async fn scan(config: &ScanConfig) -> ScanResult {
+        Self::scan_with(scanner_url().as_deref(), config).await
+    }
+
+    /// Scan with the scanner at `url`. Findings come only from the scanner: without one, or
+    /// when it fails, the result is `NotConfigured` or `Failed` with the reason.
+    pub async fn scan_with(url: Option<&str>, config: &ScanConfig) -> ScanResult {
         let scan_id = format!("scan-{}", Utc::now().format("%Y%m%d-%H%M%S"));
         let mut result = ScanResult::new(scan_id, &config.vm_name, config.scan_type.clone());
-
-        #[cfg(feature = "web")]
-        if let Ok(trivy_url) = std::env::var("VEYRON_TRIVY_URL") {
-            if !trivy_url.is_empty() {
-                if let Ok(count) = Self::scan_via_trivy(&trivy_url, &config.vm_name, &mut result) {
-                    result.statistics.packages_scanned = count as usize;
-                    result.complete();
-                    return result;
+        let Some(url) = url else {
+            result.not_configured(NOT_CONFIGURED);
+            return result;
+        };
+        match Self::fetch(url, &config.vm_name).await {
+            Ok(found) => {
+                for vuln in found {
+                    result.add_vulnerability(vuln);
                 }
+                result.complete();
             }
+            Err(reason) => result.fail(reason),
         }
-
-        // Simulate scanning different components
-        if config.include_os_packages {
-            Self::scan_os_packages(&mut result);
-        }
-
-        if config.include_config_files {
-            Self::scan_config_files(&mut result);
-        }
-
-        if config.include_containers {
-            Self::scan_containers(&mut result);
-        }
-
-        result.complete();
         result
     }
 
+    #[cfg(not(feature = "web"))]
+    async fn fetch(_base_url: &str, _vm_name: &str) -> Result<Vec<Vulnerability>, String> {
+        Err("this build has no scanner support (the `web` feature is off)".to_string())
+    }
+
+    /// Errors never carry the URL, which may hold credentials.
     #[cfg(feature = "web")]
-    fn scan_via_trivy(base_url: &str, vm_name: &str, result: &mut ScanResult) -> Result<u32, ()> {
-        let rt = tokio::runtime::Runtime::new().map_err(|_| ())?;
-        rt.block_on(async {
-            let url = format!("{}/scan/{}", base_url.trim_end_matches('/'), vm_name);
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .map_err(|_| ())?;
-            let resp = client.get(&url).send().await.map_err(|_| ())?;
-            if !resp.status().is_success() {
-                return Err(());
+    async fn fetch(base_url: &str, vm_name: &str) -> Result<Vec<Vulnerability>, String> {
+        let url = format!("{}/scan/{}", base_url.trim_end_matches('/'), vm_name);
+        let describe = |e: reqwest::Error| {
+            if e.is_timeout() {
+                "the scanner did not answer in time".to_string()
+            } else if e.is_connect() {
+                "could not connect to the scanner".to_string()
+            } else {
+                format!("the scanner request failed: {}", e.without_url())
             }
-            let body: serde_json::Value = resp.json().await.map_err(|_| ())?;
-            let vulns = body
-                .get("vulnerabilities")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-            let count = vulns.len();
-            for v in &vulns {
-                let id = v
-                    .get("VulnerabilityID")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("CVE-?");
-                let title = v
-                    .get("Title")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("Trivy finding");
-                let sev_str = v
-                    .get("Severity")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("MEDIUM");
-                let severity = match sev_str {
-                    "CRITICAL" => super::Severity::Critical,
-                    "HIGH" => super::Severity::High,
-                    "LOW" => super::Severity::Low,
-                    _ => super::Severity::Medium,
-                };
-                result.add_vulnerability(
-                    Vulnerability::new(id, title, severity).with_description("Trivy scan result"),
-                );
-            }
-            Ok(count as u32)
-        })
-    }
-
-    fn scan_os_packages(result: &mut ScanResult) {
-        result.statistics.packages_scanned = 150;
-
-        // Example vulnerabilities
-        result.add_vulnerability(
-            Vulnerability::new(
-                "VULN-OS-001",
-                "OpenSSL vulnerable to CVE-2024-0001",
-                Severity::High,
-            )
-            .with_description("OpenSSL version contains known vulnerability")
-            .with_cvss(7.5)
-            .with_cve("CVE-2024-0001")
-            .with_package("openssl", Some("3.0.8".to_string())),
-        );
-    }
-
-    fn scan_config_files(result: &mut ScanResult) {
-        result.statistics.files_scanned = 50;
-
-        result.add_vulnerability(
-            Vulnerability::new("VULN-CFG-001", "SSH permits root login", Severity::Medium)
-                .with_description("SSH configuration allows direct root login")
-                .with_cvss(5.0),
-        );
-    }
-
-    fn scan_containers(result: &mut ScanResult) {
-        result.add_vulnerability(
-            Vulnerability::new("VULN-CTR-001", "Container running as root", Severity::High)
-                .with_description("Container process running with root privileges")
-                .with_cvss(7.0),
-        );
-    }
-
-    /// Quick security check
-    pub fn quick_check(vm_name: &str) -> bool {
-        let config = ScanConfig::new(vm_name, ScanType::Quick);
-        let result = Self::scan(&config);
-        result.statistics.critical == 0 && result.statistics.high == 0
+        };
+        let client = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .map_err(describe)?;
+        let resp = client.get(&url).send().await.map_err(describe)?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "the scanner answered HTTP {}",
+                resp.status().as_u16()
+            ));
+        }
+        let body: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|_| "the scanner reply was not valid JSON".to_string())?;
+        parse_reply(&body)
     }
 }
 
+/// A reply without a `vulnerabilities` list is an error, not a clean result.
+#[cfg(feature = "web")]
+fn parse_reply(body: &serde_json::Value) -> Result<Vec<Vulnerability>, String> {
+    let vulns = body
+        .get("vulnerabilities")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "the scanner reply has no `vulnerabilities` list".to_string())?;
+    Ok(vulns
+        .iter()
+        .map(|v| {
+            let text = |key: &str| v.get(key).and_then(|x| x.as_str());
+            let severity = match text("Severity") {
+                Some("CRITICAL") => Severity::Critical,
+                Some("HIGH") => Severity::High,
+                Some("LOW") => Severity::Low,
+                _ => Severity::Medium,
+            };
+            let mut vuln = Vulnerability::new(
+                text("VulnerabilityID").unwrap_or("CVE-?"),
+                text("Title").unwrap_or("Trivy finding"),
+                severity,
+            )
+            .with_description("Trivy scan result");
+            vuln.fixed_version = text("FixedVersion").map(str::to_string);
+            vuln
+        })
+        .collect())
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -389,21 +391,65 @@ mod tests {
         assert_eq!(score, 10.0 + 10.0 + 6.0 + 2.0); // 28.0
     }
 
-    #[test]
-    fn test_vulnerability_scanner() {
-        let config = ScanConfig::new("test-vm", ScanType::Standard);
-        let result = VulnerabilityScanner::scan(&config);
-
-        assert!(result.is_complete());
-        assert_eq!(result.status, ScanStatus::Completed);
-        assert!(result.statistics.total > 0);
+    /// A scanner that answers every request with `status` and `body`.
+    #[cfg(feature = "web")]
+    pub(crate) async fn fake_scanner(status: u16, body: &'static str) -> String {
+        let app = axum::Router::new().fallback(move || async move {
+            (axum::http::StatusCode::from_u16(status).unwrap(), body)
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        url
     }
 
-    #[test]
-    fn test_quick_check() {
-        let passed = VulnerabilityScanner::quick_check("test-vm");
-        // Should pass since example vulns are High/Medium, not Critical
-        assert!(!passed);
+    #[tokio::test]
+    async fn no_scanner_means_no_findings_and_a_reason() {
+        let config = ScanConfig::new("test-vm", ScanType::Standard).enable_containers();
+        let result = VulnerabilityScanner::scan_with(None, &config).await;
+        assert_eq!(result.status, ScanStatus::NotConfigured);
+        assert!(!result.was_scanned());
+        assert!(result.vulnerabilities.is_empty());
+        assert_eq!(result.statistics.packages_scanned, 0);
+        assert_eq!(result.statistics.files_scanned, 0);
+        assert_eq!(result.error_message.as_deref(), Some(NOT_CONFIGURED));
+    }
+
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn a_failing_scanner_is_a_failed_scan_not_a_clean_or_invented_one() {
+        let config = ScanConfig::new("test-vm", ScanType::Standard);
+        for (status, body, reason) in [
+            (503, "", "HTTP 503"),
+            (200, "<html>", "not valid JSON"),
+            (
+                200,
+                r#"{"error":"db missing"}"#,
+                "no `vulnerabilities` list",
+            ),
+        ] {
+            let url = fake_scanner(status, body).await;
+            let result = VulnerabilityScanner::scan_with(Some(&url), &config).await;
+            assert_eq!(result.status, ScanStatus::Failed, "{status} {body}");
+            assert!(result.vulnerabilities.is_empty());
+            let got = result.error_message.unwrap();
+            assert!(got.contains(reason), "{got}");
+        }
+    }
+
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn findings_are_the_scanners_own() {
+        let url = fake_scanner(
+            200,
+            r#"{"vulnerabilities":[{"VulnerabilityID":"CVE-1","Title":"t","Severity":"HIGH"}]}"#,
+        )
+        .await;
+        let config = ScanConfig::new("test-vm", ScanType::Quick);
+        let result = VulnerabilityScanner::scan_with(Some(&url), &config).await;
+        assert!(result.was_scanned());
+        assert_eq!((result.statistics.total, result.statistics.high), (1, 1));
+        assert_eq!(result.vulnerabilities[0].id, "CVE-1");
     }
 
     #[test]

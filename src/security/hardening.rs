@@ -320,42 +320,6 @@ impl HardeningEngine {
                 .automated(),
             )
     }
-
-    /// Apply hardening profile to VM
-    pub fn apply(vm_name: &str, profile: &HardeningProfile) -> HardeningResult {
-        let mut result = HardeningResult::new(vm_name, &profile.name);
-
-        // Apply each rule
-        for rule in &profile.rules {
-            if rule.automated {
-                let applied = AppliedRule::new(&rule.id, &rule.title, RuleResult::Applied)
-                    .with_message(format!("Successfully applied: {}", rule.remediation));
-                result.add_applied_rule(applied);
-            } else {
-                let skipped = AppliedRule::new(&rule.id, &rule.title, RuleResult::Skipped)
-                    .with_message("Manual remediation required");
-                result.add_applied_rule(skipped);
-            }
-        }
-
-        result.complete();
-        result
-    }
-
-    /// Verify hardening compliance
-    pub fn verify(vm_name: &str, profile: &HardeningProfile) -> HardeningResult {
-        let mut result = HardeningResult::new(vm_name, &profile.name);
-
-        // Verify each rule
-        for rule in &profile.rules {
-            let verified = AppliedRule::new(&rule.id, &rule.title, RuleResult::Applied)
-                .with_message("Rule is compliant");
-            result.add_applied_rule(verified);
-        }
-
-        result.complete();
-        result
-    }
 }
 
 #[cfg(test)]
@@ -434,23 +398,6 @@ mod tests {
 
         assert_eq!(profile.baseline, SecurityBaseline::STIG);
         assert!(profile.rule_count() > 0);
-    }
-
-    #[test]
-    fn test_apply_hardening() {
-        let profile = HardeningEngine::cis_profile();
-        let result = HardeningEngine::apply("test-vm", &profile);
-
-        assert_eq!(result.status, HardeningStatus::Completed);
-        assert!(result.statistics.total > 0);
-    }
-
-    #[test]
-    fn test_verify_hardening() {
-        let profile = HardeningEngine::cis_profile();
-        let result = HardeningEngine::verify("test-vm", &profile);
-
-        assert_eq!(result.status, HardeningStatus::Completed);
     }
 
     #[test]

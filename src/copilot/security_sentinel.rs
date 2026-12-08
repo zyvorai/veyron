@@ -9,6 +9,7 @@ use crate::kube::KubeClient;
 use crate::kube::vm_rdp;
 use crate::kube::windows_rdp::veyron_rdp_service_name;
 use crate::operator_crds::VeyronVM;
+use crate::security::scan::{self, ScanConfig, ScanType, VulnerabilityScanner};
 
 /// Per-VM security posture: exposure, policies, and operator drift.
 pub async fn security_sentinel(
@@ -116,13 +117,17 @@ pub async fn security_sentinel(
             .push("Internet egress: restricted by label".into());
     }
 
-    append_trivy_evidence(&mut r, name, &mut findings).await;
+    let url = scan::scanner_url();
+    let scanned = append_trivy_evidence(&mut r, url.as_deref(), name, &mut findings).await;
 
     r.summary = if findings == 0 {
         format!("No high-risk exposure signals for {name}.")
     } else {
         format!("{findings} security signal(s) for {name} — review exposure and drift.")
     };
+    if !scanned {
+        r.summary.push_str(" CVEs were not scanned.");
+    }
 
     if policy_count == 0 {
         r.recommendations.push(
@@ -154,18 +159,15 @@ pub async fn security_sentinel(
     r
 }
 
-#[cfg(feature = "web")]
-async fn append_trivy_evidence(r: &mut CopilotResponse, vm_name: &str, findings: &mut u32) {
-    let Some(base) = std::env::var("VEYRON_TRIVY_URL")
-        .ok()
-        .filter(|u| !u.trim().is_empty())
-    else {
-        r.evidence
-            .push("Trivy not configured — set VEYRON_TRIVY_URL for CVE scan".into());
-        return;
-    };
-    match trivy_summary(&base, vm_name).await {
-        Some((crit, high)) => {
+/// Returns whether the VM's CVEs were actually scanned.
+async fn append_trivy_evidence(
+    r: &mut CopilotResponse,
+    url: Option<&str>,
+    vm_name: &str,
+    findings: &mut u32,
+) -> bool {
+    match trivy_summary(url, vm_name).await {
+        Ok((crit, high)) => {
             if crit + high > 0 {
                 *findings += 1;
                 r.evidence.push(format!(
@@ -177,46 +179,68 @@ async fn append_trivy_evidence(r: &mut CopilotResponse, vm_name: &str, findings:
                 r.evidence
                     .push(format!("Trivy: no critical/high CVEs on {vm_name}"));
             }
+            true
         }
-        None => r
-            .evidence
-            .push(format!("Trivy scan unavailable for {vm_name}")),
-    }
-}
-
-#[cfg(not(feature = "web"))]
-async fn append_trivy_evidence(r: &mut CopilotResponse, _vm_name: &str, _findings: &mut u32) {
-    let _ = r;
-}
-
-#[cfg(feature = "web")]
-async fn trivy_summary(base_url: &str, vm_name: &str) -> Option<(u32, u32)> {
-    let url = format!("{}/scan/{}", base_url.trim_end_matches('/'), vm_name);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .ok()?;
-    let resp = client.get(&url).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body: serde_json::Value = resp.json().await.ok()?;
-    let vulns = body.get("vulnerabilities")?.as_array()?;
-    let mut crit = 0u32;
-    let mut high = 0u32;
-    for v in vulns {
-        match v.get("Severity").and_then(|s| s.as_str()) {
-            Some("CRITICAL") => crit += 1,
-            Some("HIGH") => high += 1,
-            _ => {}
+        Err(why) => {
+            r.evidence
+                .push(format!("CVEs not scanned for {vm_name}: {why}"));
+            false
         }
     }
-    Some((crit, high))
 }
 
-#[cfg(not(feature = "web"))]
-async fn trivy_summary(_base_url: &str, _vm_name: &str) -> Option<(u32, u32)> {
-    None
+/// Critical and high CVE counts, or why there are none to count.
+async fn trivy_summary(url: Option<&str>, vm_name: &str) -> Result<(usize, usize), String> {
+    let config = ScanConfig::new(vm_name, ScanType::Quick);
+    let scan = VulnerabilityScanner::scan_with(url, &config).await;
+    if !scan.was_scanned() {
+        return Err(scan.error_message.unwrap_or_default());
+    }
+    Ok((scan.statistics.critical, scan.statistics.high))
+}
+
+/// CVE evidence for the first `FLEET_SAMPLE` of `names`. "No CVEs" is only said about VMs
+/// that were scanned.
+async fn append_fleet_trivy_evidence(r: &mut CopilotResponse, url: Option<&str>, names: &[&str]) {
+    const FLEET_SAMPLE: usize = 15;
+    if url.is_none() {
+        r.evidence
+            .push(format!("CVEs not scanned: {}", scan::NOT_CONFIGURED));
+        return;
+    }
+    let sample = &names[..names.len().min(FLEET_SAMPLE)];
+    let (mut scanned, mut affected) = (0usize, 0usize);
+    let mut first_failure = None;
+    for name in sample {
+        match trivy_summary(url, name).await {
+            Ok((crit, high)) => {
+                scanned += 1;
+                if crit + high > 0 {
+                    affected += 1;
+                    r.evidence
+                        .push(format!("Trivy {name}: {crit} critical, {high} high CVE(s)"));
+                }
+            }
+            Err(why) => {
+                first_failure.get_or_insert(why);
+            }
+        }
+    }
+    if scanned > 0 && affected == 0 {
+        r.evidence.push(format!(
+            "Trivy: no critical/high CVEs in the {scanned} VM(s) scanned"
+        ));
+    }
+    if scanned < names.len() {
+        r.evidence.push(format!(
+            "CVEs not scanned for {} of {} VM(s){}",
+            names.len() - scanned,
+            names.len(),
+            first_failure
+                .map(|why| format!(": {why}"))
+                .unwrap_or_else(|| format!(" (only the first {FLEET_SAMPLE} are sampled)"))
+        ));
+    }
 }
 
 /// Fleet-wide security sweep for Copilot ask.
@@ -259,29 +283,11 @@ pub async fn security_sentinel_fleet(client: &KubeClient, scope: &str) -> Copilo
         r.evidence.push(format!("Operator drift: {key}"));
     }
 
-    let trivy_url = std::env::var("VEYRON_TRIVY_URL")
-        .ok()
-        .filter(|u| !u.trim().is_empty());
-    if let Some(base) = trivy_url {
-        let mut cve_vms = 0usize;
-        for vm in vms.iter().take(15) {
-            let name = vm.metadata.name.as_deref().unwrap_or("");
-            if let Some((crit, high)) = trivy_summary(&base, name).await {
-                if crit + high > 0 {
-                    cve_vms += 1;
-                    r.evidence
-                        .push(format!("Trivy {name}: {crit} critical, {high} high CVE(s)"));
-                }
-            }
-        }
-        if cve_vms == 0 {
-            r.evidence
-                .push("Trivy: no critical/high CVEs in sampled VMs".into());
-        }
-    } else {
-        r.evidence
-            .push("Trivy not configured — set VEYRON_TRIVY_URL for CVE merge".into());
-    }
+    let names: Vec<&str> = vms
+        .iter()
+        .map(|vm| vm.metadata.name.as_deref().unwrap_or(""))
+        .collect();
+    append_fleet_trivy_evidence(&mut r, scan::scanner_url().as_deref(), &names).await;
 
     let issues = exposed_rdp.len() + drift.len();
     r.summary = if issues == 0 {
@@ -305,4 +311,21 @@ pub async fn security_sentinel_fleet(client: &KubeClient, scope: &str) -> Copilo
         page: Some("security".into()),
     });
     r
+}
+
+#[cfg(all(test, feature = "web"))]
+mod tests {
+    use super::*;
+    use crate::security::scan::tests::fake_scanner;
+
+    #[tokio::test]
+    async fn a_fleet_the_scanner_could_not_scan_is_not_reported_clean() {
+        let url = fake_scanner(503, "").await;
+        let mut r = CopilotResponse::new("t", "t", "t");
+        append_fleet_trivy_evidence(&mut r, Some(&url), &["a", "b"]).await;
+        let text = r.evidence.join("\n");
+        assert!(!text.contains("no critical/high CVEs"), "{text}");
+        assert!(text.contains("not scanned for 2 of 2"), "{text}");
+        assert!(text.contains("HTTP 503"), "{text}");
+    }
 }

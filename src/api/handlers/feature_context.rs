@@ -213,10 +213,12 @@ impl VmrogueFeatureContext {
     pub fn security_config() -> Self {
         Self {
             data_source: "vm_spec_security_rules".to_string(),
-            scope: "Configuration-derived findings from VM spec (host network, resources, TPM, RNG)."
-                .to_string(),
-            limitations: "Not vulnerability scanning. Set VEYRON_TRIVY_URL to merge Trivy CVE findings when a scanner is deployed."
-                .to_string(),
+            scope:
+                "Configuration-derived findings from VM spec (host network, resources, TPM, RNG)."
+                    .to_string(),
+            limitations:
+                "No vulnerability scan results are included; see vulnerability_scan for why."
+                    .to_string(),
         }
     }
 

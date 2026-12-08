@@ -100,6 +100,8 @@ changes. It governs guests on user-mode networking. Changing a policy needs `adm
   guests); anti-spoofing (bridged guests). Compliance also has cluster-wide controls such as NetworkPolicy and
   RoleBinding. A control that cannot apply is reported as not applicable. If the machines cannot be listed, you get an
   error rather than a clean score. Routes: `GET /security/findings`, `GET /security/posture`, `GET /compliance/status`.
+  CVEs appear only when a [vulnerability scanner](integrations.md#vulnerability-scanning) is configured and answers;
+  the page says when it did not.
 - **Security → Audit trail** (`GET /audit/trail`) lists changes made through Veyron and who made them. Changes made with
   `kubectl` are not recorded. The log is a bounded buffer; ship it to a SIEM to keep it ([soc.md](soc.md)).
 

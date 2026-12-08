@@ -530,7 +530,7 @@ export function VmTab({ tab, res, row, role, live, onOpsDone }) {
   }
   const rows = factRows(res, row);
   if (live.security?.score != null) {
-    rows.push(['Security score', `${live.security.score} / 100`]);
+    rows.push(['Configuration score', `${live.security.score} / 100`]);
     for (const c of live.security.checks || []) rows.push([c.name, `${c.pass ? '✓' : '✗'} ${c.detail || ''}`.trim()]);
   }
   return <Facts rows={rows} />;
@@ -628,7 +628,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
     ? ['Info', ...(normRole(role) === 'admin' && row.source !== 'MachineQuota' ? ['Quota', 'Limits'] : [])]
     : ['Info'];
   const summary = factRows(res, row);
-  if (isVm && live.security?.score != null) summary.push(['Security score', `${live.security.score} / 100`]);
+  if (isVm && live.security?.score != null) summary.push(['Configuration score', `${live.security.score} / 100`]);
 
   return (
     <aside className={`insp ${hide ? 'hide' : ''}`}>
