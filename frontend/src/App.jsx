@@ -64,7 +64,7 @@ import { OsBadge } from './story.jsx';
 import { ListToolbar, ListSummary, ListEmpty, emptyHint } from './ListChrome.jsx';
 import { useFocusTrap } from './a11y.js';
 import { askConfirm, askText, askForm, notice, DialogProvider } from './Dialogs.jsx';
-import { SnapshotBanner, ScheduleNote } from './SnapshotBanner.jsx';
+import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBanner.jsx';
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { attentionItems, warnCount } from './attention.js';
@@ -424,6 +424,8 @@ export default function App() {
 
   // The panel belongs to the page it was opened on; Back, a link or the nav closes it.
   useEffect(() => setShowBell(false), [page, vmRoute]);
+  // Offering New for a schedule that can never run would contradict the note above the list.
+  const noSchedules = useSchedulesBlocked(page === 'schedules');
 
   const go = useCallback(
     (p, id) => {
@@ -1131,7 +1133,7 @@ export default function App() {
 
   const powerLocked = (a) => page === 'vms' && !!POWER_VERBS[a] && [...selected].some((id) => powerOps.has(id));
   const tone = TONE_BY_PAGE[page] || 'sky';
-  const canCreate = canMutate(role) && !!(res?.canCreate || (!res && page === 'mission'));
+  const canCreate = canMutate(role) && !noSchedules && !!(res?.canCreate || (!res && page === 'mission'));
   const sheetTarget = sheetMode === 'logs' ? focusRow : focusRow?.name ? focusRow : null;
   const warnRows = res ? warnCount(res.rows) : 0;
   const okRows = res ? res.rows.filter((r) => ['Running', 'Ready', 'Bound', 'Healthy', 'Succeeded', 'Up'].includes(r.status)).length : 0;
@@ -1306,7 +1308,7 @@ export default function App() {
               )}
               onRefresh={() => load()}
               busy={loading}
-              onNew={canMutate(role) && res.canCreate ? onNew : undefined}
+              onNew={canMutate(role) && res.canCreate && !noSchedules ? onNew : undefined}
             />
 
             <div className="list">
@@ -1352,7 +1354,7 @@ export default function App() {
                     title={!loaded(page) ? 'Loading…' : q ? 'Nothing matches.' : atlasOff ? 'Atlas isn’t connected.' : res.empty || `No ${res.l.toLowerCase()} yet.`}
                     hint={emptyHint({
                       loaded: loaded(page), query: q, atlasOff, page, includeCompleted,
-                      own: res.emptyHint, canNew: canMutate(role) && !!res.canCreate,
+                      own: res.emptyHint, canNew: canMutate(role) && !!res.canCreate && !noSchedules,
                     })}
                   />
                 )

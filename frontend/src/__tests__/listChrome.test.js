@@ -2,6 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ListEmpty, ListSummary, ListToolbar, emptyHint } from '../ListChrome.jsx';
+import { RES_META } from '../resources.js';
+import { scheduleNote, schedulesBlocked } from '../snapshotCaps.js';
 
 const render = (c, props) => renderToStaticMarkup(createElement(c, props));
 const bar = { title: 'Snapshot schedules', search: 'Search', query: '', view: 'list', onQuery() {}, onView() {} };
@@ -30,7 +32,8 @@ describe('empty list hint', () => {
   const base = { loaded: true, query: '', page: 'schedules', canNew: true };
   it('points at the toolbar New only when there is one', () => {
     expect(emptyHint(base)).toBe('Use New to add one.');
-    expect(emptyHint({ ...base, page: 'backups' })).toBe('Use New to back up a machine.');
+    const backups = emptyHint({ ...base, page: 'backups', own: RES_META.backups.emptyHint });
+    expect(backups.match(/Use New/g)).toHaveLength(1);
     expect(emptyHint({ ...base, canNew: false })).toBe('');
     expect(emptyHint({ ...base, canNew: false, own: 'Nothing is orphaned.' })).toBe('Nothing is orphaned.');
   });
@@ -38,5 +41,15 @@ describe('empty list hint', () => {
     expect(emptyHint({ ...base, loaded: false })).toContain('Fetching');
     expect(emptyHint({ ...base, query: 'x' })).toContain('different search');
     expect(emptyHint({ ...base, page: 'pods', includeCompleted: false })).toContain('Include completed');
+  });
+});
+
+describe('schedules that cannot run', () => {
+  it('are blocked exactly when the note says so', () => {
+    const off = { kairon: true, cluster: { csi_snapshots: { available: false } } };
+    expect(schedulesBlocked(off)).toBe(true);
+    expect(scheduleNote(off)).toContain('cannot run here');
+    expect(schedulesBlocked({ cluster: { csi_snapshots: { available: true } } })).toBe(false);
+    expect(schedulesBlocked(null)).toBe(false);
   });
 });

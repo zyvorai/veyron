@@ -92,7 +92,7 @@ export function emptyHint({ loaded, query, atlasOff, page, includeCompleted, own
     : page === 'vms'
       ? 'Use New to create one from a current OS template. It takes about a minute.'
       : page === 'backups'
-        ? 'Use New to back up a machine.'
+        ? 'Use New to back up a machine now, or add a schedule above.'
         : 'Use New to add one.';
   return [own, how].filter(Boolean).join(' ');
 }

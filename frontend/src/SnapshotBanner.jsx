@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
-import { bannerModel, createNotice, scheduleNote } from './snapshotCaps.js';
+import { bannerModel, createNotice, scheduleNote, schedulesBlocked } from './snapshotCaps.js';
 
 let cache = { at: 0, value: null, pending: null };
 const TTL_MS = 20000;
@@ -42,6 +42,22 @@ export function useCapabilityState() {
     };
   }, [reload]);
   return { ...state, reload };
+}
+
+/** Whether schedules are known not to work here; only asks while `active`. */
+export function useSchedulesBlocked(active) {
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    if (!active) return undefined;
+    let live = true;
+    loadCapabilities()
+      .then((caps) => live && setBlocked(schedulesBlocked(caps)))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [active]);
+  return active && blocked;
 }
 
 export function useCapabilities() {
