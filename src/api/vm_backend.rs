@@ -82,15 +82,21 @@ impl VmBackend {
     }
 
     pub async fn start(&self, ns: &str, name: &str) -> Result<()> {
-        kairon::set_power(&self.0, ns, name, crate::kairon::POWER_RUNNING).await
+        crate::api::power::start(&self.0, ns, name)
+            .await
+            .map(|_| ())
     }
 
     pub async fn stop(&self, ns: &str, name: &str) -> Result<()> {
-        kairon::stop(&self.0, ns, name).await
+        crate::api::power::stop(&self.0, ns, name).await
     }
 
+    /// Power off and on again, waiting for the result. The sequence runs in its own task:
+    /// dropping this future does not leave the machine off.
     pub async fn restart(&self, ns: &str, name: &str) -> Result<()> {
-        kairon::restart(&self.0, ns, name).await
+        use crate::api::power::{Work, begin};
+        let running = begin(&self.0, ns, name, Work::Restart).await?;
+        running.wait().await.map_err(anyhow::Error::msg)
     }
 
     pub async fn pause(&self, ns: &str, name: &str) -> Result<()> {
@@ -115,8 +121,9 @@ impl VmBackend {
     /// Run strategy (`Always|Manual|Halted|RerunOnFailure`) mapped onto `spec.powerState`.
     pub async fn set_run_strategy(&self, ns: &str, name: &str, strategy: &str) -> Result<()> {
         match crate::kairon::power_state_for_run_strategy(strategy) {
-            Some(crate::kairon::POWER_STOPPED) => kairon::stop(&self.0, ns, name).await,
-            Some(state) => kairon::set_power(&self.0, ns, name, state).await,
+            Some(crate::kairon::POWER_STOPPED) => self.stop(ns, name).await,
+            Some(crate::kairon::POWER_RUNNING) => self.start(ns, name).await,
+            Some(state) => crate::api::power::set_power(&self.0, ns, name, state).await,
             None => anyhow::bail!("unknown run strategy '{strategy}'"),
         }
     }
@@ -229,14 +236,13 @@ impl std::error::Error for MigrationBlocked {}
 mod kairon {
     use super::*;
     use crate::kairon::{
-        LABEL_MANAGED_BY, Machine, MachineMigration, MachineMigrationSpec, POWER_HALTED,
-        POWER_PAUSED, POWER_RUNNING, POWER_STOPPED, machine_from_config,
+        LABEL_MANAGED_BY, Machine, MachineMigration, MachineMigrationSpec, POWER_PAUSED,
+        POWER_RUNNING, POWER_STOPPED, machine_from_config,
     };
-    use anyhow::{Context, anyhow};
+    use anyhow::Context;
     use chrono::Utc;
     use kube::Api;
     use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
-    use std::time::Duration;
 
     fn api(c: &KubeClient, ns: Option<&str>) -> Api<Machine> {
         let client = c.client();
@@ -430,6 +436,7 @@ mod kairon {
             fork_blocker: m.fork_backend_check().err(),
             message: machine_problem(m),
             control: runtime_control(m),
+            power_operation: crate::api::power::view(m),
         }
     }
 
@@ -539,51 +546,6 @@ mod kairon {
         Ok(())
     }
 
-    pub(super) async fn set_power(c: &KubeClient, ns: &str, name: &str, state: &str) -> Result<()> {
-        let patch = serde_json::json!({ "spec": { "powerState": state } });
-        api(c, Some(ns))
-            .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
-            .await?;
-        Ok(())
-    }
-
-    /// `Stopped` tears the FluxVM runtime down and rebuilds it from `spec` on the next
-    /// start, which throws away an image-booted Machine's disk. `Halted` powers the VM
-    /// off and keeps its disk, matching a KubeVirt stop; it needs an existing runtime.
-    pub(super) fn stop_state(m: &Machine) -> &'static str {
-        if m.runtime_id().is_some() {
-            POWER_HALTED
-        } else {
-            POWER_STOPPED
-        }
-    }
-
-    pub(super) async fn stop(c: &KubeClient, ns: &str, name: &str) -> Result<()> {
-        let m = api(c, Some(ns)).get(name).await?;
-        set_power(c, ns, name, stop_state(&m)).await
-    }
-
-    /// Kairon has no restart verb: power off, wait for the controller to report the
-    /// machine Stopped or Halted, then power back on. Powering on while the stop is
-    /// still in flight (any phase that is merely "not Running") leaves the machine
-    /// halted with `powerState: Running`, and the controller never starts it.
-    pub(super) async fn restart(c: &KubeClient, ns: &str, name: &str) -> Result<()> {
-        stop(c, ns, name).await?;
-        let machines = api(c, Some(ns));
-        let wait = async {
-            loop {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                if machines.get(name).await?.is_stopped() {
-                    return Ok::<_, anyhow::Error>(());
-                }
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(60), wait)
-            .await
-            .map_err(|_| anyhow!("Machine '{name}' did not stop within 60 seconds"))??;
-        set_power(c, ns, name, POWER_RUNNING).await
-    }
-
     pub(super) async fn pause(c: &KubeClient, ns: &str, name: &str, paused: bool) -> Result<()> {
         let m = api(c, Some(ns)).get(name).await?;
         let state = m.power_state();
@@ -594,7 +556,7 @@ mod kairon {
             anyhow::bail!("Machine '{name}' is not paused (powerState {state}) (conflict)");
         }
         let target = if paused { POWER_PAUSED } else { POWER_RUNNING };
-        set_power(c, ns, name, target).await
+        crate::api::power::set_power(c, ns, name, target).await
     }
 
     /// A clone boots a fresh copy of the source's image and settings. Machines that
@@ -1038,9 +1000,15 @@ mod tests {
     #[test]
     fn stop_halts_realized_machines_to_keep_their_disk() {
         let mut m = running("web");
-        assert_eq!(kairon::stop_state(&m), crate::kairon::POWER_HALTED);
+        assert_eq!(
+            crate::api::power::stop_state(&m),
+            crate::kairon::POWER_HALTED
+        );
         m.status = None;
-        assert_eq!(kairon::stop_state(&m), crate::kairon::POWER_STOPPED);
+        assert_eq!(
+            crate::api::power::stop_state(&m),
+            crate::kairon::POWER_STOPPED
+        );
     }
 
     #[test]

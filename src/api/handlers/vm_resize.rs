@@ -24,7 +24,6 @@ use axum::{
 use kube::api::{Api, Patch, PatchParams};
 use serde::Deserialize;
 use serde_json::json;
-use std::time::Duration;
 
 use crate::api::http_server::web::SharedState;
 use crate::kairon::Machine;
@@ -115,8 +114,6 @@ async fn resize_info(
     }
 }
 
-const STOP_WAIT: Duration = Duration::from_secs(90);
-
 async fn resize_vm(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
@@ -172,6 +169,8 @@ async fn resize_vm(
         None
     };
 
+    let mut in_progress = false;
+    let mut hold = hold;
     let result: Result<(), (StatusCode, String)> = match (plan.mode, plan.needs_power_cycle) {
         (ResizeMode::Hot, _) => backend
             .hotplug(&ns, &name, b.cpus, b.memory.as_deref())
@@ -180,56 +179,70 @@ async fn resize_vm(
         (ResizeMode::Cold, false) => patch_resources(&machines, &name, &plan)
             .await
             .map_err(|e| (StatusCode::BAD_GATEWAY, e)),
-        (ResizeMode::Cold, true) => cold_resize(&backend, &machines, &ns, &name, &plan).await,
+        // The operation owns the hold from here and releases it when it ends.
+        (ResizeMode::Cold, true) => cold_resize(&kube, &ns, &name, &plan, hold.take())
+            .await
+            .map(|done| in_progress = !done),
     };
     if let Some(hold) = hold {
         hold.release().await;
     }
     match result {
-        Ok(()) => Json(json!({
-            "ok": true,
-            "vm": name,
-            "namespace": ns,
-            "mode": plan.mode,
-            "cpus": plan.cpus,
-            "memory": plan.memory,
-            "restarted": plan.needs_power_cycle,
-            "notes": notes,
-        }))
-        .into_response(),
+        Ok(()) => (
+            if in_progress {
+                StatusCode::ACCEPTED
+            } else {
+                StatusCode::OK
+            },
+            Json(json!({
+                "ok": true,
+                "in_progress": in_progress,
+                "vm": name,
+                "namespace": ns,
+                "mode": plan.mode,
+                "cpus": plan.cpus,
+                "memory": plan.memory,
+                "restarted": plan.needs_power_cycle,
+                "notes": notes,
+            })),
+        )
+            .into_response(),
         Err((status, e)) => err(status, e),
     }
 }
 
 /// kairon-controller treats a spec.resources change on a running Machine as a hot-plug (and
-/// refuses shrinks), so power off first and only then patch.
+/// refuses shrinks), so power off first and only then patch. That sequence runs in its own task
+/// (see [`crate::api::power`]); `Ok(false)` means it is still running.
 async fn cold_resize(
-    backend: &crate::api::vm_backend::VmBackend,
-    machines: &Api<Machine>,
+    kube: &crate::kube::KubeClient,
     ns: &str,
     name: &str,
     plan: &rz::ResizePlan,
-) -> Result<(), (StatusCode, String)> {
-    let upstream = |e: String| (StatusCode::BAD_GATEWAY, e);
-    backend
-        .stop(ns, name)
-        .await
-        .map_err(|e| upstream(format!("stopping: {e:#}")))?;
-    if !wait_stopped(machines, name).await {
-        return Err((
-            StatusCode::GATEWAY_TIMEOUT,
-            "the Machine did not reach a stopped state in time; nothing was resized \
-             (it was asked to stop, start it again if needed)"
-                .into(),
-        ));
+    hold: Option<crate::api::tenant_admission::ResizeHold>,
+) -> Result<bool, (StatusCode, String)> {
+    use crate::api::power::{Work, begin, reply_deadline};
+    let deadline = reply_deadline();
+    let work = Work::Resize {
+        cpu: plan.cpus.to_string(),
+        memory: plan.memory.clone(),
+        hold: hold.map(Box::new),
+    };
+    let status = |why: &str| {
+        if why.ends_with("(conflict)") {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::BAD_GATEWAY
+        }
+    };
+    let running = begin(kube, ns, name, work).await.map_err(|e| {
+        let why = format!("{e:#}");
+        (status(&why), format!("stopping: {why}"))
+    })?;
+    match running.wait_until(deadline).await {
+        Some(done) => done.map(|()| true).map_err(|why| (status(&why), why)),
+        None => Ok(false),
     }
-    patch_resources(machines, name, plan)
-        .await
-        .map_err(upstream)?;
-    backend
-        .start(ns, name)
-        .await
-        .map_err(|e| upstream(format!("resized, but starting failed: {e:#}")))
 }
 
 async fn patch_resources(
@@ -249,21 +262,4 @@ async fn patch_resources(
             kube::Error::Api(ae) => ae.message,
             other => other.to_string(),
         })
-}
-
-async fn wait_stopped(machines: &Api<Machine>, name: &str) -> bool {
-    let deadline = tokio::time::Instant::now() + STOP_WAIT;
-    loop {
-        match machines.get(name).await {
-            Ok(m) if matches!(m.printable_status().as_str(), "Stopped" | "Halted") => {
-                return true;
-            }
-            Ok(_) => {}
-            Err(_) => return false,
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    }
 }

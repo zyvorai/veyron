@@ -129,6 +129,10 @@ pub struct VmInfo {
     /// paused (condition `RuntimeControllable=False`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control: Option<RuntimeControl>,
+    /// A restart or cold resize that is still running, or that left the machine off.
+    #[cfg(feature = "web")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_operation: Option<crate::api::power::PowerOperation>,
 }
 
 /// Why a running VM may not answer control operations.
@@ -353,6 +357,8 @@ impl VmInfo {
             fork_blocker: None,
             message: None,
             control: None,
+            #[cfg(feature = "web")]
+            power_operation: None,
         }
     }
 

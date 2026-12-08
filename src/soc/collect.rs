@@ -80,6 +80,8 @@ pub struct AuditSubject {
     pub detail: String,
     /// The call answered success although the work failed (a bulk action with failures).
     pub failed: bool,
+    /// Why it failed.
+    pub reason: String,
 }
 
 /// The namespace and name of a request whose path does not carry them. Reads only the naming
@@ -137,6 +139,7 @@ pub fn subject_from_request(path: &str, query: &str, body: &[u8]) -> Option<Audi
         name,
         detail,
         failed: false,
+        reason: String::new(),
     })
 }
 
@@ -153,6 +156,11 @@ impl SecurityEvent {
         }
         if !s.namespace.is_empty() {
             self.namespace = clip(&s.namespace, MAX_AUDIT_ACTOR);
+        }
+        if !s.reason.is_empty() {
+            let reason = clip(&s.reason, MAX_AUDIT_PATH);
+            self.message = format!("{}: {reason}", self.message);
+            self.labels.insert("reason".into(), reason);
         }
         self
     }

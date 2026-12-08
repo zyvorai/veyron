@@ -911,11 +911,16 @@ pub(super) async fn start_vm_handler(
         s.kube_client.clone()
     };
 
-    match VmBackend::for_client(&client).start(&ns, &name).await {
-        Ok(_) => {
+    match crate::api::power::start(&client, &ns, &name).await {
+        Ok(started) => {
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/start");
+            let message = if started {
+                format!("VM '{name}' started")
+            } else {
+                format!("VM '{name}' is still powering off for a restart, which will start it")
+            };
             ok_json(&ApiResponse::success(
-                &serde_json::json!({"message": format!("VM '{}' started", name)}),
+                &serde_json::json!({ "message": message }),
                 &ctx.request_id,
             ))
         }
@@ -967,17 +972,46 @@ pub(super) async fn restart_vm_handler(
         s.kube_client.clone()
     };
 
-    match VmBackend::for_client(&client).restart(&ns, &name).await {
-        Ok(_) => {
-            let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/restart");
-            ok_json(&ApiResponse::success(
-                &serde_json::json!({"message": format!("VM '{}' restarted", name)}),
-                &ctx.request_id,
-            ))
-        }
+    use crate::api::power::{Work, begin, reply_deadline};
+    let deadline = reply_deadline();
+    let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/restart");
+    let running = match begin(&client, &ns, &name, Work::Restart).await {
+        Ok(running) => running,
         Err(e) => {
             let msg = sanitize_error(&e);
-            err_json(status_for_sanitized_error(&msg), "RESTART_FAILED", &msg)
+            return err_json(status_for_sanitized_error(&msg), "RESTART_FAILED", &msg);
+        }
+    };
+    let joined = running.joined;
+    match running.wait_until(deadline).await {
+        Some(Ok(())) => ok_json(&ApiResponse::success(
+            &serde_json::json!({"message": format!("VM '{}' restarted", name)}),
+            &ctx.request_id,
+        )),
+        // The reason is the operation's own account; it must reach the caller and the audit log.
+        Some(Err(why)) => {
+            let status = if why.ends_with("(conflict)") {
+                409
+            } else {
+                502
+            };
+            err_json(status, "RESTART_FAILED", &why)
+        }
+        None => {
+            let already = if joined { " already" } else { "" };
+            let (_, body) = ok_json(&ApiResponse::success(
+                &serde_json::json!({
+                    "in_progress": true,
+                    "vm": name,
+                    "namespace": ns,
+                    "message": format!(
+                        "VM '{name}' is{already} restarting. It powers on again when it has \
+                         stopped; the machine shows how it ends."
+                    ),
+                }),
+                &ctx.request_id,
+            ));
+            (StatusCode::ACCEPTED, body)
         }
     }
 }
@@ -1468,7 +1502,7 @@ pub(super) struct BatchVmTarget {
 pub(super) async fn batch_vm_handler(
     State(state): State<SharedState>,
     Json(req): Json<BatchVmRequest>,
-) -> impl IntoResponse {
+) -> axum::response::Response {
     // Limit batch size to prevent K8s API abuse
     const MAX_BATCH_SIZE: usize = 50;
     if req.vms.len() > MAX_BATCH_SIZE {
@@ -1480,7 +1514,8 @@ pub(super) async fn batch_vm_handler(
                 req.vms.len(),
                 MAX_BATCH_SIZE
             ),
-        );
+        )
+        .into_response();
     }
 
     let client = {
@@ -1489,6 +1524,9 @@ pub(super) async fn batch_vm_handler(
     };
 
     let mut results = Vec::new();
+    let mut failures = Vec::new();
+    // Shared by the whole batch, so many slow restarts still answer in time.
+    let deadline = crate::api::power::reply_deadline();
 
     for vm in &req.vms {
         if !is_valid_k8s_name(&vm.name) || !is_valid_k8s_name(&vm.namespace) {
@@ -1501,11 +1539,17 @@ pub(super) async fn batch_vm_handler(
             continue;
         }
 
-        let result: Result<(), anyhow::Error> = match req.action.as_str() {
-            "start" => client.start_vm(&vm.namespace, &vm.name).await.map(|_| ()),
-            "stop" => client.stop_vm(&vm.namespace, &vm.name).await.map(|_| ()),
-            "restart" => client.restart_vm(&vm.namespace, &vm.name).await.map(|_| ()),
-            "delete" => client.delete_vm(&vm.namespace, &vm.name).await,
+        // `Ok(false)`: accepted and still running.
+        let result: Result<bool, anyhow::Error> = match req.action.as_str() {
+            "start" => client.start_vm(&vm.namespace, &vm.name).await.map(|_| true),
+            "stop" => client.stop_vm(&vm.namespace, &vm.name).await.map(|_| true),
+            "restart" => {
+                crate::api::power::restart_by(&client, &vm.namespace, &vm.name, deadline).await
+            }
+            "delete" => client
+                .delete_vm(&vm.namespace, &vm.name)
+                .await
+                .map(|_| true),
             _ => {
                 results.push(serde_json::json!({
                     "name": vm.name,
@@ -1518,26 +1562,47 @@ pub(super) async fn batch_vm_handler(
         };
 
         match result {
-            Ok(()) => results.push(serde_json::json!({
+            Ok(done) => results.push(serde_json::json!({
                 "name": vm.name,
                 "namespace": vm.namespace,
                 "status": "success",
-                "message": format!("VM '{}' {}ed", vm.name, req.action)
+                "in_progress": !done,
+                "message": if done {
+                    format!("VM '{}' {}ed", vm.name, req.action)
+                } else {
+                    format!("VM '{}' is still restarting", vm.name)
+                }
             })),
-            Err(e) => results.push(serde_json::json!({
-                "name": vm.name,
-                "namespace": vm.namespace,
-                "status": "error",
-                "message": sanitize_error(&e)
-            })),
+            Err(e) => {
+                let msg = sanitize_error(&e);
+                failures.push(format!("{}/{}: {msg}", vm.namespace, vm.name));
+                results.push(serde_json::json!({
+                    "name": vm.name,
+                    "namespace": vm.namespace,
+                    "status": "error",
+                    "message": msg
+                }))
+            }
         }
     }
 
     let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/batch");
-    ok_json(&ApiResponse::success(
+    let mut response = ok_json(&ApiResponse::success(
         &serde_json::json!({"results": results}),
         &ctx.request_id,
     ))
+    .into_response();
+    if !failures.is_empty() {
+        response
+            .extensions_mut()
+            .insert(crate::soc::collect::AuditSubject {
+                detail: req.action.clone(),
+                failed: true,
+                reason: failures.join("; "),
+                ..Default::default()
+            });
+    }
+    response
 }
 
 // ── Create VM Endpoint ────────────────────────────────────────

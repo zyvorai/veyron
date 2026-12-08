@@ -50,8 +50,8 @@ export async function runRemedy(action, { client = api, ask = askConfirm, form =
     case 'power-cycle': {
       const ok = await ask({ title: `Power-cycle ${vm}?`, message: POWER_CYCLE_TEXT[action.why] || POWER_CYCLE_TEXT.error, confirmLabel: 'Power-cycle', danger: true });
       if (!ok) return null;
-      await client.vmAction(ns, vm, 'restart');
-      return `${vm} was powered off and told to start again`;
+      const r = unwrap(await client.vmAction(ns, vm, 'restart'));
+      return r?.in_progress ? `Restarting ${vm}…; it powers on again once it has stopped` : `${vm} was restarted`;
     }
     case 'retry-backup':
       await client.createBackup({ vm_name: vm, namespace: ns });

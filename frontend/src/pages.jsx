@@ -296,7 +296,8 @@ export function ConsoleHub({ vms, onOpen, onCreate, loaded = true, loadError }) 
 /** Which restarts were accepted and which were not; a failed one is never folded into a count. */
 export function healSummary(r) {
   const failed = (r?.actions || []).filter((a) => a.error);
-  const head = `Restart requested for ${r?.healed ?? 0} of ${r?.unhealthy ?? '?'} unhealthy machine(s).`;
+  const asked = (r?.healed ?? 0) + (r?.actions || []).filter((a) => a.in_progress).length;
+  const head = `Restart requested for ${asked} of ${r?.unhealthy ?? '?'} unhealthy machine(s).`;
   return failed.length ? `${head}\n\nNot restarted:\n${failed.map((a) => `${a.namespace}/${a.vm}: ${a.error}`).join('\n')}` : head;
 }
 

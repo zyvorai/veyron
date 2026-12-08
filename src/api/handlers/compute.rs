@@ -49,6 +49,9 @@ pub struct BulkResult {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// A restart that was accepted and is still running.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_progress: bool,
 }
 
 #[cfg(feature = "web")]
@@ -161,10 +164,11 @@ async fn bulk_action(
     }
     let kube = { state.read().await.kube_client.clone() };
     use futures_util::stream::{self, StreamExt};
+    let deadline = crate::api::power::reply_deadline();
     let mut results: Vec<BulkResult> = stream::iter(req.names.clone())
         .map(|name| {
             let (kube, ns, action) = (kube.clone(), req.namespace.clone(), action.clone());
-            async move { bulk_one(&kube, &ns, &name, &action).await }
+            async move { bulk_one(&kube, &ns, &name, &action, deadline).await }
         })
         .buffer_unordered(BULK_CONCURRENCY)
         .collect()
@@ -176,6 +180,11 @@ async fn bulk_action(
         name: req.names.join(", "),
         detail: action.clone(),
         failed: ok < results.len(),
+        reason: results
+            .iter()
+            .filter_map(|r| Some(format!("{}: {}", r.name, r.error.as_ref()?)))
+            .collect::<Vec<_>>()
+            .join("; "),
     };
     let mut response = (
         StatusCode::OK,
@@ -195,13 +204,17 @@ async fn bulk_one(
     ns: &str,
     name: &str,
     action: &str,
+    deadline: tokio::time::Instant,
 ) -> BulkResult {
     use crate::api::vm_backend::{MigrateRequest, VmBackend};
     let backend = VmBackend::for_client(kube);
+    let mut in_progress = false;
     let r = match action {
         "start" => backend.start(ns, name).await,
         "stop" => backend.stop(ns, name).await,
-        "restart" => backend.restart(ns, name).await,
+        "restart" => crate::api::power::restart_by(kube, ns, name, deadline)
+            .await
+            .map(|done| in_progress = !done),
         "delete" => backend.delete(ns, name).await,
         "migrate" => backend
             .migrate(ns, name, &MigrateRequest::default())
@@ -214,11 +227,13 @@ async fn bulk_one(
             name: name.to_string(),
             ok: true,
             error: None,
+            in_progress,
         },
         Err(e) => BulkResult {
             name: name.to_string(),
             ok: false,
-            error: Some(e.to_string()),
+            error: Some(format!("{e:#}")),
+            in_progress: false,
         },
     }
 }

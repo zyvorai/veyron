@@ -107,6 +107,21 @@ function forProblem(p, ns, vm) {
 
 const TRANSIENT = /asked the guest to power off|copying the disk|in progress|waiting for guarded/i;
 
+/** A restart or resize that did not finish: say what state the machine is in and offer the way out. */
+function failedPowerTask(task, ns, vm, kind) {
+  const what = task.operation === 'resize' ? 'Resize' : 'Restart';
+  const running = kind === 'running';
+  const off = kind === 'halted';
+  return {
+    tone: 'err',
+    title: off ? `${what} failed: ${vm} is OFF` : running ? `${what} of ${vm} failed` : `${what} failed: ${vm} was told to power off`,
+    explain: task.reason || 'Veyron did not finish it.',
+    said: '',
+    actions: [...(running ? [] : [startVm(ns, vm, true)]), open('See its events', vmHash(ns, vm, 'Events'))],
+    steps: [],
+  };
+}
+
 function vmRemedy(row) {
   const ns = row.ns || 'default';
   const vm = row.name;
@@ -117,6 +132,7 @@ function vmRemedy(row) {
   const runtimeError = !!row.control && !lost;
   const kind = phaseKind(row.baseStatus || row.status, { deleting: row.deleting });
   if (kind === 'deleting' || row.powerOp) return null;
+  if (row.powerTask?.phase === 'failed') return failedPowerTask(row.powerTask, ns, vm, kind);
   const broken = kind === 'error' || row.status === 'Unknown';
   const waiting = row.status === 'Pending' && !isStarting(row);
   const noted = !!said && !TRANSIENT.test(said) && kind !== 'busy';
