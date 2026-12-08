@@ -424,7 +424,8 @@ async fn sample(state: &SharedState, store: &mut Store) {
     // not expose yet; `store.fs` stays empty until it does.
     store.source = "none".into();
 
-    // VM memory from the metrics pipeline.
+    // VM memory from the metrics pipeline. Kairon measures no guest memory use, so this stays
+    // empty (and no leak is predicted) until a reading exists.
     let mems: Vec<_> = stream::iter(vmis.iter().take(MEM_PER_TICK).cloned())
         .map(|(ns, vm)| async move {
             let c = crate::monitoring::metrics::MetricsCollector::new(ns.clone());
@@ -436,8 +437,7 @@ async fn sample(state: &SharedState, store: &mut Store) {
         .await;
     for (ns, vm, r) in mems {
         if let Ok(Ok(m)) = r {
-            let pct = m.memory.usage_percent;
-            if pct.is_finite() && pct > 0.0 {
+            if let Some(pct) = m.memory.usage_percent.filter(|p| p.is_finite() && *p > 0.0) {
                 push(&mut store.mem, format!("{ns}/{vm}"), now, pct);
             }
         }

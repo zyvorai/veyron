@@ -4,7 +4,7 @@
 // Monitoring Reporter - Report generation and formatting
 
 use super::analyzer::PerformanceReport;
-use super::metrics::VMMetrics;
+use super::metrics::{VMMetrics, bytes_or_na, percent_or_na};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -53,53 +53,17 @@ impl MonitoringReporter {
         output.push_str(&format!("║  Performance Report: {:<24}║\n", report.vm_name));
         output.push_str("╚═══════════════════════════════════════════════╝\n\n");
 
-        output.push_str(&format!(
-            "Performance Score: {}/100 [{}]\n\n",
-            report.performance_score,
-            report.status.as_str()
-        ));
+        match report.performance_score {
+            Some(score) => output.push_str(&format!(
+                "Performance Score: {score}/100 [{}]\n\n",
+                report.status.as_str()
+            )),
+            None => output.push_str("Performance Score: n/a (not enough measurements)\n\n"),
+        }
 
-        // Current metrics
         output.push_str("Current Resource Usage:\n");
-        let metrics = &report.current_metrics;
-
-        output.push_str(&format!("  CPU:     {:>6.1}%  ", metrics.cpu.usage_percent));
-        output.push_str(&self.create_bar(metrics.cpu.usage_percent, 30));
-        output.push_str(&format!(
-            "  ({:.1}/{} cores)\n",
-            metrics.cpu.cores_used, metrics.cpu.cores_allocated
-        ));
-
-        output.push_str(&format!(
-            "  Memory:  {:>6.1}%  ",
-            metrics.memory.usage_percent
-        ));
-        output.push_str(&self.create_bar(metrics.memory.usage_percent, 30));
-        output.push_str(&format!(
-            "  ({:.1}/{:.1} GiB)\n",
-            metrics.memory.used_gb(),
-            metrics.memory.total_gb()
-        ));
-
-        output.push_str(&format!(
-            "  Disk:    {:>6.1}%  ",
-            metrics.disk.usage_percent
-        ));
-        output.push_str(&self.create_bar(metrics.disk.usage_percent, 30));
+        output.push_str(&self.usage_block(&report.current_metrics, 30));
         output.push('\n');
-
-        output.push_str(&format!(
-            "\n  Disk I/O:     ↑ {:.1} MB/s  ↓ {:.1} MB/s  ({} IOPS)\n",
-            metrics.disk.read_mb_per_sec(),
-            metrics.disk.write_mb_per_sec(),
-            metrics.disk.total_iops()
-        ));
-
-        output.push_str(&format!(
-            "  Network I/O:  ↑ {:.1} MB/s  ↓ {:.1} MB/s\n\n",
-            metrics.network.rx_mb_per_sec(),
-            metrics.network.tx_mb_per_sec()
-        ));
 
         // Bottlenecks
         if !report.bottlenecks.is_empty() {
@@ -126,15 +90,43 @@ impl MonitoringReporter {
 
     /// Format as summary
     fn format_summary(&self, report: &PerformanceReport) -> String {
+        let m = &report.current_metrics;
         format!(
-            "{}: Score {}/100 [{}] - CPU: {:.1}%, Mem: {:.1}%, Disk: {:.1}%",
+            "{}: Score {} [{}] - CPU: {}, Host memory: {}",
             report.vm_name,
-            report.performance_score,
+            score_or_na(report.performance_score),
             report.status.as_str(),
-            report.current_metrics.cpu.usage_percent,
-            report.current_metrics.memory.usage_percent,
-            report.current_metrics.disk.usage_percent
+            percent_or_na(m.cpu.usage_percent),
+            bytes_or_na(m.memory.host_bytes)
         )
+    }
+
+    /// The measured readings, shared by the report and the live view.
+    fn usage_block(&self, metrics: &VMMetrics, width: usize) -> String {
+        let mut output = String::new();
+        if let Some(reason) = &metrics.unavailable {
+            output.push_str(&format!("  No usage data: {reason}\n"));
+        }
+        match metrics.cpu.usage_percent {
+            Some(cpu) => output.push_str(&format!(
+                "  CPU:          {cpu:>5.1}% {} average since start, of {} vCPU\n",
+                self.create_bar(cpu, width),
+                metrics.cpu.cores_allocated
+            )),
+            None => output.push_str("  CPU:          n/a\n"),
+        }
+        output.push_str(&format!(
+            "  Host memory:  {} (VM size {:.1} GiB; guest usage is not measured)\n",
+            bytes_or_na(metrics.memory.host_bytes),
+            metrics.memory.total_gb()
+        ));
+        output.push_str(&format!(
+            "  Disk I/O:     {} read, {} written since start\n",
+            bytes_or_na(metrics.disk.read_bytes_total),
+            bytes_or_na(metrics.disk.write_bytes_total)
+        ));
+        output.push_str("  Network I/O:  n/a (Kairon reports none per Machine)\n");
+        output
     }
 
     /// Create ASCII progress bar
@@ -158,7 +150,7 @@ impl MonitoringReporter {
     }
 
     /// Format comparison table
-    pub fn format_comparison(&self, vms: Vec<(String, u8, String)>) -> String {
+    pub fn format_comparison(&self, reports: &[PerformanceReport]) -> String {
         let mut output = String::new();
 
         output.push_str("╔════════════════════════════════════════════╗\n");
@@ -166,18 +158,20 @@ impl MonitoringReporter {
         output.push_str("╚════════════════════════════════════════════╝\n\n");
 
         output.push_str(&format!(
-            "{:<30} {:>10} {:>15}\n",
-            "VM NAME", "SCORE", "STATUS"
+            "{:<30} {:>8} {:>12} {:>8} {:>10}\n",
+            "VM NAME", "CPU AVG", "HOST MEM", "SCORE", "STATUS"
         ));
-        output.push_str(&"-".repeat(58));
+        output.push_str(&"-".repeat(72));
         output.push('\n');
 
-        for (name, score, status) in vms {
+        for r in reports {
             output.push_str(&format!(
-                "{:<30} {:>10} {:>15}\n",
-                name,
-                format!("{}/100", score),
-                status
+                "{:<30} {:>8} {:>12} {:>8} {:>10}\n",
+                r.vm_name,
+                percent_or_na(r.current_metrics.cpu.usage_percent),
+                bytes_or_na(r.current_metrics.memory.host_bytes),
+                score_or_na(r.performance_score),
+                r.status.as_str()
             ));
         }
 
@@ -186,58 +180,16 @@ impl MonitoringReporter {
 
     /// Format metrics for live display
     pub fn format_live_metrics(&self, vm_name: &str, metrics: &VMMetrics) -> String {
-        let mut output = String::new();
-
-        output.push_str(&format!("═══ Live Metrics: {} ═══\n\n", vm_name));
-
-        output.push_str(&format!(
-            "CPU Usage:  [{:6.1}%] ",
-            metrics.cpu.usage_percent
-        ));
-        output.push_str(&self.create_bar(metrics.cpu.usage_percent, 40));
-        output.push_str(&format!(
-            "  {:.1}/{} cores\n",
-            metrics.cpu.cores_used, metrics.cpu.cores_allocated
-        ));
-
-        output.push_str(&format!(
-            "Memory:     [{:6.1}%] ",
-            metrics.memory.usage_percent
-        ));
-        output.push_str(&self.create_bar(metrics.memory.usage_percent, 40));
-        output.push_str(&format!(
-            "  {:.1}/{:.1} GiB\n",
-            metrics.memory.used_gb(),
-            metrics.memory.total_gb()
-        ));
-
-        output.push_str(&format!(
-            "Disk:       [{:6.1}%] ",
-            metrics.disk.usage_percent
-        ));
-        output.push_str(&self.create_bar(metrics.disk.usage_percent, 40));
-        output.push_str("\n\n");
-
-        output.push_str(&format!(
-            "Disk I/O:    ↑ {:7.1} MB/s  ↓ {:7.1} MB/s  ({} IOPS)\n",
-            metrics.disk.read_mb_per_sec(),
-            metrics.disk.write_mb_per_sec(),
-            metrics.disk.total_iops()
-        ));
-
-        output.push_str(&format!(
-            "Network I/O: ↑ {:7.1} MB/s  ↓ {:7.1} MB/s\n",
-            metrics.network.rx_mb_per_sec(),
-            metrics.network.tx_mb_per_sec()
-        ));
-
-        output.push_str(&format!(
-            "\nTimestamp: {}\n",
+        format!(
+            "═══ Live Metrics: {vm_name} ═══\n\n{}\nRead at: {}\n",
+            self.usage_block(metrics, 40),
             metrics.timestamp.format("%Y-%m-%d %H:%M:%S UTC")
-        ));
-
-        output
+        )
     }
+}
+
+fn score_or_na(score: Option<u8>) -> String {
+    score.map_or_else(|| "n/a".to_string(), |s| format!("{s}/100"))
 }
 
 impl Default for MonitoringReporter {
@@ -249,12 +201,7 @@ impl Default for MonitoringReporter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::monitoring::analyzer::{Bottleneck, PerformanceStatus};
-    #[allow(unused_imports)]
-    use crate::monitoring::metrics::{
-        CPUMetrics, DiskMetrics, MemoryMetrics, NetworkMetrics, VMMetrics,
-    };
+    use crate::monitoring::analyzer::PerformanceAnalyzer;
 
     #[test]
     fn test_create_bar() {
@@ -269,63 +216,26 @@ mod tests {
         assert!(bar_high.contains('▓'));
     }
 
-    #[test]
-    fn test_format_summary() {
-        let reporter = MonitoringReporter::new();
-
-        let report = PerformanceReport {
-            vm_name: "test-vm".to_string(),
-            performance_score: 85,
-            current_metrics: VMMetrics::new(),
-            average_usage: crate::monitoring::metrics::ResourceUsage {
-                cpu_percent: 60.0,
-                memory_percent: 65.0,
-                disk_percent: 45.0,
-                network_mb_per_sec: 10.0,
-            },
-            peak_usage: crate::monitoring::metrics::ResourceUsage {
-                cpu_percent: 75.0,
-                memory_percent: 80.0,
-                disk_percent: 55.0,
-                network_mb_per_sec: 20.0,
-            },
-            bottlenecks: Vec::new(),
-            recommendations: Vec::new(),
-            status: PerformanceStatus::Good,
-        };
-
-        let summary = reporter.format_summary(&report);
-        assert!(summary.contains("test-vm"));
-        assert!(summary.contains("85/100"));
-        assert!(summary.contains("Good"));
+    fn unmeasured(name: &str) -> PerformanceReport {
+        PerformanceAnalyzer::with_default_thresholds().analyze(name, &VMMetrics::new())
     }
 
     #[test]
-    fn test_format_comparison() {
+    fn unmeasured_vm_prints_na_not_zero() {
         let reporter = MonitoringReporter::new();
-
-        let vms = vec![
-            ("vm1".to_string(), 85, "Good".to_string()),
-            ("vm2".to_string(), 95, "Excellent".to_string()),
-            ("vm3".to_string(), 60, "Fair".to_string()),
-        ];
-
-        let output = reporter.format_comparison(vms);
-        assert!(output.contains("VM NAME"));
-        assert!(output.contains("SCORE"));
-        assert!(output.contains("vm1"));
-        assert!(output.contains("85/100"));
+        let summary = reporter.format_summary(&unmeasured("test-vm"));
+        assert!(summary.contains("test-vm"));
+        assert!(summary.contains("Score n/a"));
+        assert!(!summary.contains('%'));
+        let table = reporter.format_comparison(&[unmeasured("vm1")]);
+        assert!(table.contains("vm1") && table.contains("n/a"));
     }
 
     #[test]
     fn test_format_live_metrics() {
-        let reporter = MonitoringReporter::new();
-        let metrics = VMMetrics::new();
-
-        let output = reporter.format_live_metrics("test-vm", &metrics);
+        let output = MonitoringReporter::new().format_live_metrics("test-vm", &VMMetrics::new());
         assert!(output.contains("Live Metrics"));
-        assert!(output.contains("CPU Usage"));
-        assert!(output.contains("Memory"));
-        assert!(output.contains("Disk I/O"));
+        assert!(output.contains("CPU:          n/a"));
+        assert!(output.contains("Host memory:  n/a"));
     }
 }

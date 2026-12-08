@@ -157,7 +157,7 @@ pub fn handle_logs_patterns(min_count: usize) -> Result<()> {
 }
 
 pub async fn handle_metrics_collect(vm: String) -> Result<()> {
-    use crate::monitoring::metrics::MetricsCollector;
+    use crate::monitoring::{MetricsCollector, MonitoringReporter};
 
     println!("{}", color::header(&format!("Collecting Metrics: {}", vm)));
     println!();
@@ -165,36 +165,10 @@ pub async fn handle_metrics_collect(vm: String) -> Result<()> {
     let collector = MetricsCollector::new("default");
     let metrics = collector.collect(&vm).await?;
 
-    println!("  CPU Usage:      {:.1}%", metrics.cpu.usage_percent);
     println!(
-        "  CPU Cores:      {} allocated, {:.1} used",
-        metrics.cpu.cores_allocated, metrics.cpu.cores_used
+        "{}",
+        MonitoringReporter::new().format_live_metrics(&vm, &metrics)
     );
-    println!("  Memory Usage:   {:.1}%", metrics.memory.usage_percent);
-    println!(
-        "  Memory:         {:.1} GiB used / {:.1} GiB total",
-        metrics.memory.used_gb(),
-        metrics.memory.total_gb()
-    );
-    println!(
-        "  Disk Read:      {:.2} MB/s",
-        metrics.disk.read_mb_per_sec()
-    );
-    println!(
-        "  Disk Write:     {:.2} MB/s",
-        metrics.disk.write_mb_per_sec()
-    );
-    println!("  Disk Usage:     {:.1}%", metrics.disk.usage_percent);
-    println!(
-        "  Network RX:     {:.2} MB/s",
-        metrics.network.rx_mb_per_sec()
-    );
-    println!(
-        "  Network TX:     {:.2} MB/s",
-        metrics.network.tx_mb_per_sec()
-    );
-    println!();
-    println!("{}", color::success("✓ Metrics collected from VM spec"));
     Ok(())
 }
 

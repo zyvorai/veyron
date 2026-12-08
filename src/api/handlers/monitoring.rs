@@ -196,7 +196,8 @@ async fn get_monitoring_status(
 }
 
 /// Detect metric anomalies for all VMs in the namespace.
-/// Uses simple threshold-based detection: CPU/Memory > 85% = warning, > 95% = critical.
+/// Threshold detection on the average CPU since start: >= 85% warning, >= 95% critical.
+/// Memory and disk anomalies are not detected: Kairon measures neither guest memory nor I/O rates.
 #[cfg(feature = "web")]
 async fn list_anomalies(
     State(state): State<SharedState>,
@@ -224,12 +225,16 @@ async fn list_anomalies(
             Err(_) => continue,
         };
 
-        let checks: &[(&str, f64, f64)] = &[
-            ("cpu_percent", metrics.cpu.usage_percent, 85.0),
-            ("memory_percent", metrics.memory.usage_percent, 85.0),
-        ];
+        // Only readings Kairon really has: guest memory and disk rates are not measured. CPU is
+        // the average since the VM started, so this flags sustained load, not a spike.
+        let checks: Vec<(&str, f64, f64)> = metrics
+            .cpu
+            .usage_percent
+            .map(|cpu| ("cpu_average_percent", cpu, 85.0))
+            .into_iter()
+            .collect();
 
-        for (metric, value, warn_threshold) in checks {
+        for (metric, value, warn_threshold) in &checks {
             if *value >= *warn_threshold {
                 let severity = if *value >= 95.0 {
                     "critical"
@@ -252,32 +257,6 @@ async fn list_anomalies(
                     ),
                 });
             }
-        }
-
-        // Detect high disk I/O: write_bytes > 100 MB/s
-        let write_mb = metrics.disk.write_bytes_per_sec as f64 / (1024.0 * 1024.0);
-        if write_mb > 100.0 {
-            anomalies.push(Anomaly {
-                vm_name: vm_name.to_string(),
-                namespace: vm_ns.clone(),
-                metric: "disk_write_mb_per_sec".to_string(),
-                current_value: (write_mb * 100.0).round() / 100.0,
-                threshold: 100.0,
-                // Same two-step shape as the CPU/memory checks above: scale the
-                // fractional deviation to a percent, then round to 2 decimals.
-                deviation_percent: {
-                    let disk_deviation = (write_mb - 100.0) / 100.0 * 100.0;
-                    (disk_deviation * 100.0).round() / 100.0
-                },
-                severity: if write_mb > 250.0 {
-                    "critical"
-                } else {
-                    "warning"
-                }
-                .to_string(),
-                detected_at: now.clone(),
-                description: format!("{} disk write is {:.1} MB/s", vm_name, write_mb),
-            });
         }
     }
 
