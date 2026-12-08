@@ -374,12 +374,9 @@ pub fn handle_workflow_get(workflow: String, output: String) -> Result<()> {
 }
 
 pub fn handle_workflow_run(workflow: String, _watch: bool) -> Result<()> {
-    use crate::automation::workflows::{WorkflowExecutor, WorkflowTemplates};
+    use crate::automation::workflows::WorkflowTemplates;
 
-    println!(
-        "{}",
-        color::header(&format!("Executing Workflow: {}", workflow))
-    );
+    println!("{}", color::header(&format!("Workflow: {}", workflow)));
     println!();
 
     let wf = match workflow.as_str() {
@@ -393,22 +390,12 @@ pub fn handle_workflow_run(workflow: String, _watch: bool) -> Result<()> {
             ));
         }
     };
-    let execution = WorkflowExecutor::execute(&wf);
-
-    println!("Execution:");
-    println!("  ID:          {}", execution.execution_id);
-    println!(
-        "  Status:      {}",
-        color::success(&execution.status.to_string())
-    );
-    println!("  Duration:    {}s", execution.duration_secs());
-    println!(
-        "  Steps:       {}/{} completed",
-        execution.completed_steps().len(),
-        execution.step_results.len()
-    );
-    println!("  Success Rate: {}%", execution.success_rate() as u8);
-    Ok(())
+    println!("Steps (to be carried out by hand):");
+    for step in &wf.steps {
+        println!("  {}. {}", step.step_number, step.name);
+    }
+    println!();
+    anyhow::bail!("Veyron cannot execute workflows yet: no step was run")
 }
 
 pub fn handle_workflow_executions(

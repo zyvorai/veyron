@@ -426,7 +426,6 @@ export const RES_META = {
   },
   findings: {
     l: 'Security findings',
-    empty: 'No findings. Every Machine passes the per-Machine compliance controls.',
     I: ShieldAlert,
     kind: 'Finding',
     cols: [
@@ -731,7 +730,7 @@ export const NAV = [
       ['alerts', null, 'Warnings across the cluster.'],
       ['soc', null, 'Detections, hunts and SIEM export.'],
       ['hunting', 'Threat hunting', 'Hunts, playbooks, attack surface and SIEM export.'],
-      ['findings', null, 'Configuration risks found in VM specs.'],
+      ['findings', null, 'Configuration risks in VM specs, plus scanner CVEs when a scan ran.'],
       ['compliance', 'Compliance', 'CIS and framework scores with reports.'],
       ['audit', null, 'Changes made through Veyron and who made them. kubectl changes are not recorded here.'],
       ['users', 'Users & roles', 'Console accounts and Kubernetes RBAC.'],

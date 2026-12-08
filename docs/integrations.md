@@ -32,7 +32,7 @@ Nothing on this page was part of the [live test](reference.md#what-has-been-test
 | Logs | `VEYRON_LOKI_URL` | Cluster-wide log search |
 | Traces | `VEYRON_JAEGER_QUERY_URL` or `VEYRON_TEMPO_QUERY_URL` | Trace views |
 | Costs | `VEYRON_OPENCOST_URL`, `VEYRON_OPENCOST_TOKEN` | Real allocation costs (built-in reference rates otherwise) |
-| Vulnerabilities | `VEYRON_TRIVY_URL` | CVE findings merged with VM posture checks |
+| Vulnerabilities | `VEYRON_TRIVY_URL` | CVE findings merged with VM posture checks ([details](#vulnerability-scanning)) |
 | GitOps | `VEYRON_ARGOCD_URL`, `VEYRON_ARGOCD_TOKEN` | `POST /api/v1/gitops/sync`; Flux works through an annotation |
 | Copilot | `VEYRON_AI_URL`, `VEYRON_AI_API_KEY`, `VEYRON_AI_MODE` | Natural-language fleet assistant on any OpenAI-compatible model |
 | Notifications | `VEYRON_SLACK_WEBHOOK_URL`, `VEYRON_PAGERDUTY_ROUTING_KEY`, `VEYRON_EMAIL_RELAY_URL` | Alert delivery |
@@ -46,6 +46,22 @@ Monitoring stack in one command:
 ```bash
 ./scripts/install-veyron-monitoring.sh monitoring   # Prometheus, Grafana, Alertmanager
 ```
+
+## Vulnerability scanning
+
+Veyron has no scanner of its own. `VEYRON_TRIVY_URL` names a service that answers `GET /scan/<vm-name>` with
+`{"vulnerabilities": [{"VulnerabilityID", "Title", "Severity", "FixedVersion"}]}`.
+
+`GET /api/v1/security/findings` and `/security/posture` report the coverage in `vulnerability_scan.status`:
+
+| Status | Meaning | `overall_score` |
+|---|---|---|
+| `completed` | Every Machine was scanned | Configuration and CVEs |
+| `not_configured` | `VEYRON_TRIVY_URL` is not set | Configuration only (`score_scope: configuration`) |
+| `partial`, `unavailable` | The scanner failed for some or all Machines; see `reason` | `null` |
+| `no_targets` | No Machines | `null` |
+
+`veyron security-scan` and `security-assess` exit with an error when nothing was scanned.
 
 ## Atlas: Ceph-backed disk protection
 

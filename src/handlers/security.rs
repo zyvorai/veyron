@@ -4,7 +4,7 @@
 use crate::tui::colors::cli as color;
 use anyhow::Result;
 
-pub fn handle_security_scan(
+pub async fn handle_security_scan(
     vm: String,
     scan_type: String,
     containers: bool,
@@ -42,7 +42,20 @@ pub fn handle_security_scan(
     println!();
     println!("Scanning...");
 
-    let result = VulnerabilityScanner::scan(&config);
+    let result = VulnerabilityScanner::scan(&config).await;
+
+    if !result.was_scanned() {
+        // The machine-readable result still says what happened; no counts are printed.
+        if output == "json" {
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        } else if output == "yaml" {
+            println!("{}", serde_yml::to_string(&result)?);
+        }
+        anyhow::bail!(
+            "{vm} was not scanned: {}",
+            result.error_message.as_deref().unwrap_or("unknown error")
+        );
+    }
 
     println!();
     println!("Scan Results:");
@@ -85,7 +98,7 @@ pub fn handle_security_scan(
     Ok(())
 }
 
-pub fn handle_security_assess(vm: String, output: String, namespace: &str) -> Result<()> {
+pub async fn handle_security_assess(vm: String, output: String, namespace: &str) -> Result<()> {
     use crate::security::{SecurityAssessment, Vulnerability};
 
     log::debug!("Using namespace: {}", namespace);
@@ -128,11 +141,17 @@ pub fn handle_security_assess(vm: String, output: String, namespace: &str) -> Re
         }
     }
 
-    // Run the built-in scanner as baseline if no vulnerabilities loaded from files
+    // Without findings on file, only a scan that really ran can be scored.
     if !loaded_from_file {
         use crate::security::scan::{ScanConfig, ScanType, VulnerabilityScanner};
         let scan_config = ScanConfig::new(&vm, ScanType::Standard);
-        let result = VulnerabilityScanner::scan(&scan_config);
+        let result = VulnerabilityScanner::scan(&scan_config).await;
+        if !result.was_scanned() {
+            anyhow::bail!(
+                "{vm} was not assessed: {}",
+                result.error_message.as_deref().unwrap_or("unknown error")
+            );
+        }
 
         for vuln in result.vulnerabilities {
             assessment.add_vulnerability(vuln);
@@ -217,43 +236,20 @@ pub fn handle_security_harden(
 
     println!("  Profile:     {}", color::value(&baseline.to_string()));
     println!("  Rules:       {}", hardening_profile.rule_count());
-    println!(
-        "  Mode:        {}",
-        if verify_only {
-            color::info("Verify Only")
-        } else {
-            color::warning("Apply")
+    println!();
+    println!("Checklist (apply and check inside the guest):");
+    for rule in &hardening_profile.rules {
+        println!("  {}  {}", rule.id, rule.title);
+        if !rule.remediation.is_empty() {
+            println!("      {}", rule.remediation);
         }
-    );
+    }
     println!();
 
-    let result = if verify_only {
-        HardeningEngine::verify(&vm, &hardening_profile)
-    } else {
-        HardeningEngine::apply(&vm, &hardening_profile)
-    };
-
-    println!("Results:");
-    println!(
-        "  Status:      {}",
-        color::success(&result.status.to_string())
-    );
-    println!(
-        "  Applied:     {}",
-        color::success(&result.statistics.applied.to_string())
-    );
-    println!("  Skipped:     {}", result.statistics.skipped);
-    println!(
-        "  Failed:      {}",
-        if result.statistics.failed > 0 {
-            color::error(&result.statistics.failed.to_string())
-        } else {
-            color::success("0")
-        }
-    );
-    println!("  Success:     {}%", result.success_rate() as u8);
-
-    Ok(())
+    let action = if verify_only { "verify" } else { "apply" };
+    anyhow::bail!(
+        "Veyron cannot {action} hardening inside a guest: nothing was applied or checked on {vm}"
+    )
 }
 
 pub fn handle_security_profiles(details: bool) -> Result<()> {
@@ -660,7 +656,7 @@ pub fn handle_audit_stats(
 mod tests {
     use crate::security::compliance::{ComplianceChecker, ComplianceFramework};
     use crate::security::hardening::{HardeningEngine, SecurityBaseline};
-    use crate::security::scan::{ScanConfig, ScanStatus, ScanType, VulnerabilityScanner};
+    use crate::security::scan::ScanType;
     use crate::security::{SecurityAssessment, Severity, Vulnerability};
 
     #[test]
@@ -736,14 +732,6 @@ mod tests {
             },
             ComplianceFramework::PCIDSS
         );
-    }
-
-    #[test]
-    fn test_vulnerability_scanner_produces_results() {
-        let config = ScanConfig::new("test-vm", ScanType::Standard);
-        let result = VulnerabilityScanner::scan(&config);
-        assert_eq!(result.status, ScanStatus::Completed);
-        assert!(result.statistics.total > 0);
     }
 
     #[test]

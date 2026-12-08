@@ -129,8 +129,11 @@ const LOADERS = {
     };
   },
   findings: async () => {
-    const [rows, posture] = await Promise.all([api.securityFindings(), api.securityPosture().catch(() => null)]);
-    return { rows: rows.map(mapFinding), meta: posture ? { score: posture.overall_score, risk: posture.risk_level } : {} };
+    const [{ findings, scan }, posture] = await Promise.all([api.securityFindings(), api.securityPosture().catch(() => null)]);
+    return {
+      rows: findings.map(mapFinding),
+      meta: { scan, score: posture?.overall_score, risk: posture?.risk_level, scope: posture?.score_scope },
+    };
   },
   audit: async () => ({ rows: (await api.auditTrail()).map(mapAudit) }),
   operators: async () => ({ rows: (await api.listOperators()).map(mapOperator) }),

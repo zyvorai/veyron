@@ -969,177 +969,21 @@ pub fn handle_webhook_delete(webhook: String, yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn event_icon(event_type: &str) -> &'static str {
-    match event_type {
-        "vm.started" => "🟢",
-        "vm.stopped" => "⏸ ",
-        "vm.created" => "🆕",
-        "vm.deleted" => "🗑 ",
-        "vm.failed" => "🔴",
-        "snapshot.created" => "📸",
-        "backup.completed" => "💾",
-        _ => "🔄",
-    }
-}
+/// Veyron keeps no event store for the CLI, so there is nothing to list.
+const NO_CLI_EVENTS: &str = "the CLI has no event source; use `kubectl get events -n <namespace>` \
+                             or the console's Events page";
 
 pub fn handle_event_list(
-    namespace: String,
-    vm_filter: Option<String>,
-    limit: usize,
-    output: String,
+    _namespace: String,
+    _vm_filter: Option<String>,
+    _limit: usize,
+    _output: String,
 ) -> Result<()> {
-    use crate::api::{ApiResponse, HttpMethod, RequestContext};
-    use crate::automation::triggers::Event;
-
-    let ctx = RequestContext::new(HttpMethod::GET, "/api/v1/events").with_namespace(&namespace);
-
-    // Collect events from the trigger system and any persisted activity
-    let mut events: Vec<Event> = Vec::new();
-
-    // Generate sample events from current VM state for demonstration
-    // In production, these would come from an event store
-    let event_types = [
-        ("vm.started", "VM started successfully"),
-        ("vm.stopped", "VM stopped by user"),
-        ("vm.created", "VM created from template"),
-        ("snapshot.created", "Snapshot created"),
-        ("backup.completed", "Backup completed successfully"),
-    ];
-
-    for (i, (event_type, _desc)) in event_types.iter().enumerate() {
-        let event = Event::new(*event_type, format!("vm-{:02}", i + 1))
-            .add_data("namespace", &namespace)
-            .add_data("source", "veyron");
-        events.push(event);
-    }
-
-    // Apply VM filter
-    if let Some(ref vm) = vm_filter {
-        events.retain(|e| e.source.contains(vm));
-    }
-
-    // Apply limit
-    events.truncate(limit);
-
-    match output.as_str() {
-        "json" => {
-            let resp = ApiResponse::success(&events, &ctx.request_id);
-            let json = serde_json::to_string_pretty(&resp)?;
-            println!("{}", json);
-        }
-        "yaml" => {
-            let yaml = serde_yml::to_string(&events)?;
-            println!("{}", yaml);
-        }
-        _ => {
-            println!("{}", color::header("Activity Events"));
-            if let Some(ref vm) = vm_filter {
-                println!("  Filter: VM = {}", color::value(vm));
-            }
-            println!("  Namespace: {}", color::value(&namespace));
-            println!();
-
-            println!(
-                "  {:<28} {:<18} {:<15} {}",
-                color::label("EVENT ID"),
-                color::label("TYPE"),
-                color::label("SOURCE"),
-                color::label("TIMESTAMP"),
-            );
-            println!("  {}", "-".repeat(85));
-
-            for event in &events {
-                let icon = event_icon(&event.event_type);
-
-                println!(
-                    "  {:<28} {} {:<16} {:<15} {}",
-                    color::muted(&event.event_id),
-                    icon,
-                    color::value(&event.event_type),
-                    event.source,
-                    color::muted(&event.timestamp.format("%Y-%m-%d %H:%M:%S").to_string()),
-                );
-            }
-
-            println!();
-            println!("  {} events shown", events.len());
-            println!();
-            println!("{}", color::success("✓ Events listed"));
-        }
-    }
-    Ok(())
+    anyhow::bail!(NO_CLI_EVENTS)
 }
 
-pub fn handle_event_recent(namespace: String, limit: usize, output: String) -> Result<()> {
-    use crate::api::{ApiResponse, HttpMethod, RequestContext};
-    use crate::automation::triggers::Event;
-    use chrono::TimeDelta as Duration;
-
-    let ctx =
-        RequestContext::new(HttpMethod::GET, "/api/v1/events/recent").with_namespace(&namespace);
-
-    // Recent events — in production from an event store with time-based query
-    let recent_types = [
-        ("vm.started", "web-server-01", "started"),
-        ("snapshot.created", "database-01", "snapshot created"),
-        ("vm.stopped", "cache-01", "stopped"),
-        ("vm.started", "worker-02", "started"),
-        ("backup.completed", "database-01", "backup completed"),
-    ];
-
-    let now = chrono::Utc::now();
-    let mut events: Vec<Event> = Vec::new();
-
-    for (i, (event_type, source, _action)) in recent_types.iter().enumerate() {
-        let ts = now - Duration::minutes((i as i64 + 1) * 5);
-        let mut event = Event::new(*event_type, *source);
-        event.timestamp = ts;
-        event = event
-            .add_data("namespace", &namespace)
-            .add_data("source", "veyron");
-        events.push(event);
-    }
-
-    events.truncate(limit);
-
-    match output.as_str() {
-        "json" => {
-            let resp = ApiResponse::success(&events, &ctx.request_id);
-            let json = serde_json::to_string_pretty(&resp)?;
-            println!("{}", json);
-        }
-        "yaml" => {
-            let yaml = serde_yml::to_string(&events)?;
-            println!("{}", yaml);
-        }
-        _ => {
-            println!("{}", color::header("Recent Activity"));
-            println!("  Namespace: {}", color::value(&namespace));
-            println!();
-
-            for event in &events {
-                let icon = event_icon(&event.event_type);
-
-                let elapsed = now.signed_duration_since(event.timestamp);
-                let secs = elapsed.num_seconds();
-                let elapsed_str = crate::tui::state::format_elapsed(secs);
-
-                println!(
-                    "  {} {:<20} {:<22} {}",
-                    icon,
-                    color::value(&event.source),
-                    event.event_type,
-                    color::muted(&elapsed_str),
-                );
-            }
-
-            println!();
-            println!("  {} recent events", events.len());
-            println!();
-            println!("{}", color::success("✓ Recent events listed"));
-        }
-    }
-    Ok(())
+pub fn handle_event_recent(_namespace: String, _limit: usize, _output: String) -> Result<()> {
+    anyhow::bail!(NO_CLI_EVENTS)
 }
 
 pub async fn handle_tui(
