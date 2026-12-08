@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import { bannerModel, createNotice, scheduleNote } from './snapshotCaps.js';
 
@@ -23,30 +23,60 @@ export function loadCapabilities(force = false) {
   return cache.pending;
 }
 
-export function useCapabilities() {
-  const [caps, setCaps] = useState(cache.value);
+/** The capabilities plus whether asking for them failed, and a way to ask again. */
+export function useCapabilityState() {
+  const [state, setState] = useState({ caps: cache.value, failed: false });
+  const live = useRef(true);
+  const reload = useCallback(
+    (force = false) =>
+      loadCapabilities(force)
+        .then((v) => live.current && setState({ caps: v, failed: false }))
+        .catch(() => live.current && setState((s) => ({ ...s, failed: true }))),
+    [],
+  );
   useEffect(() => {
-    let live = true;
-    loadCapabilities()
-      .then((v) => live && setCaps(v))
-      .catch(() => {});
+    live.current = true;
+    reload();
     return () => {
-      live = false;
+      live.current = false;
     };
-  }, []);
-  return caps;
+  }, [reload]);
+  return { ...state, reload };
+}
+
+export function useCapabilities() {
+  return useCapabilityState().caps;
 }
 
 function copy(text, done) {
   navigator.clipboard?.writeText(text).then(done, () => {});
 }
 
-/** Explains what is missing for snapshots, why, and the fix, with install commands to copy. Nothing here installs anything. */
-export function SnapshotBanner({ ns, name, compact = false }) {
+/** Install commands to read and copy. Nothing here installs anything. */
+export function InstallCommands({ snippet, note }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <>
+      <pre className="snap-snippet mono">{snippet}</pre>
+      <div className="snap-banner-acts">
+        <button
+          className="btn sm secondary"
+          onClick={() => copy(snippet, () => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}
+        >
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+        <small>Run these yourself on a machine with kubectl access. Veyron never installs anything.</small>
+      </div>
+      {note && <small className="ops-hint">{note}</small>}
+    </>
+  );
+}
+
+/** Snapshots page: what is missing for snapshots, why, and the fix. */
+export function SnapshotBanner() {
   const caps = useCapabilities();
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const m = bannerModel(caps, { ns, name });
+  const m = bannerModel(caps);
   if (!m) return null;
   return (
     <div className={`snap-banner ${m.tone}`} role="note">
@@ -56,23 +86,9 @@ export function SnapshotBanner({ ns, name, compact = false }) {
       {m.snippet && (
         <>
           <button className="btn sm secondary" onClick={() => setOpen(!open)}>
-            {open ? 'Hide install commands' : compact ? 'Show install commands' : 'Show the install commands'}
+            {open ? 'Hide install commands' : 'Show the install commands'}
           </button>
-          {open && (
-            <>
-              <pre className="snap-snippet mono">{m.snippet}</pre>
-              <div className="snap-banner-acts">
-                <button
-                  className="btn sm secondary"
-                  onClick={() => copy(m.snippet, () => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}
-                >
-                  {copied ? 'Copied' : 'Copy'}
-                </button>
-                <small>Run these yourself on a machine with kubectl access. Veyron never installs anything.</small>
-              </div>
-              {m.note && <small className="ops-hint">{m.note}</small>}
-            </>
-          )}
+          {open && <InstallCommands snippet={m.snippet} note={m.note} />}
         </>
       )}
     </div>

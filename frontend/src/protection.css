@@ -1,0 +1,10 @@
+/* Protection tab: verdict first, technical reasons collapsed. */
+.prot-verdict { margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); display: grid; gap: 6px; }
+.prot-verdict > b { font-size: 14px; }
+.prot-verdict > p { font-size: 12px; color: var(--ink-2); }
+.prot-verdict.warn > b { color: var(--accent-amber-text); }
+.prot-verdict-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.prot-verdict-acts:empty { display: none; }
+.prot-details { margin-top: 12px; font-size: 12px; color: var(--ink-2); min-width: 0; }
+.prot-details > summary { cursor: pointer; font-weight: 600; color: var(--ink); padding: 6px 0; }
+.prot-details p { margin: 6px 0; overflow-wrap: anywhere; }
