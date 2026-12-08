@@ -15,6 +15,7 @@ export const SC = {
   Error: 'var(--red)',
   CrashLoopBackOff: 'var(--red)',
   Migrating: 'var(--accent)',
+  'In progress': 'var(--accent)',
   Stopping: 'var(--orange)',
   Terminating: 'var(--orange)',
   'Starting…': 'var(--accent)',

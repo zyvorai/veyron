@@ -241,7 +241,7 @@ pub fn default_endpoints() -> Vec<Endpoint> {
         Endpoint::new(
             "GET",
             "/api/v1/vms/:ns/:name/rdp-expose",
-            "Windows RDP NodePort exposure status (virt-launcher selector)",
+            "Windows RDP exposure status",
         ),
         Endpoint::new(
             "PUT",
@@ -276,18 +276,18 @@ pub fn default_endpoints() -> Vec<Endpoint> {
         Endpoint::new(
             "GET",
             "/api/v1/vms/:ns/:name/network/internet",
-            "Per-VM internet egress policy status (Cilium or Kubernetes)",
+            "Leftover internet policy from an older release, if any",
         ),
         Endpoint::new(
             "PUT",
             "/api/v1/vms/:ns/:name/network/internet",
-            "Enable per-VM internet egress for virt-launcher pods",
+            "Always 501: use PUT /api/v1/vms/:ns/:name/egress",
         )
         .with_auth(),
         Endpoint::new(
             "DELETE",
             "/api/v1/vms/:ns/:name/network/internet",
-            "Remove per-VM internet egress policy",
+            "Remove an internet policy left by an older release",
         )
         .with_auth(),
         Endpoint::new(

@@ -10,6 +10,7 @@ import { MachineExportBand } from './GitopsExport.jsx';
 import { askConfirm, askText } from './Dialogs.jsx';
 import { statText, anyPending, applicableAverage } from './loadingState.js';
 import { percentText, budgetText, burnText, machinesText, scopeNote, worstBurn, breachedCount } from './sloView.js';
+import { useCanMutate } from './roles.js';
 
 /** Loads every source independently so one slow or failing endpoint never blanks the page. */
 export function useSources(sources) {
@@ -521,6 +522,7 @@ export function CompliancePage() {
 }
 
 export function HuntingPage({ user, showToast }) {
+  const canWrite = useCanMutate();
   const s = useSources({
     exporters: api.socExportStatus,
     hunts: api.socHunts,
@@ -613,7 +615,7 @@ export function HuntingPage({ user, showToast }) {
                 ))}
               </select>
             </label>
-            <button type="submit" className="btn primary sm">
+            <button type="submit" className="btn primary sm" disabled={!canWrite} title={canWrite ? undefined : 'Your role can only view'}>
               <Play size={13} /> Run
             </button>
           </form>

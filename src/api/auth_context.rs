@@ -222,8 +222,12 @@ fn is_egress_policy_write(path: &str) -> bool {
     if path.starts_with("/api/v1/nodes/") && path.ends_with("/egress-defaults") {
         return true;
     }
+    // The Kairon network policy and the old internet toggle change the same thing as `/egress`.
     path.starts_with("/api/v1/vms/")
-        && (path.ends_with("/egress") || path.ends_with("/egress/grant"))
+        && (path.ends_with("/egress")
+            || path.ends_with("/egress/grant")
+            || path.ends_with("/network-policy")
+            || path.ends_with("/network/internet"))
 }
 
 pub fn is_ws_console_path(path: &str) -> bool {

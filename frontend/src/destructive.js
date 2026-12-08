@@ -78,7 +78,7 @@ export function backupRestorePlan(targets, machines = []) {
     title: one ? `Restore ${targets[0].name} into ${into[0]}?` : `Restore ${targets.length} backups?`,
     message:
       `The disks of ${into.join(', ')} are replaced with the copy in the backup. Everything written since the backup was taken is lost, ` +
-      'and replacing the root disk on FluxVM also deletes the machine’s checkpoints. The backup copy is read from the machine’s own node. This cannot be undone.',
+      'and replacing the root disk on FluxVM also deletes the machine’s checkpoints. This cannot be undone.',
     confirmLabel: 'Replace disks',
   };
 }

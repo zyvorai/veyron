@@ -1117,6 +1117,29 @@ pub fn backup_json(b: &MachineBackup) -> serde_json::Value {
         .and_then(|s| s.phase.clone())
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "Pending".to_string());
+    let extra = |path: &str| {
+        let mut keys = path.split('.');
+        let first = st.and_then(|s| s.extra.get(keys.next()?))?;
+        keys.try_fold(first, |v, k| v.get(k))
+    };
+    // A copy sent to a backup target has a manifest there; otherwise it stays on the node.
+    let stored_on = if extra("manifestKey").or(extra("disk.manifestKey")).is_some() {
+        Some("Object storage (backup target)".to_string())
+    } else if b.spec.atlas.is_some() {
+        Some("Atlas".to_string())
+    } else {
+        extra("nodeName")
+            .and_then(|v| v.as_str())
+            .filter(|n| !n.is_empty())
+            .map(|n| format!("Node {n}"))
+    };
+    let consistency = extra("disk.quiesced").and_then(|v| v.as_bool()).map(|q| {
+        if q {
+            "Filesystem-consistent (the guest was frozen)"
+        } else {
+            "Crash-consistent (the guest was not frozen)"
+        }
+    });
     let completed = st
         .and_then(|s| s.extra.get("completionTime"))
         .and_then(|v| v.as_str())
@@ -1132,7 +1155,9 @@ pub fn backup_json(b: &MachineBackup) -> serde_json::Value {
             b.spec.mode.as_deref().unwrap_or("full")
         },
         "status": phase,
-        "size_bytes": serde_json::Value::Null,
+        "size_bytes": extra("disk.sizeBytes").and_then(|v| v.as_u64()),
+        "stored_on": stored_on,
+        "consistency": consistency,
         "compressed": false,
         "encrypted": false,
         "created_at": b.metadata.creation_timestamp.as_ref().map(|t| t.0.to_rfc3339()).unwrap_or_default(),
@@ -1725,5 +1750,51 @@ mod tests {
         for bad in ["", "Db", "-a", "a-", "a_b", &"a".repeat(64)] {
             assert!(!valid_machine_name(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod backup_json_tests {
+    use super::*;
+
+    fn backup(status: serde_json::Value) -> MachineBackup {
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1",
+            "kind": "MachineBackup",
+            "metadata": {"name": "b", "namespace": "default"},
+            "spec": {"machineName": "web"},
+            "status": status
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn says_where_the_copy_is_only_when_kairon_says() {
+        let on_node = backup_json(&backup(serde_json::json!({
+            "phase": "Succeeded", "nodeName": "n1", "disk": {"sizeBytes": 2048, "quiesced": false}
+        })));
+        assert_eq!(on_node["stored_on"], "Node n1");
+        assert_eq!(on_node["size_bytes"], 2048);
+        assert!(
+            on_node["consistency"]
+                .as_str()
+                .unwrap()
+                .starts_with("Crash")
+        );
+        let remote = backup_json(&backup(
+            serde_json::json!({"nodeName": "n1", "manifestKey": "k"}),
+        ));
+        assert!(
+            remote["stored_on"]
+                .as_str()
+                .unwrap()
+                .starts_with("Object storage")
+        );
+        let unknown = backup_json(&backup(serde_json::json!({"phase": "Pending"})));
+        assert!(unknown["stored_on"].is_null() && unknown["size_bytes"].is_null());
+        // The list handler reads rows through BackupResponse: nothing may be dropped there.
+        let row: crate::api::handlers::backups::BackupResponse =
+            serde_json::from_value(on_node).unwrap();
+        assert_eq!(row.stored_on.as_deref(), Some("Node n1"));
     }
 }

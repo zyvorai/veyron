@@ -56,10 +56,11 @@ async fn get_setup_plan(Query(q): Query<WindowsSetupQuery>) -> Json<WindowsSetup
             doc_anchor: Some("packer".into()),
         },
         WindowsSetupStep {
-            id: "cdi".into(),
-            title: "Import image via CDI DataVolume".into(),
-            description: "Upload or HTTP import your generalized Windows image into a PVC.".into(),
-            doc_anchor: Some("cdi".into()),
+            id: "publish".into(),
+            title: "Publish it as a machine image".into(),
+            description: "Upload the generalized Windows image (Images → New) and publish it as a MachineImage."
+                .into(),
+            doc_anchor: Some("publish".into()),
         },
         WindowsSetupStep {
             id: "configdrive".into(),
@@ -88,9 +89,6 @@ async fn get_setup_plan(Query(q): Query<WindowsSetupQuery>) -> Json<WindowsSetup
         cloud_init_delivery: "configdrive".to_string(),
         steps,
         sample_veyronvm_yaml: sample,
-        docs: vec![
-            "docs/windows.md".into(),
-            "examples/windows-kubevirt-gitops/".into(),
-        ],
+        docs: vec!["docs/windows.md".into()],
     })
 }

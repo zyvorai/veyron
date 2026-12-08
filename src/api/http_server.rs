@@ -568,6 +568,46 @@ pub mod web {
         result == 0
     }
 
+    /// Largest JSON body looked into for the audit trail; uploads and bigger bodies pass through.
+    const AUDIT_BODY_PEEK: usize = 64 * 1024;
+
+    fn is_small_json(headers: &HeaderMap) -> bool {
+        let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
+        text(axum::http::header::CONTENT_TYPE).is_some_and(|t| t.starts_with("application/json"))
+            && text(axum::http::header::CONTENT_LENGTH)
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|n| n <= AUDIT_BODY_PEEK)
+    }
+
+    /// Read the names a mutating request is about, handing the request on unchanged.
+    async fn audit_request_subject(
+        request: axum::extract::Request,
+    ) -> (
+        axum::extract::Request,
+        Option<crate::soc::collect::AuditSubject>,
+    ) {
+        if request.method().is_safe() {
+            return (request, None);
+        }
+        let path = request.uri().path().to_string();
+        let query = request.uri().query().unwrap_or_default().to_string();
+        let peek = is_small_json(request.headers());
+        if !peek {
+            let subject = crate::soc::collect::subject_from_request(&path, &query, b"");
+            return (request, subject);
+        }
+        let (parts, body) = request.into_parts();
+        // The length was declared and is small; a body that breaks off fails in the handler too.
+        let bytes = axum::body::to_bytes(body, AUDIT_BODY_PEEK)
+            .await
+            .unwrap_or_default();
+        let subject = crate::soc::collect::subject_from_request(&path, &query, &bytes);
+        (
+            axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes)),
+            subject,
+        )
+    }
+
     /// Record mutating API calls into the SOC event buffer (after auth succeeds).
     async fn soc_audit_middleware(
         State(state): State<SharedState>,
@@ -581,11 +621,14 @@ pub mod web {
             .get::<AuthContext>()
             .map(|c| c.subject.clone())
             .unwrap_or_else(|| "api".to_string());
+        let (request, from_request) = audit_request_subject(request).await;
         let response = next.run(request).await;
+        // What the handler says about its own work wins over what the request said.
         let subject = response
             .extensions()
             .get::<crate::soc::collect::AuditSubject>()
-            .cloned();
+            .cloned()
+            .or(from_request);
         let outcome = if response.status().is_success() {
             "success"
         } else {

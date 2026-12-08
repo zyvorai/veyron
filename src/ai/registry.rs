@@ -439,7 +439,7 @@ pub fn builtin_tools() -> Vec<ToolSpec> {
     t.push(change(
         "set_vm_network_policy",
         "Replace a VM's network policy with allowed egress hosts (FQDNs) and CIDRs, or remove it (Kairon only).",
-        ApiRole::Write,
+        ApiRole::Admin,
         obj(
             json!({
                 "namespace": {"type": "string"},
@@ -483,18 +483,6 @@ pub fn builtin_tools() -> Vec<ToolSpec> {
     t.push(change(
         "quiesced_snapshot_vm",
         "Freeze the guest filesystem, snapshot, then thaw: an application-consistent snapshot (Kairon only).",
-        ApiRole::Write,
-        vm_obj(),
-    ));
-    t.push(change(
-        "enable_vm_internet",
-        "Allow a VM outbound internet access.",
-        ApiRole::Write,
-        vm_obj(),
-    ));
-    t.push(change(
-        "disable_vm_internet",
-        "Block a VM's outbound internet access.",
         ApiRole::Write,
         vm_obj(),
     ));
@@ -1450,40 +1438,6 @@ pub async fn draft_change(ctx: &ToolCtx, name: &str, args: &Value) -> anyhow::Re
                 format!("Quiesce and snapshot {ns}/{vm}"),
                 &w,
             ));
-        }
-        "enable_vm_internet" | "disable_vm_internet" => {
-            let (ns, vm) = ns_vm(args).map_err(err)?;
-            let enable = name.starts_with("enable");
-            let path = format!("/api/v1/vms/{ns}/{vm}/network/internet");
-            p.title = format!(
-                "{} internet for {ns}/{vm}",
-                if enable { "Allow" } else { "Block" }
-            );
-            p.blast_radius.vms = vec![format!("{ns}/{vm}")];
-            p.blast_radius.reversible = true;
-            p.diff.push(DiffLine {
-                target: format!("{ns}/{vm}"),
-                field: "internet egress".into(),
-                before: if enable {
-                    "blocked".into()
-                } else {
-                    "allowed".into()
-                },
-                after: if enable {
-                    "allowed".into()
-                } else {
-                    "blocked".into()
-                },
-            });
-            let (m, inv) = if enable {
-                ("PUT", "DELETE")
-            } else {
-                ("DELETE", "PUT")
-            };
-            p.steps
-                .push(step(m, path.clone(), None, p.title.clone(), &w));
-            p.rollback
-                .push(step(inv, path, None, "Revert internet egress".into(), &w));
         }
         "create_vm" => {
             let spec = args

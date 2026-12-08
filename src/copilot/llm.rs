@@ -265,7 +265,7 @@ pub async fn maybe_enhance_response(mut resp: CopilotResponse) -> CopilotRespons
     }
 
     let prompt = format!(
-        "You are Veyron Copilot for KubeVirt. Rewrite ONLY the summary and recommendations \
+        "You are Veyron Copilot for virtual machines run by Kairon. Rewrite ONLY the summary and recommendations \
          in plain language for an operator. Do not invent cluster facts. Keep the same meaning.\n\n\
          Module: {}\nTitle: {}\nSummary: {}\nRecommendations:\n{}\n\n\
          Reply as JSON: {{\"summary\":\"...\",\"recommendations\":[\"...\"]}}",
@@ -379,7 +379,7 @@ pub enum AgentStep {
     },
 }
 
-const AGENT_SYSTEM_PROMPT: &str = "You are Veyron Copilot for KubeVirt. Use tools to fetch cluster facts, \
+const AGENT_SYSTEM_PROMPT: &str = "You are Veyron Copilot for virtual machines run by Kairon. Use tools to fetch cluster facts, \
     call several tools across turns when needed, and then answer concisely from the tool results. \
     Never invent evidence; if a tool returns nothing, say so. Prefer specific tools over guessing.";
 

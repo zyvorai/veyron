@@ -82,11 +82,70 @@ pub struct AuditSubject {
     pub failed: bool,
 }
 
+/// The namespace and name of a request whose path does not carry them. Reads only the naming
+/// fields of a JSON body (never the rest of it) and `?namespace=`. `None` for `/vms/<ns>/<name>`
+/// style paths, which already say, and when there is nothing to add.
+#[cfg(feature = "web")]
+pub fn subject_from_request(path: &str, query: &str, body: &[u8]) -> Option<AuditSubject> {
+    let rest = path
+        .strip_prefix("/api/v1/veyron/")
+        .or_else(|| path.strip_prefix("/api/v1/"))?;
+    let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
+    if matches!(parts.first(), Some(&"vms" | &"snapshots")) && parts.len() >= 3 {
+        return None;
+    }
+    let body: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    let field = |key: &str| {
+        body.get(key)
+            .or_else(|| body.get("metadata").and_then(|m| m.get(key)))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let mut namespace = field("namespace");
+    if namespace.is_empty() {
+        namespace = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("namespace="))
+            .filter(|n| *n != "all")
+            .unwrap_or_default()
+            .to_string();
+    }
+    // Only a create on a collection names its object in the body; elsewhere the path does.
+    let collection = parts.len() == 1
+        || matches!(
+            parts.as_slice(),
+            ["velero", _]
+                | ["auth", "users" | "api-keys"]
+                | ["ai", "models"]
+                | ["costs", "budgets"]
+        );
+    let (mut name, mut detail) = (String::new(), String::new());
+    if collection {
+        let (own, machine) = (field("name"), field("vm_name"));
+        name = [own.clone(), machine.clone(), field("username")]
+            .into_iter()
+            .find(|v| !v.is_empty())
+            .unwrap_or_default();
+        if !own.is_empty() && !machine.is_empty() && own != machine {
+            detail = format!("of {machine}");
+        }
+    }
+    (!namespace.is_empty() || !name.is_empty()).then_some(AuditSubject {
+        namespace,
+        name,
+        detail,
+        failed: false,
+    })
+}
+
 #[cfg(feature = "web")]
 impl SecurityEvent {
     pub fn with_audit_subject(mut self, s: &AuditSubject) -> Self {
-        self.labels
-            .insert("name".into(), clip(&s.name, MAX_AUDIT_PATH));
+        if !s.name.is_empty() {
+            self.labels
+                .insert("name".into(), clip(&s.name, MAX_AUDIT_PATH));
+        }
         if !s.detail.is_empty() {
             self.labels
                 .insert("detail".into(), clip(&s.detail, MAX_AUDIT_ACTOR));
@@ -200,5 +259,43 @@ mod audit_tests {
         assert_eq!(ev.target, "/api/v1/vms/ns1/vm1");
         assert_eq!(ev.namespace, "ns1");
         assert_eq!(ev.vm_name.as_deref(), Some("vm1"));
+    }
+}
+
+#[cfg(all(test, feature = "web"))]
+mod request_subject_tests {
+    use super::subject_from_request as of;
+
+    #[test]
+    fn names_a_backup_by_its_machine_and_never_reads_secrets() {
+        let s = of(
+            "/api/v1/backups",
+            "",
+            br#"{"vm_name":"web","namespace":"prod"}"#,
+        )
+        .unwrap();
+        assert_eq!((s.name.as_str(), s.namespace.as_str()), ("web", "prod"));
+        let s = of(
+            "/api/v1/auth/users",
+            "",
+            br#"{"username":"ann","password":"not-recorded"}"#,
+        )
+        .unwrap();
+        assert_eq!((s.name.as_str(), s.detail.as_str()), ("ann", ""));
+        let s = of(
+            "/api/v1/veyron/snapshots",
+            "",
+            br#"{"name":"s1","vm_name":"web"}"#,
+        )
+        .unwrap();
+        assert_eq!((s.name.as_str(), s.detail.as_str()), ("s1", "of web"));
+    }
+
+    #[test]
+    fn takes_the_namespace_from_the_query_and_leaves_named_paths_alone() {
+        let s = of("/api/v1/backups/b1", "namespace=prod", b"").unwrap();
+        assert_eq!((s.name.as_str(), s.namespace.as_str()), ("", "prod"));
+        assert!(of("/api/v1/vms/prod/web/stop", "namespace=x", b"{}").is_none());
+        assert!(of("/api/v1/backups/b1", "namespace=all", b"").is_none());
     }
 }

@@ -43,7 +43,8 @@ describe('backup restore', () => {
     expect(p.title).toContain('default/web');
     expect(p.message).toMatch(/are replaced/);
     expect(p.message).toMatch(/deletes the machine’s checkpoints/);
-    expect(p.message).toMatch(/machine’s own node/);
+    // Where the copy lives differs (node, or a backup target); the panel says which.
+    expect(p.message).not.toMatch(/node/);
     expect(p.message).not.toMatch(/may be overwritten/);
   });
 

@@ -454,8 +454,11 @@ export function mapBackup(raw, i) {
     target: raw.target || raw.location || raw.bucket || vm,
     items: raw.items ?? raw.item_count ?? '—',
     size: raw.size || (raw.size_bytes != null ? `${Math.round(raw.size_bytes / 1024 / 1024)} Mi` : '—'),
+    storedOn: raw.stored_on || '—',
+    consistency: raw.consistency || '—',
     age: relTime(raw.created_at || raw.last_run || '—'),
-    status: raw.status || 'Unknown',
+    // A backup still being copied is not a healthy one, whatever colour "Running" has for machines.
+    status: raw.status === 'Running' ? 'In progress' : raw.status || 'Unknown',
     reason: raw.message || '',
     sched: raw.schedule || '—',
     ret: raw.retention || '—',
@@ -687,11 +690,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ sockets, memory }),
     }),
-  setRunStrategy: (ns, name, strategy) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/run-strategy`, {
-      method: 'PUT',
-      body: JSON.stringify({ strategy }),
-    }),
   getGuestStatus: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/status`, { timeout: 8000 }).then(unwrap),
   getVmNetwork: (ns, name) =>
@@ -701,13 +699,6 @@ export const api = {
     return bulkVms(namespace, names, action);
   },
 
-  getInternet: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`).then(unwrap),
-  putInternet: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`, {
-      method: 'PUT',
-      body: JSON.stringify({}),
-    }),
   guestPatch: (ns, name, body = {}) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/patch`, {
       method: 'POST',
@@ -1237,7 +1228,8 @@ export function mapIncident(raw, i) {
 export function mapAudit(raw, i) {
   return {
     id: raw.id || `audit-${i}`,
-    name: raw.resource_name || raw.action || `entry-${i}`,
+    // The action has its own column; repeating it here reads as if it were the resource's name.
+    name: raw.resource_name || '—',
     status: raw.outcome || '—',
     user: raw.user || '—',
     action: raw.action || '—',
@@ -1689,10 +1681,6 @@ export const destructiveApi = {
     }),
   deleteInstanceType: (name, namespace = 'default') =>
     request(`/api/v1/instance-types/${encodeURIComponent(name)}?namespace=${encodeURIComponent(namespace)}`, {
-      method: 'DELETE',
-    }),
-  deleteInternet: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`, {
       method: 'DELETE',
     }),
   disableRdpGuest: (ns, name) =>

@@ -57,21 +57,21 @@ import { setupApi } from './api.js';
 import { shouldShowSetup } from './setupWizard.js';
 import { GlobalNav } from './GlobalNav.jsx';
 import { CommandPalette } from './CommandPalette.jsx';
-import { canAct, canMutate, normRole } from './roles.js';
+import { canAct, canMutate, normRole, RoleContext } from './roles.js';
 import { InvestigationStrip } from './InvestigationStrip.jsx';
 import { Assistant } from './Assistant.jsx';
 import { OsBadge } from './story.jsx';
 import { ListToolbar, ListSummary, ListEmpty, emptyHint } from './ListChrome.jsx';
 import { useFocusTrap } from './a11y.js';
 import { askConfirm, askText, askForm, notice, DialogProvider } from './Dialogs.jsx';
-import { SnapshotBanner, ScheduleNote } from './SnapshotBanner.jsx';
+import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBanner.jsx';
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { attentionItems, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
-import { BACKUP_NOTE, backupTarget, backupTargetError } from './backups.js';
+import { BACKUP_NOTE, backupTarget, backupActionBlock, backupChoices } from './backups.js';
 import { BackupSchedules } from './BackupSchedules.jsx';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
@@ -422,6 +422,11 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, [showToast]);
 
+  // The panel belongs to the page it was opened on; Back, a link or the nav closes it.
+  useEffect(() => setShowBell(false), [page, vmRoute]);
+  // Offering New for a schedule that can never run would contradict the note above the list.
+  const noSchedules = useSchedulesBlocked(page === 'schedules');
+
   const go = useCallback(
     (p, id) => {
       back.current.push(page);
@@ -477,12 +482,16 @@ export default function App() {
   };
 
   const createBackupNow = async () => {
-    const vms = (data.vms?.rows || []).map((v) => `${v.ns}/${v.name}`);
+    const machines = data.vms?.rows || [];
+    if (!machines.length) {
+      showToast('There is no machine to back up.', true);
+      return;
+    }
     const form = await askForm({
       title: 'Back up a machine',
-      message: `${BACKUP_NOTE}${vms.length ? `\n\nMachines:\n${vms.slice(0, 12).join('\n')}` : ''}`,
+      message: BACKUP_NOTE,
       confirmLabel: 'Back up',
-      fields: [{ name: 'target', label: 'Which machine? (namespace/name)', defaultValue: vms[0] || '', validate: backupTargetError }],
+      fields: [{ name: 'target', label: 'Which machine?', options: backupChoices(machines), defaultValue: '', validate: (v) => (v ? '' : 'Choose a machine.') }],
     });
     if (!form) return;
     const { namespace, vm_name } = backupTarget(form.target);
@@ -498,13 +507,18 @@ export default function App() {
   const onNew = () => (page === 'schedules' ? createSchedule() : page === 'backups' ? createBackupNow() : openCreate());
 
   const openConsole = useCallback((vm) => {
+    // VNC and serial are keyboard access to the guest; the server refuses them to viewers.
+    if (!canMutate(role)) {
+      showToast('Your role can view machines but not open their consoles.', true);
+      return;
+    }
     setVmRoute(null);
     setPage('vms');
     setFocus(vm.id);
     setSelected(new Set([vm.id]));
     setSheetMode('console');
     setSheet('console');
-  }, []);
+  }, [role, showToast]);
 
   const onRow = (r, e) => {
     if (e.metaKey || e.ctrlKey) {
@@ -643,7 +657,7 @@ export default function App() {
   };
 
   const act = async (a, ids = selected) => {
-    if (!canAct(role, a)) {
+    if (!canAct(role, a, res)) {
       showToast(`Your ${role} role can't ${ACT[a]?.[0]?.toLowerCase() || a}`, true);
       return;
     }
@@ -857,6 +871,11 @@ export default function App() {
           });
           if (!ok) return;
         } else if (a === 'run') {
+          const busy = targets.find((t) => backupActionBlock('run', t));
+          if (busy) {
+            showToast(`${busy.name}: ${backupActionBlock('run', busy)}.`, true);
+            return;
+          }
           for (const t of targets) {
             const vmName = t.vm && t.vm !== '—' ? t.vm : t.name;
             await api.createBackup({ vm_name: vmName, namespace: t.ns });
@@ -1114,7 +1133,7 @@ export default function App() {
 
   const powerLocked = (a) => page === 'vms' && !!POWER_VERBS[a] && [...selected].some((id) => powerOps.has(id));
   const tone = TONE_BY_PAGE[page] || 'sky';
-  const canCreate = canMutate(role) && !!(res?.canCreate || (!res && page === 'mission'));
+  const canCreate = canMutate(role) && !noSchedules && !!(res?.canCreate || (!res && page === 'mission'));
   const sheetTarget = sheetMode === 'logs' ? focusRow : focusRow?.name ? focusRow : null;
   const warnRows = res ? warnCount(res.rows) : 0;
   const okRows = res ? res.rows.filter((r) => ['Running', 'Ready', 'Bound', 'Healthy', 'Succeeded', 'Up'].includes(r.status)).length : 0;
@@ -1131,6 +1150,7 @@ export default function App() {
   const metrics = pageMetrics(page, res?.rows || [], { okRows, warnRows, podSummary, includeCompleted, meta: res?.meta });
 
   return (
+    <RoleContext.Provider value={role}>
     <div className="vy" data-theme={shownTheme}>
       <DialogProvider />
       {toast && (
@@ -1288,7 +1308,7 @@ export default function App() {
               )}
               onRefresh={() => load()}
               busy={loading}
-              onNew={canMutate(role) && res.canCreate ? onNew : undefined}
+              onNew={canMutate(role) && res.canCreate && !noSchedules ? onNew : undefined}
             />
 
             <div className="list">
@@ -1334,7 +1354,7 @@ export default function App() {
                     title={!loaded(page) ? 'Loading…' : q ? 'Nothing matches.' : atlasOff ? 'Atlas isn’t connected.' : res.empty || `No ${res.l.toLowerCase()} yet.`}
                     hint={emptyHint({
                       loaded: loaded(page), query: q, atlasOff, page, includeCompleted,
-                      own: res.emptyHint, canNew: canMutate(role) && !!res.canCreate,
+                      own: res.emptyHint, canNew: canMutate(role) && !!res.canCreate && !noSchedules,
                     })}
                   />
                 )
@@ -1405,7 +1425,7 @@ export default function App() {
                     <Table
                       cols={res.extra.cols}
                       rows={res.extra.rows}
-                      rowAction={page === 'images' && res.extra.rows.some((r) => r.stored || r.capture) ? { label: 'Delete', onClick: deleteUpload } : undefined}
+                      rowAction={page === 'images' && role === 'admin' && res.extra.rows.some((r) => r.stored || r.capture) ? { label: 'Delete', onClick: deleteUpload } : undefined}
                     />
                   </div>
                 </>
@@ -1416,7 +1436,7 @@ export default function App() {
               <div className="bulk">
                 <b>{selected.size} selected</b>
                 {res.acts
-                  .filter((a) => a !== 'console' && a !== 'logs' && canAct(role, a))
+                  .filter((a) => a !== 'console' && a !== 'logs' && canAct(role, a, res))
                   .map((a) => {
                     const [l, I] = ACT[a] || [a, Activity];
                     return (
@@ -1514,7 +1534,7 @@ export default function App() {
       {menu && res && (
         <div className="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
           {(res.acts || [])
-            .filter((a) => a !== 'delete' && canAct(role, a))
+            .filter((a) => a !== 'delete' && canAct(role, a, res))
             .map((a) => {
               const [l, I] = ACT[a] || [a, Activity];
               return (
@@ -1544,7 +1564,7 @@ export default function App() {
             <Info size={14} />
             Get info
           </button>
-          {(res.acts || []).includes('delete') && canAct(role, 'delete') && (
+          {(res.acts || []).includes('delete') && canAct(role, 'delete', res) && (
             <>
               <hr />
               <button className="danger" onClick={() => act('delete')}>
@@ -1556,5 +1576,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </RoleContext.Provider>
   );
 }

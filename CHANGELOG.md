@@ -21,9 +21,6 @@ All notable changes to this project are documented here. The format follows
 - **Open on a machine goes to its page.** From Overview, the bell, search and the topology diagram a machine now
   opens on its own page, on the Events tab when it is failed, degraded or still provisioning. The right-click menu
   on the machine list gained Open.
-
-### Changed
-
 - **VM usage comes from Kairon, and only what Kairon measures (API and CLI behaviour change).** The collector looked
   for KubeVirt launcher pods and read 0% on every Machine. It now reads `status.resourceUsage`: CPU averaged since the
   VM started, host memory and disk byte totals. Guest memory %, disk and network rates, IOPS, latency, p50/p95/p99,
@@ -71,6 +68,42 @@ All notable changes to this project are documented here. The format follows
   the machine is halted. Delete dialogs say what is kept. Clone says it copies settings, not disk contents.
 - **Console self-healing "Run now" looks in every namespace** (it only looked in the server's own) and names the
   machines it could not restart. Accepted requests are no longer reported as done.
+- **DR & Velero no longer runs for real under a "dry run" label.** The page sent `dry_run: true`, the API ignored it
+  and created the Backup or Restore. The API now refuses `dry_run: true` without creating anything, and the page says
+  that its actions are real, shows whether Velero can actually store a backup, and no longer mentions failover.
+- **Per-VM "internet egress" is gone (API behaviour change).** It created a policy for KubeVirt launcher pods, so on
+  a Kairon Machine nothing changed while the console and the AI reported access allowed or blocked.
+  `PUT /vms/:ns/:name/network/internet` answers 501 (use `/egress`), `DELETE` still removes old objects, and the
+  `enable_vm_internet` / `disable_vm_internet` AI tools were removed.
+- **Failures are no longer reported as success.** Guest patch and fstrim that exit non-zero in the guest answer 502,
+  a failed Windows RDP script is shown as an error, a self-healing policy that could not be saved or a run that could
+  not list machines answers 502, and unreadable events, disks, migrations, snapshots and SSH/RDP state say so instead
+  of showing as empty or off. The KubeVirt run-strategy control and an Events tab that never fetched anything were
+  removed from the console.
+- **Network policy changes are administrator only (API behaviour change).** `PUT`/`DELETE`
+  `/vms/:ns/:name/network-policy` (and the old `/network/internet`) now need Admin, like `/egress`, which changes the
+  same thing; the `set_vm_network_policy` AI tool too.
+- **The console offers only what the signed-in role may do.** Viewers no longer get consoles, sandbox destroy, threat
+  hunts or self-healing controls; operators no longer get network access changes, snapshot restore, capture, image
+  or orphan deletion, VM screen control or Velero restore.
+- **KubeVirt wording removed** from Copilot advice, the AI and MCP instructions, a SOC detection and the Windows
+  setup plan, which pointed at CDI DataVolumes and an examples folder that does not exist.
+- **Backups show what they are.** The panel lists where the copy is stored, age, size, consistency and Kairon's
+  message (the API dropped the message and never sent a size; it now also sends `stored_on` and `consistency`). A
+  backup still being copied shows as "In progress", not as healthy, and offers neither Restore nor Run now. "Back up
+  a machine" (and a new backup schedule) is a picker with nothing preselected, and the Protection tab's success message uses the full width.
+- **More unknowns shown as unknown.** Network access no longer shows zero counts when the overview cannot be read,
+  the self-healing switch is disabled until its policy is read (and says Failed or Unknown, which is what it
+  restarts), guest commands are disabled on machines that are not running, and wide maintenance tables scroll on
+  phones. A Stop submitted from the Workflow center is confirmed first.
+- **Incidents about pods that are gone or have recovered are resolved.** A warning for a deleted pod, or a
+  FailedScheduling or Unhealthy warning for a pod that is ready now, no longer counts as open or starts an
+  investigation.
+- **The notifications panel closes when the page changes.**
+- **Empty states match what can be done:** Snapshot schedules offers no New where schedules cannot run, and the
+  Backups hint says "Use New" once.
+- **The audit trail names what was changed.** Creating a backup, snapshot and the like showed "create" as the
+  resource with no namespace; the names now come from the request (only its name and namespace fields are read).
 
 ### Removed
 

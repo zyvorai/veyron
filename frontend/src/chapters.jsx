@@ -4,6 +4,7 @@ import { api } from './api.js';
 import { Status } from './status.jsx';
 import { PageHero } from './PageHero.jsx';
 import { askText } from './Dialogs.jsx';
+import { useCanMutate, useIsAdmin } from './roles.js';
 
 function ChapterShell({ kicker, title, lede, children, onRefresh, busy }) {
   return (
@@ -202,7 +203,7 @@ export function DrPage({ showToast }) {
       setStatus(await api.veleroStatus());
     } catch (e) {
       setErr(e.message || String(e));
-      setStatus({ configured: false, error: e.message });
+      setStatus({ error: e.message });
     } finally {
       setBusy('');
     }
@@ -217,7 +218,7 @@ export function DrPage({ showToast }) {
     setErr('');
     try {
       await fn();
-      showToast?.(`${label} · done`);
+      showToast?.(`${label} requested; Velero reports its progress`);
       await load();
     } catch (e) {
       setErr(e.message || String(e));
@@ -227,13 +228,15 @@ export function DrPage({ showToast }) {
     }
   };
 
-  const configured = status?.configured !== false && !status?.error;
+  const dr = veleroView(status);
+  const canWrite = useCanMutate();
+  const admin = useIsAdmin(); // Velero restore is an administrator route
 
   return (
     <ChapterShell
       kicker="Disaster recovery"
       title="DR & Velero"
-      lede="Cluster backup and failback controls. Dry-run friendly where the API allows."
+      lede="Velero backups of Kubernetes objects. Velero does not copy disks that live on a node: use machine backups or snapshots for those."
       onRefresh={load}
       busy={busy === 'load'}
     >
@@ -241,48 +244,69 @@ export function DrPage({ showToast }) {
       <section className="apple-band-paper">
         <div className="apple-chapter">
           <div className="kicker">Status</div>
-          <h2>{!status ? 'Checking…' : status.error ? 'Status unavailable' : configured ? 'Velero reachable' : 'Not configured'}</h2>
-          <p className="mono" style={{ marginTop: 8, color: 'var(--ink-2)' }}>
-            {status?.namespace || status?.message || status?.error || 'VEYRON / Velero integration'}
-          </p>
+          <h2>{dr.headline}</h2>
+          <p className="mono" style={{ marginTop: 8, color: 'var(--ink-2)' }}>{dr.detail}</p>
           <div className="apple-shelf" style={{ marginTop: 24 }}>
             <button
               className="apple-tile"
-              disabled={!!busy}
-              onClick={() =>
+              disabled={!!busy || !dr.usable || !canWrite}
+              title={canWrite ? undefined : 'Your role can only view'}
+              onClick={async () => {
+                const namespace = await askText({
+                  title: 'Create Velero backup',
+                  message: 'Backs up the Kubernetes objects of one namespace to Velero’s storage location. This runs for real.\n\nNamespace:',
+                  defaultValue: 'default',
+                  confirmLabel: 'Back up',
+                });
+                if (!namespace) return;
                 run('Velero backup', () =>
-                  api.createVeleroBackup({
-                    name: `veyron-${Date.now().toString(36).slice(-6)}`,
-                    included_namespaces: ['default'],
-                    dry_run: true,
-                  }),
-                )
-              }
+                  api.createVeleroBackup({ name: `veyron-${Date.now().toString(36).slice(-6)}`, included_namespaces: [namespace.trim()] }),
+                );
+              }}
             >
               <Cloud size={22} />
               <b>Create Velero backup</b>
-              <p>Dry-run when the API supports it.</p>
+              <p>Objects of one namespace.</p>
             </button>
             <button
               className="apple-tile"
-              disabled={!!busy}
+              disabled={!!busy || !dr.usable || !dr.backups.length || !admin}
+              title={admin ? undefined : 'Administrator only'}
               onClick={async () => {
-                const name = await askText({ title: 'Restore from backup', message: 'Backup name to restore', confirmLabel: 'Restore' });
+                const name = await askText({
+                  title: 'Restore from Velero backup',
+                  message: `Velero recreates the objects in the backup that are missing from the cluster and skips ones that already exist. This runs for real.\n\nBackups: ${dr.backups.slice(0, 12).join(', ')}\n\nBackup to restore:`,
+                  confirmLabel: 'Restore',
+                });
                 if (!name) return;
-                run('Velero restore', () =>
-                  api.createVeleroRestore({ backup_name: name, dry_run: true }),
-                );
+                if (!dr.backups.includes(name.trim())) {
+                  setErr(`There is no Velero backup called ${name.trim()}.`);
+                  return;
+                }
+                run('Velero restore', () => api.createVeleroRestore({ backup_name: name.trim() }));
               }}
             >
               <RefreshCw size={22} />
               <b>Restore from backup</b>
-              <p>Prompt for backup name.</p>
+              <p>{dr.backups.length ? `${dr.backups.length} backup(s) listed.` : 'No backups to restore.'}</p>
             </button>
           </div>
         </div>
       </section>
     </ChapterShell>
   );
+}
+
+/** What the status answer actually says. Installed is not the same as able to store a backup. */
+export function veleroView(status) {
+  if (!status) return { headline: 'Checking…', detail: '', usable: false, backups: [] };
+  const backups = (status.backups || []).map((b) => b.name).filter(Boolean);
+  if (status.error) return { headline: 'Status unavailable', detail: status.error, usable: false, backups };
+  if (!status.velero_available) return { headline: 'Velero is not installed', detail: 'No Velero API was found in this cluster.', usable: false, backups };
+  if (!status.backups_functional) {
+    return { headline: 'Velero cannot store backups', detail: 'No backup storage location is Available, so a new backup would never finish.', usable: false, backups };
+  }
+  return { headline: 'Velero is ready', detail: `${backups.length} backup(s)`, usable: true, backups };
 }
 
 const fmtCount = (n) => (typeof n === 'number' ? n.toLocaleString() : '—');

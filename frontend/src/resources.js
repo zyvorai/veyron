@@ -102,6 +102,7 @@ export const RES_META = {
       ['Namespace', 'ns'],
     ],
     acts: ['publish', 'delete'],
+    adminActs: ['delete'],
     canCreate: true,
     extraTitle: 'DataSources',
     extraCols: [
@@ -242,7 +243,6 @@ export const RES_META = {
   backups: {
     l: 'Backups',
     empty: 'No backups yet.',
-    emptyHint: 'Use New to copy a machine’s disks now, or add a schedule above.',
     canCreate: true,
     I: Archive,
     kind: 'Backup',
@@ -254,7 +254,11 @@ export const RES_META = {
     ],
     insp: [
       ['Machine', 'target'],
-      ['Message', 'reason'],
+      ['Stored on', 'storedOn'],
+      ['Created', 'age'],
+      ['Size', 'size'],
+      ['Consistency', 'consistency'],
+      ['Status message', 'reason'],
     ],
     acts: ['run', 'restore', 'delete'],
   },
@@ -709,7 +713,7 @@ export const NAV = [
       ['storagehealth', 'Storage health', 'Usage per volume and per pool.'],
       ['orphans', null, 'Bound claims no VM references, and reclaim.'],
       ['atlas', null, 'Ceph snapshots and S3 backups via Atlas.'],
-      ['dr', 'DR & Velero', 'Failover, failback and cluster backups.'],
+      ['dr', 'DR & Velero', 'Velero backups and restores of cluster objects.'],
       ['networks', null, 'Secondary networks and CIDRs.'],
       ['cilium', 'Cilium', 'Agents, policies and recent flows.'],
       ['netpols', null, 'NetworkPolicies and Ingress routes.'],
