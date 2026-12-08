@@ -1050,6 +1050,23 @@ pub(super) async fn clone_vm_handler(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
     Json(req): Json<CloneRequest>,
+) -> axum::response::Response {
+    let subject = crate::soc::collect::AuditSubject {
+        namespace: ns.clone(),
+        name: name.clone(),
+        detail: format!("as {}", req.new_name),
+        ..Default::default()
+    };
+    let mut response = clone_vm(state, ns, name, req).await.into_response();
+    response.extensions_mut().insert(subject);
+    response
+}
+
+async fn clone_vm(
+    state: SharedState,
+    ns: String,
+    name: String,
+    req: CloneRequest,
 ) -> impl IntoResponse {
     if let Some(resp) = validate_k8s_params(&[
         ("namespace", &ns),
@@ -1836,7 +1853,18 @@ pub(super) fn vm_expose_from_api_req(ex: CreateVmExposeReq) -> Option<VmExposeCo
 pub(super) async fn create_vm_handler(
     State(state): State<SharedState>,
     Json(req): Json<CreateVmRequest>,
-) -> impl IntoResponse {
+) -> axum::response::Response {
+    let subject = crate::soc::collect::AuditSubject {
+        namespace: req.namespace.clone().unwrap_or_else(|| "default".into()),
+        name: req.name.clone(),
+        ..Default::default()
+    };
+    let mut response = create_vm(state, req).await.into_response();
+    response.extensions_mut().insert(subject);
+    response
+}
+
+async fn create_vm(state: SharedState, req: CreateVmRequest) -> impl IntoResponse {
     if let Some(resp) = validate_k8s_params(&[("name", &req.name)]) {
         return resp;
     }

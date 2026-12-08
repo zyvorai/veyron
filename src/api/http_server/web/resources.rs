@@ -294,7 +294,7 @@ pub(super) async fn recent_events_handler(
     match list_result {
         Ok(event_list) => {
             let one_hour_ago = chrono::Utc::now() - chrono::TimeDelta::hours(1);
-            let items: Vec<EventItem> = event_list
+            let mut items: Vec<EventItem> = event_list
                 .items
                 .into_iter()
                 .filter(|e| {
@@ -322,6 +322,8 @@ pub(super) async fn recent_events_handler(
                         .unwrap_or_default(),
                 })
                 .collect();
+            // Newest first. Every timestamp is UTC RFC 3339, so the text orders by time.
+            items.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/events/recent");
             ok_json(&ApiResponse::success(&items, &ctx.request_id))
         }
