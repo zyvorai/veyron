@@ -73,21 +73,28 @@ pub struct SnapshotRecord {
     /// Disk snapshots only: what the MachineSnapshot status says, see [`disk_consistency`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consistency: Option<&'static str>,
+    /// The stored object carries `spec.requireQuiesce`. Absent when not asked for, or when the
+    /// cluster's MachineSnapshot CRD is too old to keep it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_quiesce: Option<bool>,
 }
 
-/// What a MachineSnapshot's status says about consistency: `pending`, `failed`,
-/// `crash-consistent` (its message says so) or `unconfirmed`. There is no `quiesced`: Kairon
-/// records no freeze result, and a freeze that timed out ends `Succeeded` with the same status
-/// as one that worked.
-pub fn disk_consistency(phase: &str, message: &str, ready: bool) -> &'static str {
-    if phase == "Failed" {
-        "failed"
-    } else if message.contains("crash-consistent") {
-        "crash-consistent"
-    } else if ready || phase == "Succeeded" {
-        "unconfirmed"
-    } else {
-        "pending"
+/// What a MachineSnapshot's status says about consistency: `pending`, `failed`, `quiesced`,
+/// `crash-consistent` or `unconfirmed`. `recorded` is `status.consistency`; it is absent on an
+/// older Kairon or CRD, and then a finished snapshot proves nothing about the freeze.
+pub fn disk_consistency(
+    phase: &str,
+    recorded: Option<&str>,
+    message: &str,
+    ready: bool,
+) -> &'static str {
+    match (phase, recorded) {
+        ("Failed", _) => "failed",
+        (_, Some("quiesced")) => "quiesced",
+        (_, Some("crash-consistent")) => "crash-consistent",
+        _ if message.contains("crash-consistent") => "crash-consistent",
+        _ if ready || phase == "Succeeded" => "unconfirmed",
+        _ => "pending",
     }
 }
 
@@ -146,11 +153,19 @@ pub fn disk_record(s: &MachineSnapshot) -> SnapshotRecord {
     let created = s.metadata.creation_timestamp.as_ref().map(|t| t.0);
     let consistency = disk_consistency(
         &status,
+        st.and_then(|s| s.extra.get("consistency"))
+            .and_then(|v| v.as_str()),
         st.and_then(|s| s.message.as_deref()).unwrap_or_default(),
         ready,
     );
     SnapshotRecord {
         consistency: Some(consistency),
+        require_quiesce: s
+            .spec
+            .extra
+            .get("requireQuiesce")
+            .and_then(|v| v.as_bool())
+            .filter(|required| *required),
         name: s.metadata.name.clone().unwrap_or_default(),
         vm_name: s.spec.machine_name.clone(),
         namespace: s.metadata.namespace.clone().unwrap_or_default(),
@@ -321,6 +336,7 @@ pub fn checkpoint_record(cm: &ConfigMap) -> Option<SnapshotRecord> {
     let (status, ready, reason) = checkpoint_state(data);
     Some(SnapshotRecord {
         consistency: None,
+        require_quiesce: None,
         name: data.get("tag")?.clone(),
         vm_name: data.get("machine")?.clone(),
         namespace: cm.metadata.namespace.clone().unwrap_or_default(),
@@ -352,6 +368,7 @@ pub fn merge_checkpoints(
             .cloned()
             .unwrap_or_else(|| SnapshotRecord {
                 consistency: None,
+                require_quiesce: None,
                 name: l.tag.clone(),
                 vm_name: vm.to_string(),
                 namespace: ns.to_string(),
@@ -629,8 +646,9 @@ pub async fn create_snapshot(
     create_snapshot_with(c, ns, vm, name, false, None).await
 }
 
-/// [`create_snapshot`]; `quiesce` creates nothing unless a guest freeze can be requested.
-/// Kairon takes the snapshot later and may still fall back to crash-consistent.
+/// [`create_snapshot`]; `quiesce` creates nothing unless a guest freeze can be requested, and
+/// sets `spec.requireQuiesce` so that Kairon fails the snapshot rather than fall back. An older
+/// CRD drops that field (see [`SnapshotRecord::require_quiesce`]).
 ///
 /// A checkpoint is saved in its own task. With `reply_within` the record may come back
 /// `Saving` or `Unconfirmed`; without it, anything but `Ready` is an error.
@@ -654,8 +672,15 @@ pub async fn create_snapshot_with(
         .map(str::to_string)
         .unwrap_or_else(|| generated_name(vm, mech, Utc::now()));
     if mech == Mechanism::Disk {
+        let mut wanted = new_snapshot(&m, &name);
+        if quiesce {
+            wanted
+                .spec
+                .extra
+                .insert("requireQuiesce".into(), true.into());
+        }
         let created = snapshots(c, Some(ns))
-            .create(&PostParams::default(), &new_snapshot(&m, &name))
+            .create(&PostParams::default(), &wanted)
             .await
             .with_context(|| format!("creating MachineSnapshot {ns}/{name}"))?;
         return Ok(disk_record(&created));
@@ -2197,31 +2222,35 @@ mod tests {
 
     #[test]
     fn consistency_is_only_what_the_status_says() {
-        assert_eq!(disk_consistency("Pending", "", false), "pending");
+        let of = |phase, message, ready| disk_consistency(phase, None, message, ready);
+        assert_eq!(of("Pending", "", false), "pending");
+        assert_eq!(of("Freezing", "requested a freeze", false), "pending");
+        assert_eq!(of("Thawing", "waiting for the thaw", false), "pending");
+        assert_eq!(of("Failed", "crash-consistent", false), "failed");
+        let fell_back = "guest quiesce freeze did not confirm within 30s; proceeding with a crash-consistent snapshot";
+        assert_eq!(of("Freezing", fell_back, false), "crash-consistent");
+        // Without status.consistency (older Kairon) success proves nothing about the freeze.
+        let done = "all volume snapshots are ready to use";
+        assert_eq!(of("Succeeded", done, true), "unconfirmed");
+        for recorded in ["quiesced", "crash-consistent"] {
+            assert_eq!(
+                disk_consistency("Succeeded", Some(recorded), done, true),
+                recorded
+            );
+        }
         assert_eq!(
-            disk_consistency("Freezing", "requested a freeze", false),
-            "pending"
-        );
-        assert_eq!(
-            disk_consistency("Thawing", "waiting for the thaw", false),
-            "pending"
-        );
-        assert_eq!(
-            disk_consistency("Failed", "crash-consistent", false),
+            disk_consistency("Failed", Some("quiesced"), "", false),
             "failed"
         );
-        let fell_back = "guest quiesce freeze did not confirm within 30s; proceeding with a crash-consistent snapshot";
-        assert_eq!(
-            disk_consistency("Freezing", fell_back, false),
-            "crash-consistent"
-        );
-        // Kairon overwrites that message, so success proves nothing about the freeze.
-        let done = "all volume snapshots are ready to use";
-        assert_eq!(disk_consistency("Succeeded", done, true), "unconfirmed");
-        assert_eq!(
-            disk_record(&new_snapshot(&pvc_machine(), "s1")).consistency,
-            Some("pending")
-        );
+
+        let mut s = new_snapshot(&pvc_machine(), "s1");
+        assert_eq!(disk_record(&s).consistency, Some("pending"));
+        s.status = serde_json::from_value(serde_json::json!({
+            "phase": "Succeeded", "readyToUse": true, "consistency": "quiesced"
+        }))
+        .unwrap();
+        assert_eq!(disk_record(&s).consistency, Some("quiesced"));
+        assert_eq!(disk_record(&s).require_quiesce, None);
     }
 
     #[test]

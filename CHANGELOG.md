@@ -28,6 +28,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Disk snapshot listings report `quiesced` or `crash-consistent` from Kairon's `status.consistency`, and a required
+  quiesce (`quiesced-snapshot`, `app_consistent: true`) sets `spec.requireQuiesce`, so it now fails instead of
+  falling back. On an older CRD it still falls back and the reply says `require_quiesce: false`.
 - **A slow checkpoint was reported as failed.** The request timed out (a bare "HTTP 408") while the node was still
   saving. Saves and restores now run apart from the request: the create and restore routes answer within 20 seconds
   with `status` `Saving` or `Restoring`, and the list shows how it ended. The record exists from the start, a second

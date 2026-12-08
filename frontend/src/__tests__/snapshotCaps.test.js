@@ -92,6 +92,8 @@ describe('notices', () => {
     const text = quiescedMessage({ snapshot: { name: 's1' }, consistency: 'pending' });
     expect(text).toMatch(/s1 requested \(pending\)/);
     expect(text).not.toMatch(/taken|\(quiesced\)/);
+    expect(text).toMatch(/cannot require the freeze/);
+    expect(quiescedMessage({ require_quiesce: true })).toMatch(/told to fail it/);
   });
 });
 

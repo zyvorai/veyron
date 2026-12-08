@@ -40,8 +40,8 @@ pub struct CreateSnapshotRequest {
     pub vm_name: String,
     pub name: Option<String>,
     pub description: Option<String>,
-    /// Require a guest filesystem freeze request: refused when none can be made. Kairon may
-    /// still fall back to crash-consistent.
+    /// Require a guest filesystem freeze: refused when none can be requested, and Kairon fails
+    /// the snapshot if it is not confirmed (an older CRD may fall back to crash-consistent).
     #[serde(default)]
     pub app_consistent: bool,
 }

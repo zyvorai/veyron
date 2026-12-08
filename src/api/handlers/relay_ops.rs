@@ -216,8 +216,9 @@ struct QuiescedSnapshot {
 }
 
 /// Creates a MachineSnapshot only when Kairon will request a guest-agent filesystem freeze for
-/// it; Kairon's controller then freezes, snapshots and thaws. `consistency` is what the new
-/// object's status says; poll `GET /snapshots/:ns/:vm` for later values.
+/// it, with `spec.requireQuiesce`; Kairon's controller then freezes, snapshots and thaws.
+/// `consistency` is what the new object's status says; poll `GET /snapshots/:ns/:vm` for later
+/// values. `require_quiesce` is false when the cluster's CRD dropped the field.
 async fn quiesced_snapshot(
     State(state): State<SharedState>,
     auth: Option<axum::Extension<crate::api::auth_context::AuthContext>>,
@@ -247,13 +248,23 @@ async fn quiesced_snapshot(
     match made {
         Ok(rec) => Ok(Json(json!({
             "consistency": rec.consistency,
+            "require_quiesce": rec.require_quiesce.is_some(),
+            "note": quiesce_note(rec.require_quiesce.is_some()),
             "snapshot": rec,
-            "note": "Kairon takes this snapshot in the background and requests a guest filesystem freeze first. \
-                     If the freeze is not confirmed in time it continues crash-consistent, and the finished \
-                     MachineSnapshot status does not record which happened.",
         }))
         .into_response()),
         Err(e) => Err(snapshot_failure(&e)),
+    }
+}
+
+fn quiesce_note(required: bool) -> &'static str {
+    if required {
+        "Kairon takes this snapshot in the background and was told to fail it if the guest filesystems \
+         cannot be frozen. Only a final consistency of quiesced shows that they were."
+    } else {
+        "Kairon takes this snapshot in the background and requests a guest filesystem freeze first. This \
+         cluster's MachineSnapshot CRD does not support requiring it, so the snapshot may be \
+         crash-consistent. Only a final consistency of quiesced shows that it was frozen."
     }
 }
 
