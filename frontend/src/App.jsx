@@ -71,7 +71,7 @@ import { attentionItems, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
-import { BACKUP_NOTE, backupTarget, backupTargetError } from './backups.js';
+import { BACKUP_NOTE, backupTarget, backupActionBlock, backupChoices } from './backups.js';
 import { BackupSchedules } from './BackupSchedules.jsx';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
@@ -477,12 +477,16 @@ export default function App() {
   };
 
   const createBackupNow = async () => {
-    const vms = (data.vms?.rows || []).map((v) => `${v.ns}/${v.name}`);
+    const machines = data.vms?.rows || [];
+    if (!machines.length) {
+      showToast('There is no machine to back up.', true);
+      return;
+    }
     const form = await askForm({
       title: 'Back up a machine',
-      message: `${BACKUP_NOTE}${vms.length ? `\n\nMachines:\n${vms.slice(0, 12).join('\n')}` : ''}`,
+      message: BACKUP_NOTE,
       confirmLabel: 'Back up',
-      fields: [{ name: 'target', label: 'Which machine? (namespace/name)', defaultValue: vms[0] || '', validate: backupTargetError }],
+      fields: [{ name: 'target', label: 'Which machine?', options: backupChoices(machines), defaultValue: '', validate: (v) => (v ? '' : 'Choose a machine.') }],
     });
     if (!form) return;
     const { namespace, vm_name } = backupTarget(form.target);
@@ -862,6 +866,11 @@ export default function App() {
           });
           if (!ok) return;
         } else if (a === 'run') {
+          const busy = targets.find((t) => backupActionBlock('run', t));
+          if (busy) {
+            showToast(`${busy.name}: ${backupActionBlock('run', busy)}.`, true);
+            return;
+          }
           for (const t of targets) {
             const vmName = t.vm && t.vm !== '—' ? t.vm : t.name;
             await api.createBackup({ vm_name: vmName, namespace: t.ns });

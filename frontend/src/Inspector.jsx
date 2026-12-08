@@ -21,6 +21,7 @@ import { POWER_ACTIONS, vmActions } from './vmActions.js';
 import { watchDismiss } from './dismiss.js';
 import { VM_TABS, vmHash } from './routes.js';
 import { canRestore } from './snapshotCaps.js';
+import { backupActionBlock } from './backups.js';
 import { confirmDestroy } from './destructive.js';
 import { askConfirm } from './Dialogs.jsx';
 
@@ -519,6 +520,7 @@ export function ActionBar({ res, row, role, onAct, shown }) {
   const actState = (a) => {
     const st = vmAct?.[a];
     if (st) return st;
+    if (res.kind === 'Backup' && backupActionBlock(a, row)) return { enabled: false, why: backupActionBlock(a, row) };
     if (res.kind === 'Snapshot' && a === 'restore' && !canRestore(row)) {
       return { enabled: false, why: 'Only a Ready snapshot can be restored' };
     }

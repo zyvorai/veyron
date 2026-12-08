@@ -20,6 +20,7 @@ export function normalizeField(f, i = 0) {
     placeholder: f.placeholder || '',
     validate: typeof f.validate === 'function' ? f.validate : null,
     required: f.required !== false,
+    options: Array.isArray(f.options) ? f.options : null,
   };
 }
 

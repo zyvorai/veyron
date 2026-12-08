@@ -14,3 +14,18 @@ export function backupTargetError(text) {
   const { namespace, vm_name } = backupTarget(text);
   return validMachineName(namespace) && validMachineName(vm_name) ? '' : 'Enter a machine as namespace/name.';
 }
+
+const IN_FLIGHT = /^(pending|running|in progress)$/i;
+
+/** Why "restore" or "run now" cannot work on this backup yet; '' when it can. */
+export function backupActionBlock(action, row) {
+  const status = row?.status || '';
+  if (action === 'run' && IN_FLIGHT.test(status)) return 'This backup is still being taken';
+  if (action === 'restore' && !/^(ready|succeeded|completed)$/i.test(status)) return 'Only a finished backup can be restored';
+  return '';
+}
+
+/** Choices for the "back up a machine" picker. Nothing is chosen for the person. */
+export function backupChoices(machines) {
+  return [{ value: '', label: 'Choose a machine…' }, ...machines.map((v) => ({ value: `${v.ns}/${v.name}`, label: `${v.ns}/${v.name}` }))];
+}

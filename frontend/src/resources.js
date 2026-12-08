@@ -255,7 +255,11 @@ export const RES_META = {
     ],
     insp: [
       ['Machine', 'target'],
-      ['Message', 'reason'],
+      ['Stored on', 'storedOn'],
+      ['Created', 'age'],
+      ['Size', 'size'],
+      ['Consistency', 'consistency'],
+      ['Status message', 'reason'],
     ],
     acts: ['run', 'restore', 'delete'],
   },

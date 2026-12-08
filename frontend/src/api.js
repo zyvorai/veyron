@@ -454,8 +454,11 @@ export function mapBackup(raw, i) {
     target: raw.target || raw.location || raw.bucket || vm,
     items: raw.items ?? raw.item_count ?? '—',
     size: raw.size || (raw.size_bytes != null ? `${Math.round(raw.size_bytes / 1024 / 1024)} Mi` : '—'),
+    storedOn: raw.stored_on || '—',
+    consistency: raw.consistency || '—',
     age: relTime(raw.created_at || raw.last_run || '—'),
-    status: raw.status || 'Unknown',
+    // A backup still being copied is not a healthy one, whatever colour "Running" has for machines.
+    status: raw.status === 'Running' ? 'In progress' : raw.status || 'Unknown',
     reason: raw.message || '',
     sched: raw.schedule || '—',
     ret: raw.retention || '—',

@@ -28,7 +28,7 @@ function DialogView({ dialog, manager }) {
   useEffect(() => {
     const prev = document.activeElement;
     const box = boxRef.current;
-    const first = box?.querySelector('input, textarea');
+    const first = box?.querySelector('input, textarea, select');
     const target = first || (spec.danger ? cancelRef.current : okRef.current);
     target?.focus();
     if (first?.select) first.select();
@@ -87,19 +87,33 @@ function DialogView({ dialog, manager }) {
           {fields.map((f) => (
             <label key={f.name} className="dlg-field">
               {f.label && <span>{f.label}</span>}
-              <input
-                data-field={f.name}
-                type={f.type}
-                value={values[f.name]}
-                placeholder={f.placeholder}
-                autoComplete={f.type === 'password' ? 'new-password' : 'off'}
-                aria-invalid={errors[f.name] ? 'true' : undefined}
-                aria-label={f.label ? undefined : spec.title || 'Value'}
-                onChange={(e) => {
-                  setValues((v) => ({ ...v, [f.name]: e.target.value }));
-                  if (errors[f.name]) setErrors((x) => ({ ...x, [f.name]: undefined }));
-                }}
-              />
+              {f.options ? (
+                <select
+                  data-field={f.name}
+                  value={values[f.name]}
+                  aria-invalid={errors[f.name] ? 'true' : undefined}
+                  onChange={(e) => {
+                    setValues((v) => ({ ...v, [f.name]: e.target.value }));
+                    if (errors[f.name]) setErrors((x) => ({ ...x, [f.name]: undefined }));
+                  }}
+                >
+                  {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              ) : (
+                <input
+                  data-field={f.name}
+                  type={f.type}
+                  value={values[f.name]}
+                  placeholder={f.placeholder}
+                  autoComplete={f.type === 'password' ? 'new-password' : 'off'}
+                  aria-invalid={errors[f.name] ? 'true' : undefined}
+                  aria-label={f.label ? undefined : spec.title || 'Value'}
+                  onChange={(e) => {
+                    setValues((v) => ({ ...v, [f.name]: e.target.value }));
+                    if (errors[f.name]) setErrors((x) => ({ ...x, [f.name]: undefined }));
+                  }}
+                />
+              )}
               {errors[f.name] && <small className="dlg-err" role="alert">{errors[f.name]}</small>}
             </label>
           ))}
