@@ -65,6 +65,12 @@ All notable changes to this project are documented here. The format follows
 - A failed machine list on the SLO routes returns `502` with the reason instead of looking like an empty cluster.
 - Leftover KubeVirt/virtctl wording in the console, API responses, CLI and TUI; the endpoint catalogue no longer
   lists guest freeze/soft-reboot or MigrationPolicy routes that the server does not have.
+- **Destructive actions ask first and say what happens.** Stop and restart, cordon and uncordon, ending maintenance,
+  applying a rebalance, sandbox undo and keep-one, and a lifecycle that deletes a machine are now confirmed. Backup
+  restore says that it replaces the machine's disks (and so its FluxVM checkpoints) and is refused up front unless
+  the machine is halted. Delete dialogs say what is kept. Clone says it copies settings, not disk contents.
+- **Console self-healing "Run now" looks in every namespace** (it only looked in the server's own) and names the
+  machines it could not restart. Accepted requests are no longer reported as done.
 
 ### Removed
 

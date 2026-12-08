@@ -325,7 +325,7 @@ function VmOps({ row, onDone }) {
             className="btn sm secondary"
             disabled={!!busy}
             onClick={async () => {
-              if (!(await askConfirm({ title: 'Please confirm', message: `Patch OS packages inside ${name}?`, confirmLabel: 'Patch' }))) return;
+              if (!(await askConfirm({ title: `Patch ${name}?`, message: `Takes a snapshot of ${name} first, then upgrades every package inside the guest. Services in it may restart. Nothing is patched if the snapshot fails.`, confirmLabel: 'Patch' }))) return;
               run('Guest patch', () => api.guestPatch(ns, name, { snapshot_first: true }));
             }}
           >
@@ -369,7 +369,7 @@ function VmOps({ row, onDone }) {
           disabled={!!busy}
           onClick={async () => {
             const s = parseInt(sockets, 10);
-            if (!(await askConfirm({ title: 'Please confirm', message: `Hotplug ${name} to ${s || '?'} sockets / ${memory}?`, confirmLabel: 'Hotplug' }))) return;
+            if (!(await askConfirm({ title: `Hot-plug ${name}?`, message: `Change the running machine ${name} to ${s || '?'} sockets and ${memory} of memory?`, confirmLabel: 'Hot-plug' }))) return;
             run('Hotplug', () =>
               api.hotplugVm(ns, name, {
                 sockets: Number.isFinite(s) ? s : undefined,

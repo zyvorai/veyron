@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { McpServersBox } from './McpServersBox.jsx';
 import { Copy, Plus, Trash2, Play, Sparkles, Shield, TerminalSquare, Cpu, Search, GitBranch, Undo2 } from 'lucide-react';
 import { api, relTime } from './api.js';
+import { askConfirm } from './Dialogs.jsx';
 import { confirmDestroy, deletePrompt } from './destructive.js';
 import { Shell, Specs, Band, Note, DataTable, useSources, run, titleCase } from './insights.jsx';
 import { ProposalCard } from './ProposalCard.jsx';
@@ -709,6 +710,7 @@ export function SandboxesPage({ user, showToast }) {
                 className="btn sm secondary"
                 disabled={!lab.checkpoints.length}
                 onClick={async () => {
+                  if (!(await askConfirm({ title: `Undo the last command in ${sel}?`, message: 'The sandbox goes back to the state it was in before that command. Everything it changed since is lost.', confirmLabel: 'Undo', danger: true }))) return;
                   if (await run(showToast, () => api.sandboxUndo(sel), 'Restored the state before the last command')) {
                     loadLab(sel);
                   }
@@ -721,6 +723,7 @@ export function SandboxesPage({ user, showToast }) {
                   type="button"
                   className="btn sm primary"
                   onClick={async () => {
+                    if (!(await askConfirm({ title: `Keep only ${sel}?`, message: 'Every other copy forked alongside it is deleted with everything in it. This cannot be undone.', confirmLabel: 'Delete the others', danger: true }))) return;
                     if (await run(showToast, () => api.sandboxPick(sel, sel), `Kept ${sel}; the other copies were deleted`)) {
                       s.reload();
                     }
