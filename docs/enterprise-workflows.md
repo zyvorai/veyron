@@ -102,7 +102,7 @@ permissions for reconciliation. `gpu_quota` defaults to
 zero. Existing tenant quotas must include `requests.nvidia.com/gpu` and the selected
 backend's count key before creates proceed.
 
-Admission reads the namespace label `veyron.io/tenant`, quota, VM inventory and
+Admission runs on creates and clones made through Veyron. It reads the namespace label `veyron.io/tenant`, quota, VM inventory and
 pending ledger. It reserves capacity with ConfigMap resourceVersion CAS, so API
 replicas cannot simultaneously reserve the same remaining budget. Reservations
 are retained after a failed/ambiguous create; they are removed only when a later

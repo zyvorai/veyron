@@ -1342,9 +1342,11 @@ export function quotaVmCount(raw) {
 export function mapQuota(raw, i) {
   const pair = (used, limit) => (limit ? `${used || '0'} / ${limit}` : '—');
   return {
-    id: `${raw.namespace || ''}/${raw.name || i}`,
+    id: `${raw.source || 'ResourceQuota'}/${raw.namespace || ''}/${raw.name || i}`,
     name: raw.name || `quota-${i}`,
     ns: raw.namespace || '—',
+    source: raw.source || 'ResourceQuota',
+    enforcement: raw.enforcement || '—',
     cpu: pair(raw.cpu_used, raw.cpu_limit),
     memory: pair(raw.memory_used, raw.memory_limit),
     vms: raw.vm_limit != null ? `${quotaVmCount(raw)} / ${raw.vm_limit}` : '—',

@@ -80,11 +80,11 @@ export function QuotaEditor({ row, onDone }) {
       {row.usageSource === 'kubernetes+machines' && (
         <small className="yaml-hint">CPU, memory and GPU usage is summed from this project&apos;s Machines (Kubernetes only counts pods).</small>
       )}
-      {!row.tenant && !row.noQuota && (
-        <small className="yaml-hint">
-          Outside Veyron tenants only the VM count is enforced by Kubernetes; CPU and memory limits on Machines are enforced by Veyron admission in tenant projects.
-        </small>
-      )}
+      <small className="yaml-hint">
+        {row.tenant
+          ? 'CPU and memory are checked when a VM is created or cloned through Veyron. kubectl, the Kairon dashboard and later resizes are not checked; a Kairon MachineQuota covers those.'
+          : 'This is not a Veyron tenant: Kubernetes enforces the VM count only. Nothing enforces these CPU and memory limits on VMs; use a Kairon MachineQuota for that.'}
+      </small>
       {FIELDS.map((f) => (
         <div className="frow" key={f.id}>
           <label htmlFor={`q-${f.id}`}>{f.label}</label>

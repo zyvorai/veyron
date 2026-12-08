@@ -36,10 +36,60 @@ pub struct QuotaResponse {
     /// Where cpu/memory usage comes from.
     #[serde(default)]
     pub usage_source: String,
+    /// `ResourceQuota` (editable here) or Kairon's `MachineQuota` (shown only).
+    #[serde(default)]
+    pub source: String,
+    /// What actually stops a Machine from exceeding these limits.
+    #[serde(default)]
+    pub enforcement: String,
 }
 
-/// CPU/memory limits on Kairon Machines are enforced by Veyron's tenant admission,
-/// not by Kubernetes; say so instead of implying a hard guarantee elsewhere.
+/// Machines are not pods: Kubernetes enforces only the object count of a ResourceQuota on them. CPU and memory
+/// are checked by Veyron's tenant admission, which runs on creates and clones made through Veyron.
+pub fn enforcement_of(
+    hard: &std::collections::BTreeMap<String, String>,
+    tenant: bool,
+) -> &'static str {
+    let count = hard.contains_key("count/machines.kairon.zyvor.dev");
+    match (tenant, count) {
+        (true, true) => {
+            "VM count by Kubernetes; CPU and memory only on creates and clones through Veyron"
+        }
+        (true, false) => "CPU and memory only on creates and clones through Veyron",
+        (false, true) => "VM count only; CPU and memory are not enforced on VMs",
+        (false, false) => "Not enforced on VMs",
+    }
+}
+
+/// A Kairon `MachineQuota`, which kairon-controller applies to every client when it schedules a Machine.
+#[cfg(feature = "web")]
+fn machine_quota_row(q: &crate::kairon::MachineQuota) -> QuotaResponse {
+    let text = |v: Option<&serde_json::Value>| match v {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let spec = |k: &str| text(q.spec.fields.get(k));
+    let used = |k: &str| text(q.status.as_ref().and_then(|s| s.extra.get(k)));
+    let or_zero = |v: String| if v.is_empty() { "0".to_string() } else { v };
+    QuotaResponse {
+        name: q.metadata.name.clone().unwrap_or_default(),
+        namespace: q.metadata.namespace.clone().unwrap_or_default(),
+        cpu_limit: spec("maxTotalCpu"),
+        cpu_used: or_zero(used("usedTotalCpuCores")),
+        memory_limit: spec("maxTotalMemory"),
+        memory_used: format!("{}Mi", or_zero(used("usedTotalMemoryMiB"))),
+        vm_limit: spec("maxMachines").parse().ok(),
+        vm_count: used("usedMachines").parse().unwrap_or(0),
+        hard: Default::default(),
+        used: Default::default(),
+        tenant_managed: false,
+        usage_source: "kairon".to_string(),
+        source: "MachineQuota".to_string(),
+        enforcement: "Kairon, when it schedules a Machine (any client)".to_string(),
+    }
+}
+
 pub fn vm_limit_of(hard: &std::collections::BTreeMap<String, String>) -> Option<u32> {
     [
         "count/machines.kairon.zyvor.dev",
@@ -104,16 +154,30 @@ async fn list_quotas(
         None => kube::api::Api::namespaced(client.clone(), &s.namespace),
     };
     let quotas = match api.list(&kube::api::ListParams::default()).await {
-        Ok(list) => list,
-        Err(_) => return Json(vec![]),
+        Ok(list) => list.items,
+        Err(_) => Vec::new(),
     };
+    let machine_quotas: kube::api::Api<crate::kairon::MachineQuota> =
+        match query.namespace.as_deref() {
+            Some("all") => kube::api::Api::all(client.clone()),
+            Some(ns) => kube::api::Api::namespaced(client.clone(), ns),
+            None => kube::api::Api::namespaced(client.clone(), &s.namespace),
+        };
+    let machine_quotas = machine_quotas
+        .list(&kube::api::ListParams::default())
+        .await
+        .map(|l| l.items)
+        .unwrap_or_else(|e| {
+            log::warn!("MachineQuotas not listed: {e}");
+            Vec::new()
+        });
 
     // Per-namespace VM count (backend-aware: Machines on Kairon, VirtualMachines on KubeVirt)
     // and Machine-derived usage, fetched once per namespace.
     let mut vm_counts: BTreeMap<String, u32> = BTreeMap::new();
     let mut machine_use: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let mut tenant: BTreeMap<String, bool> = BTreeMap::new();
-    for q in &quotas.items {
+    for q in &quotas {
         let Some(ns) = q.metadata.namespace.as_deref() else {
             continue;
         };
@@ -148,8 +212,7 @@ async fn list_quotas(
             .unwrap_or_default()
     };
 
-    let results: Vec<QuotaResponse> = quotas
-        .items
+    let mut results: Vec<QuotaResponse> = quotas
         .iter()
         .map(|q| {
             let ns = q.metadata.namespace.clone().unwrap_or_default();
@@ -178,12 +241,16 @@ async fn list_quotas(
                 memory_used: first_of(&used, &["limits.memory", "memory", "requests.memory"]),
                 tenant_managed: tenant.get(&ns).copied().unwrap_or(false),
                 usage_source: source.to_string(),
+                source: "ResourceQuota".to_string(),
+                enforcement: enforcement_of(&hard, tenant.get(&ns).copied().unwrap_or(false))
+                    .to_string(),
                 namespace: ns,
                 hard,
                 used,
             }
         })
         .collect();
+    results.extend(machine_quotas.iter().map(machine_quota_row));
 
     Json(results)
 }
@@ -192,6 +259,37 @@ async fn list_quotas(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn only_the_vm_count_is_enforced_outside_tenants() {
+        let hard = m(&[
+            ("count/machines.kairon.zyvor.dev", "3"),
+            ("limits.cpu", "4"),
+        ]);
+        assert!(enforcement_of(&hard, false).starts_with("VM count only"));
+        assert_eq!(
+            enforcement_of(&m(&[("limits.cpu", "4")]), false),
+            "Not enforced on VMs"
+        );
+        assert!(enforcement_of(&hard, true).contains("through Veyron"));
+    }
+
+    #[cfg(feature = "web")]
+    #[test]
+    fn machine_quotas_show_their_limits_and_usage() {
+        let q: crate::kairon::MachineQuota = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "MachineQuota",
+            "metadata": {"name": "team", "namespace": "d"},
+            "spec": {"maxMachines": 5, "maxTotalCpu": "8", "maxTotalMemory": "16Gi"},
+            "status": {"usedMachines": 2, "usedTotalCpuCores": 3, "usedTotalMemoryMiB": 2048}
+        }))
+        .unwrap();
+        let r = machine_quota_row(&q);
+        assert_eq!((r.vm_count, r.vm_limit), (2, Some(5)));
+        assert_eq!((r.cpu_used.as_str(), r.cpu_limit.as_str()), ("3", "8"));
+        assert_eq!(r.memory_used, "2048Mi");
+        assert_eq!(r.source, "MachineQuota");
+    }
 
     fn m(p: &[(&str, &str)]) -> BTreeMap<String, String> {
         p.iter()
