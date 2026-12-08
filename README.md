@@ -86,7 +86,8 @@ To be fair about it: **per-VM memory is the same** (both run the same QEMU), and
 
 Every VM sits behind a kernel-verified eBPF program on its own interface: FluxVM's VM edge, declared on
 the Kairon `Machine`. Policy changes are map writes (about 100-120 ms p50, never an allow-all window).
-Drops come with a reason, and connections survive live migration.
+Drops come with a reason. Connection tracking is designed to move with a live-migrated VM; live migration with the
+eBPF edge has not been run.
 [Network at kernel speed →](docs/ebpf.md)
 
 ## See it
@@ -129,13 +130,21 @@ An operator that asks first: it reads your cluster with your permissions, invest
 
 - **Use it from any agent.** Point Claude, Cursor or your own agent at `https://<node-ip>:30151/mcp` with an API key. Tools are filtered by role, and tools from your other MCP servers can be added too. [Setup](docs/ai.md#mcp-server)
 - **Nothing changes by itself.** Change tools draft proposals with the exact API calls, the role required and whether they can be undone. Approval runs them through the normal API and audit trail. [Safety model](docs/ai.md#safety-model)
-- **Sandboxes and models in your cluster.** Agents run code in disposable VMs with no network by default, and one click serves llama.cpp or vLLM so nothing leaves your network. [Sandboxes](docs/ai.md#agent-sandboxes) · [Models](docs/ai.md#running-a-model-in-the-cluster)
+- **Sandboxes and models in your cluster.** Agents run code in disposable VMs with no network by default, and one click serves llama.cpp or vLLM so nothing leaves your network. [Sandboxes](docs/ai.md#agent-sandboxes) · [Models](docs/ai.md#running-a-model-in-the-cluster) · Sandboxes do not work on a default install ([known issues](#known-issues))
 
 ---
 
 ## Quickstart
 
-Today there is nothing of Veyron to download anonymously: no GitHub release, and the container image is private. You build it from source.
+Release binaries for `v0.6.1` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.6.1). The container image is not public, so running Veyron in a cluster means building the image yourself unless you have registry access. `main` has fixes that `v0.6.1` does not ([CHANGELOG](CHANGELOG.md), Unreleased).
+
+**One bare server:** the [installer](docs/install.md) sets up k3s, FluxVM, Kairon and Veyron. Its default image is the private one, so without access run it with `--build-from-source`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install.sh | sudo bash -s -- --build-from-source
+```
+
+The rest of this section is for an existing cluster.
 
 ### Prerequisites
 
@@ -149,18 +158,26 @@ git clone https://github.com/zyvorai/veyron.git && cd veyron
 It installs the C toolchain, `pkg-config`, OpenSSL headers, `rsync`, SSH, Rust, Node 22, Helm and kubectl; tools that are already new enough are left alone, and downloads are checked against their published SHA-256. It does not create a Kubernetes cluster or install FluxVM or Kairon, and GuestKit is still cloned as shown below. Installing more than one Zyvor product? See [Install the whole stack](https://github.com/zyvorai/zyvor-kairon/blob/main/docs/guides/install-the-stack.md).
 
 - A Kubernetes cluster (k3s works well) whose VM hosts are Linux with `/dev/kvm`.
-- [FluxVM](https://github.com/zyvorai/zyvor-fluxvm) on each VM host. It has no Linux release today, so it is also built from source ([FluxVM quickstart](https://github.com/zyvorai/zyvor-fluxvm#quickstart)).
-- [Kairon](https://github.com/zyvorai/zyvor-kairon) in the cluster, serving `v1beta1` CRDs (the public Helm chart `oci://ghcr.io/zyvorai/charts/kairon` `0.10.6` does), plus an image cache on every VM host that UID 65532 can write. Commands: [Getting started, step 1](docs/getting-started.md#1-install-kairon); settings: [docs/deploy.md](docs/deploy.md#kairon-settings).
+- [FluxVM](https://github.com/zyvorai/zyvor-fluxvm) on each VM host. It has Linux releases and can also be built from source ([FluxVM quickstart](https://github.com/zyvorai/zyvor-fluxvm#quickstart)).
+- [Kairon](https://github.com/zyvorai/zyvor-kairon) in the cluster, serving `v1beta1` CRDs (the public Helm chart `oci://ghcr.io/zyvorai/charts/kairon` `0.10.11` does), plus an image cache on every VM host that UID 65532 can write. Commands: [Getting started, step 1](docs/getting-started.md#1-install-kairon); settings: [docs/deploy.md](docs/deploy.md#kairon-settings).
 - To build: `git`, a C toolchain, `pkg-config` and OpenSSL headers (Debian/Ubuntu: `sudo apt-get install -y git curl build-essential pkg-config libssl-dev`). A local binary also needs Rust 1.85 or newer from [rustup](https://rustup.rs) and Node 22 (Ubuntu 24.04's own `nodejs` package is older).
 - For the in-cluster route: `kubectl`, SSH and `rsync` access to one node with `sudo`, and **about 12 GB of RAM plus swap on that node. The image build takes about an hour on 4 vCPUs**; a 6 GB node without swap ran out of memory.
 
-### Option 1: build the binary
+### Option 1: the binary
 
-Veyron `0.6.0` is the version in `Cargo.toml`. As of 2026-12-02 the repository has no tags and no GitHub releases, so the
-release-binary download URLs return 404; the `Release` workflow (`.github/workflows/release.yml`) builds the four binaries and an SBOM when a `v*` tag is pushed.
-Until a release is published again, build the binary yourself. The build needs Rust 1.85 or newer, Node 22 for the console it embeds, and a checkout of
-[GuestKit](https://github.com/zyvorai/zyvor-guestkit) at `./guestkit` (a path dependency in `Cargo.toml`). CI builds against the commit pinned as
-`GUESTKIT_REF` in `.github/workflows/ci.yml`; GuestKit `main` (v1.3.1, which includes the image-audit telecom scope) also builds:
+Download and check a release binary (also `linux-arm64`, `darwin-amd64`, `darwin-arm64`; signature checks: [docs/deploy.md](docs/deploy.md#release-binaries)):
+
+```bash
+V=v0.6.1; A=linux-amd64
+curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/veyron-$A
+curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS
+grep " veyron-$A\$" SHA256SUMS | sha256sum -c -        # macOS: shasum -a 256 -c -
+sudo install -m 0755 veyron-$A /usr/local/bin/veyron
+```
+
+Or build from source. This needs Rust 1.85 or newer, Node 22 for the embedded console, and a checkout of
+[GuestKit](https://github.com/zyvorai/zyvor-guestkit) at `./guestkit` (a path dependency in `Cargo.toml`), at the commit pinned as
+`GUESTKIT_REF` in `.github/workflows/ci.yml`:
 
 ```bash
 git clone https://github.com/zyvorai/veyron.git && cd veyron
@@ -168,10 +185,7 @@ git clone https://github.com/zyvorai/zyvor-guestkit guestkit
 (cd guestkit && git fetch origin 7736c26de254e81576503ff1d71530206716b4ae && git checkout 7736c26de254e81576503ff1d71530206716b4ae)   # GUESTKIT_REF in .github/workflows/ci.yml
 (cd frontend && npm ci && npm run build)                                 # the binary embeds frontend/dist
 RUST_MIN_STACK=8388608 cargo build --release --bin veyron               # target/release/veyron
-target/release/veyron --version                                          # veyron 0.6.0
 ```
-
-If a release is published later, verify `SHA256SUMS` (and its cosign bundle) before running anything; see [docs/deploy.md](docs/deploy.md#release-binaries).
 
 The binary reads your kubeconfig (`KUBECONFIG`, `--namespace`/`VEYRON_NAMESPACE`). To run the API and console from it
 on a workstation or VM (the same server the in-cluster Deployment runs, `veyron api-serve`):
@@ -180,18 +194,16 @@ on a workstation or VM (the same server the in-cluster Deployment runs, `veyron 
 export VEYRON_API_KEY="$(openssl rand -hex 24)"          # required, or every request answers 503
 export VEYRON_JWT_SECRET="$(openssl rand -hex 32)" VEYRON_JWT_ISSUER=veyron   # needed for console sign-in
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -keyout tls.key -out tls.crt   # self-signed, for a first try
-target/release/veyron api-serve --host 127.0.0.1 --port 5151 --tls --tls-cert tls.crt --tls-key tls.key
+# from a source build, use target/release/veyron in place of veyron
+veyron api-serve --host 127.0.0.1 --port 5151 --tls --tls-cert tls.crt --tls-key tls.key
 # console: https://127.0.0.1:5151/console   user admin, password = $VEYRON_API_KEY (omit --tls only behind a TLS-terminating proxy)
 ```
 
 ### Option 2: run it in the cluster
 
-The container images `ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0` and `:0.6.0` (also tagged `latest`, currently 0.6.0) are published and cosign-signed
-(checked 2026-12-02 in the GHCR package's version list), but the `veyron` GHCR package is **private**, so pulling needs `docker login ghcr.io` with a token that
-has `read:packages` (and, in Kubernetes, an `imagePullSecret`; set `imagePullSecrets` in the Helm values). `0.4.0` was never published as an image. The Helm
-chart's default tag is `latest`; pin `image.tag` for reproducible installs (the older 2026-10-04 pre-Kairon images are the `0.3.x` tags). To deploy without a
-registry, build from source (this builds the image on the node). The script copies GuestKit from a sibling `../guestkit` checkout (or `GUESTKIT_SRC`) into the build
-context and stops if it is missing:
+`ghcr.io/zyvorai/veyron` is not anonymously pullable. With access, use an `imagePullSecret` and pin `image.tag`
+([docs/deploy.md](docs/deploy.md#container-image)). Without it, build the image on the node. The script copies GuestKit from a
+sibling `../guestkit` checkout (or `GUESTKIT_SRC`) and stops if it is missing:
 
 ```bash
 git clone https://github.com/zyvorai/veyron.git && git clone https://github.com/zyvorai/zyvor-guestkit guestkit   # GuestKit as a sibling of veyron/
@@ -216,6 +228,7 @@ curl -sk -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \
   -d '{"name":"demo","template":"ubuntu-24.04","cpus":2,"memory":"4Gi"}'
 ```
 
+This request sets no login. Veyron sets no password, so add your SSH key through `cloud_init` if you need to sign in.
 First success is the new `demo` VM reaching `Running` in the console. If it stops in `Error`, check the image cache and its ownership.
 
 ### Uninstall
@@ -233,7 +246,7 @@ The script also leaves the built images and a source copy in `~/.deployment/veyr
 
 ### Limits
 
-- No release binaries, no public container image.
+- No public container image.
 - Consoles, guest exec, logs and VM-state snapshots need the kairon-node relay Secret ([Getting started](docs/getting-started.md#2-deploy-veyron)).
 - Multi-node live migration has not been run on a hardware matrix; see [Maturity](#maturity).
 
@@ -243,10 +256,34 @@ Helm, plain manifests, the production checklist and the standalone client tarbal
 
 ## Maturity
 
+### Tested in December 2026
+
+One node (k3s, Ubuntu 26.04, KVM), running `main`. It is not a production or multi-node certification, and some of
+it is newer than `v0.6.1`.
+
+| Status | What |
+|---|---|
+| **Works** | Create a machine · VNC console · restart, including a slow stop · pause and unpause · clone · delete · save a checkpoint · network access page and reachability check · compliance and security findings · audit trail · health · GitOps manifest preview |
+| **Experimental** | Incremental S3 backups and agent sessions (experimental in Kairon) |
+| **Not yet covered** | Checkpoint restore · live migration · multi-node and HA · backups · CSI disk snapshots · fleet operations · image store · AI assistant and model serving · guest filesystem freeze · packet capture download · SSH and RDP exposure · user roles and SSO · GPU · DR · live fork · backends other than QEMU |
+
+"Not yet covered" means this test did not exercise it. The table below is the project's overall status.
+
+### Known issues
+
+| Issue | State |
+|---|---|
+| Agent sandboxes (Firecracker) fail on a default install: no guest kernel is present | Open |
+| A slow create is cancelled | Fixed on main in FluxVM ([#1082](https://github.com/zyvorai/zyvor-fluxvm/pull/1082)) and Kairon ([#440](https://github.com/zyvorai/zyvor-kairon/pull/440)); not yet re-tested on a host |
+| Power actions can take tens of seconds | One cause fixed on Kairon main ([#439](https://github.com/zyvorai/zyvor-kairon/pull/439)); not yet re-tested on a host |
+| Memory use is under-reported after a checkpoint restore | Open |
+
+### Overall status
+
 | Area | Status |
 |---|---|
 | VM lifecycle, templates, browser console | Stable |
-| Snapshots, clones, backups, Velero | Stable |
+| Snapshots, clones, backups, Velero | Stable; Kairon's incremental S3 backups are experimental |
 | Day-2 operations (hotplug, bulk, guest patching, self-healing) | Stable |
 | API keys, roles, local accounts | Stable |
 | OIDC SSO | Bearer tokens on the API; no SSO button in the console yet (it signs in with local accounts or API keys) |
@@ -256,7 +293,7 @@ Helm, plain manifests, the production checklist and the standalone client tarbal
 | Kairon engine | The only VM engine. KubeVirt and CDI support has been removed |
 | VM import (h2kvm → Kairon) | Stable (verified live, 2026-10-07) |
 | Multi-node live migration on Kairon | API done; hardware matrix needs a second node |
-| Release artifacts | No GitHub release or tag is published right now (the `Release` workflow builds four binaries, `SHA256SUMS` with a cosign bundle and an SBOM on a `v*` tag); macOS binaries would not be Developer ID signed; container images `0.4.1`, `0.5.0`, `0.6.0` on a private GHCR package, see [docs/deploy.md](docs/deploy.md#container-image) |
+| Release artifacts | `v0.6.1`: four binaries, `SHA256SUMS` with a cosign bundle, SBOM. macOS binaries are not Developer ID signed. The container image is private ([docs/deploy.md](docs/deploy.md#container-image)) |
 
 ---
 
@@ -265,6 +302,8 @@ Helm, plain manifests, the production checklist and the standalone client tarbal
 | Goal | Document |
 |---|---|
 | Getting started | [docs/getting-started.md](docs/getting-started.md) |
+| One-command install on a bare server | [docs/install.md](docs/install.md) |
+| Operations · troubleshooting · reference | [docs/operations.md](docs/operations.md) · [docs/troubleshooting.md](docs/troubleshooting.md) · [docs/reference.md](docs/reference.md) |
 | Architecture | [docs/architecture.md](docs/architecture.md) |
 | Deploy and production checklist | [docs/deploy.md](docs/deploy.md) |
 | API, roles and keys | [docs/api.md](docs/api.md) |

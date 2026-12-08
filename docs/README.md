@@ -3,12 +3,16 @@
 # Veyron documentation
 
 Veyron is the command center for virtual machines on Kubernetes: a web console, an HTTPS API and
-a CLI in one Rust binary, driving [Kairon](https://github.com/zyvorai/kairon) `Machine`s through the
+a CLI in one Rust binary, driving [Kairon](https://github.com/zyvorai/zyvor-kairon) `Machine`s through the
 Kubernetes API.
 
 | Goal | Guide |
 |---|---|
+| Install on one bare server with one command | [install.md](install.md) |
 | Install and create a first VM | [getting-started.md](getting-started.md) |
+| Day-to-day operations | [operations.md](operations.md) |
+| When something fails | [troubleshooting.md](troubleshooting.md) |
+| Reference | [reference.md](reference.md) |
 | Run Veyron, Kairon and FluxVM together on one Apple Silicon Mac | [macos-server.md](macos-server.md) |
 | How the pieces fit | [architecture.md](architecture.md) |
 | Deploy to a cluster, Helm, client tarball, trial builds | [deploy.md](deploy.md) |
@@ -25,7 +29,7 @@ Kubernetes API.
 | Kairon and FluxVM operations: relay routes, per-VM network access, lifecycle, fleet objects | [kairon-ops.md](kairon-ops.md) |
 | Live-fork a running VM; agent sandboxes | [fork.md](fork.md) |
 | Durable power operations, tenant quotas, namespace authorization | [enterprise-workflows.md](enterprise-workflows.md) |
-| Release binaries, checksums, the missing container image | [deploy.md § Release binaries](deploy.md#release-binaries) · [deploy.md § Container image](deploy.md#container-image) |
+| Release binaries, checksums, the private container image | [deploy.md § Release binaries](deploy.md#release-binaries) · [deploy.md § Container image](deploy.md#container-image) |
 | What changed in each release | [../CHANGELOG.md](../CHANGELOG.md) |
 | Security operations (detections, SIEM export) | [soc.md](soc.md) |
 | AI assistant, MCP, proposals, sandboxes, in-cluster models | [ai.md](ai.md) |
@@ -34,4 +38,4 @@ Kubernetes API.
 | Prometheus, Atlas, Netra, Paqtra, Copilot and more | [integrations.md](integrations.md) |
 
 **Status.** Kairon is Veyron's only VM engine (Machines on FluxVM). KubeVirt and CDI support has been
-removed.
+removed. What has been tested, and known issues: [README § Maturity](../README.md#maturity).
