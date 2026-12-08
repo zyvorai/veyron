@@ -53,10 +53,8 @@ pub async fn scheduling_explainer(
     if scheduling_msgs.is_empty() {
         r.summary =
             "No recent scheduling failure events found for this VM in the workspace.".into();
-        r.evidence.push(
-            "If the VM is Pending, check VMI conditions and virt-launcher pod events with kubectl."
-                .into(),
-        );
+        r.evidence
+            .push("If the VM is Pending, check the Machine's conditions and events.".into());
     } else {
         r.summary = "Scheduling is blocked or delayed for the following reasons:".into();
         r.evidence.extend(scheduling_msgs.iter().cloned());

@@ -32,7 +32,7 @@ pub async fn guest_filesystem_report(
         .and_then(|s| s.printable_status.clone())
         .unwrap_or_else(|| "Unknown".to_string());
     if status != "Running" {
-        r.summary = format!("{name} is {status} — guest filesystem probe needs a running VMI.");
+        r.summary = format!("{name} is {status} — guest filesystem probe needs a running machine.");
         r.recommendations
             .push("Start the VM and wait for AgentConnected.".into());
         return r;
@@ -41,7 +41,7 @@ pub async fn guest_filesystem_report(
     let vmi = match client.get_vmi(namespace, name).await {
         Ok(v) => v,
         Err(e) => {
-            r.summary = format!("VM is Running but VMI is unavailable: {e}");
+            r.summary = format!("VM is Running but its runtime state is unavailable: {e}");
             return r;
         }
     };

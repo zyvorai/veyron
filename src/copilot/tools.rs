@@ -259,7 +259,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool(
             "yaml_preview",
-            "Generate KubeVirt VM YAML from a natural-language spec",
+            "Generate VM YAML from a natural-language spec",
             json!({
                 "type": "object",
                 "properties": {

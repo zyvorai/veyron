@@ -89,6 +89,8 @@ All notable changes to this project are documented here. The format follows
 - **The console offers only what the signed-in role may do.** Viewers no longer get consoles, sandbox destroy, threat
   hunts or self-healing controls; operators no longer get network access changes, snapshot restore, capture, image
   or orphan deletion, VM screen control or Velero restore.
+- **KubeVirt wording removed** from Copilot advice, the AI and MCP instructions, a SOC detection and the Windows
+  setup plan, which pointed at CDI DataVolumes and an examples folder that does not exist.
 
 ### Removed
 

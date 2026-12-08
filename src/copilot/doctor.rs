@@ -31,7 +31,7 @@ pub async fn vm_doctor(client: &KubeClient, namespace: &str, name: &str) -> Copi
 
     if let Ok(vmi) = client.get_vmi(namespace, name).await {
         if let Some(phase) = vmi.status.as_ref().and_then(|s| s.phase.clone()) {
-            r.evidence.push(format!("VMI phase: {phase}"));
+            r.evidence.push(format!("Runtime phase: {phase}"));
         }
         super::guest_inspector::enrich_doctor_with_guest(&mut r, &vmi);
         if let Some(node) = client.get_vm_node(namespace, name).await.ok().flatten() {
@@ -42,7 +42,7 @@ pub async fn vm_doctor(client: &KubeClient, namespace: &str, name: &str) -> Copi
         }
     } else if status == "Running" || status == "Starting" {
         r.evidence
-            .push("No VMI yet — VM may still be scheduling or starting.".into());
+            .push("No runtime yet — the machine may still be scheduling or starting.".into());
     }
 
     let events = client.list_events(namespace).await.unwrap_or_default();
@@ -82,7 +82,7 @@ pub async fn vm_doctor(client: &KubeClient, namespace: &str, name: &str) -> Copi
         }
         "Failed" | "Error" => {
             r.recommendations
-                .push("Inspect virt-launcher pod logs and recent warning events.".into());
+                .push("Check the machine's events and recent warnings.".into());
         }
         "Pending" | "Scheduling" => {
             r.recommendations

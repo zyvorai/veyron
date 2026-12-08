@@ -241,7 +241,7 @@ pub fn default_endpoints() -> Vec<Endpoint> {
         Endpoint::new(
             "GET",
             "/api/v1/vms/:ns/:name/rdp-expose",
-            "Windows RDP NodePort exposure status (virt-launcher selector)",
+            "Windows RDP exposure status",
         ),
         Endpoint::new(
             "PUT",

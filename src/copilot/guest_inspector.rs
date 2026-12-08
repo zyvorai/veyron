@@ -31,7 +31,7 @@ pub async fn guest_inspector(client: &KubeClient, namespace: &str, name: &str) -
         .unwrap_or_else(|| "Unknown".to_string());
 
     if status != "Running" {
-        r.summary = format!("{name} is {status} — guest inspector needs a running VMI.");
+        r.summary = format!("{name} is {status} — guest inspector needs a running machine.");
         r.recommendations
             .push("Start the VM and wait for AgentConnected before guest actions.".into());
         return r;
@@ -40,7 +40,7 @@ pub async fn guest_inspector(client: &KubeClient, namespace: &str, name: &str) -
     let vmi = match client.get_vmi(namespace, name).await {
         Ok(v) => v,
         Err(e) => {
-            r.summary = format!("VM is Running but VMI is unavailable: {e}");
+            r.summary = format!("VM is Running but its runtime state is unavailable: {e}");
             return r;
         }
     };
@@ -66,7 +66,7 @@ pub async fn guest_inspector(client: &KubeClient, namespace: &str, name: &str) -
             "Linux VMs install GuestKit via cloud-init; Windows uses QEMU Guest Agent + Cloudbase-Init.".into(),
         );
         r.recommendations.push(
-            "Restart the VM after installing the agent so KubeVirt reports AgentConnected.".into(),
+            "Restart the VM after installing the agent so the guest agent is reported as connected.".into(),
         );
     }
 
