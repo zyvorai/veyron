@@ -1148,13 +1148,34 @@ pub async fn list_backups(c: &KubeClient, scope_ns: &str) -> Result<Vec<serde_js
         .collect())
 }
 
+/// Why Kairon could not back this Machine up with a plain `MachineBackup`. Its controller copies the disks of an
+/// image-booted, scheduled Machine; anything else would leave a backup object that never progresses.
+pub fn backup_refusal(m: &Machine) -> Option<String> {
+    if !m.spec.volumes.is_empty() {
+        return Some(format!(
+            "Machine '{}' boots from volumes, which a backup does not copy; take a snapshot instead (conflict)",
+            m.name()
+        ));
+    }
+    if m.spec.node_name.as_deref().is_none_or(str::is_empty) {
+        return Some(format!(
+            "Machine '{}' is not on a node yet, so there are no disks to back up (conflict)",
+            m.name()
+        ));
+    }
+    None
+}
+
 pub async fn create_backup(
     c: &KubeClient,
     ns: &str,
     vm: &str,
     name: &str,
 ) -> Result<serde_json::Value> {
-    Api::<Machine>::namespaced(c.client(), ns).get(vm).await?;
+    let machine = Api::<Machine>::namespaced(c.client(), ns).get(vm).await?;
+    if let Some(why) = backup_refusal(&machine) {
+        bail!(why);
+    }
     let mut b = MachineBackup::new(
         name,
         MachineBackupSpec {
@@ -1398,6 +1419,16 @@ mod tests {
         let r =
             exec_request(&serde_json::json!({"path": "/bin/true", "timeoutSeconds": 30})).unwrap();
         assert_eq!(r.timeout_seconds, Some(30));
+    }
+
+    #[test]
+    fn backup_is_refused_when_kairon_could_not_copy_anything() {
+        let mut m = Machine::new("web", MachineSpec::default());
+        assert!(backup_refusal(&m).unwrap().contains("not on a node"));
+        m.spec.node_name = Some("node-1".into());
+        assert!(backup_refusal(&m).is_none());
+        m.spec.volumes = vec![MachineVolume::default()];
+        assert!(backup_refusal(&m).unwrap().contains("boots from volumes"));
     }
 
     #[test]

@@ -394,7 +394,7 @@ table.vt { width: 100%; border-collapse: collapse; font-size: 14px; user-select:
 .insp-more { position: relative; }
 .insp-more-menu {
   position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20;
-  min-width: 160px; padding: 6px; border-radius: 10px; background: var(--menu);
+  min-width: 160px; padding: 6px; border-radius: 10px; background: var(--bg-elevated);
   box-shadow: 0 0 0 0.5px var(--line), 0 12px 28px rgba(0, 0, 0, 0.28);
   display: flex; flex-direction: column; gap: 2px;
 }

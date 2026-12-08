@@ -406,6 +406,7 @@ export function mapPvc(raw, i) {
     size: raw.size || raw.capacity || raw.request || '—',
     used: pctOrNull(raw.used_percent ?? raw.used),
     access: raw.access_modes?.[0] || raw.access || '—',
+    age: ageOf(raw),
     vol: raw.volume_name || raw.volume || '—',
   };
 }
@@ -453,8 +454,9 @@ export function mapBackup(raw, i) {
     target: raw.target || raw.location || raw.bucket || vm,
     items: raw.items ?? raw.item_count ?? '—',
     size: raw.size || (raw.size_bytes != null ? `${Math.round(raw.size_bytes / 1024 / 1024)} Mi` : '—'),
-    age: ageOf(raw) || raw.created_at || raw.last_run || '—',
-    status: raw.status || 'Healthy',
+    age: relTime(raw.created_at || raw.last_run || '—'),
+    status: raw.status || 'Unknown',
+    reason: raw.message || '',
     sched: raw.schedule || '—',
     ret: raw.retention || '—',
   };
@@ -574,10 +576,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(newName ? { new_name: newName } : {}),
     }),
-  createBackup: ({ vm_name, name, compress = false, encrypt = false }) =>
+  createBackup: ({ vm_name, namespace, name, compress = false, encrypt = false }) =>
     request('/api/v1/backups', {
       method: 'POST',
-      body: JSON.stringify({ vm_name, name, compress, encrypt }),
+      body: JSON.stringify({ vm_name, namespace, name, compress, encrypt }),
     }),
   resizePvc: (ns, name, newSize) =>
     request(`/api/v1/storage/pvcs/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, {
@@ -809,15 +811,6 @@ export const api = {
   sloBurnRate: async () => listOf(await request('/api/v1/slo/burn-rate?namespace=all'), 'burn_rates'),
   recentEvents: async () => listOf(await request('/api/v1/events/recent?namespace=all'), 'events'),
   incidents: async () => unwrap(await request('/api/v1/incidents/timeline?namespace=all')) || {},
-  logs: async () => unwrap(await request('/api/v1/logs?namespace=all')) || {},
-  queryLogs: async ({ search = '', level = '', limit = 200 } = {}) => {
-    const p = new URLSearchParams({ namespace: 'all', limit: String(limit) });
-    if (search) p.set('search', search);
-    if (level) p.set('level', level);
-    return listOf(await request(`/api/v1/logs/query?${p}`), 'entries');
-  },
-
-  // Security
   complianceStatus: async () => listOf(await request('/api/v1/compliance/status?namespace=all'), 'frameworks'),
   complianceReports: async () => listOf(await request('/api/v1/compliance/reports?namespace=all'), 'reports'),
   auditTrail: async () => listOf(await request('/api/v1/audit/trail?namespace=all'), 'entries'),
@@ -1660,10 +1653,10 @@ export const destructiveApi = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
-  deleteBackup: (id) =>
-    request(`/api/v1/backups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  restoreBackup: (id) =>
-    request(`/api/v1/backups/${encodeURIComponent(id)}/restore`, { method: 'POST', body: JSON.stringify({}) }),
+  deleteBackup: (id, ns = '') =>
+    request(`/api/v1/backups/${encodeURIComponent(id)}${ns ? `?namespace=${encodeURIComponent(ns)}` : ''}`, { method: 'DELETE' }),
+  restoreBackup: (id, ns = '') =>
+    request(`/api/v1/backups/${encodeURIComponent(id)}/restore${ns ? `?namespace=${encodeURIComponent(ns)}` : ''}`, { method: 'POST', body: JSON.stringify({}) }),
   deletePvc: (ns, name) =>
     request(`/api/v1/storage/pvcs/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   rebootNode: (name) =>

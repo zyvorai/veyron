@@ -56,8 +56,18 @@ describe('networkViewModel', () => {
   it('warns about NAT without a forward and handles no egress', () => {
     const vm = networkViewModel({ mode: 'user', forwards: [], egress: null });
     expect(vm.natNote).toMatch(/no port forward/);
+    expect(vm.natNote).toMatch(/node’s default decides/);
+    expect(vm.natNote).not.toMatch(/guest can reach out/);
     expect(vm.egress).toBeNull();
     expect(vm.address).toBeNull();
+  });
+  it('words outbound access from the egress setting', () => {
+    const note = (egress) => networkViewModel({ mode: 'user', forwards: [], egress }).natNote;
+    expect(note({ mode: 'loopback', rule_count: 0 })).toMatch(/cannot reach out/);
+    expect(note({ mode: 'allowlist', rule_count: 2 })).toMatch(/only the destinations on its allow-list/);
+    expect(note({ mode: 'allowlist', rule_count: 0 })).toMatch(/empty/);
+    expect(note({ mode: 'audit', rule_count: 0 })).toMatch(/learning mode/);
+    expect(note({ mode: 'open', rule_count: 0 })).toMatch(/is open/);
   });
   it('is null without data', () => {
     expect(networkViewModel(null)).toBeNull();

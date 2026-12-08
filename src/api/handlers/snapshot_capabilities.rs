@@ -196,7 +196,7 @@ pub fn body(c: &ClusterFacts, machines: &[MachineFacts]) -> Value {
             "needed": needs_fix,
             "summary": caps::install_summary(),
             "snippet": if needs_fix { caps::install_snippet(&missing) } else { String::new() },
-            "note": "Veyron never installs anything. Run these commands yourself. Machines that boot from node-local images must be recreated on a PVC-backed volume for disk snapshots; VM checkpoints work without any of this on a Running or Paused QEMU/FluxVM Machine.",
+            "note": "Veyron never installs anything. Run these commands yourself. Machines with no PVC-backed volume must be recreated on a PVC-backed volume for disk snapshots; VM checkpoints work without any of this on a Running or Paused QEMU/FluxVM Machine.",
         },
     })
 }

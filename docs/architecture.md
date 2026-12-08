@@ -39,7 +39,7 @@ while they are open, so the 30-second background refresh stays light.
 | **Compute** | Virtual machines, Hosts, GPUs, Template Foundry, Images & ISOs, Pods, Workloads, Migrations |
 | **Storage & Network** | Storage, Snapshots, Snapshot schedules, Backups, Storage health, Orphan volumes (dry-run first, then reclaim), Atlas, DR & Velero, Networks, Cilium, Policies & ingress, Netra, Paqtra |
 | **Security** | Alerts, Security (SOC), Threat hunting, Security findings, Compliance, Audit trail, Users & roles |
-| **Operations** | Costs (with budgets), Recommendations, SLOs, Incidents, Events, Logs |
+| **Operations** | Costs (with budgets), Recommendations, SLOs, Incidents, Events |
 | **Platform** | Operators, Helm releases, Namespaces & quotas, GitOps & catalog, Custom resources, Clusters |
 
 Clicking a VM opens its details panel: **Info** (spec plus security checks), **Events**, **Guest**

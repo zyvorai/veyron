@@ -97,10 +97,11 @@ function ModePill({ mode, small }) {
 
 /** Segmented control with a thumb that slides to the selected option. */
 function Segmented({ value, options, onChange, disabled, label }) {
-  const idx = Math.max(0, options.findIndex((o) => o.id === value));
+  const found = options.findIndex((o) => o.id === value);
+  const idx = Math.max(0, found);
   return (
     <div className="na-seg" role="radiogroup" aria-label={label} style={{ '--n': options.length, '--i': idx }}>
-      <span className={`na-seg-thumb tone-${options[idx]?.tone || 'gray'}`} aria-hidden="true" />
+      {found >= 0 && <span className={`na-seg-thumb tone-${options[idx]?.tone || 'gray'}`} aria-hidden="true" />}
       {options.map((o) => (
         <button key={o.id} type="button" role="radio" aria-checked={o.id === value} disabled={disabled} className={o.id === value ? 'on' : ''} onClick={() => onChange(o.id)}>
           {o.icon}
@@ -215,7 +216,7 @@ function FlowDiagram({ policy, flows, running, reduced }) {
         )}
       </svg>
       <figcaption>
-        {nodes.length === 0 ? (mode === 'loopback' ? 'Nothing can leave this VM.' : 'No destinations yet.') : `${nodes.filter((n) => n.kind === 'allowed').length} allowed · ${nodes.filter((n) => n.kind === 'blocked').length} refused · ${nodes.filter((n) => n.kind === 'learning').length} learning`}
+        {mode === 'inherit' ? 'What can leave this VM is not known.' : nodes.length === 0 ? (mode === 'loopback' ? 'Nothing can leave this VM.' : 'No destinations yet.') : `${nodes.filter((n) => n.kind === 'allowed').length} allowed · ${nodes.filter((n) => n.kind === 'blocked').length} refused · ${nodes.filter((n) => n.kind === 'learning').length} learning`}
       </figcaption>
     </figure>
   );
@@ -568,7 +569,9 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
     return () => clearInterval(t);
   }, [ns, name, template, load]);
 
-  const policy = data?.policy || { mode: 'loopback', rules: [] };
+  // No policy of its own and the node could not be asked: unknown, never "isolated".
+  const unknown = data?.policy_known === false;
+  const policy = unknown ? { mode: 'inherit', rules: [] } : data?.policy || { mode: 'loopback', rules: [] };
   const flows = data?.observed?.flows || [];
   const grant = data?.grant;
   const active = matchPreset(policy, presets);
@@ -674,14 +677,14 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
     { id: 'audit', label: 'Learning', tone: 'amber', icon: <Eye size={13} /> },
     { id: 'open', label: 'Open', tone: 'danger', icon: <Unlock size={13} /> },
   ];
-  const sorted = MODE_ORDER.includes(policy.mode) ? policy.mode : 'loopback';
+  const sorted = unknown ? 'inherit' : MODE_ORDER.includes(policy.mode) ? policy.mode : 'loopback';
 
   return (
     <div className={`na${compact ? ' compact' : ''}`}>
       <header className="na-head">
         <div>
           <ModePill mode={sorted} />
-          <small>{data.configured ? 'Set on this VM' : 'Following the node default'}{active ? ` · ${active.title}` : ''}</small>
+          <small>{data.configured ? 'Set on this VM' : unknown ? 'Following the node default, which could not be read' : 'Following the node default'}{active ? ` · ${active.title}` : ''}</small>
         </div>
         <button type="button" className="na-icon" aria-label="Refresh" onClick={load}><RefreshCw size={14} /></button>
       </header>

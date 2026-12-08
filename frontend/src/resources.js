@@ -2,7 +2,7 @@ import {
   Monitor, Server, Disc3, Hexagon, Package, HardDrive, Camera, Archive, Network,
   Cpu, Bell, Shield, Database, ArrowLeftRight, Activity, Map, Cloud, Radar, Waypoints,
   Lightbulb, ListTree, Siren, ShieldAlert, ScrollText, Boxes, Ship, Gauge, Puzzle, Layers,
-  Unlink, CalendarClock, Route, Wallet, Target, FileText, ClipboardCheck, Crosshair, Users,
+  Unlink, CalendarClock, Route, Wallet, Target, ClipboardCheck, Crosshair, Users,
   GitBranch, Globe, HeartPulse, Shuffle, Sparkles, ClipboardList, SearchCheck, Container, BrainCircuit,
   ShieldCheck, Wrench,
 } from 'lucide-react';
@@ -241,21 +241,20 @@ export const RES_META = {
   },
   backups: {
     l: 'Backups',
-    empty: 'No backup policies yet.',
+    empty: 'No backups yet.',
+    emptyHint: 'Use New to copy a machine’s disks now. Scheduled backups are not set up from this console.',
+    canCreate: true,
     I: Archive,
     kind: 'Backup',
     cols: [
       ['name', 'Name'],
-      ['target', 'Target', 'm'],
-      ['items', 'Items', 'n'],
-      ['size', 'Size', 'n'],
-      ['age', 'Last run', 'n'],
+      ['target', 'Machine', 'm'],
+      ['age', 'Created', 'n'],
       ['status', 'Status', 'st'],
     ],
     insp: [
-      ['Target', 'target'],
-      ['Schedule', 'sched'],
-      ['Retention', 'ret'],
+      ['Machine', 'target'],
+      ['Message', 'reason'],
     ],
     acts: ['run', 'restore', 'delete'],
   },
@@ -704,7 +703,7 @@ export const NAV = [
       ['pvcs', null, 'Volumes, classes and resize.'],
       ['snapshots', null, 'Point-in-time copies and restore.'],
       ['schedules', null, 'Recurring VM snapshots on a cron.'],
-      ['backups', null, 'Scheduled and on-demand backups.'],
+      ['backups', null, 'On-demand copies of a machine’s disks.'],
       ['storagehealth', 'Storage health', 'Usage per volume and per pool.'],
       ['orphans', null, 'Bound claims no VM references, and reclaim.'],
       ['atlas', null, 'Ceph snapshots and S3 backups via Atlas.'],
@@ -741,7 +740,6 @@ export const NAV = [
       ['slo', 'SLOs', 'Availability targets and error-budget burn.'],
       ['incidents', null, 'Breaches and failures on one timeline.'],
       ['events', null, 'Recent Kubernetes events, cluster-wide.'],
-      ['logs', 'Logs', 'Search guest launcher logs.'],
     ],
   },
   {
@@ -800,7 +798,7 @@ export function pageBlurb(id) {
 
 /** Dashboards served by insights.jsx rather than the resource table. */
 export const INSIGHT_PAGES = [
-  'costs', 'slo', 'logs', 'compliance', 'hunting', 'users', 'gitops', 'clusters', 'storagehealth', 'cilium', 'health',
+  'costs', 'slo', 'compliance', 'hunting', 'users', 'gitops', 'clusters', 'storagehealth', 'cilium', 'health',
 ];
 
 /** Veyron AI pages, served by aipages.jsx. */
@@ -825,7 +823,6 @@ export const CHAPTER_ICONS = {
   gryvia: Cpu,
   costs: Wallet,
   slo: Target,
-  logs: FileText,
   compliance: ClipboardCheck,
   hunting: Crosshair,
   users: Users,

@@ -192,7 +192,7 @@ pub fn csi_machine(c: &ClusterFacts, m: &MachineFacts) -> Capability {
         cap.available = false;
         cap.missing.push(MISSING_PVC);
         cap.reason = format!(
-            "{} Machine '{}' boots from a node-local image and has no PVC-backed volume, so there is no disk for a CSI snapshot; recreate it on a PVC-backed volume to use disk snapshots.",
+            "{} Machine '{}' has no PVC-backed volume (its root disk is kept on its node, whatever the image came from), so there is no volume for a CSI snapshot; recreate it on a PVC-backed volume to use disk snapshots.",
             if cap.missing.len() > 1 {
                 cap.reason.trim_end().to_string()
             } else {
@@ -365,7 +365,7 @@ EOF\n\n",
     }
     if missing.contains(&MISSING_PVC) || missing.contains(&MISSING_DRIVER) {
         s.push_str(
-            "# 4. Machines that boot from node-local images have no disk to snapshot:\n\
+            "# 4. Machines with no PVC-backed volume have nothing for CSI to snapshot:\n\
 #    recreate them on a PVC-backed volume (StorageClass of the driver above).\n",
         );
     }
@@ -544,7 +544,8 @@ mod tests {
         let img = csi_machine(&f, &machine("Running", &[]));
         assert!(!img.available);
         assert_eq!(img.missing, vec![MISSING_PVC]);
-        assert!(img.reason.contains("node-local image"));
+        assert!(img.reason.contains("no PVC-backed volume"));
+        assert!(!img.reason.contains("node-local image"));
         let pvc = csi_machine(&f, &machine("Running", &[("vdemo-root", Some("longhorn"))]));
         assert!(pvc.available);
     }

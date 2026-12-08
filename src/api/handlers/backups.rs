@@ -33,6 +33,8 @@ pub struct BackupResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateBackupRequest {
     pub vm_name: String,
+    /// The machine's namespace; the server's own when omitted.
+    pub namespace: Option<String>,
     pub name: Option<String>,
     pub backup_type: Option<String>,
     pub compress: bool,
@@ -82,11 +84,9 @@ async fn list_backups(
 async fn create_backup(
     State(state): State<SharedState>,
     Json(req): Json<CreateBackupRequest>,
-) -> Result<Json<BackupResponse>, StatusCode> {
-    use crate::snapshots::SnapshotManager;
-
+) -> Result<Json<BackupResponse>, (StatusCode, Json<serde_json::Value>)> {
     let s = state.read().await;
-    let _manager = SnapshotManager::from_client(s.client().client(), &s.namespace);
+    let ns = req.namespace.unwrap_or_else(|| s.namespace.clone());
 
     let snapshot_name = req.name.unwrap_or_else(|| {
         format!(
@@ -98,7 +98,7 @@ async fn create_backup(
 
     return match crate::api::kairon_ops::create_backup(
         s.client(),
-        &s.namespace,
+        &ns,
         &req.vm_name,
         &snapshot_name,
     )
@@ -106,22 +106,27 @@ async fn create_backup(
     {
         Ok(v) => serde_json::from_value(v)
             .map(Json)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR),
+            .map_err(|e| backup_error(&e.into())),
         Err(e) => {
             log::error!("Failed to create backup: {e:#}");
-            Err(backup_error_status(&e))
+            Err(backup_error(&e))
         }
     };
 }
 
 #[cfg(feature = "web")]
-async fn restore_backup(State(state): State<SharedState>, Path(id): Path<String>) -> StatusCode {
+async fn restore_backup(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    Query(query): Query<BackupQuery>,
+) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
     let s = state.read().await;
-    return match crate::api::kairon_ops::restore_backup(s.client(), &s.namespace, &id).await {
-        Ok(_) => StatusCode::OK,
+    let ns = query.namespace.unwrap_or_else(|| s.namespace.clone());
+    return match crate::api::kairon_ops::restore_backup(s.client(), &ns, &id).await {
+        Ok(_) => Ok(StatusCode::OK),
         Err(e) => {
             log::error!("Failed to restore backup '{id}': {e:#}");
-            backup_error_status(&e)
+            Err(backup_error(&e))
         }
     };
 }
@@ -130,17 +135,30 @@ async fn restore_backup(State(state): State<SharedState>, Path(id): Path<String>
 async fn delete_backup(
     State(state): State<SharedState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
+    Query(query): Query<BackupQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let s = state.read().await;
-    let ns = s.namespace.clone();
+    let ns = query.namespace.unwrap_or_else(|| s.namespace.clone());
     return match crate::api::kairon_ops::delete_backup(s.client(), &ns, &id).await {
         Ok(()) => Ok(Json(serde_json::json!({
             "status": "deleted",
             "id": id,
             "namespace": ns,
         }))),
-        Err(e) => Err(backup_error_status(&e)),
+        Err(e) => Err(backup_error(&e)),
     };
+}
+
+/// The status plus, for the refusals a user can act on, the reason in words.
+#[cfg(feature = "web")]
+fn backup_error(e: &anyhow::Error) -> (StatusCode, Json<serde_json::Value>) {
+    let status = backup_error_status(e);
+    let message = match status {
+        StatusCode::CONFLICT => format!("{e:#}").replace(" (conflict)", ""),
+        StatusCode::NOT_FOUND => "The machine or backup was not found.".to_string(),
+        _ => "The backup request failed; see the Veyron server log.".to_string(),
+    };
+    (status, Json(serde_json::json!({ "error": message })))
 }
 
 fn backup_error_status(e: &anyhow::Error) -> StatusCode {

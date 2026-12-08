@@ -22,6 +22,8 @@ import { FleetHero } from './FleetHero.jsx';
 import { groupSeries, sizeNote } from './instanceTypes.js';
 import { Reveal, useSeries, PulseFigure, OsBadge, osInfo, EmptyArt } from './story.jsx';
 import { askConfirm, notice } from './Dialogs.jsx';
+import { machineNameError, suggestMachineName } from './machineName.js';
+import { isStarting, needsLook } from './attention.js';
 
 const HOT_PCT = 90;
 
@@ -35,10 +37,11 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
   const hosts = data.hosts?.rows || [];
   const run = vms.filter((v) => v.status === 'Running').length;
   const attn = [
-    ...vms.filter((v) => ['Degraded', 'Provisioning', 'Failed'].includes(v.status)).map((v) => ['vms', v]),
+    ...vms.filter((v) => ['Degraded', 'Provisioning', 'Failed'].includes(v.status) && !isStarting(v)).map((v) => ['vms', v]),
     ...hosts.filter((h) => ['Cordoned', 'NotReady'].includes(h.status)).map((h) => ['hosts', h]),
-    ...(data.pvcs?.rows || []).filter((p) => p.status === 'Pending').map((p) => ['pvcs', p]),
+    ...(data.pvcs?.rows || []).filter((p) => p.status === 'Pending' && !isStarting(p)).map((p) => ['pvcs', p]),
   ];
+  attn.push(...(data.snapshots?.rows || []).filter(needsLook).map((s) => ['snapshots', { ...s, why: s.reason || undefined }]));
   // Firing alerts count too; before this, Mission Control could say "Operational" with an alert firing.
   const firing = groupFiringAlerts(data.alerts?.rows);
   attn.push(...firing.map((a) => ['alerts', { ...a, status: 'Degraded' }]));
@@ -663,6 +666,21 @@ const SIZES = [
 ];
 const FAMILY_ALIASES = /^(ubuntu|debian|fedora|centos|almalinux|rocky|opensuse|windows)$/;
 
+/** Under the name field: why the name cannot be used, and a one-click fix. */
+export function NameProblem({ error, fix, onFix }) {
+  if (!error) return null;
+  return (
+    <p id="create-name-err" className="ops-hint create-key-err" role="alert">
+      {error}{' '}
+      {fix && (
+        <button type="button" className="btn sm secondary" onClick={onFix}>
+          Use “{fix}”
+        </button>
+      )}
+    </p>
+  );
+}
+
 export function NewSheet({ res, templates, storageClasses, initialTemplate, onClose, onCreate, user }) {
   const isVm = res.kind === 'VirtualMachine';
   const osTemplates = (templates || []).filter((t) => !FAMILY_ALIASES.test(t.name));
@@ -724,6 +742,8 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const [suffix] = useState(() => Math.random().toString(36).slice(2, 6));
   const suggested = `${o.family}-${suffix}`;
   const finalName = name || (isVm ? suggested : '');
+  const nameError = isVm ? machineNameError(name) : '';
+  const nameFix = nameError ? suggestMachineName(name) : '';
 
   const isImage = res.kind === 'Image';
   // Uploading needs the Kairon catalog; on KubeVirt the sheet stays import-only.
@@ -732,6 +752,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const isImport = isImage && !isUpload;
   const canCreate =
     !!finalName &&
+    !nameError &&
     progress === null &&
     (!isImport || (/^https?:\/\//.test(url.trim()) && /^(sha256:)?[0-9a-fA-F]{64}$/.test(sha256.trim()))) &&
     (!isUpload || !!file) &&
@@ -929,10 +950,16 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 className="create-name"
                 value={name}
                 autoFocus
-                onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))}
-                onKeyDown={(e) => e.key === 'Enter' && canCreate && submit()}
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && canCreate && !keyError && submit()}
                 placeholder={suggested}
+                aria-label="Machine name"
+                aria-invalid={Boolean(nameError)}
+                aria-describedby={nameError ? 'create-name-err' : undefined}
+                spellCheck={false}
+                autoCapitalize="none"
               />
+              <NameProblem error={nameError} fix={nameFix} onFix={() => setName(nameFix)} />
 
               <h3 className="create-step">
                 <span>4</span> How will you log in? <small className="create-optional">Optional</small>
@@ -954,7 +981,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
             </div>
             <aside className="create-summary">
               <OsBadge name={template} size={64} />
-              <h4>{finalName}</h4>
+              <h4>{nameError ? '—' : finalName}</h4>
               <p>
                 {o.label} {o.version}
               </p>
