@@ -112,9 +112,10 @@ The console does the same: **Images → New → Upload a file**, then **Create a
 
 ## Unattended setup and domain join
 
-**Not supported on Kairon.** `POST /vms` still accepts `sysprep_secret` and `sysprep_config_map`, but neither reaches the
-`Machine`: no answer file is attached and nothing joins a domain, and no error is returned. Put the answer file and the
-join in the image or in your installation media.
+**Not supported on Kairon:** a `Machine` cannot attach a Windows answer file. `POST /vms` with `sysprep_secret` or
+`sysprep_config_map` is refused with `422 SYSPREP_UNSUPPORTED`, and a `VMConfig` file with a `sysprep` block fails to
+convert, so `veyron create` stops with the same message. Put the answer file and the join in the image or in your
+installation media.
 
 ## Remote Desktop
 

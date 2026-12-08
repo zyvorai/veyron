@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::api::vm_backend::{self, VmBackend};
+use crate::kairon::converter::SYSPREP_UNSUPPORTED;
 
 #[derive(Deserialize)]
 pub struct VmQuery {
@@ -1605,6 +1606,11 @@ pub(super) async fn batch_vm_handler(
     response
 }
 
+/// What `GPU_RESOURCE_UNAVAILABLE` says when no node offers a GPU at all.
+const NO_GPU_ADVERTISED_HINT: &str = "no node advertises any GPU resource — run \
+    scripts/cluster/prepare-gpu-node.sh to bind the GPU to vfio-pci on its host, then install \
+    a GPU device plugin or the NVIDIA GPU Operator (see docs/gpu.md)";
+
 // ── Create VM Endpoint ────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -1641,8 +1647,8 @@ pub(super) struct CreateVmRequest {
     /// `image` or left blank for an `iso` install.
     #[serde(default)]
     root_volume: Option<String>,
-    /// Windows unattended setup: Secret (preferred) or ConfigMap holding
-    /// `autounattend.xml`. Mounted as sysprep CD-ROM media.
+    /// Refused (`422 SYSPREP_UNSUPPORTED`): a Kairon `Machine` cannot carry a
+    /// Windows answer file. Still parsed so that it is never silently dropped.
     #[serde(default)]
     sysprep_secret: Option<String>,
     #[serde(default)]
@@ -1916,6 +1922,9 @@ async fn create_vm(state: SharedState, req: CreateVmRequest) -> impl IntoRespons
     if let Some(resp) = validate_k8s_params(&[("namespace", ns)]) {
         return resp;
     }
+    if req.sysprep_secret.is_some() || req.sysprep_config_map.is_some() {
+        return err_json(422, "SYSPREP_UNSUPPORTED", SYSPREP_UNSUPPORTED);
+    }
     // Same ceiling as `config::validate_vm_config` and VM imports; 0 would silently become 1 vCPU.
     if let Some(cpus) = req.cpus {
         if !(1..=MAX_VCPUS_PER_VM).contains(&cpus) {
@@ -2152,14 +2161,6 @@ async fn create_vm(state: SharedState, req: CreateVmRequest) -> impl IntoRespons
         }
     }
 
-    // Windows unattended setup media.
-    if req.sysprep_secret.is_some() || req.sysprep_config_map.is_some() {
-        config.sysprep = Some(crate::config::SysprepConfig {
-            secret: req.sysprep_secret.clone(),
-            config_map: req.sysprep_config_map.clone(),
-        });
-    }
-
     if let Some(ref d) = req.cloud_init_delivery {
         if let Some(ref mut ci) = config.cloud_init {
             ci.delivery = match d.to_ascii_lowercase().as_str() {
@@ -2293,9 +2294,7 @@ async fn create_vm(state: SharedState, req: CreateVmRequest) -> impl IntoRespons
             }
             if !missing.is_empty() {
                 let avail_msg = if available.is_empty() {
-                    "no node advertises any GPU resource — run \
-                     scripts/cluster/enable-gpu-passthrough.sh or install a GPU device plugin"
-                        .to_string()
+                    NO_GPU_ADVERTISED_HINT.to_string()
                 } else {
                     format!(
                         "available GPU resources: {}",
@@ -2438,6 +2437,44 @@ mod ssh_forward_tests {
         let e = ssh_forward_expose(2231);
         assert_eq!(e.ports[0].node_port, Some(2231));
         assert_eq!(e.ports[0].target_port, 22);
+    }
+}
+
+#[cfg(test)]
+mod create_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn gpu_hint_names_only_files_that_exist() {
+        let paths: Vec<&str> = NO_GPU_ADVERTISED_HINT
+            .split(|c: char| c.is_whitespace() || "(),;".contains(c))
+            .map(|w| w.trim_end_matches('.'))
+            .filter(|w| w.starts_with("scripts/") || w.starts_with("docs/"))
+            .collect();
+        assert!(!paths.is_empty(), "the hint should say where to look");
+        for path in paths {
+            let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+            assert!(full.is_file(), "{path} is not in the repository");
+        }
+    }
+
+    #[tokio::test]
+    async fn create_refuses_sysprep_instead_of_dropping_it() {
+        for field in ["sysprep_secret", "sysprep_config_map"] {
+            let state: SharedState = std::sync::Arc::new(tokio::sync::RwLock::new(
+                crate::api::http_server::web::WebState::for_router_test(),
+            ));
+            let req: CreateVmRequest =
+                serde_json::from_value(serde_json::json!({"name": "win01", field: "answers"}))
+                    .unwrap();
+            let response = create_vm(state, req).await.into_response();
+            assert_eq!(response.status().as_u16(), 422, "{field}");
+            let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains("SYSPREP_UNSUPPORTED"), "{body}");
+        }
     }
 }
 

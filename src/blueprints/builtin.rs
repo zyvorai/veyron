@@ -274,7 +274,7 @@ pub fn builtin_blueprints() -> HashMap<String, Blueprint> {
         "windows-jumpbox".to_string(),
         Blueprint {
             name: "windows-jumpbox".to_string(),
-            description: "Windows Server 2022 jump box. Secrets: optional sysprepSecretRef / domainJoinSecretRef via override.".to_string(),
+            description: "Windows Server 2022 jump box. Unattended setup and domain join belong in the image or install media.".to_string(),
             vms: vec![VMSpec {
                 name: "jumpbox".to_string(),
                 template: "windows-2022".to_string(),
@@ -296,7 +296,7 @@ pub fn builtin_blueprints() -> HashMap<String, Blueprint> {
         "windows-ad".to_string(),
         Blueprint {
             name: "windows-ad".to_string(),
-            description: "Single Windows Server 2022 domain controller. Provide sysprep/domain secrets via GitOps.".to_string(),
+            description: "Single Windows Server 2022 domain controller. Unattended setup belongs in the image or install media.".to_string(),
             vms: vec![VMSpec {
                 name: "dc".to_string(),
                 template: "windows-2022".to_string(),

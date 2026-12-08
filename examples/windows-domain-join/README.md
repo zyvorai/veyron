@@ -4,8 +4,9 @@ Example Secrets (`secrets.yaml`) that keep Windows setup passwords out of VM spe
 
 **Not a working domain join:** the `VeyronVM` CRD has `userDataSecretRef`, `windows.sysprepSecretRef` and
 `windows.domainJoinSecretRef` fields, but nothing in this repository renders a domain join from these Secrets. On the
-Kairon engine, `POST /api/v1/vms` takes `sysprep_secret`: a Secret with an `autounattend.xml` key, which you write
-(including any `<Identification>` block). The `win-sysprep` Secret here has a `userdata` key, so it is not that.
+Kairon engine, `POST /api/v1/vms` refuses `sysprep_secret` and `sysprep_config_map` (`422 SYSPREP_UNSUPPORTED`): put
+your `autounattend.xml`, including any `<Identification>` block, in the image or installation media. See
+[Unattended setup and domain join](../../docs/windows.md#unattended-setup-and-domain-join).
 
 ## Apply
 
