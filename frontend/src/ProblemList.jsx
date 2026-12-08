@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CheckCircle, ChevronRight } from 'lucide-react';
 import { Status } from './status.jsx';
-import { canAct } from './roles.js';
+import { canAct, canMutate } from './roles.js';
 import './overview.css';
 
 const SHOWN = 8;
@@ -17,7 +17,9 @@ export function ProblemList({ problems, role = 'readonly', onOpen, onFix, clear 
       </div>
     ) : null;
   }
-  const allowed = (fix) => fix && (fix.action !== 'uncordon' || canAct(role, 'uncordon'));
+  const allowed = (fix) => fix
+    && (fix.action !== 'uncordon' || canAct(role, 'uncordon'))
+    && (fix.action !== 'power-cycle' || canMutate(role));
   return (
     <section className="problems" aria-label="Needs attention">
       <ul>

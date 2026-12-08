@@ -5,6 +5,9 @@ import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
 import { backupChoices } from './backups.js';
 import { SCHEDULE_NOTE, retentionText, scheduleBody, scheduleFields } from './backupSchedules.js';
+import { addS3Credentials } from './remedyRun.js';
+import { STEPS } from './remedies.js';
+import { Steps } from './RemedyPanel.jsx';
 
 /** Backup schedules, above the list of backups. Changing them needs the admin role. */
 export function BackupSchedules({ role, machines = [], onToast }) {
@@ -44,6 +47,17 @@ export function BackupSchedules({ role, machines = [], onToast }) {
     }
   };
 
+  const addCredentials = async () => {
+    try {
+      const ref = await addS3Credentials({ namespace: machines[0]?.split('/')[0] || 'default' });
+      if (!ref) return;
+      onToast?.(`Secret ${ref.namespace}/${ref.name} saved; name it in the schedule`);
+      await load();
+    } catch (e) {
+      onToast?.(e.message || String(e), true);
+    }
+  };
+
   const remove = async (s) => {
     try {
       const done = await confirmDestroy(
@@ -69,6 +83,7 @@ export function BackupSchedules({ role, machines = [], onToast }) {
         {missing.map((m) => (
           <p key={m} role="alert">Not ready: {m}</p>
         ))}
+        {missing.some((m) => /cbt/i.test(m)) && <Steps steps={[STEPS.cbt]} />}
         {schedules?.length === 0 && <p>No schedules. {SCHEDULE_NOTE}</p>}
         {schedules?.map((s) => (
           <div key={`${s.namespace}/${s.name}`}>
@@ -92,6 +107,9 @@ export function BackupSchedules({ role, machines = [], onToast }) {
           <div className="snap-banner-acts">
             <button type="button" className="btn sm secondary" onClick={create}>
               New schedule
+            </button>
+            <button type="button" className="btn sm secondary" onClick={addCredentials}>
+              Add S3 credentials
             </button>
           </div>
         ) : (

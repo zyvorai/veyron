@@ -1,3 +1,5 @@
+import { ErrorHelp, Remedy } from './RemedyPanel.jsx';
+import { guestRemedy } from './remedies.js';
 import { useEffect, useState } from 'react';
 import { HardDrive, ArrowLeftRight, Stethoscope, Wrench, Upload, Download, Snowflake, Network } from 'lucide-react';
 import { api, relTime } from './api.js';
@@ -53,6 +55,14 @@ function Report({ data }) {
   });
 }
 
+/** What to do when a running or stopped machine has no guest agent to talk to. */
+function GuestFix({ row, model, status }) {
+  if (model.connected) return null;
+  const ns = row.ns || 'default';
+  const remedy = guestRemedy({ ns, name: row.name, running: model.running, agentEnabled: status.agent_enabled, status: row.status });
+  return <Remedy remedy={remedy} />;
+}
+
 export function VmGuest({ row }) {
   const ns = row.ns || 'default';
   const name = row.name;
@@ -94,6 +104,8 @@ export function VmGuest({ row }) {
   return (
     <div className="ops">
       {err && <div className="ops-err">{err}</div>}
+      <ErrorHelp message={err} ns={ns} name={name} />
+      <GuestFix row={row} model={vm} status={status} />
       <div className="ops-block">
         <h4>Runtime</h4>
         {vm.problem && (
@@ -200,6 +212,7 @@ export function VmDisks({ row, onDone }) {
   return (
     <>
       {err && <div className="ops-err">{err}</div>}
+      <ErrorHelp message={err} ns={row.ns} name={row.name} />
       <div className="ops-block">
         <h4>
           <HardDrive size={13} /> Disks
@@ -369,6 +382,7 @@ export function VmRelay({ row }) {
         <Network size={13} /> Runtime tools
       </h4>
       {err && <div className="ops-err">{err}</div>}
+      <ErrorHelp message={err} ns={row.ns} name={row.name} />
       {msg && <small className="ops-hint">{msg}</small>}
       {!running && <small className="ops-hint">Start the VM to use these tools.</small>}
 

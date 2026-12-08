@@ -6,7 +6,7 @@
 
 use crate::config::VMConfig;
 use crate::kube::KubeClient;
-use crate::tui::state::VmInfo;
+use crate::tui::state::{RuntimeControl, VmInfo};
 use anyhow::Result;
 
 /// The VM engine name, reported as `backend` in API responses.
@@ -333,6 +333,35 @@ mod kairon {
         Some(format!("{node}{}", ports.join(" ")))
     }
 
+    /// kairon-node's `RuntimeControllable=False`, which it keeps only for a live runtime.
+    pub(super) fn runtime_control(m: &Machine) -> Option<RuntimeControl> {
+        if !matches!(m.phase(), "Running" | "Paused") {
+            return None;
+        }
+        m.condition("RuntimeControllable")
+            .filter(|c| c.status == "False")
+            .map(|c| RuntimeControl {
+                reason: c.reason.clone().unwrap_or_default(),
+                message: c.message.clone().unwrap_or_default(),
+            })
+    }
+
+    /// `status.message`, else why Kairon could not apply the runtime configuration. A lost
+    /// FluxVM control socket reaches the Machine only this way.
+    pub(super) fn machine_problem(m: &Machine) -> Option<String> {
+        m.message().map(str::to_string).or_else(|| {
+            m.condition("RuntimeConfigReady")
+                .filter(|c| c.status == "False")
+                .and_then(|c| c.message.clone())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    runtime_control(m)
+                        .map(|c| c.message)
+                        .filter(|s| !s.is_empty())
+                })
+        })
+    }
+
     pub(super) fn machine_info(m: &Machine) -> VmInfo {
         let guest_ip = m.guest_ip().unwrap_or_default();
         // Behind user-mode networking the guest's own address is the same everywhere; show how to reach it instead.
@@ -399,6 +428,8 @@ mod kairon {
             backend: m.backend().map(str::to_string),
             can_fork: Some(m.fork_backend_check().is_ok()),
             fork_blocker: m.fork_backend_check().err(),
+            message: machine_problem(m),
+            control: runtime_control(m),
         }
     }
 
@@ -815,7 +846,24 @@ mod kairon {
         Ok(serde_json::to_value(items)?)
     }
 
+    /// Phases after which Kairon no longer reads `spec.cancel`.
+    pub(super) fn migration_finished(phase: &str) -> bool {
+        matches!(
+            phase,
+            "Succeeded" | "Completed" | "Failed" | "Cancelled" | "Canceled" | "Aborted"
+        )
+    }
+
     pub(super) async fn cancel_migration(c: &KubeClient, ns: &str, migration: &str) -> Result<()> {
+        // Patching a finished migration succeeds and changes nothing: refuse it.
+        let current = migrations(c, ns).get(migration).await?;
+        if let Some(phase) = current.status.as_ref().and_then(|s| s.phase.as_deref())
+            && migration_finished(phase)
+        {
+            anyhow::bail!(
+                "Migration '{migration}' is already {phase}; there is nothing to cancel (conflict)"
+            );
+        }
         let patch = serde_json::json!({ "spec": { "cancel": true } });
         migrations(c, ns)
             .patch(migration, &PatchParams::default(), &Patch::Merge(&patch))
@@ -827,6 +875,59 @@ mod kairon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_finished_migration_refuses_a_cancel() {
+        for p in ["Succeeded", "Failed", "Cancelled"] {
+            assert!(kairon::migration_finished(p), "{p}");
+        }
+        for p in ["Pending", "Running", "Blocked", "NeedsRecovery", "Cutover"] {
+            assert!(!kairon::migration_finished(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_failed_runtime_config_condition_is_the_machine_problem() {
+        let m: crate::kairon::Machine = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "a"}, "spec": {},
+            "status": {"phase": "Running", "conditions": [
+                {"type": "RuntimeConfigReady", "status": "False", "reason": "ReconcileFailed",
+                 "message": "QEMU control socket is missing: x"}
+            ]}
+        }))
+        .unwrap();
+        assert_eq!(
+            kairon::machine_problem(&m).as_deref(),
+            Some("QEMU control socket is missing: x")
+        );
+    }
+
+    #[test]
+    fn runtime_controllable_false_is_reported_only_for_a_live_runtime() {
+        let machine = |phase: &str, status: &str| -> crate::kairon::Machine {
+            serde_json::from_value(serde_json::json!({
+                "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+                "metadata": {"name": "a"}, "spec": {},
+                "status": {"phase": phase, "message": "another note", "conditions": [
+                    {"type": "RuntimeControllable", "status": status,
+                     "reason": "ControlSocketMissing",
+                     "message": "QEMU control socket is missing: x"}
+                ]}
+            }))
+            .unwrap()
+        };
+        for phase in ["Running", "Paused"] {
+            let info = kairon::machine_info(&machine(phase, "False"));
+            let control = info.control.expect(phase);
+            assert_eq!(control.reason, "ControlSocketMissing");
+            assert_eq!(control.message, "QEMU control socket is missing: x");
+            // Another status.message does not hide it.
+            assert_eq!(info.message.as_deref(), Some("another note"));
+        }
+        assert!(kairon::runtime_control(&machine("Running", "True")).is_none());
+        assert!(kairon::runtime_control(&machine("Stopped", "False")).is_none());
+    }
 
     #[test]
     fn os_names_are_readable() {

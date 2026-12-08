@@ -64,6 +64,7 @@ pub fn router(state: SharedState) -> Router {
             get(list_schedules).post(create_schedule),
         )
         .route("/backup-schedules/:ns/:name", delete(delete_schedule))
+        .route("/backup-schedules/credentials", post(create_credentials))
         .with_state(state)
 }
 
@@ -215,6 +216,19 @@ async fn create_schedule(
     crate::api::kairon_backup_schedules::create(&client, &req)
         .await
         .map(|row| (StatusCode::CREATED, Json(row)))
+        .map_err(|e| schedule_error(&e))
+}
+
+/// Admin only, like every `/backup-schedules` write. The keys are never logged or returned.
+#[cfg(feature = "web")]
+async fn create_credentials(
+    State(state): State<SharedState>,
+    Json(req): Json<crate::api::kairon_backup_schedules::CredentialsRequest>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    let client = state.read().await.kube_client.clone();
+    crate::api::kairon_backup_schedules::create_credentials(&client, &req)
+        .await
+        .map(|v| (StatusCode::CREATED, Json(v)))
         .map_err(|e| schedule_error(&e))
 }
 

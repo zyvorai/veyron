@@ -225,8 +225,10 @@ marks this experimental. It needs:
   an image.
 
 `GET` returns the schedules and a `prerequisites` object. `POST` and `DELETE` need the Admin role,
-because a schedule sends VM disks to the endpoint it names. Veyron takes Secret names, never
-credentials. Deleting a schedule keeps the backups already taken; nothing prunes them afterwards.
+because a schedule sends VM disks to the endpoint it names. A schedule takes Secret names, never
+credentials. To make the Secret from the console or the API, `POST /api/v1/backup-schedules/credentials`
+(Admin) with `{"namespace","name","access_key_id","secret_access_key"}` creates a new labelled Secret;
+it refuses to touch an existing one and never returns the keys. Deleting a schedule keeps the backups already taken; nothing prunes them afterwards.
 
 ```bash
 curl -sk -X POST -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \

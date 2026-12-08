@@ -1,3 +1,4 @@
+import { controlFlag } from './attention.js';
 import { useMemo, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Status, Meter } from './status.jsx';
@@ -5,6 +6,7 @@ import { Status, Meter } from './status.jsx';
 function Cell({ col, row }) {
   const [k, , t, unit] = col;
   const v = row[k];
+  if (t === 'st' && controlFlag(row)) return <><Status s={v} /> <span className="st-flag" title={row.control?.message || row.message}>{controlFlag(row)}</span></>;
   if (t === 'st') return row.reason ? <span title={row.reason}><Status s={v} /></span> : <Status s={v} />;
   if (t === 'meter') return <Meter v={v} />;
   if (t === 'act') return <span className="vt-acts">{v}</span>;

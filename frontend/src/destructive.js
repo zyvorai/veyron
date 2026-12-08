@@ -3,6 +3,7 @@
 
 import { destructiveApi } from './api.js';
 import { askConfirm } from './dialogCore.js';
+import { lostControl } from './attention.js';
 
 /**
  * Ask first, then run `fn(destroy)`. Resolves false, with nothing called, when the user cancels.
@@ -40,7 +41,12 @@ const POWER_NOTE = {
 /** The question to ask before a power action that interrupts a guest; null for the harmless ones. */
 export function powerPrompt(action, targets) {
   const known = POWER_NOTE[action];
-  return known ? deletePrompt('machine', targets, { verb: known[0], note: known[1] }) : null;
+  if (!known) return null;
+  const lost = targets.filter(lostControl).map((t) => t.name);
+  const note = lost.length
+    ? `${known[1]} FluxVM cannot control ${lost.join(', ')}, so the guest is powered off without a clean shutdown; shut it down from inside first to avoid losing data.`
+    : known[1];
+  return deletePrompt('machine', targets, { verb: known[0], note });
 }
 
 /** Cordon, uncordon and reboot, saying what happens to the machines already on the host. */
@@ -82,6 +88,8 @@ export function backupRestorePlan(targets, machines = []) {
     confirmLabel: 'Replace disks',
   };
 }
+
+const FINISHED_MIGRATION = /^(succeeded|completed|failed|cancell?ed|aborted)$/i;
 
 const nsOf = (t) => t.ns || 'default';
 const each = (targets, call) => async (d) => {
@@ -150,11 +158,14 @@ export function deletePlan(page, targets, { onNote } = {}) {
     case 'templates':
       if (targets.some((t) => !t.catalog)) return { error: 'Builtin templates cannot be deleted' };
       return plan('template', (d, t) => d.deleteTemplate(t.name));
-    case 'migrations':
+    case 'migrations': {
+      const done = targets.find((t) => FINISHED_MIGRATION.test(t.status || ''));
+      if (done) return { error: `${done.name} is already ${done.status}; there is nothing to cancel.` };
       return plan('migration', (d, t) => d.cancelMigration(nsOf(t), t.vm, t.id || t.name), {
         verb: 'Cancel',
         note: 'The migration is stopped.',
       });
+    }
     case 'schedules':
       return plan('snapshot schedule', (d, t) => d.deleteSnapshotSchedule(t.ns, t.name), { note: 'Existing snapshots are kept.' });
     default:

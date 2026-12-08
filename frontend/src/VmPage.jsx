@@ -2,6 +2,8 @@
 import { ChevronLeft, Sparkles } from 'lucide-react';
 import { Status } from './status.jsx';
 import { ActionBar, ITabs, Vitals, VmTab, useVmLive, vmTabNames } from './Inspector.jsx';
+import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
+import { controlFlag } from './attention.js';
 import './vm-page.css';
 
 function Missing({ title, detail, onRetry }) {
@@ -19,7 +21,7 @@ function Missing({ title, detail, onRetry }) {
   );
 }
 
-export function VmPage({ route, res, row, role, loaded, loadError, onRetry, onTab, onAct, onAskAi, onOpsDone }) {
+export function VmPage({ route, res, row, role, loaded, loadError, onRetry, onTab, onAct, onAskAi, onOpsDone, opError, onChanged }) {
   const live = useVmLive(res, row);
   if (!row) {
     if (loaded) return <Missing title={`No machine ${route.ns}/${route.name}.`} detail="It may have been deleted or renamed." />;
@@ -37,6 +39,7 @@ export function VmPage({ route, res, row, role, loaded, loadError, onRetry, onTa
           <h1>{row.name}</h1>
           <p>
             {row.ns} · <Status s={row.status} />
+            {controlFlag(row) && <span className="st-flag">{controlFlag(row)}</span>}
           </p>
           {onAskAi && (
             <button type="button" className="btn sm secondary vm-ai" onClick={() => onAskAi(row)}>
@@ -47,6 +50,8 @@ export function VmPage({ route, res, row, role, loaded, loadError, onRetry, onTa
         <ActionBar res={res} row={row} role={role} onAct={onAct} shown={4} />
       </header>
       {loadError && <div className="ops-err" role="alert">Couldn’t refresh: {loadError}</div>}
+      <RemedyPanel kind={res.kind} row={row} vms={res.rows} onChanged={onChanged} />
+      <ErrorHelp message={opError} ns={row.ns} name={row.name} onChanged={onChanged} />
       <Vitals row={row} live={live} />
       <ITabs names={names} tab={tab} onPick={onTab} />
       <div className="vm-body" role="tabpanel">

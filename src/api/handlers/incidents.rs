@@ -237,7 +237,7 @@ async fn get_incident_timeline(
     let resolved_24h = incidents.iter().filter(|e| e.resolved).count() as u32;
     let critical = incidents
         .iter()
-        .filter(|e| e.severity == "critical")
+        .filter(|e| !e.resolved && e.severity == "critical")
         .count() as u32;
     let warning = incidents.iter().filter(|e| e.severity == "warning").count() as u32;
 

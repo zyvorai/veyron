@@ -1,0 +1,28 @@
+/* Explanations and fixes shown next to anything that failed. */
+.rem { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line, #d2d2d7); border-left: 3px solid var(--accent); border-radius: 10px; text-align: left; min-width: 0; }
+.rem.err { border-left-color: var(--red); }
+.rem.warn { border-left-color: var(--orange); }
+.rem b { display: block; }
+.rem p { margin: 6px 0 0; color: var(--ink-2); line-height: 1.45; }
+.rem-said { font-size: 12px; overflow-wrap: anywhere; }
+.rem-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.rem-role { display: block; margin-top: 8px; color: var(--ink-3); }
+.rem p.rem-err { color: var(--red); }
+.rem p.rem-ok { color: var(--green); }
+.st-flag { display: inline-block; margin-left: 6px; padding: 1px 8px; border: 1px solid var(--orange); border-radius: 999px; font-size: 11px; color: var(--orange); white-space: nowrap; }
+.insp-why { flex-basis: 100%; color: var(--ink-3); }
+.rem-steps { margin-top: 10px; }
+.page-pad { padding: 0 38px 12px; }
+.rem-steps summary { cursor: pointer; }
+.rem-steps pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; margin: 8px 0; }
+
+/* Small lists of objects that have no page of their own. */
+.mlist { margin: 18px 0; text-align: left; }
+.mlist > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mlist > header h2 { margin: 0; font-size: 17px; flex: 1; }
+.mlist > p { color: var(--ink-2); margin: 6px 0; }
+.mlist ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.mlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line, #d2d2d7); }
+.mlist li > div { flex: 1; min-width: 200px; }
+.mlist li small { display: block; color: var(--ink-3); overflow-wrap: anywhere; }
+.mlist-secret { display: block; user-select: all; overflow-wrap: anywhere; }

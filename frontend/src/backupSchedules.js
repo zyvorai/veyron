@@ -1,10 +1,12 @@
 // Scheduled backups are Kairon MachineBackupPolicy objects: incremental copies to an S3 bucket.
-// The console only ever asks for the *name* of the Secret that holds the credentials.
+// A schedule only ever names the Secret that holds the credentials. “Add S3 credentials” creates a new
+// labelled Secret; the keys are sent once and never read back.
 
 export const SCHEDULE_NOTE =
-  'Kairon copies the disks to your S3 bucket on a schedule. In the machine’s namespace, create a Secret with '
-  + 'accessKeyId and secretAccessKey and the label kairon.zyvor.dev/backup-credentials=true, and install Kairon with '
-  + 'node.cbtBackup.enabled=true. Only machines that boot from an image are covered; Kairon marks this experimental.';
+  'Kairon copies the disks to your S3 bucket on a schedule. The machine’s namespace needs a Secret with '
+  + 'accessKeyId and secretAccessKey and the label kairon.zyvor.dev/backup-credentials=true (an admin can make one '
+  + 'with “Add S3 credentials”), and Kairon must be installed with node.cbtBackup.enabled=true. Only machines that '
+  + 'boot from an image are covered; Kairon marks this experimental.';
 
 const DURATION = /^([0-9]+d|([0-9]+[hms])+)$/;
 const duration = (v) => (DURATION.test(String(v).trim()) ? null : 'Use a time such as 30m, 6h or 1d');

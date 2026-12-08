@@ -1,5 +1,5 @@
 // What Overview lists as needing a look, each with what can be done about it from there.
-import { isStarting, needsLook } from './attention.js';
+import { controlFlag, isStarting, lostControl, needsLook } from './attention.js';
 import { groupFiringAlerts } from './alertGroups.js';
 
 export const HOT_PCT = 90;
@@ -19,7 +19,7 @@ export const hotHosts = (hosts) => (hosts || []).filter((h) => (h.cpu ?? 0) >= H
 
 /**
  * One entry per problem: `page` and `id` are what Open goes to; `fix` is set only where the console
- * has a real action for it (`uncordon` a host, or list the failed pods, which are hidden by default).
+ * has a real action for it (`uncordon` a host, `power-cycle` a machine FluxVM cannot control, or list the failed pods, which are hidden by default).
  */
 export function overviewProblems(data, podSummary) {
   const item = (page, row, extra = {}) => ({
@@ -34,8 +34,19 @@ export function overviewProblems(data, podSummary) {
   });
   const hosts = data?.hosts?.rows || [];
   const out = [
+    ...(data?.vms?.rows || []).filter((v) => v.control && !lostControl(v)).map((v) =>
+      item('vms', v, { tag: 'rt-', status: 'Degraded', why: `FluxVM reports: ${v.control.message}`.slice(0, 120) }),
+    ),
+    ...(data?.vms?.rows || []).filter(lostControl).map((v) =>
+      item('vms', v, {
+        tag: 'qmp-',
+        status: 'Degraded',
+        why: 'FluxVM lost its control connection; it needs a power cycle',
+        fix: { action: 'power-cycle', label: 'Power-cycle…', ns: v.ns },
+      }),
+    ),
     ...(data?.vms?.rows || [])
-      .filter((v) => ['Degraded', 'Provisioning', 'Failed'].includes(v.status) && !isStarting(v))
+      .filter((v) => ['Degraded', 'Provisioning', 'Failed'].includes(v.status) && !isStarting(v) && !controlFlag(v))
       .map((v) => item('vms', v)),
     ...hosts
       .filter((h) => ['Cordoned', 'NotReady'].includes(h.status))

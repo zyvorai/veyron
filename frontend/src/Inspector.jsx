@@ -5,7 +5,7 @@ import {
   Activity, Copy, HardDrive, Ban, CheckCircle, Network, Monitor, Zap, Unlink, Sparkles, Disc, ChevronRight,
 } from 'lucide-react';
 import { Status, Spark } from './status.jsx';
-import { api } from './api.js';
+import { api, relTime } from './api.js';
 import { canAct, canMutate, normRole } from './roles.js';
 import { VmGuest, VmDisks, VmRelay } from './VmExtras.jsx';
 import { VmNetworkAccess } from './NetworkAccess.jsx';
@@ -24,6 +24,9 @@ import { canRestore } from './snapshotCaps.js';
 import { backupActionBlock } from './backups.js';
 import { confirmDestroy } from './destructive.js';
 import { askConfirm } from './Dialogs.jsx';
+import { lostControl } from './attention.js';
+import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
+import { ForksList } from './ApiOnlyPanels.jsx';
 
 /** Tab strip. It wraps rather than scrolling sideways, so no tab is ever hidden. */
 export function ITabs({ names, tab, onPick }) {
@@ -198,6 +201,7 @@ function VmOps({ row, onDone }) {
   return (
     <div className="ops">
       {err && <div className="ops-err">{err}</div>}
+      <ErrorHelp message={err} ns={ns} name={name} />
       <div className="ops-block">
         <h4>
           <Network size={13} /> Access
@@ -377,6 +381,7 @@ function VmOps({ row, onDone }) {
       </div>
 
       <VmDisks row={row} onDone={onDone} />
+      <ForksList ns={ns} name={name} />
       <VmRelay row={row} />
     </div>
   );
@@ -492,6 +497,13 @@ export function Facts({ rows }) {
 
 export const vmTabNames = (role) => VM_TABS.filter((t) => canMutate(role) || (t !== 'YAML' && t !== 'Ops'));
 
+/** "2026-01-02 03:04:05 UTC (5m ago) · message". */
+export function eventText(e) {
+  const t = Date.parse(e.timestamp || '');
+  const when = Number.isFinite(t) ? `${new Date(t).toISOString().slice(0, 19).replace('T', ' ')} UTC (${relTime(e.timestamp)})` : '';
+  return [when, e.message].filter(Boolean).join(' · ') || '—';
+}
+
 /** The content of one VM tab. */
 export function VmTab({ tab, res, row, role, live, onOpsDone }) {
   const done = (l) => onOpsDone?.(l);
@@ -502,7 +514,7 @@ export function VmTab({ tab, res, row, role, live, onOpsDone }) {
   if (tab === 'Protection') return <VmProtection row={row} canWrite={canMutate(role)} />;
   if (tab === 'Events') {
     const events = live.events.length
-      ? live.events.map((e) => [e.reason || e.type_ || e.type || 'Event', e.message || e.timestamp || '—'])
+      ? live.events.map((e) => [e.reason || e.type_ || e.type || 'Event', eventText(e)])
       : [['Events', live.loading ? 'Loading…' : live.eventsError ? `Could not read events: ${live.eventsError}` : 'No recent events']];
     return <Facts rows={events} />;
   }
@@ -525,6 +537,9 @@ export function ActionBar({ res, row, role, onAct, shown }) {
   const acts = resolveActs(res, row).filter((a) => canAct(role, a, res));
   const vmAct = isVm ? vmActions(row.baseStatus || row.status, { deleting: row.deleting, pending: row.powerOp }) : null;
   const actState = (a) => {
+    if (isVm && ['pause', 'unpause', 'migrate', 'snapshot', 'fork'].includes(a) && lostControl(row)) {
+      return { enabled: false, why: 'FluxVM cannot control this machine: power-cycle it first' };
+    }
     const st = vmAct?.[a];
     if (st) return st;
     if (res.kind === 'Backup' && backupActionBlock(a, row)) return { enabled: false, why: backupActionBlock(a, row) };
@@ -558,9 +573,12 @@ export function ActionBar({ res, row, role, onAct, shown }) {
     );
   };
   const more = acts.slice(shown);
+  // A greyed-out button says why in words, not only in a tooltip.
+  const whyNot = ['Snapshot', 'Backup'].includes(res.kind) && acts.includes('restore') ? actState('restore').why : '';
 
   return (
     <div className="insp-acts">
+      {whyNot && <small className="insp-why">Restore is off: {whyNot.replace(/\.$/, '')}.</small>}
       {acts.slice(0, shown).map((a) => button(a, false))}
       {more.length > 0 && (
         <div className="insp-more" ref={moreRef}>
@@ -575,7 +593,7 @@ export function ActionBar({ res, row, role, onAct, shown }) {
 }
 
 /** The slide-over panel. For a VM it is a summary; everything else about the VM is on its own page. */
-export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'admin' }) {
+export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'admin', vms, opError, onChanged }) {
   const [tab, setTab] = useState('Info');
   const isVm = res?.kind === 'VirtualMachine';
   const live = useVmLive(res, row, { events: false });
@@ -632,6 +650,8 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
             </button>
           )}
         </div>
+        <RemedyPanel kind={res.kind} row={row} vms={vms} onChanged={onChanged} />
+        <ErrorHelp message={opError} ns={row.ns} name={isVm ? row.name : undefined} onChanged={onChanged} />
         {res.spark && <Vitals row={row} live={live} />}
         {isVm ? (
           <Facts rows={summary} />

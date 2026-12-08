@@ -67,12 +67,16 @@ import { askConfirm, askText, askForm, notice, DialogProvider } from './Dialogs.
 import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBanner.jsx';
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
-import { attentionItems, warnCount } from './attention.js';
+import { attentionItems, controlFlag, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupActionBlock, backupChoices } from './backups.js';
 import { BackupSchedules } from './BackupSchedules.jsx';
+import { diagnose } from './remedies.js';
+import { runRemedy } from './remedyRun.js';
+import { AtlasSnapshotsPanel, ImportsPanel, InstanceTypesPanel, NotificationTest } from './ApiOnlyPanels.jsx';
+import { SetupSteps } from './SetupSteps.jsx';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
 
@@ -273,6 +277,12 @@ export default function App() {
   const [initialTemplate, setInitialTemplate] = useState(null);
   const [showBell, setShowBell] = useState(false);
   const [toast, setToast] = useState(null);
+  // The last server message about a machine that we know how to explain, shown on the machine itself.
+  const [opError, setOpError] = useState(null);
+  const noteOpError = useCallback((targets, message) => {
+    if (diagnose(message)) setOpError({ ids: targets.map((t) => t.id), message });
+  }, []);
+  const opErrorFor = (id) => (opError?.ids.includes(id) ? opError.message : '');
   const [aiOpen, setAiOpen] = useState(false);
   const [aiSeed, setAiSeed] = useState(null);
   const back = useRef([]);
@@ -568,6 +578,7 @@ export default function App() {
       return;
     }
     updateOps((ops) => beginOps(ops, targets, a, Date.now()));
+    setOpError(null);
     showToast(targets.length === 1 ? `${ACT[a][0]} requested for ${targets[0].name}` : `${ACT[a][0]} requested for ${targets.length} machines`);
     const failed = new Map();
     const finish = (list) => {
@@ -597,7 +608,11 @@ export default function App() {
         finish([t]);
       }));
     }
-    if (failed.size) showToast([...failed.values()].join('; '), true);
+    if (failed.size) {
+      const message = [...failed.values()].join('; ');
+      showToast(message, true);
+      noteOpError(targets.filter((t) => failed.has(t.id)), message);
+    }
     await reload('vms');
   };
 
@@ -643,6 +658,18 @@ export default function App() {
       setIncludeCompleted(true);
       go('pods');
       setQInput('Failed');
+      return;
+    }
+    if (p.fix.action === 'power-cycle') {
+      if (!canMutate(role)) return;
+      try {
+        const done = await runRemedy({ id: 'power-cycle', ns: p.fix.ns, vm: p.name, why: 'qmp' });
+        if (done === null) return;
+        showToast(done);
+      } catch (e) {
+        showToast(e.message || String(e), true);
+      }
+      await reload('vms');
       return;
     }
     if (p.fix.action !== 'uncordon' || !canAct(role, 'uncordon')) return;
@@ -932,7 +959,7 @@ export default function App() {
           }
         }
       } else if (page === 'atlas') {
-        showToast('Use Atlas snapshot actions from the snapshots table below, or Ceph snap in VM Ops', true);
+        showToast('Use the Atlas snapshot actions below the table, or “Atlas Ceph snap” on a machine’s Ops tab', true);
         return;
       } else if (page === 'schedules') {
         const sched = scheduleAction(a);
@@ -977,6 +1004,7 @@ export default function App() {
       if (!reported) showToast(DONE_MESSAGE[a] || `${ACT[a]?.[0] || a} · done`);
     } catch (e) {
       showToast(e.message || String(e), true);
+      if (page === 'vms') noteOpError((res?.rows || []).filter((r) => ids.has(r.id)), e.message || String(e));
       // Part of a batch may have gone through before the failure.
       await load();
     }
@@ -1285,6 +1313,8 @@ export default function App() {
               showToast(`${l} · done`);
               load();
             }}
+            opError={opErrorFor(vmRouteId)}
+            onChanged={() => { setOpError(null); load(); }}
           />
         ) : res ? (
           <div className="res-page">
@@ -1347,6 +1377,8 @@ export default function App() {
                 </div>
               )}
 
+              {atlasOff && <SetupSteps name="atlas" />}
+
               {rows.length === 0 ? (
                 errors[page] && !loaded(page) ? null : (
                   <ListEmpty
@@ -1379,6 +1411,7 @@ export default function App() {
                           )
                         )}
                         {r.status && <Status s={r.status} />}
+                        {controlFlag(r) && <span className="st-flag">{controlFlag(r)}</span>}
                       </div>
                       <b>{r.name}</b>
                       <div className="m">
@@ -1405,6 +1438,11 @@ export default function App() {
                 </div>
               )}
 
+              {page === 'images' && <ImportsPanel onChanged={() => load()} />}
+              {page === 'templates' && <InstanceTypesPanel />}
+              {page === 'atlas' && !atlasOff && <AtlasSnapshotsPanel onChanged={() => load()} />}
+              {page === 'alerts' && <NotificationTest />}
+
               {res.extra && !atlasOff && (
                 <>
                   <div className="sect">
@@ -1421,6 +1459,9 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+                  {page === 'images' && res.extra.rows.some((r) => r.capture && /^Failed/.test(r.cls)) && (
+                    <p>A failed capture published nothing. An administrator can delete its row here, then use “Capture image” on the machine to try again.</p>
+                  )}
                   <div className="table-card">
                     <Table
                       cols={res.extra.cols}
@@ -1479,6 +1520,9 @@ export default function App() {
               hide={false}
               onAct={(a) => act(a, new Set([focus].filter(Boolean)))}
               onAskAi={res.kind === 'VirtualMachine' ? askAboutVm : undefined}
+              vms={data.vms?.rows}
+              opError={opErrorFor(focus)}
+              onChanged={() => { setOpError(null); load(); }}
               onOpsDone={(l) => {
                 showToast(`${l} · done`);
                 load();
