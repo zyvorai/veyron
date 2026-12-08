@@ -1257,7 +1257,6 @@ export function mapFinding(raw, i) {
     resource: raw.resource || '—',
     description: raw.description || '—',
     recommendation: raw.recommendation || '—',
-    age: relTime(raw.detected_at),
   };
 }
 

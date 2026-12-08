@@ -28,6 +28,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Security findings and the posture score now judge the Kairon `Machine` itself with the Compliance page's rules
+  and severities, instead of a KubeVirt-shaped projection: no more RNG findings, or missing-limits findings on
+  Machines that set CPU and memory. Secure Boot, anti-spoofing and open egress are now reported; vTPM and Secure
+  Boot are only judged on backends that support them. A failed Machine list is an error, not a score of 100.
+  `detected_at` is removed (it was the time of the request). The compliance advisor uses the same controls.
+- The Compliance "What was checked" table no longer marks every row "Runtime error".
 - FluxVM's temporary `fluxvm-before-restore-*` snapshots no longer show up as restorable checkpoints, and Veyron
   refuses to create or restore one. A checkpoint with no memory is labelled `Checkpoint (disk only)`, not
   `Checkpoint (RAM+disk)`.
