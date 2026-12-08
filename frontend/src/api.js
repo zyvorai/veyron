@@ -311,6 +311,18 @@ export function relTime(v) {
   return `${Math.round(s / 86400)}d ago`;
 }
 
+// timeUntil formats how long is left before a future timestamp.
+export function timeUntil(v) {
+  const t = Date.parse(v);
+  if (!Number.isFinite(t)) return '—';
+  const s = Math.round((t - Date.now()) / 1000);
+  if (s <= 0) return 'expired';
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  if (s < 86400) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86400)}d`;
+}
+
 function ageOf(obj) {
   return obj?.uptime || obj?.age || obj?.creation_timestamp || obj?.created || '—';
 }
