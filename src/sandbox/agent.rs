@@ -175,6 +175,10 @@ pub async fn fork(client: &kube::Client, sb: &Sandbox, count: u32) -> Result<Vec
         );
     }
     let parent = api.get(&sb.vm).await?;
+    // FluxVM rejects other backends only after the child Machines exist, so refuse here.
+    if let Err(why) = parent.fork_backend_check() {
+        bail!("sandbox {} cannot be forked. {why}", sb.id);
+    }
     let existing: Vec<String> = api
         .list(&ListParams::default())
         .await?
