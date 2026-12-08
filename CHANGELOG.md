@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The machine side panel's "Open full page" link sits under the title**, so it is visible on short windows. A
+  snapshot's panel links to its machine's Protection tab, and Restore is disabled unless the snapshot is Ready.
 - **Open on a machine goes to its page.** From Overview, the bell, search and the topology diagram a machine now
   opens on its own page, on the Events tab when it is failed, degraded or still provisioning. The right-click menu
   on the machine list gained Open.

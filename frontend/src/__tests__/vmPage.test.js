@@ -84,3 +84,21 @@ describe('VM full page', () => {
     expect(page({ row: undefined })).toContain('No machine default/web.');
   });
 });
+
+describe('side panel links', () => {
+  const panel = (res, row) => renderToStaticMarkup(createElement(Inspector, { res, row, role: 'admin' }));
+
+  it('keeps "Open full page" in the sticky header, above the facts', () => {
+    const html = panel(RES_META.vms, { id: 'default/web', name: 'web', ns: 'default', status: 'Running' });
+    expect(html.indexOf('Open full page')).toBeLessThan(html.indexOf('class="spark'));
+    expect(html.indexOf('insp-h')).toBeLessThan(html.indexOf('Open full page'));
+  });
+
+  it('gives a failed snapshot a way forward and no restore', () => {
+    const html = panel(RES_META.snapshots, { id: 'default/s1', name: 's1', ns: 'default', vm: 'web', status: 'Failed', reason: 'disk full' });
+    expect(html).toContain('disk full');
+    expect(html).toContain('#/vm/default/web/protection');
+    expect(html).toContain('Take a new one from web');
+    expect(html).toMatch(/disabled=""[^>]*title="Only a Ready snapshot can be restored"|title="Only a Ready snapshot can be restored"[^>]*disabled=""/);
+  });
+});
