@@ -47,4 +47,4 @@ helm upgrade --install "${REL}" "${CHART}" \
 
 echo ""
 echo "Done. Grafana admin user: admin"
-echo "Port-forward: kubectl -n ${NS} port-forward svc/${REL}-grafana 3000:3000"
+echo "Port-forward: kubectl -n ${NS} port-forward svc/${REL}-grafana 3000:80"
