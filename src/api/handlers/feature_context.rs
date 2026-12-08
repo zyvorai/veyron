@@ -105,10 +105,10 @@ impl VmrogueFeatureContext {
 
     pub fn heatmap() -> Self {
         Self {
-            data_source: "node_capacity_allocatable_vmi_density".to_string(),
-            scope: "Per-node CPU/memory/disk from capacity vs allocatable; VM count from VMIs; network column is a density heuristic."
+            data_source: "metrics_server_node_usage".to_string(),
+            scope: "Per-node CPU and memory usage over allocatable from metrics-server; VM count from running Machines."
                 .to_string(),
-            limitations: "CPU/memory/disk are not kubelet-reported utilization. network_utilization is estimated from VM count, not NIC metrics. heat_score is a weighted blend of those signals."
+            limitations: "Node usage includes everything on the node, not only VMs. Disk and network utilization are not measured; without metrics-server CPU, memory and heat_score are null."
                 .to_string(),
         }
     }
@@ -182,20 +182,9 @@ impl VmrogueFeatureContext {
 
     pub fn forecasting_predictions() -> Self {
         Self {
-            data_source: "cluster_density_heuristic".to_string(),
-            scope: "Capacity-style rows derived from VM/node counts and running ratios in scope."
-                .to_string(),
-            limitations: "Not a metrics-backed forecast: growth and breach hints are heuristics from density and running VM ratio, not time-series models."
-                .to_string(),
-        }
-    }
-
-    pub fn forecasting_prometheus() -> Self {
-        Self {
-            data_source: "prometheus_vm_growth".to_string(),
-            scope: "VM count trend from Prometheus kubevirt_vmi_* series over 7d when configured."
-                .to_string(),
-            limitations: "Requires VEYRON_PROMETHEUS_URL. Falls back to cluster density heuristics when Prometheus is unavailable."
+            data_source: "current_vm_and_node_counts".to_string(),
+            scope: "VM and node counts and vCPU allocation in scope, as of now.".to_string(),
+            limitations: "No forecast: no history is recorded, so predicted_value, confidence, trend and estimated_breach are null."
                 .to_string(),
         }
     }

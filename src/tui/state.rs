@@ -477,20 +477,8 @@ pub struct AppState {
     /// Show stats bar
     pub show_stats_bar: bool,
 
-    /// CPU usage history (last 30 data points)
-    pub cpu_history: Vec<u64>,
-
-    /// Memory usage history (last 30 data points)
-    pub memory_history: Vec<u64>,
-
     /// VM count history (last 30 data points)
     pub vm_count_history: Vec<u64>,
-
-    /// Disk usage history (last 30 data points)
-    pub disk_history: Vec<u64>,
-
-    /// Network usage history (last 30 data points)
-    pub network_history: Vec<u64>,
 
     /// Recent activity events (newest first, max 50)
     pub recent_activity: Vec<ActivityEvent>,
@@ -540,11 +528,7 @@ impl AppState {
             multi_select_mode: false,
             selected_items: Vec::new(),
             show_stats_bar: true,
-            cpu_history: vec![0; 30],
-            memory_history: vec![0; 30],
             vm_count_history: vec![0; 30],
-            disk_history: vec![0; 30],
-            network_history: vec![0; 30],
             recent_activity: Vec::new(),
             selected_vmi_detail: None,
             selected_vmi_name: None,
@@ -1010,33 +994,14 @@ impl AppState {
         self.previous_vm_statuses = new_statuses;
     }
 
-    /// Update history data derived from current VM state
+    /// Record the VM count. CPU, memory, disk and network usage are not collected here, so the
+    /// TUI keeps no history for them.
     pub fn update_history(&mut self) {
-        let stats = self.get_stats();
-        let total = stats.total.max(1) as f64;
-
-        // Derive usage estimates from running VM ratio
-        let running_ratio = stats.running as f64 / total;
-        let cpu_usage = (running_ratio * 75.0).round() as u64;
-        let memory_usage = (running_ratio * 70.0).round() as u64;
-        let disk_usage = (running_ratio * 55.0).round() as u64;
-        let network_usage = (running_ratio * 40.0).round() as u64;
-
-        // Use rotate_left + overwrite last element to avoid O(n) remove(0)
-        fn push_history(buf: &mut [u64], value: u64) {
-            if !buf.is_empty() {
-                buf.rotate_left(1);
-                if let Some(last) = buf.last_mut() {
-                    *last = value;
-                }
-            }
+        // rotate_left + overwrite avoids an O(n) remove(0)
+        self.vm_count_history.rotate_left(1);
+        if let Some(last) = self.vm_count_history.last_mut() {
+            *last = self.vms.len() as u64;
         }
-
-        push_history(&mut self.cpu_history, cpu_usage);
-        push_history(&mut self.memory_history, memory_usage);
-        push_history(&mut self.vm_count_history, self.vms.len() as u64);
-        push_history(&mut self.disk_history, disk_usage);
-        push_history(&mut self.network_history, network_usage);
     }
 
     /// Refresh cluster nodes

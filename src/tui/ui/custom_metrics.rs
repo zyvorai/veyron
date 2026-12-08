@@ -13,23 +13,6 @@ use ratatui::{
     widgets::{Block, Borders, Cell, Paragraph, Row, Table},
 };
 
-/// Format a history buffer into a trend string (change from previous to latest)
-fn trend_from_history(history: &[u64]) -> (String, bool) {
-    if history.len() < 2 {
-        return ("--".to_string(), false);
-    }
-    let prev = history[history.len() - 2] as i64;
-    let curr = *history.last().unwrap() as i64;
-    let diff = curr - prev;
-    if diff > 0 {
-        (format!("+{}%", diff), true)
-    } else if diff < 0 {
-        (format!("{}%", diff), false)
-    } else {
-        ("0%".to_string(), false)
-    }
-}
-
 pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -83,54 +66,7 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
         .height(1);
 
     let stats = state.get_stats();
-    let cpu_val = state.cpu_history.last().copied().unwrap_or(0);
-    let mem_val = state.memory_history.last().copied().unwrap_or(0);
-    let disk_val = state.disk_history.last().copied().unwrap_or(0);
-    let net_val = state.network_history.last().copied().unwrap_or(0);
-
-    let (cpu_trend, cpu_up) = trend_from_history(&state.cpu_history);
-    let (mem_trend, mem_up) = trend_from_history(&state.memory_history);
-    let (disk_trend, disk_up) = trend_from_history(&state.disk_history);
-    let (net_trend, net_up) = trend_from_history(&state.network_history);
-
-    let cpu_alert = if cpu_val > 80 { "WARN" } else { "OK" };
-    let mem_alert = if mem_val > 80 { "WARN" } else { "OK" };
-    let disk_alert = if disk_val > 80 { "WARN" } else { "OK" };
-    let net_alert = if net_val > 80 { "WARN" } else { "OK" };
-
     let metrics: Vec<(&str, String, &str, String, bool, &str)> = vec![
-        (
-            "vm_cpu_utilization",
-            format!("{}", cpu_val),
-            "%",
-            cpu_trend,
-            cpu_up,
-            cpu_alert,
-        ),
-        (
-            "vm_memory_pressure",
-            format!("{}", mem_val),
-            "%",
-            mem_trend,
-            mem_up,
-            mem_alert,
-        ),
-        (
-            "vm_disk_io",
-            format!("{}", disk_val),
-            "%",
-            disk_trend,
-            disk_up,
-            disk_alert,
-        ),
-        (
-            "vm_network_throughput",
-            format!("{}", net_val),
-            "%",
-            net_trend,
-            net_up,
-            net_alert,
-        ),
         (
             "vm_total_count",
             format!("{}", stats.total),
@@ -242,109 +178,12 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
         .column_spacing(1);
     f.render_widget(table, content_chunks[0]);
 
-    // Metric configuration - show history sparklines as text
-    let cpu_spark: String = state
-        .cpu_history
-        .iter()
-        .rev()
-        .take(10)
-        .rev()
-        .map(|v| {
-            if *v > 75 {
-                '#'
-            } else if *v > 50 {
-                '='
-            } else if *v > 25 {
-                '-'
-            } else {
-                '.'
-            }
-        })
-        .collect();
-    let mem_spark: String = state
-        .memory_history
-        .iter()
-        .rev()
-        .take(10)
-        .rev()
-        .map(|v| {
-            if *v > 75 {
-                '#'
-            } else if *v > 50 {
-                '='
-            } else if *v > 25 {
-                '-'
-            } else {
-                '.'
-            }
-        })
-        .collect();
-    let disk_spark: String = state
-        .disk_history
-        .iter()
-        .rev()
-        .take(10)
-        .rev()
-        .map(|v| {
-            if *v > 75 {
-                '#'
-            } else if *v > 50 {
-                '='
-            } else if *v > 25 {
-                '-'
-            } else {
-                '.'
-            }
-        })
-        .collect();
-    let net_spark: String = state
-        .network_history
-        .iter()
-        .rev()
-        .take(10)
-        .rev()
-        .map(|v| {
-            if *v > 75 {
-                '#'
-            } else if *v > 50 {
-                '='
-            } else if *v > 25 {
-                '-'
-            } else {
-                '.'
-            }
-        })
-        .collect();
-
     let config_lines = vec![
         Line::from(""),
         Line::from(Span::styled(
-            "  Trend History (last 10)",
-            Style::default()
-                .fg(Color::Rgb(222, 115, 86))
-                .add_modifier(Modifier::BOLD),
+            format!("  {}", super::USAGE_UNAVAILABLE),
+            Style::default().fg(Color::Gray),
         )),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("  CPU:  [", Style::default().fg(Color::Gray)),
-            Span::styled(cpu_spark, Style::default().fg(Color::Rgb(100, 150, 255))),
-            Span::styled("]", Style::default().fg(Color::Gray)),
-        ]),
-        Line::from(vec![
-            Span::styled("  Mem:  [", Style::default().fg(Color::Gray)),
-            Span::styled(mem_spark, Style::default().fg(Color::Rgb(100, 150, 255))),
-            Span::styled("]", Style::default().fg(Color::Gray)),
-        ]),
-        Line::from(vec![
-            Span::styled("  Disk: [", Style::default().fg(Color::Gray)),
-            Span::styled(disk_spark, Style::default().fg(Color::Rgb(50, 205, 50))),
-            Span::styled("]", Style::default().fg(Color::Gray)),
-        ]),
-        Line::from(vec![
-            Span::styled("  Net:  [", Style::default().fg(Color::Gray)),
-            Span::styled(net_spark, Style::default().fg(Color::Rgb(255, 200, 0))),
-            Span::styled("]", Style::default().fg(Color::Gray)),
-        ]),
         Line::from(""),
         Line::from(Span::styled(
             "  Alert Thresholds",
@@ -353,38 +192,6 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        Line::from(vec![
-            Span::styled(
-                format!("  CPU > 80%        (now: {}%)  ", cpu_val),
-                Style::default().fg(Color::White),
-            ),
-            Span::styled(
-                if cpu_val > 80 { "TRIGGERED" } else { "OK" },
-                Style::default()
-                    .fg(if cpu_val > 80 {
-                        Color::Rgb(220, 50, 47)
-                    } else {
-                        Color::Rgb(50, 205, 50)
-                    })
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::from(vec![
-            Span::styled(
-                format!("  Memory > 80%     (now: {}%)  ", mem_val),
-                Style::default().fg(Color::White),
-            ),
-            Span::styled(
-                if mem_val > 80 { "TRIGGERED" } else { "OK" },
-                Style::default()
-                    .fg(if mem_val > 80 {
-                        Color::Rgb(220, 50, 47)
-                    } else {
-                        Color::Rgb(50, 205, 50)
-                    })
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
         Line::from(vec![
             Span::styled(
                 format!("  Failed VMs > 0   (now: {})   ", stats.failed),
@@ -410,17 +217,19 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
             ),
         ]),
     ];
-    let config_widget = Paragraph::new(config_lines).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Rgb(222, 115, 86)))
-            .title(Span::styled(
-                " Configuration ",
-                Style::default()
-                    .fg(Color::Rgb(222, 115, 86))
-                    .add_modifier(Modifier::BOLD),
-            )),
-    );
+    let config_widget = Paragraph::new(config_lines)
+        .wrap(ratatui::widgets::Wrap { trim: false })
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Rgb(222, 115, 86)))
+                .title(Span::styled(
+                    " Configuration ",
+                    Style::default()
+                        .fg(Color::Rgb(222, 115, 86))
+                        .add_modifier(Modifier::BOLD),
+                )),
+        );
     f.render_widget(config_widget, content_chunks[1]);
 
     // Help

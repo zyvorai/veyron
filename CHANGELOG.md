@@ -25,6 +25,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Forecasts, heatmap and health scores no longer show made-up numbers (API behaviour change).** Forecasting returns
+  current figures only (`predicted_value`, `confidence`, `trend`, `estimated_breach` are `null`). The heatmap uses
+  metrics-server node usage; disk and network are `null`. `health_score` on the home and fleet-health APIs is `null`,
+  `health_label` just names the state, and VM Doctor gives no score. The TUI shows "Not available" where it drew CPU,
+  memory, disk and network from the share of running VMs.
 - **`start: false` on `POST /vms` was ignored** and the VM booted. It is now created stopped, which also covers the
   console's template "clone", AI and MCP create proposals, and model servers (labelled before their first boot).
   `started` and `message` now say whether the VM was created running, so a request that omits `start` reports

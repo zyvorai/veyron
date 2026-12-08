@@ -4,12 +4,12 @@
 use super::{CopilotAction, CopilotResponse};
 use crate::kube::KubeClient;
 
-/// Capacity / growth forecast narrative (heuristic + optional Prometheus).
+/// Current capacity figures. No growth is forecast: no history is recorded.
 pub async fn forecast_advisor(client: &KubeClient, scope: &str) -> CopilotResponse {
     let mut r = CopilotResponse::new(
         "Veyron Forecast Advisor",
         "forecast_advisor",
-        "Capacity forecast in workspace",
+        "Capacity in workspace",
     );
 
     let vms = client.list_vms_for_scope(scope).await;
@@ -29,17 +29,10 @@ pub async fn forecast_advisor(client: &KubeClient, scope: &str) -> CopilotRespon
     let density = running / node_count;
     let running_ratio = if total > 0.0 { running / total } else { 0.0 };
 
-    let growth = (0.05 + running_ratio * 0.12).min(0.35);
-    let projected_vms = (total * (1.0 + growth)).ceil() as u32;
-
     r.evidence.push(format!("VMs in scope: {}", vms.len()));
     r.evidence.push(format!("Nodes: {}", nodes.len()));
     r.evidence
         .push(format!("Running density: {density:.1} VMs/node"));
-    r.evidence.push(format!(
-        "30-day VM growth estimate: +{:.0}% → ~{projected_vms} VMs",
-        growth * 100.0
-    ));
 
     if density > 8.0 {
         r.evidence
@@ -52,26 +45,9 @@ pub async fn forecast_advisor(client: &KubeClient, scope: &str) -> CopilotRespon
             .push("Many stopped VMs — review idle capacity and snapshot before delete.".into());
     }
 
-    #[cfg(feature = "web")]
-    if std::env::var("VEYRON_PROMETHEUS_URL")
-        .ok()
-        .filter(|u| !u.trim().is_empty())
-        .is_some()
-    {
-        r.evidence.push(
-            "Prometheus configured — forecasting page can join kubevirt_vmi_* trends.".into(),
-        );
-    } else {
-        r.recommendations.push(
-            "Set VEYRON_PROMETHEUS_URL for trend-based forecasts instead of heuristics only."
-                .into(),
-        );
-    }
-
     r.summary = format!(
-        "Fleet may grow ~{:.0}% in 30 days ({:.0} → ~{projected_vms} VMs) at current utilization.",
-        growth * 100.0,
-        total
+        "{running:.0} of {total:.0} VM(s) running on {} node(s). No growth forecast: Veyron records no usage or VM-count history.",
+        nodes.len()
     );
 
     r.actions = vec![CopilotAction {

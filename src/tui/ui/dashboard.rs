@@ -7,7 +7,7 @@ use crate::tui::{
     colors::tui as colors,
     config::TuiConfig,
     state::AppState,
-    widgets::{BarChart, MultiGaugePanel, ResourceGauge, SparklineChart},
+    widgets::{BarChart, SparklineChart},
 };
 
 use ratatui::{
@@ -356,56 +356,21 @@ fn render_vm_stats_box(f: &mut Frame, state: &AppState, area: Rect) {
     f.render_widget(paragraph, area);
 }
 
-fn render_resource_gauges(f: &mut Frame, state: &AppState, area: Rect) {
-    let cpu_current = state.cpu_history.last().copied().unwrap_or(0) as f64;
-    let memory_current = state.memory_history.last().copied().unwrap_or(0) as f64;
-    let disk_current = state.disk_history.last().copied().unwrap_or(0) as f64;
-    let network_current = state.network_history.last().copied().unwrap_or(0) as f64;
-
-    let panel = MultiGaugePanel::new("💾 Resource Usage")
-        .add_gauge(ResourceGauge::new("CPU", cpu_current, 100.0, "%"))
-        .add_gauge(ResourceGauge::new("Memory", memory_current, 100.0, "%"))
-        .add_gauge(ResourceGauge::new("Disk", disk_current, 100.0, "%"))
-        .add_gauge(ResourceGauge::new("Network", network_current, 100.0, "%"));
-
-    panel.render(f, area);
+fn render_resource_gauges(f: &mut Frame, _state: &AppState, area: Rect) {
+    super::render_unavailable(f, area, "💾 Resource Usage", super::USAGE_UNAVAILABLE);
 }
 
 fn render_center_column(f: &mut Frame, state: &AppState, area: Rect) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage(20), // Status Distribution
-            Constraint::Percentage(20), // CPU Trend
-            Constraint::Percentage(20), // Memory Trend
-            Constraint::Percentage(20), // Disk Trend
-            Constraint::Percentage(20), // Network Trend
-        ])
+        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
         .split(area);
 
     // Status Distribution Bar Chart
     render_status_chart(f, state, chunks[0]);
 
-    // CPU Usage Sparkline
-    let cpu_chart =
-        SparklineChart::new("📈 CPU Usage (30min)", state.cpu_history.clone()).with_max(100);
-    cpu_chart.render(f, chunks[1]);
-
-    // Memory Usage Sparkline
-    let memory_chart =
-        SparklineChart::new("📉 Memory Usage (30min)", state.memory_history.clone()).with_max(100);
-    memory_chart.render(f, chunks[2]);
-
-    // Disk Usage Sparkline
-    let disk_chart =
-        SparklineChart::new("💿 Disk Usage (30min)", state.disk_history.clone()).with_max(100);
-    disk_chart.render(f, chunks[3]);
-
-    // Network Usage Sparkline
-    let network_chart =
-        SparklineChart::new("🌐 Network Usage (30min)", state.network_history.clone())
-            .with_max(100);
-    network_chart.render(f, chunks[4]);
+    let count_chart = SparklineChart::new("🖥 VM count", state.vm_count_history.clone());
+    count_chart.render(f, chunks[1]);
 }
 
 fn render_status_chart(f: &mut Frame, state: &AppState, area: Rect) {

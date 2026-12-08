@@ -1423,7 +1423,7 @@ pub(super) struct NodeItem {
 }
 
 /// Per-node (CPU nanocores, memory bytes) from `metrics.k8s.io/v1beta1` NodeMetrics.
-async fn node_usage(client: &KubeClient) -> HashMap<String, (u64, u64)> {
+pub(crate) async fn node_usage(client: &KubeClient) -> HashMap<String, (u64, u64)> {
     let gvk = kube::api::GroupVersionKind::gvk("metrics.k8s.io", "v1beta1", "NodeMetrics");
     let ar = kube::api::ApiResource::from_gvk(&gvk);
     let api: kube::Api<kube::api::DynamicObject> = kube::Api::all_with(client.client(), &ar);
@@ -1463,7 +1463,7 @@ async fn vmis_per_node(client: &KubeClient) -> HashMap<String, u32> {
     counts
 }
 
-fn usage_percent(used: u64, total: u64) -> Option<f64> {
+pub(crate) fn usage_percent(used: u64, total: u64) -> Option<f64> {
     (total > 0).then(|| ((used as f64 / total as f64) * 1000.0).round() / 10.0)
 }
 
