@@ -1,4 +1,5 @@
 import { ErrorHelp, Remedy } from './RemedyPanel.jsx';
+import { quiescedMessage } from './snapshotCaps.js';
 import { guestRemedy } from './remedies.js';
 import { useEffect, useState } from 'react';
 import { HardDrive, ArrowLeftRight, Stethoscope, Wrench, Upload, Download, Snowflake, Network } from 'lucide-react';
@@ -318,7 +319,7 @@ export function VmDisks({ row, onDone }) {
   );
 }
 
-/** Kairon/FluxVM relay tools on the VM Ops tab: files, diagnostics, quiesce, egress, network. */
+/** Kairon/FluxVM relay tools on the VM Ops tab: files, diagnostics, quiesced snapshot, egress, network. */
 export function VmRelay({ row }) {
   const ns = row.ns || 'default';
   const name = row.name;
@@ -432,7 +433,7 @@ export function VmRelay({ row }) {
 
       <div className="ops-row">
         <span>
-          Consistent snapshot<small>freeze, snapshot, thaw</small>
+          Quiesced snapshot<small>disk snapshot, asks Kairon to freeze guest filesystems</small>
         </span>
         <button
           className="btn sm secondary"
@@ -440,11 +441,11 @@ export function VmRelay({ row }) {
           onClick={() =>
             run('quiesce', async () => {
               const r = await api.quiescedSnapshot(ns, name);
-              setMsg(`Snapshot ${r?.snapshot?.name || ''} taken (${r?.consistency || 'quiesced'}).`);
+              setMsg(quiescedMessage(r));
             })
           }
         >
-          <Snowflake size={12} /> {busy === 'quiesce' ? 'Working…' : 'Quiesced snapshot'}
+          <Snowflake size={12} /> {busy === 'quiesce' ? 'Working…' : 'Request snapshot'}
         </button>
       </div>
 

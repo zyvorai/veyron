@@ -115,6 +115,13 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         return ApiRole::Admin;
     }
 
+    // FluxVM's cgroup freeze (and its undo) stops the whole VMM process on the host.
+    if matches!(
+        path.split('/').collect::<Vec<_>>()[..],
+        ["", "api", "v1", "vms", _, _, "freeze" | "thaw"]
+    ) {
+        return ApiRole::Admin;
+    }
     if path.starts_with("/api/v1/clusters/") && path.ends_with("/activate") {
         return ApiRole::Admin;
     }

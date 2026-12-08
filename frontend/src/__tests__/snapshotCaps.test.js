@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   TYPE_CHECKPOINT, TYPE_DISK, bannerModel, canRestore, createNotice, defaultRestoreName, isCheckpoint, machineEntry,
-  mechanismFor, protectionRows, quiesceHint, restorePlan, scheduleNote, snapshotFailure, typeLabel, validMachineName,
+  mechanismFor, protectionRows, quiesceHint, quiescedMessage, restorePlan, scheduleNote, snapshotFailure, typeLabel, validMachineName,
 } from '../snapshotCaps.js';
 import { mapSnapshot } from '../api.js';
 
@@ -82,10 +82,16 @@ describe('notices', () => {
     expect(scheduleNote(demoHost)).toMatch(/cannot run here/);
     expect(scheduleNote(ready)).toMatch(/cannot take checkpoints/);
   });
-  it('offers quiesce only when the guest agent is connected', () => {
-    expect(quiesceHint(machineEntry(demoHost, 'default', 'vdemo'))).toMatch(/Quiesced snapshot/);
+  it('offers quiesce only for a disk snapshot with the guest agent enabled', () => {
+    expect(quiesceHint({ guest_agent: true, mechanism: 'disk' })).toMatch(/Quiesced snapshot/);
+    expect(quiesceHint(machineEntry(demoHost, 'default', 'vdemo'))).toBeNull();
     expect(quiesceHint(machineEntry(demoHost, 'default', 'off'))).toBeNull();
     expect(quiesceHint(null)).toBeNull();
+  });
+  it('does not claim a requested snapshot is quiesced or taken', () => {
+    const text = quiescedMessage({ snapshot: { name: 's1' }, consistency: 'pending' });
+    expect(text).toMatch(/s1 requested \(pending\)/);
+    expect(text).not.toMatch(/taken|\(quiesced\)/);
   });
 });
 

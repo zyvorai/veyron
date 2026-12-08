@@ -692,8 +692,8 @@ Has UI: GET `/vms`, POST `/vms`, DELETE `/vms/:ns/:name`, GET `/vms/:ns/:name`, 
 | GET `/vms/:ns/:name/cpuset` | safe to add, not built | read-only; not shown |
 | DELETE `/vms/:ns/:name/diagnostics/:token` | safe to add, not built | not built |
 | GET `/vms/:ns/:name/egress/explain` | safe to add, not built | read-only; not shown |
-| POST `/vms/:ns/:name/freeze` | safe to add, not built | a forgotten freeze stalls the guest, so it needs a time limit first |
-| GET `/vms/:ns/:name/frozen` | safe to add, not built | a forgotten freeze stalls the guest, so it needs a time limit first |
+| POST `/vms/:ns/:name/freeze` | safe to add, not built | host process freeze (Admin), not a filesystem freeze: a forgotten one stops the whole VM, so it needs a time limit first |
+| GET `/vms/:ns/:name/frozen` | safe to add, not built | host process freeze (Admin), not a filesystem freeze: a forgotten one stops the whole VM, so it needs a time limit first |
 | POST `/vms/:ns/:name/guest/exec` | owner decision | runs commands or writes files inside a guest from a browser session |
 | GET `/vms/:ns/:name/lifecycle` | safe to add, not built | read-only; not shown |
 | GET `/vms/:ns/:name/logs` | safe to add, not built | read-only; not shown |
@@ -710,7 +710,7 @@ Has UI: GET `/vms`, POST `/vms`, DELETE `/vms/:ns/:name`, GET `/vms/:ns/:name`, 
 | GET `/vms/:ns/:name/runtime-capabilities` | safe to add, not built | read-only; not shown |
 | GET `/vms/:ns/:name/runtime-events/stream` | safe to add, not built | read-only; not shown |
 | GET `/vms/:ns/:name/serial` | safe to add, not built | read-only; not shown |
-| POST `/vms/:ns/:name/thaw` | safe to add, not built | a forgotten freeze stalls the guest, so it needs a time limit first |
+| POST `/vms/:ns/:name/thaw` | safe to add, not built | host process freeze (Admin), not a filesystem freeze: a forgotten one stops the whole VM, so it needs a time limit first |
 | GET `/vms/:ns/:name/tunnel` | not applicable | called by other software (sign-in, node, collector, CLI) |
 | POST `/vms/batch` | safe to add, not built | bulk or advanced import/create; the single-item forms cover the common case |
 

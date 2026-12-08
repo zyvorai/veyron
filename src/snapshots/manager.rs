@@ -51,11 +51,12 @@ impl SnapshotManager {
     }
 
     pub async fn create_snapshot(&self, config: &SnapshotConfig) -> Result<SnapshotInfo> {
-        kairon_ops::create_snapshot(
+        kairon_ops::create_snapshot_with(
             &self.client,
             &self.namespace,
             &config.vm_name,
             Some(config.snapshot_name.as_str()).filter(|n| !n.is_empty()),
+            config.app_consistent,
         )
         .await
         .map(info)

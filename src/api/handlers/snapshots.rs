@@ -40,7 +40,8 @@ pub struct CreateSnapshotRequest {
     pub vm_name: String,
     pub name: Option<String>,
     pub description: Option<String>,
-    /// Request an application-consistent (guest-quiesced) snapshot.
+    /// Require a guest filesystem freeze request: refused when none can be made. Kairon may
+    /// still fall back to crash-consistent.
     #[serde(default)]
     pub app_consistent: bool,
 }
@@ -71,11 +72,12 @@ pub async fn create_snapshot(
     let kube = s.kube_client.clone();
     let soc_ns = s.namespace.clone();
     drop(s);
-    return match crate::api::kairon_ops::create_snapshot(
+    return match crate::api::kairon_ops::create_snapshot_with(
         &kube,
         &ns,
         &req.vm_name,
         req.name.as_deref().filter(|n| !n.trim().is_empty()),
+        req.app_consistent,
     )
     .await
     {
