@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A restart or power cycle whose guest took longer than the 30 s request timeout to stop left the machine off. Restart
+  and cold resize now run to the end whatever happens to the request, wait up to 5 minutes for the stop, and are
+  finished by the next `veyron-api` if it restarts mid-way (for up to 15 minutes; otherwise reported as failed). A later
+  Stop wins. `POST .../restart` and `.../resize` answer `202` with `in_progress: true` when still running, and the
+  console shows progress, or the failure with a Start button.
+- Other changes through the API are no longer cut off between their writes when a request times out or the client
+  disconnects: the timeout (`408`) ends only the wait.
+- Audit entries and logs of failed requests and power operations carry the reason.
+
 ### Added
 
 - **Fix it from the console.** Failed and blocked states (snapshots, backups, schedules, migrations, machines in

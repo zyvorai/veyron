@@ -11,6 +11,7 @@ import {
 import { confirmDestroy, deletePrompt, deletePlan, bulkFailures, backupRestorePlan, hostPrompt, powerPrompt } from './destructive.js';
 import {
   POWER_POLL_MS, POWER_VERBS, beginOps, ackOps, dropOps, reconcileOps, timeoutMessage, decorateRows,
+  failureMessage, serverBusy, mayOvertake,
 } from './powerOps.js';
 import { eligibleTargets, noTargetMessage, followMigration } from './migration.js';
 import { readThemePref, writeThemePref, nextTheme, resolveTheme, systemPrefersDark, applyTheme } from './theme.js';
@@ -379,12 +380,13 @@ export default function App() {
     const out = reconcileOps(powerRef.current, vmsRef.current?.rows, vmsRef.current?.fetchedAt, Date.now());
     if (out.ops === powerRef.current) return;
     updateOps(() => out.ops);
-    if (out.timedOut.length) showToast(timeoutMessage(out.timedOut[0]), true);
+    if (out.failed.length) showToast(failureMessage(out.failed[0]), true);
+    else if (out.timedOut.length) showToast(timeoutMessage(out.timedOut[0]), true);
     else if (out.reached.length === 1) showToast(`${out.reached[0].name} ${POWER_VERBS[out.reached[0].action].done}`);
     else if (out.reached.length) showToast(`${out.reached.length} machines finished`);
   }, [updateOps, showToast]);
   useEffect(settleOps, [settleOps, data.vms, powerOps]);
-  const powerBusy = powerOps.size > 0;
+  const powerBusy = powerOps.size > 0 || serverBusy(data.vms?.rows);
   useEffect(() => {
     if (!powerBusy) return undefined;
     const t = setInterval(() => {
@@ -410,7 +412,7 @@ export default function App() {
   }, [savingListed, reload]);
   const res = useMemo(() => {
     const d = data[page];
-    if (page !== 'vms' || !d || (!deleting.size && !powerOps.size)) return d;
+    if (page !== 'vms' || !d || (!deleting.size && !powerOps.size && !serverBusy(d.rows))) return d;
     const marked = d.rows.map((r) => (deleting.has(r.id) ? { ...r, status: 'Deleting…', deleting: true } : r));
     return { ...d, rows: decorateRows(marked, powerOps) };
   }, [data, page, deleting, powerOps]);
@@ -592,7 +594,7 @@ export default function App() {
   };
 
   const runPower = async (a, targets) => {
-    const busy = targets.find((t) => powerRef.current.has(t.id));
+    const busy = targets.find((t) => powerRef.current.has(t.id) && !mayOvertake(a, powerRef.current.get(t.id).action));
     if (busy) {
       showToast(`${busy.name}: ${POWER_VERBS[powerRef.current.get(busy.id).action].doing} wait for it to finish`, true);
       return;
@@ -1185,7 +1187,8 @@ export default function App() {
     return <Login onSubmit={onLogin} error={loginErr} />;
   }
 
-  const powerLocked = (a) => page === 'vms' && !!POWER_VERBS[a] && [...selected].some((id) => powerOps.has(id));
+  const powerLocked = (a) => page === 'vms' && !!POWER_VERBS[a]
+    && [...selected].some((id) => powerOps.has(id) && !mayOvertake(a, powerOps.get(id).action));
   const tone = TONE_BY_PAGE[page] || 'sky';
   const canCreate = canMutate(role) && !noSchedules && !!(res?.canCreate || (!res && page === 'mission'));
   const sheetTarget = sheetMode === 'logs' ? focusRow : focusRow?.name ? focusRow : null;

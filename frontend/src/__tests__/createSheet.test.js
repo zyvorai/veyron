@@ -33,8 +33,8 @@ describe('inspector with a power request in flight', () => {
   it('disables the power buttons and shows the progress', () => {
     const idle = buttons(html(row)).filter((b) => b.includes('disabled'));
     expect(idle).toHaveLength(0);
-    const busy = html({ ...row, status: 'Restarting…', baseStatus: 'Running', powerOp: 'Restarting…' });
-    expect(busy).toContain('Restarting…');
+    const busy = html({ ...row, status: 'Pausing…', baseStatus: 'Running', powerOp: 'Pausing…' });
+    expect(busy).toContain('Pausing…');
     expect(buttons(busy).filter((b) => b.includes('disabled') && b.includes('wait for it to finish')).length).toBeGreaterThanOrEqual(2);
   });
 });

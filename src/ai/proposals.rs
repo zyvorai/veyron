@@ -404,7 +404,13 @@ pub async fn execute(mut p: Proposal, role: &ApiRole, subject: &str, snapshot: b
 
     let steps = p.steps.clone();
     for step in &steps {
-        let res = exec::call(role, subject, &step.method, &step.path, step.body.as_ref()).await;
+        let mut res = exec::call(role, subject, &step.method, &step.path, step.body.as_ref()).await;
+        if let Ok(r) = &res
+            && r.status == 202
+            && r.data()["in_progress"] == true
+        {
+            res = await_power_operation(role, subject, &step.path, r.clone()).await;
+        }
         let (status, ok, message) = match res {
             Ok(r) => (
                 r.status,
@@ -456,6 +462,39 @@ pub async fn execute(mut p: Proposal, role: &ApiRole, subject: &str, snapshot: b
     p.status = ProposalStatus::Succeeded;
     p.note("Change applied and verified");
     p
+}
+
+/// A restart or cold resize still running: wait until the machine says how it ended, so the
+/// next step and the checks do not run against a machine that is still being power-cycled.
+async fn await_power_operation(
+    role: &ApiRole,
+    subject: &str,
+    step_path: &str,
+    accepted: exec::CallResult,
+) -> anyhow::Result<exec::CallResult> {
+    let data = accepted.data();
+    let (Some(ns), Some(vm)) = (data["namespace"].as_str(), data["vm"].as_str()) else {
+        return Ok(accepted);
+    };
+    let path = format!("/api/v1/vms/{ns}/{vm}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(420);
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        let machine = exec::call(role, subject, "GET", &path, None).await?;
+        let record = machine.data()["metadata"]["annotations"][crate::api::power::ANNOTATION]
+            .as_str()
+            .and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok());
+        match record {
+            None if machine.ok() => return Ok(accepted),
+            Some(r) if r["phase"] == "failed" => {
+                anyhow::bail!("{}", r["reason"].as_str().unwrap_or("it failed"));
+            }
+            _ if std::time::Instant::now() >= deadline => {
+                anyhow::bail!("{step_path} was still running after 7 minutes");
+            }
+            _ => {}
+        }
+    }
 }
 
 async fn rollback(mut p: Proposal, role: &ApiRole, subject: &str) -> Proposal {

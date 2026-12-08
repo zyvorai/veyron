@@ -354,6 +354,8 @@ export function mapVm(raw, i) {
     forkBlocker: raw.fork_blocker || '',
     message: raw.message || '',
     control: raw.control || null,
+    // A restart or cold resize the server is still running, or that failed and left the machine off.
+    powerTask: raw.power_operation || null,
   };
 }
 
