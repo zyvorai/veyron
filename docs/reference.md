@@ -48,7 +48,7 @@ Where to look up routes, settings and commands, and how far each part has been t
 
 | Level | Covers |
 |---|---|
-| **Tested live** on a single node (k3s, Ubuntu 26.04, KVM) | Create, VNC console, restart, pause and unpause, clone, delete, checkpoint save, Network access page, compliance and findings, audit trail, health checks, GitOps preview |
+| **Tested live** on a single node (k3s, Ubuntu 26.04, KVM) | Create, VNC console, restart, pause and unpause, clone, delete, checkpoint save, Network access page and its reachability check, compliance and findings, audit trail, health checks, GitOps preview |
 | **Not tested live** | Everything else. Many parts have automated tests against mock servers; that shows the logic, not behaviour on a real cluster. Individual pages note older, narrower checks where they exist |
 | **Known not to work** | [Known issues](troubleshooting.md#known-issues) |
 
