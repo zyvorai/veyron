@@ -3,28 +3,15 @@
 
 use super::{CopilotAction, CopilotResponse};
 
-pub fn vm_health_score(status: &str, drift_detected: bool) -> (u8, String) {
-    let base: u8 = match status {
-        "Running" => 92,
-        "Stopped" => 68,
-        "Failed" | "Error" => 35,
-        _ => 55,
-    };
-    let score = if drift_detected {
-        base.saturating_sub(18)
-    } else {
-        base
-    };
-    let label = if score >= 85 {
-        "Healthy"
-    } else if score >= 65 {
-        "Fair"
-    } else if score >= 45 {
-        "Needs attention"
-    } else {
-        "Critical"
-    };
-    (score, label.to_string())
+/// A label for a VM's state. It says nothing beyond the status: there is no health score,
+/// because nothing measures one.
+pub fn vm_health_label(status: &str) -> &'static str {
+    match status {
+        "Running" => "Running",
+        "Stopped" | "Paused" => "Not running",
+        "Failed" | "Error" => "Failed",
+        _ => "Needs attention",
+    }
 }
 
 /// Rule-based error explainer (Veyron Error Explainer v1).
@@ -115,4 +102,14 @@ pub fn explain_error_message(message: &str, context: Option<&str>) -> CopilotRes
         })
         .collect();
     r
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn label_follows_status_only() {
+        assert_eq!(super::vm_health_label("Running"), "Running");
+        assert_eq!(super::vm_health_label("Failed"), "Failed");
+        assert_eq!(super::vm_health_label("Unknown"), "Needs attention");
+    }
 }

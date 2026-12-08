@@ -114,9 +114,6 @@ pub fn enrich_doctor_with_guest(r: &mut CopilotResponse, vmi: &VirtualMachineIns
             "Guest runtime not connected — Linux VMs use GuestKit; Windows uses QEMU Guest Agent."
                 .into(),
         );
-        if let Some(score) = r.health_score {
-            r.health_score = Some(score.saturating_sub(8));
-        }
     }
 }
 

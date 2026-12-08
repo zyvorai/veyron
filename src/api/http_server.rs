@@ -41,7 +41,7 @@ pub mod web {
     use tower_http::timeout::TimeoutLayer;
 
     /// First non-empty environment variable from `keys` (Veyron names take precedence).
-    mod resources;
+    pub(crate) mod resources;
     mod tls;
     mod vm;
     mod ws;

@@ -10,7 +10,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Cell, Gauge, Paragraph, Row, Table},
+    widgets::{Block, Borders, Cell, Paragraph, Row, Table},
 };
 
 pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
@@ -57,46 +57,7 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
         );
     f.render_widget(header, chunks[0]);
 
-    // Resource gauges from history
-    let gauge_chunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(25),
-            Constraint::Percentage(25),
-            Constraint::Percentage(25),
-            Constraint::Percentage(25),
-        ])
-        .split(chunks[1]);
-
-    let cpu_pct = state.cpu_history.last().copied().unwrap_or(0).min(100) as u16;
-    let mem_pct = state.memory_history.last().copied().unwrap_or(0).min(100) as u16;
-    let disk_pct = state.disk_history.last().copied().unwrap_or(0).min(100) as u16;
-    let net_pct = state.network_history.last().copied().unwrap_or(0).min(100) as u16;
-
-    let gauges = [
-        (
-            "CPU",
-            cpu_pct,
-            gradient::health().at(cpu_pct as f64 / 100.0),
-        ),
-        ("Memory", mem_pct, Color::Rgb(100, 150, 255)),
-        ("Disk I/O", disk_pct, Color::Rgb(50, 205, 50)),
-        ("Network", net_pct, Color::Rgb(255, 200, 0)),
-    ];
-
-    for (i, (name, pct, color)) in gauges.iter().enumerate() {
-        let gauge = Gauge::default()
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::Rgb(222, 115, 86)))
-                    .title(format!(" {} ", name)),
-            )
-            .gauge_style(Style::default().fg(*color).bg(Color::Rgb(40, 35, 55)))
-            .percent(*pct)
-            .label(format!("{}%", pct));
-        f.render_widget(gauge, gauge_chunks[i]);
-    }
+    super::render_unavailable(f, chunks[1], " Resource usage ", super::USAGE_UNAVAILABLE);
 
     // Main content
     let main_chunks = Layout::default()
@@ -169,14 +130,14 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
         (
             "  [INFO] ",
             Color::Rgb(100, 150, 255),
-            format!("CPU: All {} VMs running, cluster healthy", stats.total),
+            format!("All {} VMs running", stats.total),
         )
     } else if stats.failed > 0 {
         (
             "  [WARN] ",
             Color::Rgb(255, 200, 0),
             format!(
-                "CPU: {} of {} VMs not running ({} failed)",
+                "{} of {} VMs not running ({} failed)",
                 stats.total - stats.running,
                 stats.total,
                 stats.failed
@@ -186,58 +147,14 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
         (
             "  [INFO] ",
             Color::Rgb(100, 150, 255),
-            format!("CPU: {} of {} VMs running", stats.running, stats.total),
-        )
-    };
-
-    let mem_label = if mem_pct > 80 {
-        (
-            "  [WARN] ",
-            Color::Rgb(255, 200, 0),
-            format!("Memory: High utilization at {}%", mem_pct),
-        )
-    } else {
-        (
-            "  [INFO] ",
-            Color::Rgb(100, 150, 255),
-            format!("Memory: Normal utilization at {}%", mem_pct),
-        )
-    };
-
-    let disk_label = if disk_pct > 80 {
-        (
-            "  [WARN] ",
-            Color::Rgb(255, 200, 0),
-            format!("Disk: High I/O at {}%", disk_pct),
-        )
-    } else {
-        (
-            "  [INFO] ",
-            Color::Rgb(100, 150, 255),
-            format!("Disk: Normal I/O at {}%", disk_pct),
-        )
-    };
-
-    let net_label = if net_pct > 80 {
-        (
-            "  [WARN] ",
-            Color::Rgb(255, 200, 0),
-            format!("Network: High throughput at {}%", net_pct),
-        )
-    } else {
-        (
-            "  [INFO] ",
-            Color::Rgb(100, 150, 255),
-            format!("Network: Steady throughput at {}%", net_pct),
+            format!("{} of {} VMs running", stats.running, stats.total),
         )
     };
 
     let bottleneck = if stats.failed > 0 {
         ("Failed VMs detected", Color::Rgb(220, 50, 47))
-    } else if mem_pct > 80 || cpu_pct > 80 {
-        ("Resource pressure detected", Color::Rgb(255, 200, 0))
     } else {
-        ("None detected", Color::Rgb(50, 205, 50))
+        ("Not analysed (no usage data)", Color::Gray)
     };
 
     let insights = vec![
@@ -252,18 +169,6 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
         Line::from(vec![
             Span::styled(running_label.0, Style::default().fg(running_label.1)),
             Span::styled(running_label.2.clone(), Style::default().fg(Color::White)),
-        ]),
-        Line::from(vec![
-            Span::styled(mem_label.0, Style::default().fg(mem_label.1)),
-            Span::styled(mem_label.2.clone(), Style::default().fg(Color::White)),
-        ]),
-        Line::from(vec![
-            Span::styled(disk_label.0, Style::default().fg(disk_label.1)),
-            Span::styled(disk_label.2.clone(), Style::default().fg(Color::White)),
-        ]),
-        Line::from(vec![
-            Span::styled(net_label.0, Style::default().fg(net_label.1)),
-            Span::styled(net_label.2.clone(), Style::default().fg(Color::White)),
         ]),
         Line::from(""),
         Line::from(Span::styled(
@@ -285,20 +190,6 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
                     stats.total, stats.running, stats.stopped, stats.failed
                 ),
                 Style::default().fg(Color::White),
-            ),
-        ]),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("  Profiling: ", Style::default().fg(Color::Gray)),
-            Span::styled(
-                "Active",
-                Style::default()
-                    .fg(Color::Rgb(50, 205, 50))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!(" ({}s refresh)", state.refresh_interval),
-                Style::default().fg(Color::Gray),
             ),
         ]),
     ];

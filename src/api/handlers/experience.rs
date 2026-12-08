@@ -59,7 +59,8 @@ pub struct ExperienceHomeResponse {
     pub greeting: String,
     pub workspace: String,
     pub health_summary: String,
-    pub health_score: u8,
+    /// Always null: no health score is measured. See `health_summary` and `warnings`.
+    pub health_score: Option<u8>,
     pub stats: serde_json::Value,
     pub control_center: Vec<ControlCenterItem>,
     pub action_cards: Vec<HomeActionCard>,
@@ -193,10 +194,6 @@ fn role_label(role: &crate::api::http_server::web::ApiRole) -> &'static str {
     }
 }
 
-pub fn vm_health_score(status: &str, drift_detected: bool) -> (u8, String) {
-    crate::copilot::fixit::vm_health_score(status, drift_detected)
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct ExperienceSessionResponse {
     pub product: String,
@@ -210,7 +207,9 @@ pub struct VmFleetHealthItem {
     pub namespace: String,
     pub name: String,
     pub status: String,
-    pub health_score: u8,
+    /// Always null: no health score is measured.
+    pub health_score: Option<u8>,
+    /// The status in words.
     pub health_label: String,
 }
 
@@ -531,12 +530,12 @@ async fn fleet_health(
             .as_ref()
             .and_then(|s| s.printable_status.clone())
             .unwrap_or_else(|| "Unknown".to_string());
-        let (health_score, health_label) = vm_health_score(&status, false);
+        let health_label = crate::copilot::fixit::vm_health_label(&status).to_string();
         items.push(VmFleetHealthItem {
             namespace: ns,
             name,
             status,
-            health_score,
+            health_score: None,
             health_label,
         });
     }
@@ -727,34 +726,8 @@ async fn experience_home(
         ));
     }
 
-    let health_score = if total == 0 {
-        // No VMs found. Use node health if nodes are reachable; if nothing is
-        // reachable at all, avoid reporting a false 96 for a broken cluster.
-        if nodes.is_empty() {
-            50u8
-        } else {
-            ((ready_nodes as f64 / nodes.len() as f64 * 100.0) as u8).min(96)
-        }
-    } else {
-        let run_pct = (running as f64 / total as f64 * 70.0) as u8;
-        let node_pct = if nodes.is_empty() {
-            20
-        } else {
-            (ready_nodes as f64 / nodes.len() as f64 * 20.0) as u8
-        };
-        let warn_penalty = (warnings.len() as u8).min(15) * 3;
-        (run_pct + node_pct + 10)
-            .saturating_sub(warn_penalty)
-            .min(100)
-    };
-
-    let health_summary = if health_score >= 90 {
-        format!("{workspace_label} is healthy.")
-    } else if health_score >= 70 {
-        format!("{workspace_label} needs attention.")
-    } else {
-        format!("{workspace_label} has degraded workloads.")
-    };
+    let (health_summary, health_state) =
+        workspace_health(&workspace_label, total, nodes.len(), &warnings);
 
     let greeting = "Welcome back.".to_string();
 
@@ -770,14 +743,13 @@ async fn experience_home(
     let control_center = vec![
         ControlCenterItem {
             label: "Cluster health".to_string(),
-            value: format!("{health_score}%"),
-            status: if health_score >= 85 {
-                "ok".to_string()
-            } else if health_score >= 65 {
-                "warn".to_string()
-            } else {
-                "error".to_string()
-            },
+            value: match health_state {
+                "ok" => "No warnings",
+                "warn" => "Needs attention",
+                _ => "Unknown",
+            }
+            .to_string(),
+            status: health_state.to_string(),
         },
         ControlCenterItem {
             label: "Running VMs".to_string(),
@@ -898,7 +870,7 @@ async fn experience_home(
         greeting,
         workspace: workspace_label,
         health_summary,
-        health_score,
+        health_score: None,
         stats,
         control_center,
         action_cards,
@@ -1280,15 +1252,42 @@ async fn experience_search(
     Json(ExperienceSearchResponse { query, results })
 }
 
+/// What can honestly be said from VM states and node readiness, and the matching status.
+fn workspace_health(
+    workspace: &str,
+    vms: usize,
+    nodes: usize,
+    warnings: &[String],
+) -> (String, &'static str) {
+    if !warnings.is_empty() {
+        (
+            format!("{workspace} needs attention: {}.", warnings.join("; ")),
+            "warn",
+        )
+    } else if vms == 0 && nodes == 0 {
+        (
+            format!("{workspace}: no VMs or nodes could be read."),
+            "unknown",
+        )
+    } else {
+        (
+            format!("{workspace}: no failed VMs or unready nodes seen."),
+            "ok",
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{translate_error_message, vm_health_score};
+    use super::{translate_error_message, workspace_health};
 
     #[test]
     fn translate_pvc_pending() {
-        let (score, label) = vm_health_score("Running", false);
-        assert!(score >= 85);
-        assert_eq!(label, "Healthy");
+        assert_eq!(workspace_health("ws", 0, 0, &[]).1, "unknown");
+        assert_eq!(workspace_health("ws", 2, 1, &[]).1, "ok");
+        let (summary, state) = workspace_health("ws", 2, 1, &["1 node(s) not Ready".into()]);
+        assert_eq!(state, "warn");
+        assert!(summary.contains("not Ready"));
         let t = translate_error_message(
             "0/5 nodes are available: pod has unbound immediate PersistentVolumeClaims",
             Some("start_vm"),

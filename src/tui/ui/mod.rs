@@ -36,3 +36,62 @@ pub mod vm_details;
 pub mod vm_list;
 pub mod vmi_table;
 pub mod vulnerability_scanner;
+
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Color, Style},
+    widgets::{Block, Borders, Paragraph, Wrap},
+};
+
+/// What the TUI says where it would show CPU, memory, disk or network usage.
+pub const USAGE_UNAVAILABLE: &str =
+    "Not available: usage is not collected here. Per VM: veyron monitor-stats <vm>";
+
+/// A bordered panel that says why there is nothing to show.
+pub fn render_unavailable(f: &mut Frame, area: Rect, title: &str, reason: &str) {
+    let panel = Paragraph::new(reason)
+        .style(Style::default().fg(Color::Gray))
+        .wrap(Wrap { trim: true })
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Rgb(222, 115, 86)))
+                .title(title.to_string()),
+        );
+    f.render_widget(panel, area);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tui::state::AppState;
+    use ratatui::{Frame, Terminal, backend::TestBackend, layout::Rect};
+
+    fn text(render: fn(&mut Frame, Rect, &AppState)) -> String {
+        let mut state = AppState::new("default".to_string());
+        state.update_history();
+        let mut terminal = Terminal::new(TestBackend::new(160, 50)).expect("terminal");
+        terminal
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        buffer.content().iter().map(|c| c.symbol()).collect()
+    }
+
+    #[test]
+    fn usage_screens_say_not_available_instead_of_a_percentage() {
+        for render in [
+            super::forecast_dashboard::render,
+            super::autoscaler::render,
+            super::performance_profiler::render,
+            super::custom_metrics::render,
+        ] {
+            let out = text(render);
+            assert!(
+                out.contains("Not available") || out.contains("Not collected"),
+                "{out}"
+            );
+            assert!(!out.contains("0%)"), "{out}");
+        }
+    }
+}

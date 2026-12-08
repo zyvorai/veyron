@@ -1,7 +1,6 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-use super::fixit::vm_health_score;
 use super::{CopilotAction, CopilotResponse};
 use crate::kube::KubeClient;
 
@@ -28,9 +27,7 @@ pub async fn vm_doctor(client: &KubeClient, namespace: &str, name: &str) -> Copi
         .and_then(|s| s.printable_status.clone())
         .unwrap_or_else(|| "Unknown".to_string());
 
-    let (score, label) = vm_health_score(&status, false);
-    r.health_score = Some(score);
-    r.summary = format!("{name} is {status}. Fleet health: {label} ({score}/100).");
+    r.summary = format!("{name} is {status}.");
 
     if let Ok(vmi) = client.get_vmi(namespace, name).await {
         if let Some(phase) = vmi.status.as_ref().and_then(|s| s.phase.clone()) {
@@ -75,9 +72,9 @@ pub async fn vm_doctor(client: &KubeClient, namespace: &str, name: &str) -> Copi
     }
 
     match status.as_str() {
-        "Running" if score >= 85 => {
+        "Running" if r.recommendations.is_empty() => {
             r.recommendations
-                .push("No critical issues detected for this VM.".into());
+                .push("No problem found in this VM's status and recent events.".into());
         }
         "Stopped" => {
             r.recommendations
