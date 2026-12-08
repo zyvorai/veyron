@@ -6,7 +6,7 @@
 
 use crate::config::VMConfig;
 use crate::kube::KubeClient;
-use crate::tui::state::VmInfo;
+use crate::tui::state::{RuntimeControl, VmInfo};
 use anyhow::Result;
 
 /// The VM engine name, reported as `backend` in API responses.
@@ -333,6 +333,19 @@ mod kairon {
         Some(format!("{node}{}", ports.join(" ")))
     }
 
+    /// kairon-node's `RuntimeControllable=False`, which it keeps only for a live runtime.
+    pub(super) fn runtime_control(m: &Machine) -> Option<RuntimeControl> {
+        if !matches!(m.phase(), "Running" | "Paused") {
+            return None;
+        }
+        m.condition("RuntimeControllable")
+            .filter(|c| c.status == "False")
+            .map(|c| RuntimeControl {
+                reason: c.reason.clone().unwrap_or_default(),
+                message: c.message.clone().unwrap_or_default(),
+            })
+    }
+
     /// `status.message`, else why Kairon could not apply the runtime configuration. A lost
     /// FluxVM control socket reaches the Machine only this way.
     pub(super) fn machine_problem(m: &Machine) -> Option<String> {
@@ -341,6 +354,11 @@ mod kairon {
                 .filter(|c| c.status == "False")
                 .and_then(|c| c.message.clone())
                 .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    runtime_control(m)
+                        .map(|c| c.message)
+                        .filter(|s| !s.is_empty())
+                })
         })
     }
 
@@ -411,6 +429,7 @@ mod kairon {
             can_fork: Some(m.fork_backend_check().is_ok()),
             fork_blocker: m.fork_backend_check().err(),
             message: machine_problem(m),
+            control: runtime_control(m),
         }
     }
 
@@ -882,6 +901,32 @@ mod tests {
             kairon::machine_problem(&m).as_deref(),
             Some("QEMU control socket is missing: x")
         );
+    }
+
+    #[test]
+    fn runtime_controllable_false_is_reported_only_for_a_live_runtime() {
+        let machine = |phase: &str, status: &str| -> crate::kairon::Machine {
+            serde_json::from_value(serde_json::json!({
+                "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+                "metadata": {"name": "a"}, "spec": {},
+                "status": {"phase": phase, "message": "another note", "conditions": [
+                    {"type": "RuntimeControllable", "status": status,
+                     "reason": "ControlSocketMissing",
+                     "message": "QEMU control socket is missing: x"}
+                ]}
+            }))
+            .unwrap()
+        };
+        for phase in ["Running", "Paused"] {
+            let info = kairon::machine_info(&machine(phase, "False"));
+            let control = info.control.expect(phase);
+            assert_eq!(control.reason, "ControlSocketMissing");
+            assert_eq!(control.message, "QEMU control socket is missing: x");
+            // Another status.message does not hide it.
+            assert_eq!(info.message.as_deref(), Some("another note"));
+        }
+        assert!(kairon::runtime_control(&machine("Running", "True")).is_none());
+        assert!(kairon::runtime_control(&machine("Stopped", "False")).is_none());
     }
 
     #[test]

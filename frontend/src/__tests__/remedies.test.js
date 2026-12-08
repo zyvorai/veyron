@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { diagnose, errorRemedy, guestRemedy, remedyFor, splitByRole } from '../remedies.js';
 import { runRemedy, POWER_CYCLE_TEXT, addS3Credentials } from '../remedyRun.js';
 import { deletePlan, powerPrompt } from '../destructive.js';
-import { attentionItems } from '../attention.js';
+import { attentionItems, controlFlag, needsLook } from '../attention.js';
 import { overviewProblems } from '../overview.js';
 import { ActionBar, eventText } from '../Inspector.jsx';
 import { createElement } from 'react';
@@ -98,6 +98,37 @@ describe('a running machine FluxVM cannot control', () => {
   it('dates its events', () => {
     expect(eventText({ message: 'x', timestamp: '2026-01-02T03:04:05Z' })).toMatch(/^2026-01-02 03:04:05 UTC \(.*\) · x$/);
     expect(eventText({ message: 'x', timestamp: '' })).toBe('x');
+  });
+});
+
+describe('Kairon condition RuntimeControllable=False', () => {
+  const raw = (reason, message) => ({ name: 'web', namespace: 'default', status: 'Running', message: 'another note', control: { reason, message } });
+  const lost = mapVm(raw('ControlSocketMissing', QMP), 0);
+  const other = mapVm(raw('RuntimeError', 'snapshot restore failed: boom'), 0);
+
+  it('flags the list, Overview, the bell and the VM page with a guided power cycle', () => {
+    expect(controlFlag(lost)).toBe('Needs power cycle');
+    expect(needsLook(lost)).toBe(true);
+    expect(overviewProblems({ vms: { rows: [lost] } })).toMatchObject([{ fix: { action: 'power-cycle', ns: 'default' } }]);
+    expect(attentionItems({ vms: { rows: [lost] } })[0].title).toMatch(/power-cycle/);
+    const r = remedyFor('VirtualMachine', lost);
+    expect(r.said).toBe(QMP);
+    expect(r.actions[0]).toMatchObject({ id: 'power-cycle', why: 'qmp' });
+  });
+
+  it('shows any other runtime error without claiming the socket is gone', () => {
+    expect(controlFlag(other)).toBe('Runtime error');
+    expect(overviewProblems({ vms: { rows: [other] } })).toHaveLength(1);
+    expect(overviewProblems({ vms: { rows: [other] } })[0].fix).toBeUndefined();
+    expect(attentionItems({ vms: { rows: [other] } })[0].title).toMatch(/runtime error/);
+    expect(remedyFor('VirtualMachine', other).actions[0]).toMatchObject({ id: 'power-cycle', why: 'error' });
+    expect(powerPrompt('restart', [other]).message).not.toMatch(/clean shutdown/);
+  });
+
+  it('is quiet once Kairon sets the condition back', () => {
+    const ok = mapVm({ name: 'web', namespace: 'default', status: 'Running' }, 0);
+    expect(controlFlag(ok)).toBe('');
+    expect(remedyFor('VirtualMachine', ok)).toBeNull();
   });
 });
 

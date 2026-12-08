@@ -3,6 +3,7 @@ import { ChevronLeft, Sparkles } from 'lucide-react';
 import { Status } from './status.jsx';
 import { ActionBar, ITabs, Vitals, VmTab, useVmLive, vmTabNames } from './Inspector.jsx';
 import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
+import { controlFlag } from './attention.js';
 import './vm-page.css';
 
 function Missing({ title, detail, onRetry }) {
@@ -38,6 +39,7 @@ export function VmPage({ route, res, row, role, loaded, loadError, onRetry, onTa
           <h1>{row.name}</h1>
           <p>
             {row.ns} · <Status s={row.status} />
+            {controlFlag(row) && <span className="st-flag">{controlFlag(row)}</span>}
           </p>
           {onAskAi && (
             <button type="button" className="btn sm secondary vm-ai" onClick={() => onAskAi(row)}>

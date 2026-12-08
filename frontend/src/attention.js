@@ -28,9 +28,13 @@ export function isStarting(row) {
 }
 
 /** The machine shows Running but FluxVM can no longer control it. */
-export const lostControl = (row) => /control socket is missing/i.test(row?.message || '');
+export const lostControl = (row) =>
+  row?.control?.reason === 'ControlSocketMissing' || /control socket is missing/i.test(row?.message || '');
 
-export const needsLook = (row) => (WARN.has(row?.status) && !isStarting(row)) || lostControl(row);
+/** What the list says next to "Running" when FluxVM cannot fully control the machine; '' otherwise. */
+export const controlFlag = (row) => (lostControl(row) ? 'Needs power cycle' : row?.control ? 'Runtime error' : '');
+
+export const needsLook = (row) => (WARN.has(row?.status) && !isStarting(row)) || !!controlFlag(row);
 
 export const warnCount = (rows) => (rows || []).filter(needsLook).length;
 
@@ -47,7 +51,9 @@ export function attentionItems(data) {
     (data?.[page]?.rows || []).filter(needsLook).map((row) => ({
       page,
       id: row.id,
-      title: lostControl(row) ? `${kind} ${row.name} cannot be controlled: power-cycle it` : `${kind} ${row.name} is ${row.status}`,
+      title: lostControl(row)
+        ? `${kind} ${row.name} cannot be controlled: power-cycle it`
+        : row.control ? `${kind} ${row.name} reports a runtime error` : `${kind} ${row.name} is ${row.status}`,
       detail: [row.ns, row.reason].filter(Boolean).join(' · '),
     })),
   );

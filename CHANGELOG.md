@@ -24,7 +24,8 @@ All notable changes to this project are documented here. The format follows
 - The Snapshots page lists checkpoints taken outside Veyron, and they can be restored and deleted.
 - Warning events about deleted Machines are no longer alerts; the incidents "critical" count skips resolved ones.
 - The VM Events tab shows when each event happened, and a greyed-out Restore says why.
-- A running machine whose FluxVM control socket is gone is flagged when Kairon reports it on the Machine.
+- A running or paused machine that FluxVM cannot control is flagged from Kairon's `RuntimeControllable=False`
+  condition (needs an updated kairon-node), or from the older message and runtime-config condition.
 
 - **Scheduled backups.** The Backups page and `/api/v1/backup-schedules` create, list and delete Kairon
   `MachineBackupPolicy` schedules (incremental and full copies to S3; experimental in Kairon). A schedule is refused

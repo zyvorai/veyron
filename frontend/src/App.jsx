@@ -67,7 +67,7 @@ import { askConfirm, askText, askForm, notice, DialogProvider } from './Dialogs.
 import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBanner.jsx';
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
-import { attentionItems, warnCount } from './attention.js';
+import { attentionItems, controlFlag, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
@@ -1411,6 +1411,7 @@ export default function App() {
                           )
                         )}
                         {r.status && <Status s={r.status} />}
+                        {controlFlag(r) && <span className="st-flag">{controlFlag(r)}</span>}
                       </div>
                       <b>{r.name}</b>
                       <div className="m">

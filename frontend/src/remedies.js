@@ -4,7 +4,7 @@
 
 import { machineEntry, mechanismFor } from './snapshotCaps.js';
 import { phaseKind } from './vmActions.js';
-import { ageMinutes, isStarting } from './attention.js';
+import { ageMinutes, isStarting, lostControl } from './attention.js';
 import { canMutate, normRole } from './roles.js';
 import { vmHash } from './routes.js';
 
@@ -108,25 +108,30 @@ const TRANSIENT = /asked the guest to power off|copying the disk|in progress|wai
 function vmRemedy(row) {
   const ns = row.ns || 'default';
   const vm = row.name;
-  const said = row.message || '';
-  const p = diagnose(said);
+  // kairon-node's RuntimeControllable=False wins over whatever else status.message says.
+  const lost = lostControl(row);
+  const said = row.control?.message || row.message || '';
+  const p = lost ? diagnose('control socket is missing') : diagnose(said);
+  const runtimeError = !!row.control && !lost;
   const kind = phaseKind(row.baseStatus || row.status, { deleting: row.deleting });
   if (kind === 'deleting' || row.powerOp) return null;
   const broken = kind === 'error' || row.status === 'Unknown';
   const waiting = row.status === 'Pending' && !isStarting(row);
   const noted = !!said && !TRANSIENT.test(said) && kind !== 'busy';
-  if (!broken && !waiting && !noted && p?.code !== 'qmp') return null;
+  if (!broken && !waiting && !noted && !runtimeError && p?.code !== 'qmp') return null;
 
   const extra = forProblem(p, ns, vm);
   const actions = [...extra.actions];
   if (kind === 'halted') actions.unshift(startVm(ns, vm, true));
-  else if (broken && p?.code !== 'qmp') actions.unshift(powerCycle(ns, vm, 'error', !actions.length));
+  else if ((broken || runtimeError) && p?.code !== 'qmp') actions.unshift(powerCycle(ns, vm, 'error', !actions.length));
   actions.push(open('See its events', vmHash(ns, vm, 'Events')));
   return {
     tone: broken || p?.code === 'qmp' ? 'err' : 'warn',
-    title: p?.title || (broken ? `${vm} is in ${row.status} state` : waiting ? `${vm} is still waiting to start` : 'Kairon reports a problem'),
+    title: p?.title || (runtimeError ? `FluxVM reports an error on ${vm}` : broken ? `${vm} is in ${row.status} state` : waiting ? `${vm} is still waiting to start` : 'Kairon reports a problem'),
     explain: p?.explain
-      || (broken
+      || (runtimeError
+        ? 'The guest is still running, but control operations on it may fail. Read the events; a power cycle starts it with a fresh hypervisor process.'
+        : broken
         ? 'Kairon could not bring the machine to the state asked for. Power-cycling it makes Kairon try again; its disk is kept.'
         : waiting ? 'It has not been placed or started yet. Its events say why.' : 'The machine keeps its current state until this is resolved.'),
     said,

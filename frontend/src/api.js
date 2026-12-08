@@ -350,6 +350,7 @@ export function mapVm(raw, i) {
     canFork: typeof raw.can_fork === 'boolean' ? raw.can_fork : null,
     forkBlocker: raw.fork_blocker || '',
     message: raw.message || '',
+    control: raw.control || null,
   };
 }
 

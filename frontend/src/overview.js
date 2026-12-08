@@ -1,5 +1,5 @@
 // What Overview lists as needing a look, each with what can be done about it from there.
-import { isStarting, lostControl, needsLook } from './attention.js';
+import { controlFlag, isStarting, lostControl, needsLook } from './attention.js';
 import { groupFiringAlerts } from './alertGroups.js';
 
 export const HOT_PCT = 90;
@@ -34,6 +34,9 @@ export function overviewProblems(data, podSummary) {
   });
   const hosts = data?.hosts?.rows || [];
   const out = [
+    ...(data?.vms?.rows || []).filter((v) => v.control && !lostControl(v)).map((v) =>
+      item('vms', v, { tag: 'rt-', status: 'Degraded', why: `FluxVM reports: ${v.control.message}`.slice(0, 120) }),
+    ),
     ...(data?.vms?.rows || []).filter(lostControl).map((v) =>
       item('vms', v, {
         tag: 'qmp-',
@@ -43,7 +46,7 @@ export function overviewProblems(data, podSummary) {
       }),
     ),
     ...(data?.vms?.rows || [])
-      .filter((v) => ['Degraded', 'Provisioning', 'Failed'].includes(v.status) && !isStarting(v) && !lostControl(v))
+      .filter((v) => ['Degraded', 'Provisioning', 'Failed'].includes(v.status) && !isStarting(v) && !controlFlag(v))
       .map((v) => item('vms', v)),
     ...hosts
       .filter((h) => ['Cordoned', 'NotReady'].includes(h.status))

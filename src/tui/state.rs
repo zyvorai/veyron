@@ -125,6 +125,18 @@ pub struct VmInfo {
     /// Kairon's own account of what is wrong (or in progress), `status.message`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Kairon only: set while FluxVM reports an error on a VM it still lists as running or
+    /// paused (condition `RuntimeControllable=False`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<RuntimeControl>,
+}
+
+/// Why a running VM may not answer control operations.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RuntimeControl {
+    /// `ControlSocketMissing` (only a power cycle helps) or `RuntimeError`.
+    pub reason: String,
+    pub message: String,
 }
 
 const OS_LABELS: &[&str] = &[
@@ -340,6 +352,7 @@ impl VmInfo {
             can_fork: None,
             fork_blocker: None,
             message: None,
+            control: None,
         }
     }
 
