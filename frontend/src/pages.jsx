@@ -11,7 +11,8 @@ import {
 import { Status } from './status.jsx';
 import { api, loginErrorMessage } from './api.js';
 import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
-import { groupFiringAlerts } from './alertGroups.js';
+import { HOT_PCT, hotHosts, overviewProblems } from './overview.js';
+import { ProblemList } from './ProblemList.jsx';
 import { preferredTemplate, sshKeyError } from './access.js';
 import { PasswordHelp } from './PasswordHelp.jsx';
 import { LogsPanel } from './LogsPanel.jsx';
@@ -23,51 +24,25 @@ import { groupSeries, sizeNote } from './instanceTypes.js';
 import { Reveal, useSeries, PulseFigure, OsBadge, osInfo, EmptyArt } from './story.jsx';
 import { askConfirm, notice } from './Dialogs.jsx';
 import { machineNameError, suggestMachineName } from './machineName.js';
-import { isStarting, needsLook } from './attention.js';
-
-const HOT_PCT = 90;
 
 function listJoin(items) {
   const xs = [...new Set(items.filter(Boolean))];
   return xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 }
 
-export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, loaded = true, loadError }) {
+export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, loaded = true, loadError, role, onFix }) {
   const vms = data.vms?.rows || [];
   const hosts = data.hosts?.rows || [];
   const run = vms.filter((v) => v.status === 'Running').length;
-  const attn = [
-    ...vms.filter((v) => ['Degraded', 'Provisioning', 'Failed'].includes(v.status) && !isStarting(v)).map((v) => ['vms', v]),
-    ...hosts.filter((h) => ['Cordoned', 'NotReady'].includes(h.status)).map((h) => ['hosts', h]),
-    ...(data.pvcs?.rows || []).filter((p) => p.status === 'Pending' && !isStarting(p)).map((p) => ['pvcs', p]),
-  ];
-  attn.push(...(data.snapshots?.rows || []).filter(needsLook).map((s) => ['snapshots', { ...s, why: s.reason || undefined }]));
-  // Firing alerts count too; before this, Mission Control could say "Operational" with an alert firing.
-  const firing = groupFiringAlerts(data.alerts?.rows);
-  attn.push(...firing.map((a) => ['alerts', { ...a, status: 'Degraded' }]));
-  const hot = hosts.filter((h) => (h.cpu ?? 0) >= HOT_PCT || (h.mem ?? 0) >= HOT_PCT);
-  for (const h of hot) {
-    attn.push(['hosts', { ...h, status: 'Warning', why: `Under pressure: CPU ${h.cpu ?? 0}% · memory ${h.mem ?? 0}%` }]);
-  }
-  const failedPods = podSummary?.failed ?? 0;
-  const attnRows = failedPods
-    ? [...attn.slice(0, 7), ['pods', { id: 'failed-pods', name: `${failedPods.toLocaleString()} failed pod${failedPods === 1 ? '' : 's'}`, status: 'Failed', why: 'Evicted or crashed — safe to clean up' }]]
-    : attn;
-  const why = {
-    Degraded: 'Needs attention',
-    Provisioning: 'Still provisioning',
-    Failed: 'Stopped unexpectedly — open to see events',
-    Pending: 'Waiting for capacity',
-    Cordoned: 'Cordoned for maintenance',
-    NotReady: 'Host not ready',
-  };
+  const problems = overviewProblems(data, podSummary);
+  const hot = hotHosts(hosts);
   const measured = hosts.filter((h) => h.cpu != null);
   const cpuAvg = measured.length ? Math.round(measured.reduce((a, h) => a + h.cpu, 0) / measured.length) : null;
   const memGiB = vms.filter((v) => v.status === 'Running').reduce((a, v) => a + (Number(v.ram) || 0), 0);
-  const alertCount = (data.alerts?.rows || []).length + attn.filter(([k]) => k !== 'alerts').length;
+  const alertCount = (data.alerts?.rows || []).length + problems.filter((p) => p.page !== 'alerts' && p.page !== 'pods').length;
   const series = useSeries({ run, cpu: cpuAvg ?? 0, mem: memGiB, alerts: alertCount });
 
-  const needs = attnRows.length;
+  const needs = problems.length;
   // Until machines and hosts have loaded once, nothing is known about the cluster.
   const unknown = !loaded;
   const headline = !healthOk
@@ -103,7 +78,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
 
   return (
     <div className="mission story">
-      <section className="story-hero">
+      <section className="story-hero compact">
         <div className="story-hero-copy">
           <p className="story-eyebrow">Private cloud command center</p>
           <h1>{headline}</h1>
@@ -118,25 +93,26 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
               </>
             )}
           </p>
-          <div className="story-cta">
-            <button className="pill" onClick={() => { go('vms'); onCreate?.(); }}>
-              <Plus size={16} />
-              Create a machine
-            </button>
-            <button className="link on-dark" onClick={() => go('console')}>
-              Open a console
-              <ChevronRight size={16} />
-            </button>
-          </div>
         </div>
-        <Reveal className="story-hero-art">
-          <FleetHero
-            hosts={hosts}
-            vms={vms}
-            onVm={(v) => (v.status === 'Running' && onConsole ? onConsole(v) : go('vms', v.id))}
-            onHost={(h) => go('hosts', h.id)}
+        {!unknown && (
+          <ProblemList
+            problems={problems}
+            clear={healthOk && !loadError}
+            role={role}
+            onOpen={(p) => go(p.page, p.id)}
+            onFix={onFix}
           />
-        </Reveal>
+        )}
+        <div className="story-cta">
+          <button className="pill" onClick={() => { go('vms'); onCreate?.(); }}>
+            <Plus size={16} />
+            Create a machine
+          </button>
+          <button className="link on-dark" onClick={() => go('console')}>
+            Open a console
+            <ChevronRight size={16} />
+          </button>
+        </div>
       </section>
 
       <section className="pulse-band">
@@ -155,32 +131,18 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
         </Reveal>
       </section>
 
-      <div className="story-duo">
-        <section className="story-band">
-          <Reveal className="apple-chapter">
-            <div className="kicker">Fleet</div>
-            <h2>{attnRows.length ? 'Needs attention.' : 'All clear.'}</h2>
-            <p>Anything that isn’t in the state you asked for shows up here first.</p>
-            <div className="rows">
-              {attnRows.length === 0 ? (
-                <div className="rows-clear">
-                  <CheckCircle size={20} />
-                  <span>No degraded, failed or pending resources.</span>
-                </div>
-              ) : (
-                attnRows.slice(0, 8).map(([k, r]) => (
-                  <button key={`${k}-${r.id}`} onClick={() => go(k, r.why ? undefined : r.id)}>
-                    <Status s={r.status} />
-                    <b>{r.name}</b>
-                    <span className="why">{r.why || why[r.status] || 'Not in the requested state'}</span>
-                    <ChevronRight size={16} />
-                  </button>
-                ))
-              )}
-            </div>
-          </Reveal>
-        </section>
+      <section className="story-hero fleet-band">
+        <Reveal className="story-hero-art">
+          <FleetHero
+            hosts={hosts}
+            vms={vms}
+            onVm={(v) => (v.status === 'Running' && onConsole ? onConsole(v) : go('vms', v.id))}
+            onHost={(h) => go('hosts', h.id)}
+          />
+        </Reveal>
+      </section>
 
+      <div className="story-duo">
         {hosts.length > 0 && (
           <section className="story-band">
             <Reveal className="apple-chapter">
