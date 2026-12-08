@@ -1,8 +1,14 @@
 <!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
-# Getting started
+# Getting started: your first machine
 
-From an empty Kubernetes cluster to a running VM in the Veyron console.
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+From a Kubernetes cluster to a running VM you can log in to. Starting from a bare server instead? Use the
+[one-command installer](install.md), then come back at [Create a VM](#4-create-a-vm).
+
+**Tested live:** creating a machine and its VNC console, on a single node (k3s, Ubuntu 26.04, KVM). Multi-node setups
+have not been tested live.
 
 ## What you need
 
@@ -48,11 +54,10 @@ The remote script syncs the source to a node, builds the images there and applie
 ./scripts/deploy-remote.sh <host> <user>
 ```
 
-Or use the Helm chart in [`charts/veyron`](../charts/veyron) (see [deploy.md](deploy.md)). Mind the image
-caveat there: `ghcr.io/zyvorai/veyron:0.6.0` (and `latest`) is published, but the GHCR package is private, so the cluster
-needs pull credentials (`imagePullSecrets`; see [Container image](deploy.md#container-image)), or build from source with the
-script above. A binary built from source (see the README Quickstart) runs the API and console outside the cluster; no
-GitHub release binaries are published at the moment ([deploy.md](deploy.md#release-binaries)).
+Or use the Helm chart in [`charts/veyron`](../charts/veyron) (see [deploy.md](deploy.md#2-helm)). The
+`ghcr.io/zyvorai/veyron` image cannot be pulled anonymously, so the cluster needs pull credentials (`imagePullSecrets`,
+see [Container image](deploy.md#container-image)), or build from source with the script above. The
+[release binaries](deploy.md#release-binaries) or a source build run the API and console outside the cluster.
 
 For the browser console, guest commands and VM-state snapshots, Veyron talks to each node's
 kairon-node relay. Give it the address template and token in an optional Secret. Keep `{node_ip}`
@@ -107,15 +112,16 @@ The deploy scripts and the Helm chart generate them unless you set your own:
 - **Existing installs keep their values.** One that already uses `Admin@321` still does until you change it.
 - `helm template` and Argo CD cannot read the stored Secret, so set `auth.apiKey` and `auth.adminPassword` there.
 - A redeploy keeps whatever the existing Secret holds, so a rotated key survives upgrades.
-- The JWT signing secret (`VEYRON_JWT_SECRET`) is random. Console sign-in needs `VEYRON_JWT_SECRET` and
-  `VEYRON_JWT_ISSUER`: without them `POST /api/v1/auth/login` answers `503 AUTH_NOT_CONFIGURED`.
+- Console sign-in needs `VEYRON_JWT_ISSUER`; without it `POST /api/v1/auth/login` answers `503 AUTH_NOT_CONFIGURED`.
+  The signing secret is `VEYRON_JWT_SECRET` (the deploy paths set a random one). When it is unset, Veyron generates one
+  and keeps it in the Secret `veyron-session-key`.
 - If `VEYRON_BOOTSTRAP_ADMIN_PASSWORD` is unset, the bootstrap `admin` password is the value of `VEYRON_API_KEY`; with
   neither set no account is created. The account is only created when it does not exist yet; set
   `VEYRON_BOOTSTRAP_ADMIN_SYNC=1` to overwrite its password from the environment on every start,
   `VEYRON_BOOTSTRAP_ADMIN_USER` to name the account something other than `admin`, or `VEYRON_BOOTSTRAP_ADMIN=0` to skip
   the bootstrap. The Helm chart sets sync to `1`.
 
-The login screen shows the host you are connecting to ("Connecting to `<host>`"), so you can check
+On a brand-new install a setup wizard opens first. The login screen shows the host you are connecting to ("Connecting to `<host>`"), so you can check
 you are on the right cluster before signing in.
 
 Production setups add
@@ -124,32 +130,58 @@ role-scoped keys and SSO ([api.md](api.md), [sso.md](sso.md)). Local accounts an
 
 ## 4. Create a VM
 
-In the console: **VMs → New VM**, pick a template (Ubuntu, Debian, Fedora, Windows and more), size
-it and start it. Open the console tab for an in-browser VNC session (the VNC and serial consoles need a `write` or `admin` account; a
-`readonly` account sees the VM but cannot open them). Click the VM's row for its
-details panel: guest health, disks, snapshots and migrations. To snapshot it on a schedule, use
-**Storage & Network → Snapshot schedules → New** with a cron such as `0 2 * * *` (UTC).
+In the console choose **Create a machine** (also under ⌘K):
 
-To install from your own ISO or boot your own disk image, upload it first under **Images → New →
-Upload a file** (it lands in the Kairon image catalog), then choose it under **Boot from** when
-creating the VM. See [windows.md](windows.md#installing-from-an-iso-on-kairon) and
-[api.md](api.md#images-on-kairon).
+1. **Operating system.** Pick a template. With images in your catalog you can also **Boot from** a catalog image or
+   install from an ISO.
+2. **Size.** Sizes larger than any host are disabled. Sizes that do not fit the room left right now are marked: the
+   machine may stay Pending. This is advice; the API checks tenant quota, not host capacity.
+3. **Name.** Linux guests that get cloud-init take the machine name as their hostname.
+4. **How will you log in?** Paste an SSH public key (see below).
 
-The same through the API:
+A new machine can show **Pending** for a few minutes while its node downloads and prepares the boot image. The page says
+whether a host has been assigned; Kairon reports no progress for the image step.
+
+### Log in to the guest
+
+**Veyron sets no password on a guest.** Cloud images have none, so without an SSH key nobody can get past the login
+prompt, on the VNC console either. The create form keeps **Create** disabled until you add a key or tick that you
+understand no one will be able to log in (or, for a catalog image, that the image has its own account). ISO installs and
+Windows need no tick: the account comes from the installer or the image.
+
+That check is only in the console form. The API, the CLI, AI plans and the Templates page can still create a machine
+with no way in.
+
+With a key, `ssh` as the image's default user (for example `ubuntu`). On user-mode networking the create response
+carries `ssh_port`, a port forwarded on the machine's node: `ssh -p <ssh_port> ubuntu@<node-ip>`.
+
+### Open the console
+
+Open the machine and start the console for an in-browser VNC session. VNC and serial need a `write` or `admin` account.
+
+### The same through the API
 
 ```bash
 export VEYRON_API_KEY="$(kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.api-key}' | base64 -d)"
 curl -sk -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \
   -X POST https://<node-ip>:30151/api/v1/vms \
-  -d '{"name":"demo","namespace":"default","template":"ubuntu-24.04","cpus":2,"memory":"4Gi"}'
+  -d '{"name":"demo","namespace":"default","template":"ubuntu-24.04","cpus":2,"memory":"4Gi",
+       "cloud_init":"#cloud-config\nssh_authorized_keys:\n  - ssh-ed25519 AAAA... you@host\n"}'
 ```
+
+To boot your own ISO or disk image, upload it first under **Images**; see
+[windows.md](windows.md#installing-from-an-iso-on-kairon) and [api.md](api.md#images-on-kairon).
 
 ## 5. Check the deployment
 
+Open **Operations → Health** in the console, or run the scripts from a checkout:
+
 ```bash
 ./scripts/verify-veyron-remote.sh <host>                          # API smoke test
-VEYRON_API_KEY=<key> ./scripts/test-vm-daily-ops-remote.sh <host>  # VM lifecycle end to end
+VEYRON_API_KEY=<key> ./scripts/test-vm-daily-ops-remote.sh <host>  # VM lifecycle end to end (creates test VMs)
 ```
 
-Next: [architecture.md](architecture.md) for how it works, [deploy.md](deploy.md) for production
-settings, [migrate.md](migrate.md) to bring existing VMs over.
+## See also
+
+Next: [everyday operations](operations.md), [troubleshooting](troubleshooting.md), [architecture](architecture.md),
+[production settings](deploy.md), [bringing existing VMs over](migrate.md).

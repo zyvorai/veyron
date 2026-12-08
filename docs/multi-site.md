@@ -2,6 +2,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Two racks or two sites
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live**: this was not part of the [live test](reference.md#what-has-been-tested).
+
 One k3s control plane spanning two racks or sites over a host-level WireGuard underlay, with
 storage kept separate per site.
 

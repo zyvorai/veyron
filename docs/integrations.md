@@ -2,9 +2,13 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Integrations
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
 Veyron works on Kubernetes data alone. Each integration below upgrades part of the console to a
 production backend. All of them are optional and configured through environment variables on the
 API.
+
+Nothing on this page was part of the [live test](reference.md#what-has-been-tested).
 
 ## How to configure
 
@@ -85,9 +89,9 @@ cluster VMs.
 | `GET /kryton/golden`, `POST /kryton/golden/:id/bootstrap` | Golden builds |
 | `GET /kryton/jobs/:id` | Poll async jobs |
 
-Veyron's built-in templates follow the Kryton catalog. `rocky-10` and `rocky-9` clone the Kryton
-golden DataSource `kryton-images/rocky-*`, because the public Rocky containerdisk needs
-registry credentials. Bootstrap the image in Kryton before creating Rocky VMs.
+Veyron's built-in templates follow the Kryton catalog. `rocky-10` and `rocky-9` boot a `MachineImage` of the same name,
+so publish one first ([images](api.md#images-on-kairon)). Kryton's golden builds publish CDI DataSources, which Kairon
+does not read.
 
 ## Netra: network observability
 

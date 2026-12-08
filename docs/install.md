@@ -1,4 +1,8 @@
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Install Veyron on a bare server
+
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
 
 One command turns a fresh server into a working Veyron VM platform. You do not need to know Kubernetes, FluxVM or Kairon.
 
@@ -8,6 +12,21 @@ curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install
 
 Supported servers: Ubuntu 24.04 or 26.04, Debian 12 or 13, 64-bit Intel/AMD, with virtualization switched on, at least
 8 GB of memory (16 GB or more recommended) and 40 GB of free disk. The server must reach github.com and ghcr.io.
+
+**Status:** the installer's logic is covered by tests with fake `k3s`, `helm` and `curl` ([Tests](#tests)). The
+installer itself was not part of the live test ([what has been tested](reference.md#what-has-been-tested)). To install on
+a cluster you already have, use [deploy.md](deploy.md) or [getting-started.md](getting-started.md).
+
+## If the image download fails
+
+The installer downloads `ghcr.io/zyvorai/veyron:<version>`, and that package cannot be pulled anonymously (checked
+2026-12-08). Without access, build on the server instead (about 45 minutes, about 12 GB of memory including swap):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install.sh | sudo bash -s -- --build-from-source
+```
+
+## Success
 
 When it finishes it prints the address, the admin sign-in and a setup code:
 
@@ -82,14 +101,14 @@ exists it is updated. If you installed with `curl | bash`, the script is also at
 | `--uninstall` | Remove Veyron and Kairon, and FluxVM and the cluster if this installer put them there. Needs `--yes` or a typed confirmation. Machine disks under `/var/lib/fluxvm` and `/var/lib/kairon-node` are kept. |
 | `--build-from-source` | Build the Veyron image on this server with podman (about 45 minutes, about 12 GB of memory plus swap). |
 | `--version X` / `VEYRON_VERSION` | Veyron version. Default: the version in `Cargo.toml`. |
-| `--image REF` / `VEYRON_IMAGE` | Image to run. Default `ghcr.io/zyvorai/veyron:<version>`. Operator image: `VEYRON_OPERATOR_IMAGE`. |
+| `--image REF` / `VEYRON_IMAGE` | Image to run. Default `ghcr.io/zyvorai/veyron:<version>`. |
 | `--port N` / `VEYRON_NODE_PORT` | Public port, 30000-32767. Default 30151. |
 | `--address HOST` / `VEYRON_ADDRESS` | Address to print instead of the detected IP. |
 | `--yes`, `--force` | No questions; continue despite failed checks (not recommended). |
 
 Other environment: `KAIRON_VERSION`, `FLUXVM_VERSION`, `K3S_VERSION`, `HELM_VERSION`, `VEYRON_INSTALL_REF` (source to fetch when run through `curl`).
 
-If the public Veyron image is not published yet, the image step fails with a message telling you to use `--build-from-source`.
+If the image cannot be downloaded, the step fails with a message telling you to use `--build-from-source`.
 
 ## Serving through the Setura gateway (optional)
 
@@ -148,3 +167,8 @@ Secret>` to use your own, and `tls.extraSANs` to add the node IP or DNS name to 
 and a fake root directory: preflight failures, a fresh install, idempotent re-run, repair, resume after failure, `--check`,
 `--uninstall`, flag parsing and the `curl | bash` bootstrap. It runs in `make scripts-lint` and CI. It checks the installer's logic, not that the real
 k3s, FluxVM and Kairon installs work; that needs a clean machine.
+
+## See also
+
+Next: [create your first machine](getting-started.md#4-create-a-vm), [everyday operations](operations.md),
+[troubleshooting](troubleshooting.md).

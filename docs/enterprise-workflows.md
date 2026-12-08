@@ -1,4 +1,10 @@
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Enterprise workflow center
+
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live**: this was not part of the [live test](reference.md#what-has-been-tested).
 
 Enterprise workflow foundations in the Veyron API: durable power operations, tenant quota reservations, opt-in
 namespace authorization and read-only readiness assessments. The tables below say what each piece does and, just as
@@ -150,7 +156,6 @@ npm --prefix frontend run build
 cargo fmt --package veyron -- --check
 RUST_MIN_STACK=8388608 cargo test
 cargo check --no-default-features
-cargo clippy --all-targets -- -D warnings
 cargo clippy --all-targets -- -D warnings
 make scripts-lint
 ```

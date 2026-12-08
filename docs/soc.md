@@ -2,6 +2,11 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Security operations (SOC)
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+Of this page, only the audit trail was [tested live](reference.md#what-has-been-tested); detections, hunts and SIEM
+export were not.
+
 Veyron watches its own fleet. It normalizes security events, runs built-in detections, pushes to
 your SIEM, runs threat hunts, maps the attack surface and fires SOAR webhooks.
 

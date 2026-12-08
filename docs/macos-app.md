@@ -1,8 +1,14 @@
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Veyron for macOS
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live**: this was not part of the [live test](reference.md#what-has-been-tested).
+
 `Veyron.app` is a native macOS window around the Veyron console (`/console`), packaged as a signed,
-notarized DMG by the script below. The DMG is **not** attached to the GitHub releases (v0.4.0 and v0.4.1 carry only the
-four CLI binaries, `SHA256SUMS`, its cosign bundle (v0.4.1) and an SBOM (v0.4.1)); build it with `scripts/package-macos-app.sh` (see below). It adds what a browser tab lacks: its own Dock icon and window, a menu bar status item,
+notarized DMG by the script below. The DMG is **not** attached to the GitHub releases (they carry the
+CLI binaries, checksums and SBOM); build it with `scripts/package-macos-app.sh` (see below). It adds what a browser tab lacks: its own Dock icon and window, a menu bar status item,
 real file pickers for image/ISO uploads, downloads straight to disk, native `prompt()`/`confirm()` dialogs,
 fullscreen VNC/serial consoles, and certificate pinning for Veyron's self-signed TLS.
 
@@ -37,14 +43,14 @@ the app, trust-on-first-use decisions); `Veyron` is the SwiftUI/WebKit shell.
 ## Signing and notarizing
 
 ```bash
-./scripts/package-macos-app.sh release    # ships sources to the Mac mini, then signs, notarizes and packages there
+./scripts/package-macos-app.sh release    # ships sources to the signing Mac, then signs, notarizes and packages there
 ```
 
-This runs on the signing Mac over `ssh mini` (override with `VEYRON_SIGN_HOST`):
+This runs on the signing Mac over SSH (set `VEYRON_SIGN_HOST` to its SSH alias):
 
 1. universal release build and `swift test`,
 2. `codesign` with the Developer ID Application identity, hardened runtime, secure timestamp,
-3. notarize the app with `xcrun notarytool submit --keychain-profile Macora-Notary --wait`, then `stapler staple`,
+3. notarize the app with `xcrun notarytool submit --keychain-profile "$VEYRON_NOTARY_PROFILE" --wait`, then `stapler staple`,
 4. build `Veyron-<version>.dmg` (with an Applications link), sign, notarize and staple it,
 5. `spctl` and `stapler validate` checks, then fetch `dist/macos/Veyron-<version>.dmg` and its `.sha256`.
 

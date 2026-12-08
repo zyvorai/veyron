@@ -1,4 +1,8 @@
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # What the console can do
+
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
 
 This page lists every state the console can show as failed, blocked or unavailable, and every
 operation of the Veyron API, the `veyron` CLI and Kairon, against what the web console offers.
@@ -25,7 +29,7 @@ in an unusual way could be misfiled.
 | Migration needs recovery | explanation and commands only | attest the outcome with `kaironctl recover` |
 | Machine in Error, Halted with a message, or waiting | power-cycle (confirm) or start; events; links for quota, capacity, space, image and relay causes | |
 | FluxVM control socket missing | Overview, bell and machine page show it; power-cycle (confirm says the guest gets no clean shutdown); Pause, Migrate, Snapshot, Fork, Capture, Eject, resize, hot-plug, checkpoint restore, backup and schedule runs are off, and failed-state panels offer the power cycle instead; how to reach the guest first | `RuntimeDirectoryPreserve=yes` in `fluxvm.service`. Read from the Machine condition `RuntimeControllable=False` (`ControlSocketMissing`), which needs kairon-node with zyvor-kairon pull request 430; without it, only a failed runtime-config apply or an operation error shows it. Other FluxVM errors (`RuntimeError`) are flagged the same way |
-| Restart did not finish in 60 seconds | start | |
+| Restart or cold resize failed | the reason, and start | |
 | Resize or hot-plug refused | resize with a restart | |
 | Guest agent missing | start if stopped; open YAML and access | install the agent in the guest |
 | Failed disk image import | retry (confirm), delete (confirm) | fix the source address or digest |

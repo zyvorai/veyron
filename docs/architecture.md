@@ -2,6 +2,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Architecture
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
 Veyron is one Rust binary with three faces: a React console, an HTTPS API and a CLI. It keeps no
 database of its own. VM state lives in Kubernetes, and Veyron's own settings (alert rules,
 policies, budgets, SOC state) live in labeled ConfigMaps.
@@ -30,23 +32,21 @@ flowchart LR
 
 ## The console
 
-The top nav groups every page; ⌘K finds any of them. Pages that list large or slow data load only
-while they are open, so the 30-second background refresh stays light.
+The top nav groups every page; ⌘K finds any of them.
 
 | Group | Pages |
 |---|---|
 | **Overview** | Mission Control, Consoles, Monitoring, Topology |
-| **Compute** | Virtual machines, Hosts, GPUs, Template Foundry, Images & ISOs, Pods, Workloads, Migrations |
-| **Storage & Network** | Storage, Snapshots, Snapshot schedules, Backups, Storage health, Orphan volumes (dry-run first, then reclaim), Atlas, DR & Velero, Networks, Cilium, Policies & ingress, Netra, Paqtra |
+| **Compute** | Virtual machines, Hosts, GPUs, Gryvia, Template Foundry, Images & ISOs, Pods, Workloads, Migrations, Maintenance |
+| **Storage & Network** | Storage, Snapshots, Snapshot schedules, Backups, Storage health, Orphan volumes, Atlas, DR & Velero, Networks, Cilium, Policies & ingress, Netra, Paqtra, Network access |
 | **Security** | Alerts, Security (SOC), Threat hunting, Security findings, Compliance, Audit trail, Users & roles |
-| **Operations** | Costs (with budgets), Recommendations, SLOs, Incidents, Events |
+| **Operations** | Workflow center, Health, Costs, Recommendations, SLOs, Incidents, Events |
 | **Platform** | Operators, Helm releases, Namespaces & quotas, GitOps & catalog, Custom resources, Clusters |
+| **AI** | Veyron AI, Proposals, Investigations, Sandboxes, Models |
+| **Settings** | Accounts, policy and integrations |
 
-Clicking a VM opens its details panel: **Info** (spec plus security checks), **Events**, **Guest**
-(agent status, doctor, evidence, fix plan, metrics, migration readiness, filesystems; queried only
-when the guest agent is connected) and **Ops** (power, expose, hotplug, disks, data disks, volume
-hotplug and per-VM migrations). Admin-only actions such as user management, catalog sync and
-orphan reclaim are hidden or disabled for other roles.
+Each VM has its own page with the tabs **Info**, **Events**, **Guest**, **Network**, **Protection**, **YAML** and
+**Ops**. Actions a role may not perform are hidden or disabled.
 
 ## How a VM request flows
 
@@ -62,7 +62,7 @@ orphan reclaim are hidden or disabled for other roles.
 Features with no Kairon equivalent return `501 Not Implemented` with a JSON reason, rather than
 pretending to work.
 
-### Choosing the backend
+### Kairon is the only engine
 
 Kairon serves the VM API; KubeVirt and CDI support has been removed.
 
@@ -85,6 +85,8 @@ A few things behave differently on Kairon:
 - **SSH/RDP expose** uses a port forward declared when the VM was created, or a routable guest IP.
   Guests on user-mode NAT can't be exposed afterwards, and the API says so with a 409.
 - **Backup restore** needs the VM stopped first.
+- **Restart** is power off, wait, power on; it finishes even if the request is dropped
+  ([operations.md](operations.md#start-stop-restart-pause)).
 
 Kairon nodes need an image cache (`KAIRON_IMAGE_CACHE_DIR`, writable by kairon-node) before
 any VM that boots from an image (templates or imports) can start; Veyron pins template image

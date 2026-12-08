@@ -2,6 +2,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Single sign-on (OIDC)
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live**: this was not part of the [live test](reference.md#what-has-been-tested).
+
 Veyron accepts OpenID Connect access tokens from Keycloak, Okta, Auth0, Azure AD or any
 OIDC-compliant IdP, and maps IdP groups to Veyron roles. API keys keep working for automation, and
 the local `admin` account remains as break-glass access.

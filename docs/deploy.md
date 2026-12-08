@@ -2,54 +2,39 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Deploy
 
-Ways to run Veyron: the release binaries, a remote deploy script, Helm, or plain manifests, plus a standalone
-client tarball. The container images `ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0`, `:0.6.0` (and `:latest`, currently 0.6.0) are published and cosign-signed, but
-the GHCR package is **private**, so pulls need `docker login ghcr.io` ([details](#container-image)).
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+Ways to run Veyron on a cluster you already have: release binaries, a remote deploy script, Helm or plain manifests,
+plus a standalone client tarball. For a bare server use the [installer](install.md).
+
+**Status:** only the paths in [what has been tested](reference.md#what-has-been-tested) were run live; the commands on
+this page were checked against the code and scripts, not run for it.
 
 ## Release binaries
 
-> **No release is published right now.** On 2026-12-02 the repository has no tags and no GitHub releases (`gh api repos/zyvorai/veyron/releases` returns `[]`), and
-> `https://github.com/zyvorai/veyron/releases/download/v0.6.0/SHA256SUMS` returns 404, so the download commands below do not work yet. Build from source
-> (README, [Quickstart](../README.md#quickstart)) until a release is published.
+The [v0.6.1 release](https://github.com/zyvorai/veyron/releases/tag/v0.6.1) carries `veyron-linux-amd64`,
+`veyron-linux-arm64`, `veyron-darwin-amd64`, `veyron-darwin-arm64`, `SHA256SUMS`, `SHA256SUMS.cosign.bundle` and an SPDX
+SBOM (`veyron.spdx.json`). The console is embedded. Linux builds link glibc dynamically.
 
-When published, each GitHub release carries `veyron-linux-amd64`, `veyron-linux-arm64`,
-`veyron-darwin-amd64`, `veyron-darwin-arm64`, `SHA256SUMS`, `SHA256SUMS.cosign.bundle` and an SPDX SBOM
-(`veyron.spdx.json`). The console is embedded. Linux builds link glibc dynamically.
+**`main` is ahead of v0.6.1.** These docs describe `main`; features listed under *Unreleased* in the
+[CHANGELOG](../CHANGELOG.md) need a source build.
 
-How the v0.4.1 release came about, and what it does and does not give you:
-
-- **Built by the `Release` workflow.** The four binaries come from the tagged run (test and build jobs pass). In the
-  first attempt the Docker job failed at the GHCR push, which at the time also skipped the release job, so the release page
-  was first created by hand from the run's binaries plus a `SHA256SUMS` file. After the package access was fixed the
-  workflow run was re-run: the image was pushed and the release assets above (including the cosign bundle and SBOM) were
-  uploaded by the workflow's `release` job. Since PR #59 the `release` job needs only `build`, so a failing image push no
-  longer blocks the GitHub release. (The v0.4.1 release notes text was written before the re-run and still says the cosign
-  signature and SBOM are missing; the asset list is authoritative.)
-- **`SHA256SUMS` is signed keyless with cosign** (GitHub Actions OIDC, via Sigstore). The checksum alone only catches a
-  corrupted download; verifying the bundle also shows the file was produced by this repository's release workflow for
-  that tag. The SBOM is SPDX JSON.
-- **macOS binaries are not Developer ID signed or notarized.** The workflow has no signing step. `veyron-darwin-arm64`
-  carries only the linker's ad-hoc signature and `veyron-darwin-amd64` is not signed at all (checked with `codesign -dv`
-  on the first-uploaded v0.4.1 assets; not re-checked on the re-uploaded ones).
-  A binary saved from a browser is quarantined by Gatekeeper; clear it with `xattr -d com.apple.quarantine veyron-darwin-*`
-  (`curl` downloads are not quarantined).
+The release workflow has no macOS signing step, so the macOS binaries are not Developer ID signed or notarized. A binary
+saved from a browser is quarantined by Gatekeeper; clear it with `xattr -d com.apple.quarantine veyron-darwin-*`.
 
 ```bash
-V=v0.6.0; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
+V=v0.6.1; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/veyron-$A
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS
 grep " veyron-$A\$" SHA256SUMS | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)   # expect "veyron-$A: OK"
 chmod +x veyron-$A && sudo install -m 0755 veyron-$A /usr/local/bin/veyron
-veyron --version               # veyron 0.6.0
+veyron --version
 ```
 
-The `grep` keeps the check to the one file you downloaded. `shasum -a 256 -c SHA256SUMS` on its own (the form the release
-notes use) also works, but reports `FAILED open or read` for every binary that is not in the current directory, so use it
-only after downloading all four. `sha256sum` (GNU) and `shasum -a 256` (macOS, and Perl `shasum` on Linux) both read
-the same file format.
+The `grep` keeps the check to the one file you downloaded.
 
-Optional signature check (needs [`cosign`](https://docs.sigstore.dev/cosign/); this was run against the v0.4.1 files and
-printed `Verified OK`). Replace the tag in the identity for other releases:
+Optional signature check with [`cosign`](https://docs.sigstore.dev/cosign/) (`SHA256SUMS` is signed keyless by the
+release workflow):
 
 ```bash
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS.cosign.bundle
@@ -87,7 +72,7 @@ Settings come from the environment (the same variables the manifests set):
 |---|---|
 | `VEYRON_API_KEY` | **Required.** The primary key, role `admin`. When it is unset every request answers `503 AUTH_NOT_CONFIGURED`, even if `VEYRON_API_KEYS`, JWT or OIDC are set |
 | `VEYRON_API_KEYS` | More keys as `name:key:role,...` (`admin`, `write`, `readonly`; `read` also works; a missing or unknown role means `readonly`). Names and keys must not contain `:` or `,` |
-| `VEYRON_JWT_SECRET`, `VEYRON_JWT_ISSUER`, `VEYRON_JWT_ROLE_CLAIM` | HS256 secret and issuer for session tokens (console sign-in) and for your own JWTs; role claim defaults to `role`. Without the first two, `POST /auth/login` answers `503` and the bootstrap admin is skipped. Login tokens last 24 h and are revoked when the user is deleted or their password is reset |
+| `VEYRON_JWT_SECRET`, `VEYRON_JWT_ISSUER`, `VEYRON_JWT_ROLE_CLAIM` | HS256 secret and issuer for session tokens (console sign-in) and for your own JWTs; role claim defaults to `role`. Without the issuer, `POST /auth/login` answers `503`. Without the secret, a generated key is kept in the Secret `veyron-session-key`. Login tokens last 24 h and are revoked when the user is deleted or their password is reset |
 | `VEYRON_BOOTSTRAP_ADMIN`, `_USER`, `_PASSWORD`, `_SYNC` | First console account, see [getting-started.md](getting-started.md#default-credentials) |
 | `VEYRON_OIDC_*` | Single sign-on, see [sso.md](sso.md). `VEYRON_OIDC_AUDIENCE` (optional) makes the token's `aud` mandatory |
 | `VEYRON_PUBLIC_HOST` | Public hostname used by the HTTP-to-HTTPS redirect listener (with `--tls`); the `Host` header is then ignored |
@@ -137,8 +122,8 @@ Useful environment variables:
 | `VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP=1` | Don't apply the Cilium egress policies |
 | `DEPLOY_SSH_TIMEOUT`, `DEPLOY_SSH_PORT` | SSH settings |
 
-The API serves HTTPS on `hostPort` 5151 and NodePort 30151 with a self-signed certificate made by an
-init container (new on every pod start), plus the HTTP-to-HTTPS redirect on `hostPort` 5150 and NodePort 30150. Then
+The API serves HTTPS on `hostPort` 5151 and NodePort 30151 with a self-signed certificate that is created once and kept
+in the Secret `veyron-tls` ([certificate](install.md#the-https-certificate)), plus the HTTP-to-HTTPS redirect on `hostPort` 5150 and NodePort 30150. Then
 check it:
 
 ```bash
@@ -188,15 +173,14 @@ Veyron runs VMs on Kairon (FluxVM/QEMU runtime). It needs:
 
 ## 2. Helm
 
-> **Image caveat.** `ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0`, `:0.6.0` and `:latest` are published (`0.4.0` was not), but the `veyron` GHCR
-> package is **private**: the cluster needs credentials to pull it (see [Container image](#container-image)). The chart's
-> `image.tag` defaults to `latest`, which now means 0.6.0 and moves with each release; pin `--set image.tag=0.6.0` for
-> reproducible installs. Without pull credentials, or to use your own registry, set `image.repository` / `image.tag`
+> **Image caveat.** The `ghcr.io/zyvorai/veyron` package cannot be pulled anonymously: the cluster needs credentials
+> (see [Container image](#container-image)). The chart's `image.tag` defaults to `latest`, which moves with each
+> release; pin `--set image.tag=0.6.1` for reproducible installs. Without pull credentials, or to use your own registry, set `image.repository` / `image.tag`
 > (and `imagePullSecrets`), or use the remote deploy script, which builds on a node.
 
 ```bash
 helm upgrade --install veyron ./charts/veyron -n veyron-system --create-namespace \
-  --set image.repository=registry.example.com/veyron --set image.tag=0.6.0 \
+  --set image.repository=registry.example.com/veyron --set image.tag=0.6.1 \
   --set auth.apiKey="$(openssl rand -hex 24)" \
   --set auth.adminPassword="$(openssl rand -base64 18)"
 ```
@@ -240,11 +224,13 @@ KEY=$(openssl rand -hex 16)
 kubectl -n veyron-system create secret generic veyron-api-key \
   --from-literal=api-key="$KEY" --from-literal=admin-password="$KEY" \
   --from-literal=jwt-secret="$(openssl rand -hex 32)" --from-literal=jwt-issuer=veyron
-sed -e 's#image: docker.io/library/veyron:.*#image: registry.example.com/veyron:0.6.0#' \
+openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout tls.key -out tls.crt -subj /CN=veyron-api
+kubectl -n veyron-system create secret tls veyron-tls --cert=tls.crt --key=tls.key && rm tls.key tls.crt
+sed -e 's#image: docker.io/library/veyron:.*#image: registry.example.com/veyron:0.6.1#' \
     -e 's#imagePullPolicy: Never#imagePullPolicy: IfNotPresent#' deploy/k8s.yaml | kubectl apply -f -
 ```
 
-`deploy/k8s.yaml` does not work as shipped: it references the `veyron-api-key` Secret (create it first) and the image
+`deploy/k8s.yaml` does not work as shipped: it references the `veyron-api-key` and `veyron-tls` Secrets (create them first) and the image
 `docker.io/library/veyron:0.2.2` with `imagePullPolicy: Never`, a placeholder the deploy scripts replace. The `sed` above substitutes
 your own image and lets the kubelet pull it (drop the second expression if the image is already on the node). The manifest creates the
 namespace, ServiceAccount, ClusterRole and binding, a 50 GiB `veyron-image-store` PVC and a NodePort Service (30151
@@ -253,21 +239,19 @@ for HTTPS, 30150 for the redirect), and loads these Secrets if present: `veyron-
 
 ## Container image
 
-`ghcr.io/zyvorai/veyron:0.4.1`, `:0.5.0`, `:0.6.0` and `:latest` are published (`0.4.0` was never published as an image; checked against the GHCR version list on 2026-12-02). The `Release`
-workflow (`.github/workflows/release.yml`) builds the image in its `docker` job with an SBOM and provenance attestation,
-pushes `:<version>` and `:latest` (not `:latest` for a pre-release tag with a hyphen), and signs the digest with keyless cosign. The v0.4.1 image was pushed by re-running
-that job after the first attempt failed at the GHCR push (the `veyron` package did not yet grant this repository write
-access). The `0.3.x` tags on GHCR are images from 2026-10-04, before the Kairon rewrite.
+The `Release` workflow (`.github/workflows/release.yml`) builds `ghcr.io/zyvorai/veyron` with an SBOM and provenance
+attestation, pushes `:<version>` and `:latest` (not `:latest` for a pre-release tag with a hyphen), and signs the digest
+with keyless cosign. Which tags exist in the registry was not checked for this revision.
 
-**The package is private.** Pulling needs authentication with a token that can read packages:
+**The package is not public** (an anonymous pull token is refused, checked 2026-12-08). Pulling needs authentication with a token that can read packages:
 
 ```bash
 echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
-docker pull ghcr.io/zyvorai/veyron:0.6.0
+docker pull ghcr.io/zyvorai/veyron:0.6.1
 # in Kubernetes: a docker-registry Secret, referenced through the chart's imagePullSecrets
 kubectl -n veyron-system create secret docker-registry ghcr-pull --docker-server=ghcr.io \
   --docker-username=<github-user> --docker-password="$GHCR_TOKEN"
-helm upgrade --install veyron ./charts/veyron -n veyron-system --set image.tag=0.6.0 \
+helm upgrade --install veyron ./charts/veyron -n veyron-system --set image.tag=0.6.1 \
   --set 'imagePullSecrets[0].name=ghcr-pull' ...   # plus the auth values from the Helm section
 ```
 
@@ -279,7 +263,7 @@ the digest, the release workflow identity and the GitHub OIDC issuer.)
 workflow), which works only while the package grants `zyvorai/veyron` the **Write** role (Packages, `veyron`, *Package
 settings*, **Manage Actions access**). If the push fails with `permission_denied: write_package`, fix that and re-run the
 failed `docker` job. Since PR #59 the GitHub Release job does not depend on the image job, so a failed push no longer
-blocks the release. Making the image public is a separate choice in the same settings page; it has not been done.
+blocks the release. Making the image public is a separate choice in the same settings page.
 
 **Without GHCR access**, build your own. The first route builds on a node and keeps the image there; the second mirrors
 the workflow and pushes to a registry you choose:
@@ -289,7 +273,7 @@ the workflow and pushes to a registry you choose:
 
 # or, anywhere with Docker (GUESTKIT_REF is pinned in .github/workflows/ci.yml)
 git clone https://github.com/zyvorai/zyvor-guestkit guestkit && git -C guestkit fetch origin <GUESTKIT_REF> && git -C guestkit checkout <GUESTKIT_REF>
-docker build -t registry.example.com/veyron:0.6.0 . && docker push registry.example.com/veyron:0.6.0
+docker build -t registry.example.com/veyron:0.6.1 . && docker push registry.example.com/veyron:0.6.1
 ```
 
 (The second route was read from the Dockerfile and the workflow, not run for this page.)
@@ -310,7 +294,7 @@ ClusterRole for dashboards.
       echoes a client-supplied `Host`.
 - [ ] Turn on SSO ([sso.md](sso.md)) and set `VEYRON_OIDC_AUDIENCE`.
 - [ ] Behind a reverse proxy, remember that the login limiter and rate limiter see the proxy's address.
-- [ ] Pin `image.tag` (for example `0.6.0`) instead of the moving default `latest`, and give the cluster pull credentials for the private GHCR package, or use your own registry ([Container image](#container-image)).
+- [ ] Pin `image.tag` (for example `0.6.1`) instead of the moving default `latest`, and give the cluster pull credentials for the private GHCR package, or use your own registry ([Container image](#container-image)).
 - [ ] Keep RDP behind a VPN or gateway. Public RDP NodePorts are refused unless
       `VEYRON_ALLOW_PUBLIC_RDP=1`.
 - [ ] Wire Prometheus and Alertmanager ([integrations.md](integrations.md)).
