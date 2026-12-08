@@ -390,38 +390,12 @@ pub(super) async fn vm_internet_get_handler(
     ok_json(&ApiResponse::success(&st, &ctx.request_id))
 }
 
-pub(super) async fn vm_internet_put_handler(
-    State(state): State<SharedState>,
-    Path((ns, name)): Path<(String, String)>,
-) -> impl IntoResponse {
-    if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
-        return resp;
-    }
-    let kube = {
-        let s = state.read().await;
-        s.kube_client.clone()
-    };
-    if let Err(e) = kube.get_vm(&ns, &name).await {
-        let msg = sanitize_error(&e);
-        if msg.contains("NotFound") || msg.contains("not found") {
-            return err_json(404, "NOT_FOUND", &format!("VM '{}' not found", name));
-        }
-        return err_json(500, "INTERNAL_ERROR", &msg);
-    }
-    match vm_internet::ensure_vm_internet_egress(&kube.client(), &ns, &name).await {
-        Ok(st) => {
-            let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name/network/internet");
-            ok_json(&ApiResponse::success(&st, &ctx.request_id))
-        }
-        Err(e) => {
-            let msg = sanitize_error(&e);
-            err_json(
-                status_for_sanitized_error(&msg),
-                "INTERNET_POLICY_FAILED",
-                &msg,
-            )
-        }
-    }
+/// The old policy selected KubeVirt launcher pods, so on a Kairon Machine it changed nothing while
+/// reporting success. DELETE stays so objects created by older releases can be removed.
+pub(super) const INTERNET_POLICY_GONE: &str = "Per-VM internet policies do not apply to Kairon Machines. Set the machine's network access instead: PUT /api/v1/vms/:ns/:name/egress.";
+
+pub(super) async fn vm_internet_put_handler() -> impl IntoResponse {
+    err_json(501, "NOT_SUPPORTED", INTERNET_POLICY_GONE)
 }
 
 pub(super) async fn vm_internet_delete_handler(

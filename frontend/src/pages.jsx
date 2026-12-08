@@ -329,8 +329,8 @@ export function SettingsPage({ theme, setTheme }) {
     };
     api
       .getSelfHealingPolicy()
-      .catch(() => ({ enabled: false }))
-      .then(set((p) => setPolicy({ enabled: !!p.enabled, namespaces: p.namespaces || 'all', cooldown_secs: p.cooldown_secs || 600 })));
+      .then(set((p) => setPolicy({ enabled: !!p.enabled, namespaces: p.namespaces || 'all', cooldown_secs: p.cooldown_secs || 600 })))
+      .catch((e) => set(setErr)(`Could not read the self-healing policy: ${e?.message || e}`));
     api
       .integrationsStatus()
       .catch(() => ({ integrations: [] }))

@@ -68,8 +68,9 @@ export function VmProtection({ row, canWrite }) {
     }
     try {
       setSnaps(protectionRows(await api.listVmSnapshots(ns, row.name)));
-    } catch {
+    } catch (e) {
       setSnaps([]);
+      setErr(`Could not list this machine’s snapshots: ${e?.message || e}`);
     }
   }, [ns, row.name]);
 

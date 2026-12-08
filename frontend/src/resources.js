@@ -709,7 +709,7 @@ export const NAV = [
       ['storagehealth', 'Storage health', 'Usage per volume and per pool.'],
       ['orphans', null, 'Bound claims no VM references, and reclaim.'],
       ['atlas', null, 'Ceph snapshots and S3 backups via Atlas.'],
-      ['dr', 'DR & Velero', 'Failover, failback and cluster backups.'],
+      ['dr', 'DR & Velero', 'Velero backups and restores of cluster objects.'],
       ['networks', null, 'Secondary networks and CIDRs.'],
       ['cilium', 'Cilium', 'Agents, policies and recent flows.'],
       ['netpols', null, 'NetworkPolicies and Ingress routes.'],

@@ -155,9 +155,13 @@ export function VmDisks({ row, onDone }) {
   const [err, setErr] = useState('');
 
   const refresh = async () => {
+    const unread = (what) => (e) => {
+      setErr(`Could not read ${what}: ${e?.message || e}`);
+      return false;
+    };
     const [v, m] = await Promise.all([
-      api.vmVolumes(ns, name).catch(() => []),
-      api.vmMigrations(ns, name).catch(() => []),
+      api.vmVolumes(ns, name).catch(unread('disks')),
+      api.vmMigrations(ns, name).catch(unread('migrations')),
     ]);
     setVolumes(v);
     setMigrations(m);
@@ -199,7 +203,9 @@ export function VmDisks({ row, onDone }) {
         <h4>
           <HardDrive size={13} /> Disks
         </h4>
-        {volumes == null ? (
+        {volumes === false ? (
+          <small className="ops-hint">Disk status is unknown.</small>
+        ) : volumes == null ? (
           <small className="ops-hint">Loading…</small>
         ) : volumes.length ? (
           volumes.map((v) => (
@@ -259,7 +265,9 @@ export function VmDisks({ row, onDone }) {
         <h4>
           <ArrowLeftRight size={13} /> Migrations
         </h4>
-        {migrations == null ? (
+        {migrations === false ? (
+          <small className="ops-hint">Migrations are unknown.</small>
+        ) : migrations == null ? (
           <small className="ops-hint">Loading…</small>
         ) : migrations.length ? (
           migrations.slice(0, 8).map((m, i) => {

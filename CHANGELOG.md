@@ -71,6 +71,18 @@ All notable changes to this project are documented here. The format follows
   the machine is halted. Delete dialogs say what is kept. Clone says it copies settings, not disk contents.
 - **Console self-healing "Run now" looks in every namespace** (it only looked in the server's own) and names the
   machines it could not restart. Accepted requests are no longer reported as done.
+- **DR & Velero no longer runs for real under a "dry run" label.** The page sent `dry_run: true`, the API ignored it
+  and created the Backup or Restore. The API now refuses `dry_run: true` without creating anything, and the page says
+  that its actions are real, shows whether Velero can actually store a backup, and no longer mentions failover.
+- **Per-VM "internet egress" is gone (API behaviour change).** It created a policy for KubeVirt launcher pods, so on
+  a Kairon Machine nothing changed while the console and the AI reported access allowed or blocked.
+  `PUT /vms/:ns/:name/network/internet` answers 501 (use `/egress`), `DELETE` still removes old objects, and the
+  `enable_vm_internet` / `disable_vm_internet` AI tools were removed.
+- **Failures are no longer reported as success.** Guest patch and fstrim that exit non-zero in the guest answer 502,
+  a failed Windows RDP script is shown as an error, a self-healing policy that could not be saved or a run that could
+  not list machines answers 502, and unreadable events, disks, migrations, snapshots and SSH/RDP state say so instead
+  of showing as empty or off. The KubeVirt run-strategy control and an Events tab that never fetched anything were
+  removed from the console.
 
 ### Removed
 

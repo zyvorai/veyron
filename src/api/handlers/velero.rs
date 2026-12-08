@@ -38,6 +38,9 @@ pub struct CreateVeleroBackupRequest {
     /// TTL, e.g. `"720h0m0s"` (Velero default when omitted).
     #[serde(default)]
     pub ttl: Option<String>,
+    /// Not supported; `true` is refused so nothing is created by a caller expecting a preview.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -46,6 +49,9 @@ pub struct CreateVeleroRestoreRequest {
     pub backup_name: String,
     #[serde(default)]
     pub name: Option<String>,
+    /// Not supported; see [`CreateVeleroBackupRequest::dry_run`].
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,6 +133,8 @@ fn ts_suffix() -> String {
     chrono::Utc::now().format("%Y%m%d%H%M%S").to_string()
 }
 
+const NO_DRY_RUN: &str = "Velero dry run is not supported through Veyron; nothing was created. Leave out dry_run to run it.";
+
 /// Trigger a Velero backup by creating a `velero.io/v1 Backup` CR.
 #[cfg(feature = "web")]
 async fn create_velero_backup(
@@ -135,6 +143,9 @@ async fn create_velero_backup(
 ) -> impl IntoResponse {
     use kube::api::{Api, DynamicObject, ObjectMeta, PostParams, TypeMeta};
 
+    if req.dry_run {
+        return (StatusCode::BAD_REQUEST, NO_DRY_RUN.to_string()).into_response();
+    }
     let client = { state.read().await.kube_client.client().clone() };
     let ns = velero_namespace();
     let name = req
@@ -182,6 +193,9 @@ async fn create_velero_restore(
 ) -> impl IntoResponse {
     use kube::api::{Api, DynamicObject, ObjectMeta, PostParams, TypeMeta};
 
+    if req.dry_run {
+        return (StatusCode::BAD_REQUEST, NO_DRY_RUN.to_string()).into_response();
+    }
     if req.backup_name.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -377,4 +391,25 @@ async fn velero_status(
         backups,
         restores,
     })
+}
+
+#[cfg(all(test, feature = "web"))]
+mod dry_run_tests {
+    use super::*;
+
+    /// The state's API server is unreachable, so anything but 400 means a create was attempted.
+    #[tokio::test]
+    async fn a_dry_run_is_refused_before_anything_is_created() {
+        let state: SharedState = std::sync::Arc::new(tokio::sync::RwLock::new(
+            crate::api::http_server::web::WebState::for_router_test(),
+        ));
+        let backup = serde_json::from_value(serde_json::json!({"dry_run": true})).unwrap();
+        let r = create_velero_backup(State(state.clone()), Json(backup)).await;
+        assert_eq!(r.into_response().status(), StatusCode::BAD_REQUEST);
+        let restore =
+            serde_json::from_value(serde_json::json!({"backup_name": "b", "dry_run": true}))
+                .unwrap();
+        let r = create_velero_restore(State(state), Json(restore)).await;
+        assert_eq!(r.into_response().status(), StatusCode::BAD_REQUEST);
+    }
 }
