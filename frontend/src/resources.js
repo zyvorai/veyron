@@ -354,7 +354,7 @@ export const RES_META = {
   },
   recommendations: {
     l: 'Recommendations',
-    empty: 'Nothing to tune right now.',
+    empty: 'Nothing to recommend.',
     I: Lightbulb,
     kind: 'Recommendation',
     cols: [
@@ -362,7 +362,6 @@ export const RES_META = {
       ['status', 'Priority', 'st'],
       ['category', 'Category', 'm'],
       ['resource', 'Resource', 'm'],
-      ['savings', 'Est. savings / mo', 'n'],
       ['effort', 'Effort', 'm'],
     ],
     insp: [
@@ -370,7 +369,6 @@ export const RES_META = {
       ['Resource', 'resource'],
       ['Impact', 'impact'],
       ['Effort', 'effort'],
-      ['Est. savings / mo', 'savings'],
     ],
     acts: [],
   },
@@ -735,8 +733,8 @@ export const NAV = [
     items: [
       ['enterprise', 'Workflow center', 'Readiness assessments and durable VM power requests.'],
       ['health', 'Health', 'Is everything working? Plain-English checks with one-click fixes.'],
-      ['costs', 'Costs', 'Monthly estimate, forecast and budgets.'],
-      ['recommendations', null, 'Right-sizing and savings ideas.'],
+      ['costs', 'Costs', 'Estimated monthly run-rate and budgets.'],
+      ['recommendations', null, 'Machines whose configuration is worth a change.'],
       ['slo', 'SLOs', 'Availability targets and error-budget burn.'],
       ['incidents', null, 'Breaches and failures on one timeline.'],
       ['events', null, 'Recent Kubernetes events, cluster-wide.'],

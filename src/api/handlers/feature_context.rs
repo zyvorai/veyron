@@ -155,9 +155,9 @@ impl VmrogueFeatureContext {
     pub fn costs_list() -> Self {
         Self {
             data_source: "vm_spec_static_rates".to_string(),
-            scope: "Monthly USD estimate per VM from CPU, memory, disk request, and a flat network line item."
+            scope: "Monthly USD run-rate per VM from CPU, memory, an assumed 20 GiB disk, and a flat network line item."
                 .to_string(),
-            limitations: "Internal reference rates only — not cloud billing, invoiced costs, or OpenCost. Network is a flat per-VM estimate; storage uses requests or a default when missing."
+            limitations: "Internal reference rates only — not cloud billing, invoiced costs, or OpenCost. Network is a flat per-VM estimate; storage is assumed to be 20 GiB per VM."
                 .to_string(),
         }
     }
@@ -174,10 +174,9 @@ impl VmrogueFeatureContext {
 
     pub fn costs_forecast() -> Self {
         Self {
-            data_source: "current_monthly_times_scalar".to_string(),
-            scope: "Simple projection from summed current monthly estimate."
-                .to_string(),
-            limitations: "projected_monthly applies a fixed uplift to current totals — not predictive ML or reservation-aware forecasting."
+            data_source: "no_cost_history".to_string(),
+            scope: "Monthly run-rate of the Machines as configured now.".to_string(),
+            limitations: "No cost history is stored, so there is no projection or trend: projected_monthly and trend are null."
                 .to_string(),
         }
     }

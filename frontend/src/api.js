@@ -803,7 +803,6 @@ export const api = {
   // Operations
   costs: async () => listOf(await request('/api/v1/costs?namespace=all'), 'costs'),
   costSummary: async () => unwrap(await request('/api/v1/costs/summary?namespace=all')) || {},
-  costForecast: async () => unwrap(await request('/api/v1/costs/forecast?namespace=all')) || {},
   listBudgets: async () => listOf(await request('/api/v1/costs/budgets'), 'budgets'),
   createBudget: (body) => request('/api/v1/costs/budgets', { method: 'POST', body: JSON.stringify(body) }),
   listRecommendations: async () => listOf(await request('/api/v1/recommendations?namespace=all'), 'recommendations'),
@@ -1198,7 +1197,6 @@ export function mapRecommendation(raw, i) {
     status: raw.priority || 'Medium',
     category: titleCase(raw.category).replace(/\s+/g, ' ') || '—',
     resource: raw.resource || '—',
-    savings: raw.estimated_savings != null ? money(raw.estimated_savings) : '—',
     effort: raw.effort || '—',
     impact: raw.impact || '—',
     description: raw.description || '—',

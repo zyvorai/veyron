@@ -237,6 +237,12 @@ fn cluster_control(
 
 const NA_NOT_KAIRON: &str = "Not applicable to Kairon Machines";
 
+/// A Machine is limited to what it declares: `spec.resources` CPU and memory, or a named instance type.
+pub(crate) fn has_resource_limits(m: &crate::kairon::Machine) -> bool {
+    let r = &m.spec.resources;
+    (!r.cpu.is_empty() && !r.memory.is_empty()) || m.spec.instance_type_name.is_some()
+}
+
 /// Controls for the Kairon backend, from `Machine` objects. `np_present` / `rbac_present`
 /// are `false` when the cluster has none or the lookup failed (the caller warns).
 pub fn kairon_controls(
@@ -268,12 +274,7 @@ pub fn kairon_controls(
 
     let limits = machines
         .iter()
-        .map(|m| {
-            let r = &m.spec.resources;
-            let sized =
-                (!r.cpu.is_empty() && !r.memory.is_empty()) || m.spec.instance_type_name.is_some();
-            (name(m), sized)
-        })
+        .map(|m| (name(m), has_resource_limits(m)))
         .collect();
     let tpm = machines
         .iter()
