@@ -64,7 +64,8 @@ export function controlBlock(kind, action, targets, vms) {
 }
 
 /** What the list says next to "Running" when FluxVM cannot fully control the machine; '' otherwise. */
-export const controlFlag = (row) => (lostControl(row) ? 'Needs power cycle' : row?.control ? 'Runtime error' : '');
+// `control` is Kairon's RuntimeControllable condition object; a table column of the same name is just text.
+export const controlFlag = (row) => (lostControl(row) ? 'Needs power cycle' : typeof row?.control === 'object' && row.control ? 'Runtime error' : '');
 
 export const needsLook = (row) => (WARN.has(row?.status) && !isStarting(row)) || !!controlFlag(row);
 

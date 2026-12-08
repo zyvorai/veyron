@@ -20,6 +20,7 @@ export const SC = {
   Terminating: 'var(--orange)',
   'Starting…': 'var(--accent)',
   'Restarting…': 'var(--accent)',
+  'Resizing…': 'var(--accent)',
   'Unpausing…': 'var(--accent)',
   'Pausing…': 'var(--yellow)',
   'Stopping…': 'var(--orange)',

@@ -608,6 +608,89 @@ pub mod web {
         )
     }
 
+    /// Error bodies are small; anything larger is not one and is left alone.
+    const MAX_REASON_BODY: usize = 64 * 1024;
+
+    /// Why a request failed, in the words the caller was given. The body is handed on unchanged.
+    pub(in crate::api) async fn failure_reason(
+        response: axum::response::Response,
+    ) -> (axum::response::Response, String) {
+        use axum::body::HttpBody;
+        let status = response.status();
+        let fallback = if status == StatusCode::REQUEST_TIMEOUT {
+            "the request timed out; Veyron carries on with the operation and logs how it ends"
+                .to_string()
+        } else {
+            status.to_string()
+        };
+        if response
+            .body()
+            .size_hint()
+            .upper()
+            .is_none_or(|n| n > MAX_REASON_BODY as u64)
+        {
+            return (response, fallback);
+        }
+        let (parts, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, MAX_REASON_BODY)
+            .await
+            .unwrap_or_default();
+        let reason = reason_text(&bytes).unwrap_or(fallback);
+        (
+            axum::response::Response::from_parts(parts, axum::body::Body::from(bytes)),
+            reason,
+        )
+    }
+
+    fn reason_text(body: &[u8]) -> Option<String> {
+        let text = match serde_json::from_slice::<serde_json::Value>(body) {
+            Ok(v) => ["/error/message", "/message", "/error"]
+                .iter()
+                .find_map(|p| v.pointer(p).and_then(|s| s.as_str()).map(str::to_string))?,
+            Err(_) => String::from_utf8_lossy(body).into_owned(),
+        };
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.chars().take(300).collect())
+    }
+
+    /// The longest a mutating request's work may run once nobody is waiting for it.
+    const MAX_DETACHED_WORK: std::time::Duration = std::time::Duration::from_secs(900);
+
+    /// Runs every mutating request in a task of its own. The request timeout, or a client that
+    /// disconnects, then ends only the waiting: a handler that writes several objects is never
+    /// cut off between them (a machine left off, a temporary network opening with no timer, a
+    /// thaw never sent).
+    pub(in crate::api) async fn finish_mutations(
+        request: axum::extract::Request,
+        next: middleware::Next,
+    ) -> axum::response::Response {
+        if request.method().is_safe() {
+            return next.run(request).await;
+        }
+        let what = format!("{} {}", request.method(), request.uri().path());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let response = match tokio::time::timeout(MAX_DETACHED_WORK, next.run(request)).await {
+                Ok(response) => response,
+                Err(_) => {
+                    log::error!("{what}: gave up after {}s", MAX_DETACHED_WORK.as_secs());
+                    StatusCode::GATEWAY_TIMEOUT.into_response()
+                }
+            };
+            if let Err(unheard) = tx.send(response) {
+                let status = unheard.status();
+                if status.is_success() {
+                    log::info!("{what}: finished after the request had ended ({status})");
+                } else {
+                    let (_, reason) = failure_reason(unheard).await;
+                    log::error!("{what}: failed after the request had ended ({status}): {reason}");
+                }
+            }
+        });
+        rx.await
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    }
+
     /// Record mutating API calls into the SOC event buffer (after auth succeeds).
     async fn soc_audit_middleware(
         State(state): State<SharedState>,
@@ -624,7 +707,7 @@ pub mod web {
         let (request, from_request) = audit_request_subject(request).await;
         let response = next.run(request).await;
         // What the handler says about its own work wins over what the request said.
-        let subject = response
+        let mut subject = response
             .extensions()
             .get::<crate::soc::collect::AuditSubject>()
             .cloned()
@@ -633,6 +716,18 @@ pub mod web {
             "success"
         } else {
             "failure"
+        };
+        let mutating = !matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS");
+        let response = if mutating && !response.status().is_success() {
+            let (response, reason) = failure_reason(response).await;
+            log::warn!(
+                "{method} {path} by {actor} failed ({}): {reason}",
+                response.status().as_u16()
+            );
+            subject.get_or_insert_with(Default::default).reason = reason;
+            response
+        } else {
+            response
         };
         let state_c = state.clone();
         let method_c = method.clone();
@@ -1348,6 +1443,8 @@ pub mod web {
                     "/api/v1/veyron",
                     crate::api::handlers::all_routes(state.clone()),
                 ))
+                // Inside the timeout, so that what it drops is only the wait.
+                .layer(middleware::from_fn(finish_mutations))
                 .layer(TimeoutLayer::with_status_code(
                     StatusCode::REQUEST_TIMEOUT,
                     std::time::Duration::from_secs(request_timeout_secs),
@@ -1405,6 +1502,11 @@ pub mod web {
             crate::api::vm_backend::resolve(&kube.client()).await;
             crate::kube::session_key::init(&kube, &namespace).await;
             crate::kube::user_store::bootstrap_dashboard_admin(&kube, &namespace).await;
+            // Restarts and resizes a previous veyron-api did not finish.
+            crate::api::power::set_audit_namespace(&namespace);
+            tokio::spawn(async move {
+                crate::api::power::resume_interrupted(&kube, std::time::Duration::ZERO).await;
+            });
         }
         {
             let ns = namespace.clone();
@@ -1454,6 +1556,12 @@ pub mod web {
                     crate::snapshots::vm_snapshot_schedule::snapshot_schedule_tick(client).await
                 {
                     log::warn!("snapshot schedule tick: {}", e);
+                }
+                // A restart whose process went away (a killed CLI, another replica).
+                {
+                    let kube = { schedule_state.read().await.kube_client.clone() };
+                    crate::api::power::resume_interrupted(&kube, crate::api::power::ORPHANED_AFTER)
+                        .await;
                 }
                 // Self-healing reconciler (leader-only, gated by its policy CM).
                 let kube_for_heal = { schedule_state.read().await.kube_client.clone() };

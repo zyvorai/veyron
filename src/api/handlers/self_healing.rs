@@ -35,6 +35,9 @@ pub struct HealAction {
     pub phase: String,
     pub action: String,
     pub healed: bool,
+    /// The restart was accepted and is still running.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_progress: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -233,9 +236,12 @@ pub async fn self_healing_tick(kube: crate::kube::KubeClient) -> anyhow::Result<
             }
         }
 
-        match kube.restart_vm(&ns, &name).await {
+        // Not awaited: this loop also runs the other scheduled work. The operation logs and
+        // audits how it ends.
+        use crate::api::power::{Work, begin};
+        match begin(&kube, &ns, &name, Work::Restart).await {
             Ok(_) => {
-                log::info!("self-heal restarted {key} (phase {phase})");
+                log::info!("self-heal is restarting {key} (phase {phase})");
                 if let Err(e) = kube
                     .annotate_vm(&ns, &name, LAST_HEAL_ANNOTATION, &Utc::now().to_rfc3339())
                     .await
@@ -243,7 +249,7 @@ pub async fn self_healing_tick(kube: crate::kube::KubeClient) -> anyhow::Result<
                     log::warn!("self-heal: failed to record cooldown annotation on {key}: {e}");
                 }
             }
-            Err(e) => log::warn!("self-heal restart {key} failed: {e}"),
+            Err(e) => log::warn!("self-heal restart {key} failed: {e:#}"),
         }
     }
     Ok(())
@@ -286,6 +292,7 @@ async fn run_self_healing(
     };
 
     let mut actions = Vec::new();
+    let deadline = crate::api::power::reply_deadline();
     for vmi in &vmis {
         let phase = vmi
             .status
@@ -303,11 +310,13 @@ async fn run_self_healing(
             phase,
             action: "restart".to_string(),
             healed: false,
+            in_progress: false,
             error: None,
         };
         if q.heal {
-            match kube.restart_vm(&ns, &name).await {
-                Ok(_) => action.healed = true,
+            match crate::api::power::restart_by(&kube, &ns, &name, deadline).await {
+                Ok(true) => action.healed = true,
+                Ok(false) => action.in_progress = true,
                 Err(e) => action.error = Some(e.to_string()),
             }
         }

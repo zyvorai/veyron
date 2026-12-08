@@ -63,6 +63,8 @@ export function vmActions(phase, flags = {}) {
   }
   if (flags.pending) {
     for (const a of POWER) if (out[a].visible) out[a] = off(`${flags.pending} wait for it to finish`);
+    // A later Stop wins over a restart or resize, so it stays available.
+    if (/^(Restarting|Resizing)/.test(flags.pending)) out.stop = on;
   }
   return out;
 }

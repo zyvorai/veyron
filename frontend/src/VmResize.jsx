@@ -100,7 +100,9 @@ export function VmResize({ row, onDone }) {
       )}
       {done && (
         <p className="ops-hint" role="status">
-          Resized to {done.cpus} vCPU · {done.memory} ({done.mode}{done.restarted ? ', restarted' : ''}).
+          {done.in_progress
+            ? `Resizing to ${done.cpus} vCPU · ${done.memory}… The machine is stopped, resized and started again; the machine list shows how it ends.`
+            : `Resized to ${done.cpus} vCPU · ${done.memory} (${done.mode}${done.restarted ? ', restarted' : ''}).`}
         </p>
       )}
       {cur && err && <p className="ops-err">{err}</p>}

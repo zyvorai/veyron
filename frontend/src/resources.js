@@ -426,7 +426,7 @@ export const RES_META = {
   },
   findings: {
     l: 'Security findings',
-    empty: 'No findings. VM specs pass every configuration rule.',
+    empty: 'No findings. Every Machine passes the per-Machine compliance controls.',
     I: ShieldAlert,
     kind: 'Finding',
     cols: [
@@ -434,7 +434,6 @@ export const RES_META = {
       ['status', 'Severity', 'st'],
       ['category', 'Category', 'm'],
       ['resource', 'Resource', 'm'],
-      ['age', 'Detected', 'n'],
     ],
     insp: [
       ['Details', 'description'],

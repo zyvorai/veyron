@@ -35,6 +35,8 @@ pub mod opencost;
 pub mod pagination;
 pub mod pam_auth;
 #[cfg(feature = "web")]
+pub mod power;
+#[cfg(feature = "web")]
 pub mod prometheus;
 pub mod routes;
 pub mod server;
@@ -901,3 +903,8 @@ mod tests {
         assert_eq!(config.cors_origins[0], "https://example.com");
     }
 }
+
+#[cfg(all(test, feature = "web"))]
+mod power_request_tests;
+#[cfg(all(test, feature = "web"))]
+mod power_test_support;
