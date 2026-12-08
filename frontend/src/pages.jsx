@@ -319,6 +319,7 @@ export function SettingsPage({ theme, setTheme }) {
   const canWrite = useCanMutate();
   const [policy, setPolicy] = useState({ enabled: false, cooldown_secs: 600 });
   const [policyBusy, setPolicyBusy] = useState(false);
+  const [policyRead, setPolicyRead] = useState(false);
   const [integrations, setIntegrations] = useState(null);
   const [about, setAbout] = useState({ versions: null, caps: null });
   const [headroom, setHeadroom] = useState(null);
@@ -331,7 +332,10 @@ export function SettingsPage({ theme, setTheme }) {
     };
     api
       .getSelfHealingPolicy()
-      .then(set((p) => setPolicy({ enabled: !!p.enabled, namespaces: p.namespaces || 'all', cooldown_secs: p.cooldown_secs || 600 })))
+      .then(set((p) => {
+        setPolicy({ enabled: !!p.enabled, namespaces: p.namespaces || 'all', cooldown_secs: p.cooldown_secs || 600 });
+        setPolicyRead(true);
+      }))
       .catch((e) => set(setErr)(`Could not read the self-healing policy: ${e?.message || e}`));
     api
       .integrationsStatus()
@@ -443,13 +447,13 @@ export function SettingsPage({ theme, setTheme }) {
               <div className="srow2">
                 <div>
                   <b>Auto-heal degraded machines</b>
-                  <small>Restart Failed or Error machines (self-healing policy).</small>
+                  <small>Restart Failed or Unknown machines (self-healing policy).</small>
                 </div>
                 <button
                   className="sw r"
                   role="switch"
                   aria-checked={policy.enabled}
-                  disabled={policyBusy || !canWrite}
+                  disabled={policyBusy || !canWrite || !policyRead}
                   onClick={() => savePolicy({ ...policy, enabled: !policy.enabled })}
                 >
                   <i />

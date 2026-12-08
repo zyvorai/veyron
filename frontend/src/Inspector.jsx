@@ -124,6 +124,9 @@ function VmOps({ row, onDone }) {
   const [expose, setExpose] = useState(null);
   const [rdp, setRdp] = useState(null);
   const [guest, setGuest] = useState(null);
+  // These run a command inside the guest, so a machine that is not running can only refuse them.
+  const off = row.status !== 'Running';
+  const offWhy = off ? 'The machine is not running' : undefined;
   const [sockets, setSockets] = useState(String(parseInt(String(row.cpu), 10) || 2));
   const [memory, setMemory] = useState(`${Number(row.ram) || 2}Gi`);
   const [busy, setBusy] = useState('');
@@ -281,14 +284,16 @@ function VmOps({ row, onDone }) {
         <div className="ops-acts" style={{ marginTop: 8 }}>
           <button
             className="btn sm secondary"
-            disabled={!!busy}
+            disabled={!!busy || off}
+            title={offWhy}
             onClick={() => run('Enable RDP guest', async () => guestResult(await api.enableRdpGuest(ns, name)))}
           >
             Enable RDP in guest
           </button>
           <button
             className="btn sm secondary"
-            disabled={!!busy}
+            disabled={!!busy || off}
+            title={offWhy}
             onClick={() => remove('Disable RDP guest', `Disable RDP inside ${name}?`, 'Remote Desktop is turned off in the guest and RDP sessions drop.', async (d) => guestResult(await d.disableRdpGuest(ns, name)))}
           >
             Disable RDP in guest
@@ -310,7 +315,8 @@ function VmOps({ row, onDone }) {
         <div className="ops-acts">
           <button
             className="btn sm secondary"
-            disabled={!!busy}
+            disabled={!!busy || off}
+            title={offWhy}
             onClick={async () => {
               if (!(await askConfirm({ title: `Patch ${name}?`, message: `Takes a snapshot of ${name} first, then upgrades every package inside the guest. Services in it may restart. Nothing is patched if the snapshot fails.`, confirmLabel: 'Patch' }))) return;
               run('Guest patch', () => api.guestPatch(ns, name, { snapshot_first: true }));
@@ -320,7 +326,8 @@ function VmOps({ row, onDone }) {
           </button>
           <button
             className="btn sm secondary"
-            disabled={!!busy}
+            disabled={!!busy || off}
+            title={offWhy}
             onClick={() => run('Reclaim', () => api.disksReclaim(ns, name))}
           >
             fstrim reclaim
