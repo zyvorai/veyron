@@ -38,6 +38,7 @@ pub(super) async fn list_pvcs_handler(
                     .unwrap_or_default(),
                 "storage_class": spec.and_then(|s| s.storage_class_name.clone()).unwrap_or_default(),
                 "access_modes": spec.map(|s| s.access_modes.clone().unwrap_or_default()).unwrap_or_default(),
+                "age": meta.creation_timestamp.as_ref().map(|t| format_age(&t.0)).unwrap_or_default(),
             })
         })
         .collect();

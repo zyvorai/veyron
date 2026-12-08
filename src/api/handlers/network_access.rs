@@ -415,6 +415,8 @@ async fn get_egress(
     let configured = desired_of(&m);
     // A VM with no policy of its own follows the node default; use what the node reports.
     let live_policy_v = live.reply.as_ref().and_then(|v| policy_from(&v["policy"]));
+    // With neither, `effective` is a placeholder: the node default is unknown, not "isolated".
+    let policy_known = configured.is_some() || live_policy_v.is_some();
     let effective = configured
         .clone()
         .or_else(|| live_policy_v.clone())
@@ -435,7 +437,7 @@ async fn get_egress(
     };
     let ep = platform_endpoints();
     let template = template_of(&m);
-    let problems: Vec<Problem> = detect_problems(
+    let mut problems: Vec<Problem> = detect_problems(
         &ProblemInput {
             desired: &effective,
             programmed: programmed.as_ref(),
@@ -447,6 +449,10 @@ async fn get_egress(
         &ep,
         template.as_deref(),
     );
+    if !policy_known {
+        // Every finding is about what the policy allows; there is no policy to judge.
+        problems.clear();
+    }
     let grant = read_grant(&c, &ns, &name).await;
     ok_json(json!({
         "namespace": ns,
@@ -455,6 +461,7 @@ async fn get_egress(
         "configured": configured.is_some(),
         "source": if configured.is_some() { "vm" } else { "node-default" },
         "policy": effective,
+        "policy_known": policy_known,
         "programmed": programmed,
         "live_error": live.error,
         "agent_connected": agent,
@@ -739,7 +746,12 @@ async fn explain_reply(state: &SharedState, ns: &str, name: &str, body: ExplainB
                 .await
                 .reply
                 .and_then(|v| policy_from(&v["policy"]))
-                .unwrap_or_default()
+                .ok_or_else(|| {
+                    err(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "This VM has no policy of its own and the node default could not be read, so Veyron cannot say.",
+                    )
+                })?
         }
     };
     let proto = body.proto.unwrap_or(EgressProto::Tcp);

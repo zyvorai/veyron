@@ -76,6 +76,18 @@ const EGRESS_LABEL = {
   open: 'Open',
 };
 
+/** What a user-mode guest may reach, from the Machine's own egress setting and nothing else. */
+function outboundNote(eg) {
+  if (!eg) return 'This machine sets no outbound policy, so the node’s default decides what it can reach; this summary does not show that default.';
+  if (eg.mode === 'loopback') return 'Its outbound policy is isolated: the guest cannot reach out.';
+  if (eg.mode === 'allowlist') {
+    return eg.rule_count ? 'The guest can reach only the destinations on its allow-list.' : 'Its allow-list is empty, so the guest cannot reach out.';
+  }
+  if (eg.mode === 'audit') return 'The guest can reach out; learning mode records what an allow-list would refuse.';
+  if (eg.mode === 'open') return 'Its outbound policy is open: the guest can reach out.';
+  return 'See its egress policy for what the guest can reach.';
+}
+
 /** View-model for the Kairon network summary (GET /vms/:ns/:name/network). */
 export function networkViewModel(net) {
   if (!net) return null;
@@ -116,7 +128,7 @@ export function networkViewModel(net) {
     flags,
     natNote:
       (net.nat || mode === 'user') && !forwards.length
-        ? 'User-mode NAT with no port forward: the guest can reach out but nothing can reach it from the node.'
+        ? `User-mode NAT with no port forward: nothing can reach the guest from the node. ${outboundNote(eg)}`
         : null,
   };
 }

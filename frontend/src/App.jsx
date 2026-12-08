@@ -34,7 +34,6 @@ const insight = (name) => lazy(() => import('./insights.jsx').then((m) => ({ def
 const INSIGHTS = {
   costs: insight('CostsPage'),
   slo: insight('SloPage'),
-  logs: insight('LogsPage'),
   compliance: insight('CompliancePage'),
   hunting: insight('HuntingPage'),
   users: insight('UsersPage'),
@@ -67,17 +66,20 @@ import { askConfirm, askText, askForm, notice, DialogProvider } from './Dialogs.
 import { SnapshotBanner, ScheduleNote } from './SnapshotBanner.jsx';
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
+import { attentionItems, warnCount } from './attention.js';
+import { noSuchPage, unknownRoute } from './routes.js';
+import { BellList } from './BellList.jsx';
+import { BACKUP_NOTE, backupTarget, backupTargetError } from './backups.js';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
-
-function warnCount(rows) {
-  return (rows || []).filter((x) => ['Degraded', 'Failed', 'Pending', 'Cordoned'].includes(x.status)).length;
-}
 
 function pageFromHash() {
   const id = window.location.hash.replace(/^#\/?/, '');
   return PAGE_ORDER.includes(id) ? id : 'mission';
 }
+
+// Read once at load, before the hash is rewritten to the page actually shown.
+const bootRoute = unknownRoute(window.location.hash);
 
 /** Summary figures above a resource table: [count, label, warn?]. */
 const sumBy = (rows, k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
@@ -267,6 +269,9 @@ export default function App() {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), err ? 9000 : 4000);
   }, []);
+  useEffect(() => {
+    if (bootRoute) showToast(noSuchPage(bootRoute), true);
+  }, [showToast]);
 
   const {
     data, errors, loading, loaded, lastLoaded, healthOk, notifications, refreshVisible,
@@ -372,11 +377,8 @@ export default function App() {
     [res, q],
   );
   const focusRow = res?.rows.find((r) => r.id === focus);
-  const alerts =
-    warnCount(data.vms.rows) +
-    warnCount(data.pods.rows) +
-    warnCount(data.pvcs.rows) +
-    (notifications || []).filter((n) => !n.read).length;
+  const attention = attentionItems(data);
+  const alerts = attention.length + (notifications || []).filter((n) => !n.read).length;
 
   useEffect(() => {
     const want = `#/${page}`;
@@ -387,12 +389,14 @@ export default function App() {
 
   useEffect(() => {
     const onHash = () => {
+      const lost = unknownRoute(window.location.hash);
+      if (lost) showToast(noSuchPage(lost), true);
       const p = pageFromHash();
       setPage((cur) => (cur === p ? cur : p));
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+  }, [showToast]);
 
   const go = useCallback(
     (p, id) => {
@@ -442,7 +446,26 @@ export default function App() {
     }
   };
 
-  const onNew = () => (page === 'schedules' ? createSchedule() : openCreate());
+  const createBackupNow = async () => {
+    const vms = (data.vms?.rows || []).map((v) => `${v.ns}/${v.name}`);
+    const form = await askForm({
+      title: 'Back up a machine',
+      message: `${BACKUP_NOTE}${vms.length ? `\n\nMachines:\n${vms.slice(0, 12).join('\n')}` : ''}`,
+      confirmLabel: 'Back up',
+      fields: [{ name: 'target', label: 'Which machine? (namespace/name)', defaultValue: vms[0] || '', validate: backupTargetError }],
+    });
+    if (!form) return;
+    const { namespace, vm_name } = backupTarget(form.target);
+    try {
+      await api.createBackup({ vm_name, namespace });
+      await load();
+      showToast(`Backup of ${vm_name} requested; its status shows here`);
+    } catch (e) {
+      showToast(e.message || String(e), true);
+    }
+  };
+
+  const onNew = () => (page === 'schedules' ? createSchedule() : page === 'backups' ? createBackupNow() : openCreate());
 
   const openConsole = useCallback((vm) => {
     setPage('vms');
@@ -752,13 +775,13 @@ export default function App() {
         if (a === 'restore') {
           const prompt = deletePrompt('backup', targets, { verb: 'Restore', note: 'Current data of the restored machine may be overwritten.' });
           const ok = await confirmDestroy(prompt, async (d) => {
-            for (const t of targets) await d.restoreBackup(t.name || t.id);
+            for (const t of targets) await d.restoreBackup(t.name || t.id, t.ns);
           });
           if (!ok) return;
         } else if (a === 'run') {
           for (const t of targets) {
             const vmName = t.vm && t.vm !== '—' ? t.vm : t.name;
-            await api.createBackup({ vm_name: vmName, name: undefined });
+            await api.createBackup({ vm_name: vmName, namespace: t.ns });
           }
         } else {
           showToast(`Unsupported backup action: ${a}`, true);
@@ -1080,28 +1103,14 @@ export default function App() {
 
       {showBell && (
         <div className="bell-panel" onClick={(e) => e.stopPropagation()}>
-          <h4>Notifications</h4>
-          {(notifications || []).length === 0 ? (
-            <div className="bell-empty">
-              {alerts
-                ? `${alerts} resource alert${alerts === 1 ? '' : 's'} in lists — no stored notifications.`
-                : 'You’re all caught up.'}
-            </div>
-          ) : (
-            notifications.slice(0, 40).map((n) => (
-              <button
-                key={n.id}
-                className="bell-item"
-                onClick={() => {
-                  setShowBell(false);
-                  if (n.vm || n.resource) go('vms');
-                }}
-              >
-                <b>{n.title || n.severity || 'Notice'}</b>
-                <small>{n.message || n.created_at || ''}</small>
-              </button>
-            ))
-          )}
+          <BellList
+            attention={attention}
+            notifications={notifications}
+            onOpen={(page, id) => {
+              setShowBell(false);
+              go(page, id);
+            }}
+          />
         </div>
       )}
 
@@ -1269,13 +1278,13 @@ export default function App() {
                               ? 'Completed pods are hidden. Use “Include completed” to show them.'
                               : page === 'vms'
                             ? 'Create a machine from a current OS template. It takes about a minute.'
-                            : pageBlurb(page)}
+                            : res.emptyHint || pageBlurb(page)}
                     </p>
                     {loaded(page) && !q && canMutate(role) && res.canCreate && (
                       <div className="acts">
                         <button className="pill" onClick={onNew}>
                           <Plus size={16} />
-                          {page === 'vms' ? 'Create a machine' : `New ${res.kind}`}
+                          {page === 'vms' ? 'Create a machine' : page === 'backups' ? 'Back up a machine' : `New ${res.kind}`}
                         </button>
                       </div>
                     )}
@@ -1419,7 +1428,7 @@ export default function App() {
       {sheet === 'console' && sheetTarget && (
         <ConsoleSheet vm={sheetTarget} mode={sheetMode} onClose={() => setSheet(null)} />
       )}
-      {sheet === 'new' && canMutate(role) && (res || data.vms)?.canCreate && (
+      {sheet === 'new' && page !== 'backups' && canMutate(role) && (res || data.vms)?.canCreate && (
         <NewSheet
           res={res?.canCreate ? res : data.vms}
           templates={data.templates.rows}

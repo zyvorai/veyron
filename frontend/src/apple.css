@@ -369,6 +369,8 @@
 .insp-slide.open { transform: none; }
 .insp-slide .insp { width: 100%; border: 0; background: transparent; }
 .insp-close { position: absolute; top: 12px; right: 12px; z-index: 2; }
+/* The title stays put with an opaque backdrop, so scrolled content never passes under the close button. */
+.insp-slide .insp-h { position: sticky; top: 0; z-index: 1; padding-right: 52px; padding-bottom: 8px; background: var(--bg-elevated); }
 
 /* —— Create sheet —— */
 .vy .sheet { animation: popIn 0.3s var(--ease-apple); }

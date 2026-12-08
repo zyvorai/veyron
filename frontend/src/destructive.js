@@ -82,7 +82,7 @@ export function deletePlan(page, targets, { onNote } = {}) {
         if (note) onNote?.(note);
       });
     case 'backups':
-      return plan('backup', (d, t) => d.deleteBackup(t.name || t.id));
+      return plan('backup', (d, t) => d.deleteBackup(t.name || t.id, t.ns));
     case 'pvcs':
       return plan('disk', (d, t) => d.deletePvc(nsOf(t), t.name), { note: 'The volume and the data on it are removed. This cannot be undone.' });
     case 'images':
