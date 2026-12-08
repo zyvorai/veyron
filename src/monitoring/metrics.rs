@@ -16,6 +16,8 @@ pub struct VMMetrics {
     pub memory: MemoryMetrics,
     pub disk: DiskMetrics,
     pub network: NetworkMetrics,
+    /// Why there is no usage reading at all, when that is the case.
+    pub unavailable: Option<String>,
 }
 
 impl VMMetrics {
@@ -26,6 +28,7 @@ impl VMMetrics {
             memory: MemoryMetrics::default(),
             disk: DiskMetrics::default(),
             network: NetworkMetrics::default(),
+            unavailable: None,
         }
     }
 }
@@ -39,125 +42,97 @@ impl Default for VMMetrics {
 /// CPU metrics
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CPUMetrics {
-    pub usage_percent: f64,
+    /// CPU the VM process has used since it started, as a share of the allocated vCPUs.
+    /// Kairon reports a lifetime average, so this is not the load right now.
+    pub usage_percent: Option<f64>,
     pub cores_allocated: u32,
-    pub cores_used: f64,
-    pub system_percent: f64,
-    pub user_percent: f64,
-    pub idle_percent: f64,
-}
-
-impl CPUMetrics {
-    pub fn usage_description(&self) -> String {
-        if self.usage_percent < 50.0 {
-            "Low".to_string()
-        } else if self.usage_percent < 70.0 {
-            "Moderate".to_string()
-        } else if self.usage_percent < 90.0 {
-            "High".to_string()
-        } else {
-            "Critical".to_string()
-        }
-    }
+    /// Same lifetime average, in cores.
+    pub cores_used: Option<f64>,
 }
 
 /// Memory metrics
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct MemoryMetrics {
-    pub usage_percent: f64,
-    pub used_bytes: u64,
-    pub available_bytes: u64,
+    /// Share of its memory the guest uses. Null for Kairon Machines: nothing reports it.
+    pub usage_percent: Option<f64>,
+    /// Memory the host holds for the VM (cgroup `memory.current`: guest pages, hypervisor
+    /// overhead and page cache), so it can exceed `total_bytes`. Not guest usage.
+    pub host_bytes: Option<u64>,
+    /// Memory the VM is configured with.
     pub total_bytes: u64,
-    pub cache_bytes: u64,
-    pub swap_used_bytes: u64,
 }
 
 impl MemoryMetrics {
-    pub fn used_gb(&self) -> f64 {
-        self.used_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+    pub fn host_gb(&self) -> Option<f64> {
+        self.host_bytes.map(|b| b as f64 / GIB)
     }
 
     pub fn total_gb(&self) -> f64 {
-        self.total_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
-    }
-
-    pub fn available_gb(&self) -> f64 {
-        self.available_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+        self.total_bytes as f64 / GIB
     }
 }
 
-/// Disk I/O metrics
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// Disk metrics. Kairon reports cumulative byte counters only.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DiskMetrics {
-    pub read_bytes_per_sec: u64,
-    pub write_bytes_per_sec: u64,
-    pub read_ops_per_sec: u64,
-    pub write_ops_per_sec: u64,
-    pub usage_percent: f64,
-    pub used_bytes: u64,
-    pub total_bytes: u64,
+    /// Bytes read since the VM started.
+    pub read_bytes_total: Option<u64>,
+    /// Bytes written since the VM started.
+    pub write_bytes_total: Option<u64>,
+    pub read_bytes_per_sec: Option<u64>,
+    pub write_bytes_per_sec: Option<u64>,
+    pub read_ops_per_sec: Option<u64>,
+    pub write_ops_per_sec: Option<u64>,
+    /// How full the guest's filesystems are.
+    pub usage_percent: Option<f64>,
 }
 
-impl DiskMetrics {
-    pub fn read_mb_per_sec(&self) -> f64 {
-        self.read_bytes_per_sec as f64 / (1024.0 * 1024.0)
-    }
-
-    pub fn write_mb_per_sec(&self) -> f64 {
-        self.write_bytes_per_sec as f64 / (1024.0 * 1024.0)
-    }
-
-    pub fn total_iops(&self) -> u64 {
-        self.read_ops_per_sec + self.write_ops_per_sec
-    }
-}
-
-/// Network I/O metrics
+/// Network I/O metrics. Kairon reports none per Machine.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct NetworkMetrics {
-    pub rx_bytes_per_sec: u64,
-    pub tx_bytes_per_sec: u64,
-    pub rx_packets_per_sec: u64,
-    pub tx_packets_per_sec: u64,
-    pub rx_errors: u64,
-    pub tx_errors: u64,
+    pub rx_bytes_per_sec: Option<u64>,
+    pub tx_bytes_per_sec: Option<u64>,
+    pub rx_packets_per_sec: Option<u64>,
+    pub tx_packets_per_sec: Option<u64>,
 }
 
-impl NetworkMetrics {
-    pub fn rx_mb_per_sec(&self) -> f64 {
-        self.rx_bytes_per_sec as f64 / (1024.0 * 1024.0)
-    }
-
-    pub fn tx_mb_per_sec(&self) -> f64 {
-        self.tx_bytes_per_sec as f64 / (1024.0 * 1024.0)
-    }
-
-    pub fn total_bandwidth_mb_per_sec(&self) -> f64 {
-        self.rx_mb_per_sec() + self.tx_mb_per_sec()
-    }
-}
-
-/// Resource usage summary
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Resource usage summary; a field is None when nothing measures it.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ResourceUsage {
-    pub cpu_percent: f64,
-    pub memory_percent: f64,
-    pub disk_percent: f64,
-    pub network_mb_per_sec: f64,
+    pub cpu_percent: Option<f64>,
+    pub memory_percent: Option<f64>,
+    pub disk_percent: Option<f64>,
+    pub network_mb_per_sec: Option<f64>,
 }
 
 impl ResourceUsage {
     pub fn from_metrics(metrics: &VMMetrics) -> Self {
+        let net = &metrics.network;
         Self {
             cpu_percent: metrics.cpu.usage_percent,
             memory_percent: metrics.memory.usage_percent,
             disk_percent: metrics.disk.usage_percent,
-            network_mb_per_sec: metrics.network.total_bandwidth_mb_per_sec(),
+            network_mb_per_sec: net
+                .rx_bytes_per_sec
+                .zip(net.tx_bytes_per_sec)
+                .map(|(rx, tx)| (rx + tx) as f64 / (1024.0 * 1024.0)),
         }
     }
+}
 
-    pub fn overall_usage(&self) -> f64 {
-        (self.cpu_percent + self.memory_percent + self.disk_percent) / 3.0
+/// `12.5%`, or `n/a` when there is no reading.
+pub fn percent_or_na(value: Option<f64>) -> String {
+    value.map_or_else(|| "n/a".to_string(), |v| format!("{v:.1}%"))
+}
+
+/// Bytes as GiB or MiB, or `n/a`.
+pub fn bytes_or_na(value: Option<u64>) -> String {
+    match value {
+        None => "n/a".to_string(),
+        Some(b) if b as f64 >= GIB => format!("{:.1} GiB", b as f64 / GIB),
+        Some(b) => format!("{:.1} MiB", b as f64 / (1024.0 * 1024.0)),
     }
 }
 
@@ -173,366 +148,103 @@ impl MetricsCollector {
         }
     }
 
-    /// Collect current metrics for a VM using real K8s VM spec data
+    /// Read what Kairon reports for a Machine. Fails when the Machine cannot be read; a Machine
+    /// with no usage sample returns metrics whose readings are None, with `unavailable` set.
     pub async fn collect(&self, vm_name: &str) -> Result<VMMetrics> {
-        self.create_metrics_from_vm(vm_name)
+        let client = crate::kube::get_client()
             .await
-            .with_context(|| format!("Failed to collect metrics for VM '{}'", vm_name))
-    }
-
-    /// Collect metrics for multiple VMs
-    pub async fn collect_multiple(&self, vm_names: &[String]) -> Result<Vec<(String, VMMetrics)>> {
-        let mut results = Vec::new();
-        for vm_name in vm_names {
-            let metrics = self.collect(vm_name).await?;
-            results.push((vm_name.clone(), metrics));
-        }
-        Ok(results)
-    }
-
-    /// Collect historical metrics for a VM.
-    ///
-    /// Returns only the current data point since real time-series storage is
-    /// not yet implemented. Callers should not expect a full history — the
-    /// single-element vec distinguishes "VM exists but no history" from an
-    /// error.
-    pub async fn collect_historical(
-        &self,
-        vm_name: &str,
-        _duration_seconds: u64,
-    ) -> Result<Vec<VMMetrics>> {
-        // Return the current snapshot as a single data point.
-        // Real historical storage (Prometheus integration) is a future task.
-        let current = self.collect(vm_name).await?;
-        Ok(vec![current])
-    }
-
-    /// Create metrics from real K8s VM spec
-    async fn create_metrics_from_vm(&self, vm_name: &str) -> Result<VMMetrics> {
-        let kube = crate::kube::KubeClient::new().await?;
-        let vm = kube
-            .get_vm(&self.namespace, vm_name)
+            .with_context(|| format!("Failed to collect metrics for VM '{vm_name}'"))?;
+        let api: Api<crate::kairon::Machine> = Api::namespaced(client, &self.namespace);
+        let machine = api
+            .get(vm_name)
             .await
-            .with_context(|| format!("Failed to get VM '{}' for metrics", vm_name))?;
-
-        // Extract CPU cores from VM spec
-        let cores_allocated = vm
-            .spec
-            .template
-            .spec
-            .domain
-            .cpu
-            .as_ref()
-            .and_then(|c| c.cores)
-            .unwrap_or(1);
-
-        // Extract memory from VM spec
-        let memory_str = vm
-            .spec
-            .template
-            .spec
-            .domain
-            .resources
-            .requests
-            .as_ref()
-            .and_then(|req| req.get("memory"))
-            .map(|s| s.as_str())
-            .unwrap_or("1Gi");
-
-        let total_memory_bytes = crate::disk::DiskInfo::parse_size(memory_str);
-
-        // Extract disk size from volumes
-        let total_disk_bytes = vm
-            .spec
-            .template
-            .spec
-            .volumes
-            .as_ref()
-            .map(|volumes| {
-                volumes
-                    .iter()
-                    .map(|v| {
-                        if let Some(ref empty) = v.empty_disk {
-                            crate::disk::DiskInfo::parse_size(&empty.capacity)
-                        } else {
-                            // PVCs/DataVolumes: estimate 20Gi default
-                            if v.persistent_volume_claim.is_some() || v.data_volume.is_some() {
-                                20 * 1024 * 1024 * 1024
-                            } else {
-                                0
-                            }
-                        }
-                    })
-                    .sum::<u64>()
-            })
-            .unwrap_or(20 * 1024 * 1024 * 1024);
-
-        Ok(self
-            .collect_real_pod_metrics(
-                vm_name,
-                cores_allocated,
-                total_memory_bytes,
-                total_disk_bytes,
-            )
-            .await)
-    }
-
-    /// Collect real metrics from Kubernetes Metrics Server for the virt-launcher pod.
-    ///
-    /// Falls back to allocation-only metrics (usage = 0) if the Metrics Server
-    /// is unavailable, rather than generating random data.
-    async fn collect_real_pod_metrics(
-        &self,
-        vm_name: &str,
-        cores_allocated: u32,
-        total_memory_bytes: u64,
-        total_disk_bytes: u64,
-    ) -> VMMetrics {
-        use k8s_openapi::api::core::v1::Pod;
-
-        // Try to find the virt-launcher pod for this VM
-        let client = match crate::kube::get_client().await {
-            Ok(c) => c,
-            Err(_) => {
-                return self.create_allocation_only_metrics(
-                    cores_allocated,
-                    total_memory_bytes,
-                    total_disk_bytes,
-                );
-            }
-        };
-
-        let pods: Api<Pod> = Api::namespaced(client.clone(), &self.namespace);
-        let label = format!("{}={}", crate::kube::VM_NAME_LABEL, vm_name);
-        let lp = kube::api::ListParams::default().labels(&label);
-
-        let pod_name = match pods.list(&lp).await {
-            Ok(list) => list.items.first().and_then(|p| p.metadata.name.clone()),
-            Err(_) => None,
-        };
-
-        // Try querying the Metrics Server API (metrics.k8s.io/v1beta1)
-        if let Some(ref pod) = pod_name {
-            if let Ok(metrics) = self.fetch_pod_metrics(&client, pod).await {
-                let (cpu_nano, mem_bytes) = metrics;
-                let cpu_usage_cores = cpu_nano as f64 / 1_000_000_000.0;
-                let cpu_percent = if cores_allocated > 0 {
-                    (cpu_usage_cores / cores_allocated as f64 * 100.0).min(100.0)
-                } else {
-                    0.0
-                };
-                let mem_percent = if total_memory_bytes > 0 {
-                    (mem_bytes as f64 / total_memory_bytes as f64 * 100.0).min(100.0)
-                } else {
-                    0.0
-                };
-
-                return VMMetrics {
-                    timestamp: Utc::now(),
-                    cpu: CPUMetrics {
-                        usage_percent: cpu_percent,
-                        cores_allocated,
-                        cores_used: cpu_usage_cores,
-                        system_percent: 0.0,
-                        user_percent: cpu_percent,
-                        idle_percent: 100.0 - cpu_percent,
-                    },
-                    memory: MemoryMetrics {
-                        usage_percent: mem_percent,
-                        used_bytes: mem_bytes,
-                        available_bytes: total_memory_bytes.saturating_sub(mem_bytes),
-                        total_bytes: total_memory_bytes,
-                        cache_bytes: 0,
-                        swap_used_bytes: 0,
-                    },
-                    disk: DiskMetrics {
-                        usage_percent: 0.0,
-                        used_bytes: 0,
-                        total_bytes: total_disk_bytes,
-                        ..Default::default()
-                    },
-                    network: NetworkMetrics::default(),
-                };
-            }
-        }
-
-        // Metrics Server unavailable: return allocation-only data (no random numbers)
-        self.create_allocation_only_metrics(cores_allocated, total_memory_bytes, total_disk_bytes)
-    }
-
-    /// Fetch CPU (nanocores) and memory (bytes) from the Kubernetes Metrics Server
-    /// using a dynamic API request.
-    async fn fetch_pod_metrics(&self, client: &kube::Client, pod_name: &str) -> Result<(u64, u64)> {
-        // Use kube's dynamic API to fetch PodMetrics
-        let gvk = kube::api::GroupVersionKind::gvk("metrics.k8s.io", "v1beta1", "PodMetrics");
-        let ar = kube::api::ApiResource::from_gvk(&gvk);
-        let api: kube::Api<kube::api::DynamicObject> =
-            kube::Api::namespaced_with(client.clone(), &self.namespace, &ar);
-
-        let pod_metrics = api
-            .get(pod_name)
-            .await
-            .context("Metrics Server unavailable or pod not found")?;
-
-        // Parse from dynamic object data
-        let containers = pod_metrics
-            .data
-            .get("containers")
-            .and_then(|c| c.as_array())
-            .context("No containers in metrics response")?;
-
-        let mut total_cpu: u64 = 0;
-        let mut total_mem: u64 = 0;
-
-        for container in containers {
-            if let Some(usage) = container.get("usage") {
-                if let Some(cpu_str) = usage.get("cpu").and_then(|v| v.as_str()) {
-                    total_cpu += parse_k8s_cpu_nanocores(cpu_str);
-                }
-                if let Some(mem_str) = usage.get("memory").and_then(|v| v.as_str()) {
-                    total_mem += parse_k8s_memory_bytes(mem_str);
-                }
-            }
-        }
-
-        Ok((total_cpu, total_mem))
-    }
-
-    /// Create metrics showing only allocations with zero usage.
-    /// Used when the Metrics Server is unavailable.
-    fn create_allocation_only_metrics(
-        &self,
-        cores_allocated: u32,
-        total_memory_bytes: u64,
-        total_disk_bytes: u64,
-    ) -> VMMetrics {
-        VMMetrics {
-            timestamp: Utc::now(),
-            cpu: CPUMetrics {
-                usage_percent: 0.0,
-                cores_allocated,
-                cores_used: 0.0,
-                system_percent: 0.0,
-                user_percent: 0.0,
-                idle_percent: 100.0,
-            },
-            memory: MemoryMetrics {
-                usage_percent: 0.0,
-                used_bytes: 0,
-                available_bytes: total_memory_bytes,
-                total_bytes: total_memory_bytes,
-                cache_bytes: 0,
-                swap_used_bytes: 0,
-            },
-            disk: DiskMetrics {
-                usage_percent: 0.0,
-                used_bytes: 0,
-                total_bytes: total_disk_bytes,
-                ..Default::default()
-            },
-            network: NetworkMetrics::default(),
-        }
+            .with_context(|| format!("Failed to collect metrics for VM '{vm_name}'"))?;
+        Ok(metrics_from_machine(&machine))
     }
 }
 
-// Re-use consolidated K8s quantity parsers from crate::utils
-use crate::utils::parse_cpu_nanocores as parse_k8s_cpu_nanocores;
-use crate::utils::parse_memory_bytes as parse_k8s_memory_bytes;
+/// Metrics from a Machine's `status.resourceUsage`, which kairon-node samples from FluxVM. The
+/// status copy is only as fresh as the Machine's last status write; `kairon_machine_resource_usage`
+/// in Prometheus carries the frequent samples.
+pub fn metrics_from_machine(machine: &crate::kairon::Machine) -> VMMetrics {
+    let cores = machine.vcpus();
+    let mut metrics = VMMetrics::new();
+    metrics.cpu.cores_allocated = cores;
+    metrics.memory.total_bytes = machine.memory_bytes();
+
+    if machine.phase() != "Running" {
+        metrics.unavailable = Some(format!(
+            "the Machine is not running (phase {})",
+            machine.phase()
+        ));
+        return metrics;
+    }
+    let Some(usage) = machine.resource_usage().filter(|u| u.memory_bytes > 0) else {
+        metrics.unavailable =
+            Some("Kairon has not reported resource usage for this Machine yet".to_string());
+        return metrics;
+    };
+    let cores_used = usage.cpu_percent / 100.0;
+    metrics.cpu.cores_used = Some(cores_used);
+    metrics.cpu.usage_percent =
+        (cores > 0).then(|| (cores_used / f64::from(cores) * 100.0).min(100.0));
+    metrics.memory.host_bytes = Some(usage.memory_bytes);
+    metrics.disk.read_bytes_total = Some(usage.disk_read_bytes);
+    metrics.disk.write_bytes_total = Some(usage.disk_write_bytes);
+    metrics
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_vm_metrics_creation() {
-        let metrics = VMMetrics::new();
-        assert!(metrics.cpu.usage_percent >= 0.0);
+    fn machine(status: serde_json::Value) -> crate::kairon::Machine {
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1",
+            "kind": "Machine",
+            "metadata": {"name": "vm", "namespace": "ns"},
+            "spec": {"resources": {"cpu": "2", "memory": "1Gi"}},
+            "status": status,
+        }))
+        .expect("machine")
     }
 
     #[test]
-    fn test_cpu_usage_description() {
-        let mut cpu = CPUMetrics {
-            usage_percent: 40.0,
-            ..Default::default()
-        };
-        assert_eq!(cpu.usage_description(), "Low");
-
-        cpu.usage_percent = 60.0;
-        assert_eq!(cpu.usage_description(), "Moderate");
-
-        cpu.usage_percent = 80.0;
-        assert_eq!(cpu.usage_description(), "High");
-
-        cpu.usage_percent = 95.0;
-        assert_eq!(cpu.usage_description(), "Critical");
+    fn running_machine_reports_what_kairon_measures_and_nothing_else() {
+        let m = metrics_from_machine(&machine(serde_json::json!({
+            "phase": "Running",
+            "resourceUsage": {"cpuPercent": 50.0, "memoryBytes": 1664u64 << 20, "diskReadBytes": 5, "diskWriteBytes": 7}
+        })));
+        assert_eq!(m.cpu.usage_percent, Some(25.0));
+        assert_eq!(m.cpu.cores_used, Some(0.5));
+        assert_eq!(m.memory.host_bytes, Some(1664 << 20));
+        assert_eq!(m.memory.usage_percent, None);
+        assert_eq!(m.disk.write_bytes_total, Some(7));
+        assert_eq!(m.disk.write_bytes_per_sec, None);
+        assert_eq!(m.network.rx_bytes_per_sec, None);
+        assert_eq!(m.unavailable, None);
     }
 
     #[test]
-    fn test_memory_metrics_gb_conversion() {
-        let memory = MemoryMetrics {
-            used_bytes: 4_294_967_296,       // 4 GiB
-            total_bytes: 17_179_869_184,     // 16 GiB
-            available_bytes: 12_884_901_888, // 12 GiB
-            ..Default::default()
-        };
-
-        assert!((memory.used_gb() - 4.0).abs() < 0.1);
-        assert!((memory.total_gb() - 16.0).abs() < 0.1);
-        assert!((memory.available_gb() - 12.0).abs() < 0.1);
+    fn no_sample_is_not_zero_percent() {
+        for status in [
+            serde_json::json!({"phase": "Running"}),
+            serde_json::json!({"phase": "Stopped", "resourceUsage": {"cpuPercent": 9.0, "memoryBytes": 10}}),
+        ] {
+            let m = metrics_from_machine(&machine(status));
+            assert_eq!(m.cpu.usage_percent, None);
+            assert_eq!(m.memory.host_bytes, None);
+            assert!(m.unavailable.is_some());
+            assert_eq!(m.cpu.cores_allocated, 2);
+        }
     }
 
     #[test]
-    fn test_disk_metrics_conversions() {
-        let disk = DiskMetrics {
-            read_bytes_per_sec: 10_485_760, // 10 MiB/s
-            write_bytes_per_sec: 5_242_880, // 5 MiB/s
-            read_ops_per_sec: 100,
-            write_ops_per_sec: 50,
-            ..Default::default()
-        };
-
-        assert!((disk.read_mb_per_sec() - 10.0).abs() < 0.1);
-        assert!((disk.write_mb_per_sec() - 5.0).abs() < 0.1);
-        assert_eq!(disk.total_iops(), 150);
-    }
-
-    #[test]
-    fn test_network_metrics_conversions() {
-        let network = NetworkMetrics {
-            rx_bytes_per_sec: 2_097_152, // 2 MiB/s
-            tx_bytes_per_sec: 4_194_304, // 4 MiB/s
-            ..Default::default()
-        };
-
-        assert!((network.rx_mb_per_sec() - 2.0).abs() < 0.1);
-        assert!((network.tx_mb_per_sec() - 4.0).abs() < 0.1);
-        assert!((network.total_bandwidth_mb_per_sec() - 6.0).abs() < 0.1);
-    }
-
-    #[test]
-    fn test_resource_usage_from_metrics() {
-        let metrics = VMMetrics {
-            timestamp: Utc::now(),
-            cpu: CPUMetrics {
-                usage_percent: 75.0,
-                ..Default::default()
-            },
-            memory: MemoryMetrics {
-                usage_percent: 65.0,
-                ..Default::default()
-            },
-            disk: DiskMetrics {
-                usage_percent: 55.0,
-                ..Default::default()
-            },
-            network: NetworkMetrics::default(),
-        };
-
-        let usage = ResourceUsage::from_metrics(&metrics);
-        assert_eq!(usage.cpu_percent, 75.0);
-        assert_eq!(usage.memory_percent, 65.0);
-        assert_eq!(usage.disk_percent, 55.0);
-        assert!((usage.overall_usage() - 65.0).abs() < 0.1);
+    fn missing_values_print_as_na() {
+        assert_eq!(percent_or_na(None), "n/a");
+        assert_eq!(percent_or_na(Some(12.345)), "12.3%");
+        assert_eq!(bytes_or_na(None), "n/a");
+        assert_eq!(bytes_or_na(Some(2 << 30)), "2.0 GiB");
     }
 
     #[tokio::test]

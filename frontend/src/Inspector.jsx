@@ -465,7 +465,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
         if (!cancelled) {
           setEvents(Array.isArray(ev) ? ev.slice(0, 12) : []);
           setMetrics(met);
-          if (met) setHist({ cpu: [Number(met.cpu_usage_percent) || 0] });
+          if (met) setHist({ cpu: [met.cpu_usage_percent].filter((v) => v != null) });
           setSecurity(sec);
         }
       } finally {
@@ -490,7 +490,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
       const m = await api.vmMetrics(rowName, rowNs).catch(() => null);
       if (stop || !m) return;
       setMetrics(m);
-      setHist((h) => ({ cpu: [...h.cpu, Number(m.cpu_usage_percent) || 0].slice(-30) }));
+      if (m.cpu_usage_percent != null) setHist((h) => ({ cpu: [...h.cpu, m.cpu_usage_percent].slice(-30) }));
     };
     const t = setInterval(tick, 10000);
     return () => {
@@ -569,7 +569,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
         <div className="spark">
           <div>
             <small>
-              CPU <span>{cpuPct != null ? `${Math.round(cpuPct)}%` : '—'}</span>
+              <span title="Percent of one core, averaged since the VM started">CPU avg</span> <span>{cpuPct != null ? `${Math.round(cpuPct)}%` : '—'}</span>
             </small>
             <b>{row.cpu ?? '—'} vCPU</b>
             {hasMetrics ? (
