@@ -1,5 +1,6 @@
 import { ErrorHelp, Remedy } from './RemedyPanel.jsx';
 import { quiescedMessage } from './snapshotCaps.js';
+import { cycleFirst, lostControl } from './attention.js';
 import { guestRemedy } from './remedies.js';
 import { useEffect, useState } from 'react';
 import { HardDrive, ArrowLeftRight, Stethoscope, Wrench, Upload, Download, Snowflake, Network } from 'lucide-react';
@@ -60,7 +61,7 @@ function Report({ data }) {
 function GuestFix({ row, model, status }) {
   if (model.connected) return null;
   const ns = row.ns || 'default';
-  const remedy = guestRemedy({ ns, name: row.name, running: model.running, agentEnabled: status.agent_enabled, status: row.status });
+  const remedy = guestRemedy({ ns, name: row.name, running: model.running, agentEnabled: status.agent_enabled, status: row.status, lost: lostControl(row) });
   return <Remedy remedy={remedy} />;
 }
 
@@ -234,7 +235,8 @@ export function VmDisks({ row, onDone }) {
               {v.hotplugVolume && (
                 <button
                   className="btn sm secondary"
-                  disabled={!!busy}
+                  disabled={!!busy || lostControl(row)}
+                  title={lostControl(row) ? cycleFirst(name) : undefined}
                   onClick={async () => {
                     await confirmDestroy(
                       { title: `Detach ${v.name}?`, message: `Detach ${v.name} from ${name}? The volume itself is kept.`, confirmLabel: 'Detach' },
@@ -263,8 +265,8 @@ export function VmDisks({ row, onDone }) {
         </div>
         <button
           className="btn sm secondary"
-          disabled={!!busy || row.status !== 'Running' || !attach.volume.trim() || !attach.pvc.trim()}
-          title={row.status !== 'Running' ? 'The VM must be running to hot-plug' : undefined}
+          disabled={!!busy || row.status !== 'Running' || lostControl(row) || !attach.volume.trim() || !attach.pvc.trim()}
+          title={lostControl(row) ? cycleFirst(name) : row.status !== 'Running' ? 'The VM must be running to hot-plug' : undefined}
           onClick={() =>
             run('Hot-plug volume', async () => {
               await api.hotplugVolume(ns, name, attach.volume.trim(), attach.pvc.trim());
@@ -324,6 +326,8 @@ export function VmRelay({ row }) {
   const ns = row.ns || 'default';
   const name = row.name;
   const running = row.status === 'Running';
+  const lost = lostControl(row);
+  const reachable = running && !lost;
   const [path, setPath] = useState('/tmp/');
   const [host, setHost] = useState('');
   const [busy, setBusy] = useState('');
@@ -386,17 +390,18 @@ export function VmRelay({ row }) {
       <ErrorHelp message={err} ns={row.ns} name={row.name} />
       {msg && <small className="ops-hint">{msg}</small>}
       {!running && <small className="ops-hint">Start the VM to use these tools.</small>}
+      {lost && <small className="ops-hint">{cycleFirst(name)} Guest files, snapshots and the display are off.</small>}
 
       <div className="ops-row">
         <span>Guest file</span>
         <span className="ops-acts">
           <input className="input" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/path/in/guest" />
-          <label className="btn sm secondary" style={{ opacity: running && !busy ? 1 : 0.5 }}>
+          <label className="btn sm secondary" style={{ opacity: reachable && !busy ? 1 : 0.5 }}>
             <Upload size={12} /> Upload
             <input
               type="file"
               hidden
-              disabled={!running || !!busy}
+              disabled={!reachable || !!busy}
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = '';
@@ -411,7 +416,7 @@ export function VmRelay({ row }) {
           </label>
           <button
             className="btn sm secondary"
-            disabled={!running || !!busy || !path || path.endsWith('/')}
+            disabled={!reachable || !!busy || !path || path.endsWith('/')}
             onClick={() =>
               run('download', async () => {
                 const r = await api.getGuestFile(ns, name, path);
@@ -437,7 +442,7 @@ export function VmRelay({ row }) {
         </span>
         <button
           className="btn sm secondary"
-          disabled={!running || !!busy}
+          disabled={!reachable || !!busy}
           onClick={() =>
             run('quiesce', async () => {
               const r = await api.quiescedSnapshot(ns, name);
@@ -664,7 +669,7 @@ export function VmRelay({ row }) {
         <span className="ops-acts">
           <button
             className="btn sm secondary"
-            title={adminOnly} disabled={!admin || !running || !!busy}
+            title={adminOnly} disabled={!admin || !reachable || !!busy}
             onClick={() =>
               run('shot', async () => {
                 const next = await api.vmScreenshot(ns, name);
@@ -680,7 +685,7 @@ export function VmRelay({ row }) {
           <input className="input" value={typed} placeholder="text to type" onChange={(e) => setTyped(e.target.value)} />
           <button
             className="btn sm secondary"
-            title={adminOnly} disabled={!admin || !running || !!busy || !typed}
+            title={adminOnly} disabled={!admin || !reachable || !!busy || !typed}
             onClick={() => run('type', async () => { await api.vmInput(ns, name, { action: 'type', text: typed }); setTyped(''); })}
           >
             Type

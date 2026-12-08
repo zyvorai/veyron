@@ -5,6 +5,12 @@ import { createContext, useContext } from 'react';
 
 const ADMIN_ONLY_ACTS = new Set(['cordon', 'uncordon', 'reboot', 'restore', 'publish', 'capture', 'reclaim']);
 
+/** The machine rows, so fixes deep in a page know which machines cannot be controlled. Provided by App. */
+export const VmRowsContext = createContext([]);
+
+/** `ns/name` of machines with a snapshot save or restore under way. Provided by App. */
+export const SavingContext = createContext(new Set());
+
 /** The signed-in role, for controls deep in a page. Provided by App. */
 export const RoleContext = createContext('admin');
 export const useIsAdmin = () => normRole(useContext(RoleContext)) === 'admin';

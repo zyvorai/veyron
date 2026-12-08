@@ -78,6 +78,7 @@ pub async fn create_snapshot(
         &req.vm_name,
         req.name.as_deref().filter(|n| !n.trim().is_empty()),
         req.app_consistent,
+        Some(crate::api::kairon_ops::checkpoint_reply_window()),
     )
     .await
     {

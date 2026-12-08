@@ -40,7 +40,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
   const measured = hosts.filter((h) => h.cpu != null);
   const cpuAvg = measured.length ? Math.round(measured.reduce((a, h) => a + h.cpu, 0) / measured.length) : null;
   const memGiB = vms.filter((v) => v.status === 'Running').reduce((a, v) => a + (Number(v.ram) || 0), 0);
-  const alertCount = (data.alerts?.rows || []).length + problems.filter((p) => p.page !== 'alerts' && p.page !== 'pods').length;
+  const alertCount = (data.alerts?.rows || []).filter((a) => !/resolved/i.test(a.status || '')).length + problems.filter((p) => p.page !== 'alerts' && p.page !== 'pods').length;
   const series = useSeries({ run, cpu: cpuAvg ?? 0, mem: memGiB, alerts: alertCount });
 
   const needs = problems.length;

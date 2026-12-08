@@ -57,6 +57,7 @@ impl SnapshotManager {
             &config.vm_name,
             Some(config.snapshot_name.as_str()).filter(|n| !n.is_empty()),
             config.app_consistent,
+            None,
         )
         .await
         .map(info)

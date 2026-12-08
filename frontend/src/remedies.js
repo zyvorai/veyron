@@ -4,7 +4,7 @@
 
 import { machineEntry, mechanismFor } from './snapshotCaps.js';
 import { phaseKind } from './vmActions.js';
-import { ageMinutes, isStarting, lostControl } from './attention.js';
+import { ageMinutes, cycleFirst, isStarting, lostControl, lostVm } from './attention.js';
 import { canMutate, normRole } from './roles.js';
 import { vmHash } from './routes.js';
 
@@ -12,6 +12,8 @@ import { vmHash } from './routes.js';
 export const STUCK_MIN = 15;
 
 const code = (title, text, command) => ({ title, text, command });
+/** The capability answer's marker for a machine FluxVM cannot control (`snapshot_caps.rs`). */
+const POWER_CYCLE = 'Power cycle';
 
 export const STEPS = {
   qmp: code(
@@ -68,7 +70,7 @@ export function diagnose(text) {
 }
 
 const act = (id, label, role, extra = {}) => ({ id, label, role, ...extra });
-const open = (label, hash, role = 'read') => act('open', label, role, { hash });
+const open = (label, hash, role = 'read', extra = {}) => act('open', label, role, { hash, ...extra });
 const startVm = (ns, vm, primary) => act('start-vm', `Start ${vm}`, 'write', { ns, vm, primary });
 const powerCycle = (ns, vm, why, primary = true) => act('power-cycle', 'Power-cycle…', 'write', { ns, vm, why, primary });
 
@@ -92,8 +94,8 @@ function forProblem(p, ns, vm) {
     steps.push(STEPS.qmp);
   }
   if (p.code === 'nostop') actions.push(startVm(ns, vm, true));
-  if (p.code === 'volumes') actions.push(open('Open Protection (take a snapshot)', vmHash(ns, vm, 'Protection'), 'write'));
-  if (p.code === 'hotplug') actions.push(open('Resize with a restart', vmHash(ns, vm, 'Ops'), 'write'));
+  if (p.code === 'volumes') actions.push(open('Open Protection (take a snapshot)', vmHash(ns, vm, 'Protection'), 'write', { control: true, ns, vm }));
+  if (p.code === 'hotplug') actions.push(open('Resize with a restart', vmHash(ns, vm, 'Ops'), 'write', { control: true, ns, vm }));
   if (p.code === 'quota') actions.push(open('Open quotas', '#/quotas'));
   if (p.code === 'space') { actions.push(open('Open Health', '#/health')); steps.push(STEPS.disk); }
   if (p.code === 'cache') { actions.push(open('Open Health', '#/health')); steps.push(STEPS.cache); }
@@ -155,6 +157,9 @@ function snapshotRemedy(row, ctx) {
     : 'Kairon could not take this snapshot. The record holds no usable copy.');
   if (!vm || gone(ctx, ns, vm)) {
     explain += ' Its machine no longer exists, so it cannot be taken again.';
+  } else if (lostVm(ctx.vms, ns, vm) || machineEntry(ctx.caps, ns, vm)?.checkpoints?.missing?.includes(POWER_CYCLE)) {
+    actions.push(powerCycle(ns, vm, 'qmp'));
+    explain += ` ${cycleFirst(vm)}`;
   } else if (mech.mechanism === 'checkpoint') {
     actions.push(act('take-snapshot', 'Take a checkpoint instead', 'write', { ns, vm, primary: true }));
     explain += ` A checkpoint (memory and disk, kept on the node) works for ${vm} now.`;
@@ -311,7 +316,7 @@ function scheduleRemedy(row, ctx) {
     actions: [
       ...(p?.code === 'nopvc'
         ? [...(vm ? [act('take-snapshot', 'Take a checkpoint now', 'write', { ns, vm, primary: true })] : [])]
-        : [act('run-schedule', 'Run now', 'write', { row, primary: true })]),
+        : [act('run-schedule', 'Run now', 'write', { row, ns, vm: row.vm, primary: true })]),
       act('pause-schedule', 'Pause', 'write', { row }),
       del,
       ...openVm,
@@ -339,6 +344,8 @@ function alertRemedy(row) {
     explain: `${p?.explain || 'The alert is a Warning event from the cluster.'} “Resolve” hides it here; it fixes nothing, and it comes back if the event happens again.`,
     said: row.message,
     actions: [
+      ...(row.needsPowerCycle ? [powerCycle(row.ns, row.objectName, 'qmp')] : []),
+      ...(row.objectKind === 'Machine' ? [open(`Open ${row.objectName}`, vmHash(row.ns, row.objectName))] : []),
       ...(hit ? [open(hit[3], hit[2])] : [open('See cluster events', '#/events')]),
       act('resolve-alert', 'Resolve (hide)', 'write', { alertId: row.id }),
     ],
@@ -361,8 +368,17 @@ function incidentRemedy(row) {
   };
 }
 
-/** The Guest tab when no agent answers. Only a start is something the console can do itself. */
-export function guestRemedy({ ns, name, running, agentEnabled, status }) {
+/** The Guest tab when no agent answers. */
+export function guestRemedy({ ns, name, running, agentEnabled, status, lost }) {
+  if (lost) {
+    return {
+      tone: 'err',
+      title: 'FluxVM has lost its control connection to this machine',
+      explain: cycleFirst(name),
+      actions: [powerCycle(ns, name, 'qmp')],
+      steps: [STEPS.qmp],
+    };
+  }
   if (!running) {
     return {
       tone: 'info',
@@ -410,20 +426,38 @@ const BY_KIND = {
   PersistentVolumeClaim: claimRemedy,
 };
 
+// Actions that need FluxVM to control the machine; `control` marks links that lead to one.
+const NEEDS_CONTROL = new Set(['take-snapshot', 'retry-backup', 'retry-migration', 'run-schedule']);
+
+/** Swaps every action that would fail on an uncontrollable machine for the power cycle it needs. */
+function gate(remedy, vms) {
+  if (!remedy) return remedy;
+  const blocked = (a) => (NEEDS_CONTROL.has(a.id) || a.control) && lostVm(vms, a.ns, a.vm);
+  const first = remedy.actions.find(blocked);
+  if (!first) return remedy;
+  const rest = remedy.actions.filter((a) => !blocked(a)).map((a) => (a.id === 'power-cycle' ? a : { ...a, primary: false }));
+  const cycles = rest.some((a) => a.id === 'power-cycle');
+  return {
+    ...remedy,
+    explain: `${remedy.explain} ${cycleFirst(first.vm)}`,
+    actions: cycles ? rest : [powerCycle(first.ns, first.vm, 'qmp'), ...rest],
+  };
+}
+
 /** The remedy for one row, or null when nothing is wrong with it. */
 export function remedyFor(kind, row, ctx = {}) {
   if (!row || !BY_KIND[kind]) return null;
-  return BY_KIND[kind](row, { now: Date.now(), ...ctx });
+  return gate(BY_KIND[kind](row, { now: Date.now(), ...ctx }), ctx.vms);
 }
 
 /** The remedy for a server error seen while operating on one machine, or null when it is not a known one. */
-export function errorRemedy(message, { ns, name, caps } = {}) {
+export function errorRemedy(message, { ns, name, caps, vms } = {}) {
   const p = diagnose(message);
   if (!p) return null;
   const extra = name ? forProblem(p, ns || 'default', name) : { actions: [], steps: [] };
   if (p.code === 'csi') { const s = csiSteps(caps); if (s) extra.steps.push(s); }
   if (p.code === 'cbt') extra.steps.push(STEPS.cbt);
-  return { tone: 'warn', title: p.title, explain: p.explain, actions: extra.actions, steps: extra.steps };
+  return gate({ tone: 'warn', title: p.title, explain: p.explain, actions: extra.actions, steps: extra.steps }, vms);
 }
 
 export function allowed(role, action) {

@@ -57,7 +57,7 @@ import { setupApi } from './api.js';
 import { shouldShowSetup } from './setupWizard.js';
 import { GlobalNav } from './GlobalNav.jsx';
 import { CommandPalette } from './CommandPalette.jsx';
-import { canAct, canMutate, normRole, RoleContext } from './roles.js';
+import { canAct, canMutate, normRole, RoleContext, VmRowsContext, SavingContext } from './roles.js';
 import { InvestigationStrip } from './InvestigationStrip.jsx';
 import { Assistant } from './Assistant.jsx';
 import { OsBadge } from './story.jsx';
@@ -67,7 +67,8 @@ import { askConfirm, askText, askForm, notice, DialogProvider } from './Dialogs.
 import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBanner.jsx';
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
-import { attentionItems, controlFlag, warnCount } from './attention.js';
+import { UNFINISHED, savingBlock, savingKeys, usePendingSaves } from './inFlight.js';
+import { attentionItems, controlBlock, controlFlag, cycleFirst, lostVm, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
@@ -167,8 +168,8 @@ function pageMetrics(page, rows, { okRows, warnRows, podSummary, includeComplete
   if (page === 'alerts' || page === 'soc') {
     return [
       [rows.length, 'total'],
-      [count((r) => /^warn/i.test(r.severity)), 'warning', true],
-      [count((r) => /^(crit|high|error)/i.test(r.severity)), 'critical', true],
+      [count((r) => /^warn/i.test(r.severity) && !/resolved/i.test(r.status)), 'warning', true],
+      [count((r) => /^(crit|high|error)/i.test(r.severity) && !/resolved/i.test(r.status)), 'critical', true],
     ];
   }
   const out = [
@@ -392,6 +393,21 @@ export default function App() {
     }, POWER_POLL_MS);
     return () => clearInterval(t);
   }, [powerBusy, reload, settleOps]);
+  const openSaves = usePendingSaves();
+  const saving = useMemo(() => savingKeys(data.snapshots?.rows, openSaves), [data.snapshots, openSaves]);
+  // Whichever page asked, read the list again when a request ends, and keep reading while it says Saving.
+  const askedBefore = useRef(openSaves);
+  useEffect(() => {
+    if (askedBefore.current === openSaves) return;
+    askedBefore.current = openSaves;
+    reload('snapshots');
+  }, [openSaves, reload]);
+  const savingListed = (data.snapshots?.rows || []).some((s) => UNFINISHED.test(s.status || ''));
+  useEffect(() => {
+    if (!savingListed) return undefined;
+    const t = setInterval(() => reload('snapshots'), 5000);
+    return () => clearInterval(t);
+  }, [savingListed, reload]);
   const res = useMemo(() => {
     const d = data[page];
     if (page !== 'vms' || !d || (!deleting.size && !powerOps.size)) return d;
@@ -505,6 +521,10 @@ export default function App() {
     });
     if (!form) return;
     const { namespace, vm_name } = backupTarget(form.target);
+    if (lostVm(data.vms?.rows, namespace, vm_name)) {
+      showToast(cycleFirst(vm_name), true);
+      return;
+    }
     try {
       await api.createBackup({ vm_name, namespace });
       await load();
@@ -713,6 +733,12 @@ export default function App() {
     const targets = (res?.rows || []).filter((r) => ids.has(r.id));
     if (!targets.length) {
       showToast('Select an item first', true);
+      return;
+    }
+
+    const blocked = controlBlock(res?.kind, a, targets, data.vms?.rows) || savingBlock(res?.kind, a, targets, saving);
+    if (blocked) {
+      showToast(blocked, true);
       return;
     }
 
@@ -1179,6 +1205,8 @@ export default function App() {
 
   return (
     <RoleContext.Provider value={role}>
+    <VmRowsContext.Provider value={data.vms?.rows}>
+    <SavingContext.Provider value={saving}>
     <div className="vy" data-theme={shownTheme}>
       <DialogProvider />
       {toast && (
@@ -1522,7 +1550,16 @@ export default function App() {
               onAskAi={res.kind === 'VirtualMachine' ? askAboutVm : undefined}
               vms={data.vms?.rows}
               opError={opErrorFor(focus)}
-              onChanged={() => { setOpError(null); load(); }}
+              onChanged={(message, action) => {
+                setOpError(null);
+                // A deleted record can stay listed while its finalizers run: do not leave its buttons on.
+                if (action?.id === 'delete-record') {
+                  setFocus(null);
+                  setSelected(new Set());
+                  showToast(message);
+                }
+                load();
+              }}
               onOpsDone={(l) => {
                 showToast(`${l} · done`);
                 load();
@@ -1620,6 +1657,6 @@ export default function App() {
         </div>
       )}
     </div>
-    </RoleContext.Provider>
+    </SavingContext.Provider></VmRowsContext.Provider></RoleContext.Provider>
   );
 }

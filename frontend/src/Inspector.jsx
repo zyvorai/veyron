@@ -1,12 +1,12 @@
 import { forkDisabledReason } from './forkGate.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useContext } from 'react';
 import {
   Play, Square, Pause, ArrowLeftRight, Terminal, Camera, Trash2, RefreshCw,
   Activity, Copy, HardDrive, Ban, CheckCircle, Network, Monitor, Zap, Unlink, Sparkles, Disc, ChevronRight,
 } from 'lucide-react';
 import { Status, Spark } from './status.jsx';
 import { api, relTime } from './api.js';
-import { canAct, canMutate, normRole } from './roles.js';
+import { canAct, canMutate, normRole, VmRowsContext, SavingContext } from './roles.js';
 import { VmGuest, VmDisks, VmRelay } from './VmExtras.jsx';
 import { VmNetworkAccess } from './NetworkAccess.jsx';
 import { QuotaEditor, LimitRangeEditor } from './QuotaEditor.jsx';
@@ -24,7 +24,8 @@ import { canRestore } from './snapshotCaps.js';
 import { backupActionBlock } from './backups.js';
 import { confirmDestroy } from './destructive.js';
 import { askConfirm } from './Dialogs.jsx';
-import { lostControl } from './attention.js';
+import { controlBlock, cycleFirst, lostControl } from './attention.js';
+import { savingBlock } from './inFlight.js';
 import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
 import { ForksList } from './ApiOnlyPanels.jsx';
 
@@ -128,8 +129,9 @@ function VmOps({ row, onDone }) {
   const [rdp, setRdp] = useState(null);
   const [guest, setGuest] = useState(null);
   // These run a command inside the guest, so a machine that is not running can only refuse them.
-  const off = row.status !== 'Running';
-  const offWhy = off ? 'The machine is not running' : undefined;
+  const lost = lostControl(row);
+  const off = row.status !== 'Running' || lost;
+  const offWhy = lost ? cycleFirst(name) : off ? 'The machine is not running' : undefined;
   const [sockets, setSockets] = useState(String(parseInt(String(row.cpu), 10) || 2));
   const [memory, setMemory] = useState(`${Number(row.ram) || 2}Gi`);
   const [busy, setBusy] = useState('');
@@ -364,7 +366,8 @@ function VmOps({ row, onDone }) {
         </div>
         <button
           className="btn sm primary"
-          disabled={!!busy}
+          disabled={!!busy || lost}
+          title={lost ? cycleFirst(name) : undefined}
           onClick={async () => {
             const s = parseInt(sockets, 10);
             if (!(await askConfirm({ title: `Hot-plug ${name}?`, message: `Change the running machine ${name} to ${s || '?'} sockets and ${memory} of memory?`, confirmLabel: 'Hot-plug' }))) return;
@@ -378,6 +381,7 @@ function VmOps({ row, onDone }) {
         >
           {busy === 'Hotplug' ? 'Applying…' : 'Apply hotplug'}
         </button>
+        {lost && <small className="ops-hint">{cycleFirst(name)}</small>}
       </div>
 
       <VmDisks row={row} onDone={onDone} />
@@ -533,13 +537,14 @@ export function ActionBar({ res, row, role, onAct, shown }) {
   useEffect(() => (moreOpen ? watchDismiss(document, () => moreRef.current, () => setMoreOpen(false)) : undefined), [moreOpen]);
   useEffect(() => setMoreOpen(false), [row.id]);
 
+  const machines = useContext(VmRowsContext);
+  const saving = useContext(SavingContext);
   const isVm = res.kind === 'VirtualMachine';
   const acts = resolveActs(res, row).filter((a) => canAct(role, a, res));
   const vmAct = isVm ? vmActions(row.baseStatus || row.status, { deleting: row.deleting, pending: row.powerOp }) : null;
   const actState = (a) => {
-    if (isVm && ['pause', 'unpause', 'migrate', 'snapshot', 'fork'].includes(a) && lostControl(row)) {
-      return { enabled: false, why: 'FluxVM cannot control this machine: power-cycle it first' };
-    }
+    const blocked = controlBlock(res.kind, a, [row], machines) || savingBlock(res.kind, a, [row], saving);
+    if (blocked) return { enabled: false, why: blocked };
     const st = vmAct?.[a];
     if (st) return st;
     if (res.kind === 'Backup' && backupActionBlock(a, row)) return { enabled: false, why: backupActionBlock(a, row) };

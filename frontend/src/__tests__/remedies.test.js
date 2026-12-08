@@ -91,7 +91,7 @@ describe('a running machine FluxVM cannot control', () => {
 
   it('turns Pause off, with the reason, and leaves Restart on', () => {
     const html = renderToStaticMarkup(createElement(ActionBar, { res: { kind: 'VirtualMachine', acts: ['pause', 'restart'] }, row, role: 'admin', shown: 4 }));
-    expect(html).toMatch(/disabled=""[^>]*title="FluxVM cannot control[^>]*>(?:(?!<button).)*Pause/);
+    expect(html).toMatch(/disabled=""[^>]*title="web needs a power cycle first[^>]*>(?:(?!<button).)*Pause/);
     expect(html).not.toMatch(/disabled=""[^>]*>(?:(?!<button).)*Restart/);
   });
 

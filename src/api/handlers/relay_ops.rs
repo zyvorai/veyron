@@ -236,6 +236,7 @@ async fn quiesced_snapshot(
         &vm,
         name.as_deref().filter(|n| !n.trim().is_empty()),
         true,
+        None,
     )
     .await;
     let (outcome, detail) = match &made {

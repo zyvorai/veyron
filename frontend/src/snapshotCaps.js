@@ -195,6 +195,8 @@ export function canRestore(row) {
 export function snapshotFailure(err) {
   const status = err?.status;
   const msg = err?.message || String(err || 'Snapshot failed');
+  // Cut off, not refused: it may well be saving, so never call it failed.
+  if (status === 408 || status === 504) return { title: 'Not confirmed yet', message: msg, blocking: true };
   if (status === 409 || status === 501) return { title: status === 409 ? 'Snapshot needs a change first' : 'Snapshot is not available here', message: msg, blocking: true };
   return { title: 'Snapshot failed', message: msg, blocking: false };
 }

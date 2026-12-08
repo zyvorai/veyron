@@ -255,6 +255,7 @@ mod tests {
             backend: "qemu".into(),
             claims: vec![],
             guest_agent: false,
+            control_lost: false,
         }
     }
 

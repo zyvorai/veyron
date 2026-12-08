@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState, useContext } from 'react';
 import { api, unwrap } from './api.js';
 import { confirmDestroy, deletePrompt } from './destructive.js';
 import { retentionLabel, protectionState } from './snapshotSchedules.js';
@@ -6,8 +6,10 @@ import { askConfirm, askText, notice } from './Dialogs.jsx';
 import { InstallCommands, useCapabilityState } from './SnapshotBanner.jsx';
 import { bannerModel, canRestore, machineEntry, mechanismFor, protectionRows, protectionVerdict, quiesceHint, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import './protection.css';
-import { useIsAdmin } from './roles.js';
+import { useIsAdmin, SavingContext } from './roles.js';
 import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
+import { cycleFirst, lostControl } from './attention.js';
+import { UNFINISHED, savingWhy } from './inFlight.js';
 
 /** "name · Failed: reason" for a recent snapshot; a failed one is never shown as ready or pending. */
 export function snapshotLine(s) {
@@ -140,17 +142,30 @@ export function VmProtection({ row, canWrite }) {
     }
   };
 
+  const requested = useContext(SavingContext).has(`${ns}/${row.name}`);
+  const unfinished = snaps.some((s) => UNFINISHED.test(s.status));
+  const saving = busy || requested || unfinished;
+  // Follow a save or restore until the list says how it ended.
+  useEffect(() => {
+    if (!unfinished) return undefined;
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [unfinished, load]);
+
   const st = protectionState(policy);
   const mech = mechanismFor(caps, ns, row.name);
-  const verdict = protectionVerdict(caps, ns, row.name, { failed });
+  const lost = lostControl(row);
+  const verdict = lost
+    ? { ...protectionVerdict(caps, ns, row.name, { failed }), tone: 'warn', title: 'Needs a power cycle first', hint: cycleFirst(row.name) }
+    : protectionVerdict(caps, ns, row.name, { failed });
   const banner = bannerModel(caps, { ns, name: row.name });
   const quiesce = quiesceHint(machineEntry(caps, ns, row.name));
   return (
     <div className="form">
       <ProtectionVerdict
         verdict={verdict}
-        canWrite={canWrite}
-        busy={busy}
+        canWrite={canWrite && !lost}
+        busy={saving}
         onTake={take}
         onRecheck={(caps || failed) && (verdict.checkpoint === 'unknown' || verdict.disk === 'unknown') ? () => reload(true) : undefined}
       />
@@ -184,9 +199,14 @@ export function VmProtection({ row, canWrite }) {
               <>
                 {' '}
                 {admin && (
-                  <button className="btn sm secondary" onClick={() => restore(s)}>{s.kind === 'vm-state' ? 'Restore' : 'Restore to new machine'}</button>
+                  <button
+                    className="btn sm secondary"
+                    disabled={saving || (lost && s.kind === 'vm-state')}
+                    title={saving ? savingWhy(row.name) : lost && s.kind === 'vm-state' ? cycleFirst(row.name) : undefined}
+                    onClick={() => restore(s)}
+                  >{s.kind === 'vm-state' ? 'Restore' : 'Restore to new machine'}</button>
                 )}{' '}
-                <button className="btn sm secondary" onClick={() => remove(s)}>Delete</button>
+                <button className="btn sm secondary" disabled={UNFINISHED.test(s.status)} onClick={() => remove(s)}>Delete</button>
               </>
             )}
           </span>

@@ -67,6 +67,10 @@ pub struct ExecResult {
     pub stderr: String,
 }
 
+/// How long Veyron waits on a node for a checkpoint save or restore, which writes or reads all
+/// guest memory. The calls run in their own task, not inside the HTTP request.
+pub const CHECKPOINT_CALL_LIMIT: Duration = Duration::from_secs(35 * 60);
+
 pub fn relay_token() -> Option<String> {
     std::env::var("KAIRON_NODE_CONSOLE_TOKEN")
         .or_else(|_| std::env::var("VEYRON_KAIRON_CONSOLE_TOKEN"))
@@ -551,7 +555,7 @@ impl RelayTarget {
     pub async fn vm_snapshot(&self, tag: &str) -> Result<()> {
         let body = serde_json::json!({ "tag": tag });
         let _: serde_json::Value = self
-            .post_json("vm-snapshot", &body, Duration::from_secs(330))
+            .post_json("vm-snapshot", &body, CHECKPOINT_CALL_LIMIT)
             .await?;
         Ok(())
     }
@@ -560,7 +564,7 @@ impl RelayTarget {
     pub async fn vm_restore_snapshot(&self, tag: &str) -> Result<()> {
         let body = serde_json::json!({ "tag": tag });
         let _: serde_json::Value = self
-            .post_json("vm-restore-snapshot", &body, Duration::from_secs(330))
+            .post_json("vm-restore-snapshot", &body, CHECKPOINT_CALL_LIMIT)
             .await?;
         Ok(())
     }

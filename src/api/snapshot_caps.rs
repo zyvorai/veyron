@@ -83,6 +83,8 @@ pub struct MachineFacts {
     pub claims: Vec<(String, Option<String>)>,
     /// `spec.guestAgent.enabled` on a Running Machine: filesystem quiesce can be offered.
     pub guest_agent: bool,
+    /// [`crate::kairon::Machine::control_lost`].
+    pub control_lost: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -222,6 +224,9 @@ pub fn csi_machine(c: &ClusterFacts, m: &MachineFacts) -> Capability {
     cap
 }
 
+/// `missing` entry for a Machine FluxVM cannot control; the console matches on it.
+pub const MISSING_CONTROL: &str = "Power cycle";
+
 /// Checkpoint (FluxVM savevm) capability for one Machine.
 pub fn checkpoint_machine(m: &MachineFacts) -> Capability {
     if m.backend.contains("firecracker") {
@@ -247,6 +252,16 @@ pub fn checkpoint_machine(m: &MachineFacts) -> Capability {
                 }
             ),
             missing: vec!["Running or Paused Machine"],
+        };
+    }
+    if m.control_lost {
+        return Capability {
+            available: false,
+            reason: format!(
+                "Machine '{}' needs a power cycle first: FluxVM cannot control it.",
+                m.name
+            ),
+            missing: vec![MISSING_CONTROL],
         };
     }
     Capability {
@@ -309,7 +324,13 @@ impl std::error::Error for Refusal {}
 /// Explain why neither mechanism works, with the shortest way forward.
 pub fn refusal(csi: &Capability, ckpt: &Capability, m: &MachineFacts) -> Refusal {
     let stopped = ckpt.missing.contains(&"Running or Paused Machine");
-    let fix = if stopped {
+    let lost = ckpt.missing.contains(&MISSING_CONTROL);
+    let fix = if lost {
+        format!(
+            "Power-cycle Machine '{}' (its disk is kept), then try again.",
+            m.name
+        )
+    } else if stopped {
         format!(
             "Start Machine '{}' and take a checkpoint (checkpoints need no storage add-ons), or set up disk snapshots: {}.",
             m.name,
@@ -319,7 +340,7 @@ pub fn refusal(csi: &Capability, ckpt: &Capability, m: &MachineFacts) -> Refusal
         format!("To get disk snapshots: {}.", install_summary())
     };
     Refusal {
-        status: if stopped { 409 } else { 501 },
+        status: if stopped || lost { 409 } else { 501 },
         reason: format!("{} {}", ckpt.reason, csi.reason).trim().to_string(),
         fix,
     }
@@ -435,6 +456,7 @@ pub fn machine_facts(
             .collect(),
         guest_agent: m.spec.guest_agent.as_ref().is_some_and(|g| g.enabled)
             && m.phase() == "Running",
+        control_lost: m.control_lost(),
     }
 }
 
@@ -482,7 +504,23 @@ mod tests {
                 .map(|(c, k)| (c.to_string(), k.map(str::to_string)))
                 .collect(),
             guest_agent: false,
+            control_lost: false,
         }
+    }
+
+    #[test]
+    fn an_uncontrollable_machine_gets_no_checkpoint() {
+        let mut m = machine("Running", &[]);
+        m.control_lost = true;
+        let ckpt = checkpoint_machine(&m);
+        assert!(!ckpt.available && ckpt.missing == [MISSING_CONTROL]);
+        let r = refusal(&csi_machine(&ClusterFacts::default(), &m), &ckpt, &m);
+        assert_eq!(r.status, 409);
+        assert!(
+            r.message().contains("needs a power cycle first"),
+            "{}",
+            r.message()
+        );
     }
 
     #[test]

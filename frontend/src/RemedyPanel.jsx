@@ -1,5 +1,6 @@
 import { useContext, useState } from 'react';
-import { RoleContext } from './roles.js';
+import { RoleContext, SavingContext, VmRowsContext } from './roles.js';
+import { savingWhy } from './inFlight.js';
 import { errorRemedy, remedyFor, splitByRole } from './remedies.js';
 import { runRemedy } from './remedyRun.js';
 import { useCapabilities } from './SnapshotBanner.jsx';
@@ -33,6 +34,8 @@ export function Steps({ steps }) {
 /** One remedy: the explanation, the buttons this role may press, and manual steps. */
 export function Remedy({ remedy, onChanged, run = runRemedy }) {
   const role = useContext(RoleContext);
+  const saving = useContext(SavingContext);
+  const waiting = (a) => a.id === 'take-snapshot' && saving.has(`${a.ns || 'default'}/${a.vm}`);
   const [busy, setBusy] = useState('');
   const [result, setResult] = useState(null);
   if (!remedy) return null;
@@ -45,7 +48,7 @@ export function Remedy({ remedy, onChanged, run = runRemedy }) {
       const message = await run(a);
       if (message === null || a.id === 'open') return;
       setResult({ message });
-      onChanged?.(message);
+      onChanged?.(message, a);
     } catch (e) {
       setResult({ error: true, message: e?.message || String(e) });
       onChanged?.();
@@ -66,7 +69,8 @@ export function Remedy({ remedy, onChanged, run = runRemedy }) {
               type="button"
               key={`${a.id}-${a.label}`}
               className={`btn sm ${a.primary ? 'primary' : 'secondary'}`}
-              disabled={!!busy}
+              disabled={!!busy || waiting(a)}
+              title={waiting(a) ? savingWhy(a.vm) : undefined}
               onClick={() => press(a)}
             >
               {busy === a.label ? 'Working…' : a.label}
@@ -74,6 +78,7 @@ export function Remedy({ remedy, onChanged, run = runRemedy }) {
           ))}
         </div>
       )}
+      {yes.some(waiting) && <small className="rem-role">{savingWhy(yes.find(waiting).vm)}</small>}
       {needs && <small className="rem-role">{hidden.join(', ')}: needs the {needs} role.</small>}
       {result && <p className={result.error ? 'rem-err' : 'rem-ok'} role={result.error ? 'alert' : 'status'}>{result.message}</p>}
       <Steps steps={remedy.steps} />
@@ -84,7 +89,8 @@ export function Remedy({ remedy, onChanged, run = runRemedy }) {
 /** The remedy for a resource row, if anything is wrong with it. */
 export function RemedyPanel({ kind, row, vms, onChanged }) {
   const caps = useCapabilities();
-  const remedy = remedyFor(kind, row, { vms, caps });
+  const all = useContext(VmRowsContext);
+  const remedy = remedyFor(kind, row, { vms: vms?.length ? vms : all, caps });
   // Keyed by row, so a result shown for one resource never appears on the next.
   return <Remedy key={`${kind}/${row?.id ?? row?.name}`} remedy={remedy} onChanged={onChanged} />;
 }
@@ -92,5 +98,6 @@ export function RemedyPanel({ kind, row, vms, onChanged }) {
 /** Under a failed operation on a machine: what a known server message means and what to do. */
 export function ErrorHelp({ message, ns, name, onChanged }) {
   const caps = useCapabilities();
-  return <Remedy remedy={message ? errorRemedy(message, { ns, name, caps }) : null} onChanged={onChanged} />;
+  const vms = useContext(VmRowsContext);
+  return <Remedy remedy={message ? errorRemedy(message, { ns, name, caps, vms }) : null} onChanged={onChanged} />;
 }

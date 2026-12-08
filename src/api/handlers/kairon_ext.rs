@@ -849,7 +849,8 @@ pub(crate) async fn compute_advice(
                 name: m.name().to_string(),
                 node: m.status.as_ref()?.node_name.clone()?,
                 memory_mib: m.memory_bytes() / (1024 * 1024),
-                running: m.is_running(),
+                // An uncontrollable Machine cannot be migrated, so it is never advised.
+                running: m.is_running() && !m.control_lost(),
                 passthrough: m.has_device_claims(),
             })
         })

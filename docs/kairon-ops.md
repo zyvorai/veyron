@@ -182,6 +182,14 @@ Veyron picks the mechanism per Machine; the Snapshot button always either works 
   SOC store with the caller as actor.
 - Checkpoint names are 1-40 lowercase letters, digits and dashes.
 
+### Slow checkpoints
+
+Saving or restoring a checkpoint moves all guest memory and can take minutes, with the guest frozen. The checkpoint's
+ConfigMap is written before the save and holds its state: `Saving`, `Restoring`, `Unconfirmed` (the node stopped
+answering before it finished) or `Failed`. A checkpoint becomes `Ready` when the node's call succeeds or the node
+lists its tag. Veyron stops waiting on a node after 35 minutes. If the Veyron pod restarts mid-save, the record stays
+`Saving`, turns `Unconfirmed` after that limit, and becomes `Ready` once the node lists it.
+
 ## Quiesced snapshots
 
 `POST /vms/:ns/:name/quiesced-snapshot` (optional `{"name": "..."}`), or `"app_consistent": true` on the two
