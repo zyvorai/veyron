@@ -54,7 +54,9 @@ pub enum EgressMode {
 )]
 #[serde(rename_all = "lowercase")]
 pub enum EgressProto {
+    /// Kairon also accepts an empty string for it.
     #[default]
+    #[serde(alias = "")]
     Any,
     Tcp,
     Udp,
@@ -84,11 +86,36 @@ impl EgressRule {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct EgressPolicy {
     pub mode: EgressMode,
     pub rules: Vec<EgressRule>,
+}
+
+/// An unset or empty mode means what it means to Kairon (`EgressSpec.EffectiveMode`):
+/// allowlist when rules are given, loopback otherwise.
+impl<'de> Deserialize<'de> for EgressPolicy {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Default, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        struct Written {
+            mode: Option<String>,
+            rules: Vec<EgressRule>,
+        }
+        let written = Written::deserialize(deserializer)?;
+        let mode = match written.mode.as_deref() {
+            Some(mode) if !mode.is_empty() => {
+                EgressMode::deserialize(serde::de::value::StrDeserializer::<D::Error>::new(mode))?
+            }
+            _ if written.rules.is_empty() => EgressMode::Loopback,
+            _ => EgressMode::Allowlist,
+        };
+        Ok(Self {
+            mode,
+            rules: written.rules,
+        })
+    }
 }
 
 // ---- CIDR helpers --------------------------------------------------------------------
@@ -1580,5 +1607,38 @@ mod tests {
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(v["rules"][0]["port"], 5151);
         assert!(serde_json::from_value::<EgressPolicy>(json!({"mode": "loose"})).is_err());
+    }
+
+    #[test]
+    fn unset_mode_is_read_the_way_kairon_reads_it() {
+        let read = |v| serde_json::from_value::<EgressPolicy>(v).unwrap().mode;
+        let rules = json!([{"cidr": "10.0.0.0/8"}]);
+        assert_eq!(read(json!({"rules": rules})), EgressMode::Allowlist);
+        assert_eq!(
+            read(json!({"mode": "", "rules": rules})),
+            EgressMode::Allowlist
+        );
+        assert_eq!(read(json!({})), EgressMode::Loopback);
+        assert_eq!(read(json!({"rules": []})), EgressMode::Loopback);
+        // An explicit mode wins.
+        assert_eq!(
+            read(json!({"mode": "loopback", "rules": rules})),
+            EgressMode::Loopback
+        );
+        assert!(serde_json::from_value::<EgressPolicy>(json!({"rule": []})).is_err());
+        let blank = json!({"rules": [{"cidr": "10.0.0.0/8", "proto": ""}]});
+        assert_eq!(read(blank), EgressMode::Allowlist);
+    }
+
+    #[test]
+    fn machine_with_rules_and_no_mode_reads_as_an_allow_list() {
+        let m: crate::kairon::Machine = serde_json::from_value(json!({
+            "apiVersion": "kairon.zyvor.dev/v1", "kind": "Machine",
+            "metadata": {"name": "vm", "namespace": "ns"},
+            "spec": {"network": {"egress": {"rules": [{"cidr": "10.0.0.0/8"}]}}},
+        }))
+        .unwrap();
+        let egress = m.spec.network.and_then(|n| n.egress).unwrap();
+        assert_eq!(egress.mode, EgressMode::Allowlist);
     }
 }

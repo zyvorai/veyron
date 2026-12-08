@@ -37,6 +37,8 @@ All notable changes to this project are documented here. The format follows
   console's template "clone", AI and MCP create proposals, and model servers (labelled before their first boot).
   `started` and `message` now say whether the VM was created running, so a request that omits `start` reports
   `started: true` (it always booted).
+- **Egress rules without a mode are read as an allow-list, as Kairon enforces them.** Veyron reported such a Machine as
+  isolated (`loopback`) while Kairon let the listed destinations through.
 - **CLI: leaving out `--start` booted the VM anyway.** `clone`, `deploy`, `snapshot-restore` and `backup-restore`
   now create the new VM stopped unless `--start` is given, and `wizard` does when you answer "No". A checkpoint
   restore still resumes the VM in place. `create` has no such flag and still boots; it no longer prints `Stopped`.
