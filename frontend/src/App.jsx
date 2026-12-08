@@ -446,6 +446,8 @@ export default function App() {
       setPage((cur) => (cur === p ? cur : p));
       setVmRoute((cur) => (sameVmRoute(cur, next) ? cur : next));
       if (next) setShowInsp(false);
+      // The create form and console sheet belong to the page they were opened on, like dialogs.
+      setSheet(null);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);

@@ -64,6 +64,16 @@ export function trapIndex(index, count, shift) {
   return index >= count - 1 ? 0 : null;
 }
 
+/**
+ * A question belongs to the page it was asked on: Back, Forward, a link or an edited address cancels it.
+ * Returns the function that stops listening.
+ */
+export function cancelOnPageChange(manager, target) {
+  const onChange = () => manager.cancelQuestions();
+  target.addEventListener('hashchange', onChange);
+  return () => target.removeEventListener('hashchange', onChange);
+}
+
 export function createDialogManager() {
   let queue = [];
   const listeners = new Set();
@@ -104,7 +114,11 @@ export function createDialogManager() {
     return res;
   };
 
+  /** Cancels every pending question and form, queued ones too. Notices stay: they report what already happened. */
+  const cancelQuestions = () => queue.filter((d) => d.kind !== 'notice').forEach((d) => cancel(d.id));
+
   return {
+    cancelQuestions,
     current: () => queue[0] || null,
     size: () => queue.length,
     subscribe: (l) => {

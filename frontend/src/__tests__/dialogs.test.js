@@ -4,7 +4,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { dialogs, createDialogManager, keyAction, trapIndex, validateForm, normalizeField } from '../dialogCore.js';
+import { dialogs, createDialogManager, keyAction, trapIndex, validateForm, normalizeField, cancelOnPageChange } from '../dialogCore.js';
 import { DialogProvider, askConfirm } from '../Dialogs.jsx';
 
 describe('dialog manager', () => {
@@ -133,5 +133,29 @@ describe('no native dialogs', () => {
       });
     }
     expect(hits).toEqual([]);
+  });
+});
+
+describe('page change', () => {
+  it('cancels pending questions and forms but keeps notices', async () => {
+    const m = createDialogManager();
+    const page = new EventTarget();
+    const stop = cancelOnPageChange(m, page);
+    const confirm = m.askConfirm({ title: 'Delete x?', danger: true });
+    const told = m.notice({ title: 'Done' });
+    const text = m.askText({ title: 'Name' });
+    const form = m.askForm({ title: 'Resize', fields: [{ name: 'cpu' }] });
+    page.dispatchEvent(new Event('hashchange'));
+    expect(await confirm).toBe(false);
+    expect(await text).toBeNull();
+    expect(await form).toBeNull();
+    expect(m.size()).toBe(1);
+    expect(m.current().kind).toBe('notice');
+    m.submit(m.current().id, {});
+    await told;
+    stop();
+    m.askConfirm({});
+    page.dispatchEvent(new Event('hashchange'));
+    expect(m.size()).toBe(1);
   });
 });

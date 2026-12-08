@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, createContext, useContext } from 'react';
-import { dialogs, askConfirm, askText, askForm, notice, initialValues, keyAction, trapIndex } from './dialogCore.js';
+import { dialogs, askConfirm, askText, askForm, notice, initialValues, keyAction, trapIndex, cancelOnPageChange } from './dialogCore.js';
 
 export { askConfirm, askText, askForm, notice };
 
@@ -131,6 +131,7 @@ function DialogView({ dialog, manager }) {
 
 function DialogHost() {
   const current = useSyncExternalStore(dialogs.subscribe, dialogs.current, dialogs.current);
+  useEffect(() => cancelOnPageChange(dialogs, window), []);
   return current ? <DialogView key={current.id} dialog={current} manager={dialogs} /> : null;
 }
 
