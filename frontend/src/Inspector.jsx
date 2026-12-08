@@ -89,6 +89,22 @@ export const ACT = {
 
 const RUN_STRATEGIES = ['Always', 'Manual', 'Halted', 'RerunOnFailure'];
 
+const gib = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+
+/** The configured size, plus what the host holds for the VM. The host figure includes hypervisor overhead and page
+ *  cache and can exceed the size, so it is never shown as a percentage of it: nothing reports guest usage. */
+export function MemoryCard({ ram, metrics, loading }) {
+  const host = Number(metrics?.host_memory_bytes) || 0;
+  return (
+    <div title="Memory the host holds for this machine, including hypervisor overhead and page cache. It is not what the guest is using, which is not reported.">
+      <small>Memory</small>
+      <b>{ram ?? '—'} GiB</b>
+      <small className="spark-note">{host ? `${gib(host)} held on host` : loading ? '…' : 'No host reading'}</small>
+      <small className="spark-note">Guest usage not reported</small>
+    </div>
+  );
+}
+
 const series = (arr, now) => {
   const a = arr.length ? arr : [Number(now) || 0];
   return a.length === 1 ? [a[0], a[0]] : a;
@@ -425,13 +441,13 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
   const [security, setSecurity] = useState(null);
   const [loadingExtra, setLoadingExtra] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [hist, setHist] = useState({ cpu: [], mem: [] });
+  const [hist, setHist] = useState({ cpu: [] });
   const moreRef = useRef(null);
   useEffect(() => (moreOpen ? watchDismiss(document, () => moreRef.current, () => setMoreOpen(false)) : undefined), [moreOpen]);
 
   useEffect(() => {
     setTab('Info');
-    setHist({ cpu: [], mem: [] });
+    setHist({ cpu: [] });
     setEvents([]);
     setMetrics(null);
     setSecurity(null);
@@ -449,7 +465,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
         if (!cancelled) {
           setEvents(Array.isArray(ev) ? ev.slice(0, 12) : []);
           setMetrics(met);
-          if (met) setHist({ cpu: [Number(met.cpu_usage_percent) || 0], mem: [Number(met.memory_usage_percent) || 0] });
+          if (met) setHist({ cpu: [Number(met.cpu_usage_percent) || 0] });
           setSecurity(sec);
         }
       } finally {
@@ -474,10 +490,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
       const m = await api.vmMetrics(rowName, rowNs).catch(() => null);
       if (stop || !m) return;
       setMetrics(m);
-      setHist((h) => ({
-        cpu: [...h.cpu, Number(m.cpu_usage_percent) || 0].slice(-30),
-        mem: [...h.mem, Number(m.memory_usage_percent) || 0].slice(-30),
-      }));
+      setHist((h) => ({ cpu: [...h.cpu, Number(m.cpu_usage_percent) || 0].slice(-30) }));
     };
     const t = setInterval(tick, 10000);
     return () => {
@@ -530,8 +543,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
   const more = acts.slice(4);
 
   const cpuPct = metrics?.cpu_usage_percent;
-  const memPct = metrics?.memory_usage_percent;
-  const hasMetrics = cpuPct != null || memPct != null;
+  const hasMetrics = cpuPct != null;
 
   return (
     <aside className={`insp ${hide ? 'hide' : ''}`}>
@@ -566,17 +578,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
               <small style={{ color: 'var(--ink-3)' }}>{loadingExtra ? 'Loading metrics…' : 'No live metrics'}</small>
             )}
           </div>
-          <div>
-            <small>
-              Memory <span>{memPct != null ? `${Math.round(memPct)}%` : '—'}</span>
-            </small>
-            <b>{row.ram ?? '—'} GiB</b>
-            {hasMetrics ? (
-              <Spark data={series(hist.mem, memPct)} color="var(--green)" />
-            ) : (
-              <small style={{ color: 'var(--ink-3)' }}>{loadingExtra ? '…' : '—'}</small>
-            )}
-          </div>
+          <MemoryCard ram={row.ram} metrics={metrics} loading={loadingExtra} />
         </div>
       )}
       <ITabs names={tabNames} tab={tab} onPick={setTab} />
