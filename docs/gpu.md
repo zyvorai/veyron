@@ -2,12 +2,16 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # GPU virtual machines
 
-Give a VM a whole NVIDIA GPU through PCI passthrough. This works with any NVIDIA card, consumer
-GeForce included, and needs no license: the VM owns the physical device.
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
 
-> **A passthrough GPU VM never live-migrates.** The device state lives on the card. All migration
-> routes return `409` with a list of blockers and suggest a cold move: stop the VM, then start it on
-> another node. `force: true` overrides this, at your own risk.
+Give a VM a whole NVIDIA GPU through PCI passthrough: the VM owns the physical device.
+
+> **Not tested live.** Veyron's part on Kairon is small: it lists GPUs, checks that a node advertises the resource, and
+> puts `deviceClaims` on the Machine. It does **not** create the Kubernetes DRA `ResourceClaim` objects or install a
+> device plugin or DRA driver. Treat this page as preparation notes, not a proven path.
+
+> **A passthrough GPU VM does not live-migrate.** The device state lives on the card. Live migration is refused with a
+> list of blockers; use a cold move (`strategy: "cold"`): stop the VM, then start it on another node.
 
 ## 1. Prepare the host
 
@@ -24,15 +28,13 @@ file hands the card back to the host.
 
 ## 2. Advertise the GPU to the cluster
 
-```bash
-./scripts/cluster/enable-gpu-passthrough.sh <host> <user> --apply
-```
+Install a GPU device plugin or the NVIDIA GPU Operator so that the node's allocatable resources list the GPU
+(`nvidia.com/gpu` by default); `GET /api/v1/gpus` shows the inventory per node. Veyron ships no script for this step,
+although the API's `GPU_RESOURCE_UNAVAILABLE` message still names one (`enable-gpu-passthrough.sh`) that is not in the
+repository.
 
-Afterwards the node's allocatable resources list `nvidia.com/gpu`, and
-`GET /api/v1/platform/capabilities` reports `day2_ops.gpu_passthrough: true` with a `gpus` section.
-`GET /api/v1/gpus` lists the inventory per node (passthrough, MIG, vGPU).
-
-With Kairon, GPUs reach the VM as Kubernetes DRA device claims on the `Machine`.
+For the VM to get the device, create a DRA `ResourceClaim` in its namespace for each GPU, named `<vm>-gpu0`,
+`<vm>-gpu1` and so on, which is what Veyron writes into the Machine's `deviceClaims`.
 
 ## 3. Create a GPU VM
 
@@ -47,7 +49,6 @@ curl -sk -X POST https://<host>:30151/api/v1/vms \
   16 (`400 INVALID_GPU`), and `cpus` on the same request must be 1-256 (`400 INVALID_CPUS`).
 - If no node advertises the resource, the API returns `422 GPU_RESOURCE_UNAVAILABLE` and lists what
   is available. Pass `"force": true` when a node is about to join.
-- For NVIDIA resources Veyron hides KVM from the guest, which avoids driver Error 43.
 
 Inside the guest, install the standard NVIDIA driver and run `nvidia-smi`.
 
@@ -58,14 +59,12 @@ Inside the guest, install the standard NVIDIA driver and run `nvidia-smi`.
 | VM pending with `Insufficient nvidia.com/gpu` | The PCI ids don't match `lspci -nn`, or the card isn't on vfio-pci |
 | `no available resource for device` | Another VM holds the card; one card serves one VM |
 | Host console goes dark after prep | Expected: the host gave its only GPU away. Keep IPMI or SSH access |
-| Migration returns 409 | By design. Use a cold move |
+| Live migration is refused | By design. Use a cold move |
 
 ## Scope and roadmap
 
-Veyron covers GPUs attached to VMs: passthrough, the inventory, the create-time preflight and the
-migration guard. **vGPU (licensed, datacenter cards)** VMs can be requested with `vgpu_profile`,
-but live migration of vGPU VMs stays off unless `VEYRON_VGPU_LIVE_MIGRATION=1` is set after
-verifying that the host stack supports it.
+Veyron covers GPUs attached to VMs: the inventory, the create-time preflight and the migration guard. A `vgpu_profile`
+only changes the resource name that is requested (`nvidia.com/<profile>`); vGPU has no further support here.
 
 The GPU platform roadmap lives in [Gryvia](https://github.com/zyvorai/gryvia): GPU node
 preparation (NVIDIA GPU Operator), GPU-aware job admission with Kueue, tenants, quotas and GPU-hour

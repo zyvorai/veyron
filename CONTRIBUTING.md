@@ -51,7 +51,7 @@ We welcome feature suggestions! Please create an issue with:
    ```
    The build needs a checkout of `zyvorai/zyvor-guestkit` at `./guestkit`, checked out at the commit pinned as `GUESTKIT_REF` in
    `.github/workflows/ci.yml` (GuestKit `main` also builds, but CI tests the pin). CI also runs the console's `npm run lint` and `npm test`, the Go operator's `go vet` and
-   `go test` (`operator/`), `cargo audit`, and a Kind + KubeVirt integration job on `main`.
+   `go test` (`operator/`), `cargo audit`, CLI smoke tests and a Docker build.
 
 5. **Commit your changes**
    ```bash
@@ -232,9 +232,10 @@ async fn test_handler_returns_501() {
 }
 ```
 
-### CI: Kind + KubeVirt Integration Tests
+### CI: CLI smoke tests
 
-Integration tests that require a real Kubernetes cluster run automatically on pushes to `main`. The CI job provisions a Kind cluster with KubeVirt installed, then runs the full test suite. These tests are not triggered on pull request branches to avoid long feedback loops during development.
+The `integration` job in `.github/workflows/ci.yml` runs the built binary's template and profile listings and a
+dry-run VM generation. No CI job runs against a real cluster; tests that need one are the `scripts/*-remote.sh` scripts.
 
 ## 📚 Documentation
 
@@ -249,7 +250,9 @@ Integration tests that require a real Kubernetes cluster run automatically on pu
 
 Update relevant documentation files:
 - `README.md` - Overview and quick start
-- `docs/` - Guides (getting started, architecture, API, deploy, SSO, GPU, Windows, SOC, integrations)
+- `docs/` - Guides. [`docs/reference.md`](docs/reference.md) lists them all. Start each page with the same header
+  and navigation line, and say whether it was tested live. Add known problems to
+  [`docs/troubleshooting.md`](docs/troubleshooting.md)
 - `CHANGELOG.md` - User-visible changes
 
 ## 🔍 Code Review Process

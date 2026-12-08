@@ -2,6 +2,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Serving Veyron through Setura
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live**: this was not part of the [live test](reference.md#what-has-been-tested).
+
 [Setura](https://github.com/zyvorai/zyvor-setura-gateway) is Zyvor's own Gateway API gateway. Veyron can be served at a
 hostname through it. This is **off by default**; the NodePort (`https://<server>:30151/console`) is unchanged and keeps
 working when the gateway is on.

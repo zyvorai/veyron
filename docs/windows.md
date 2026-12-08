@@ -2,21 +2,21 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Windows guests
 
-Veyron runs Windows Server and Windows desktop VMs with the right hardware shape, unattended setup,
-golden images and safe Remote Desktop.
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+Windows Server and desktop VMs: templates, golden images, ISO installs and Remote Desktop.
+
+**Not tested live.** No Windows guest was part of the [live test](reference.md#what-has-been-tested).
 
 ## Templates
 
-The `windows*` templates (`src/templates/mod.rs`) set:
-
-- UEFI firmware, plus TPM on Windows Server 2022 and Windows 11;
-- Hyper-V enlightenments and a Windows-friendly clock;
-- virtio disk and NIC, with the VirtIO driver CD attached and pinned by digest in
-  `scripts/cluster/versions.env`;
-- RNG, a USB tablet and IO threads.
+The `windows`, `windows-2025`, `windows-2022`, `windows-2019` and `windows-11` templates (`src/templates/mod.rs`) set
+sizing and ask for Secure Boot or TPM where the release needs it. A Kairon `Machine` takes only part of the template:
+firmware security, the disks and images, and catalog ISOs. Hyper-V enlightenments, clock, USB tablet and I/O thread
+settings are not passed to Kairon.
 
 Windows templates boot a blank root disk on purpose. The same template serves both an ISO install
-(`iso`) and a VM from a golden image (`image`).
+(`iso`) and a VM from a golden image (`image`). Veyron sets no Windows password.
 
 ## Golden images
 
@@ -43,7 +43,7 @@ curl -sk -X POST -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/j
 curl -sk -X POST -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \
   "https://$HOST:30151/api/v1/vms" \
   -d '{"name":"win01","namespace":"customer-a","template":"windows-2022","disk_size":"150Gi",
-       "image":{"name":"windows-server-2022-v3"},"sysprep_secret":"win01-sysprep"}'
+       "image":{"name":"windows-server-2022-v3"}}'
 ```
 
 Kairon caches each image once per node and gives every VM its own overlay, so VMs never share
@@ -108,18 +108,13 @@ Veyron backs up the root disk, stores it and publishes the `MachineImage`; watch
 `GET /api/v1/image-captures` (or Images → Uploads in the console). See
 [Capture a VM as a golden image](api.md#capture-a-vm-as-a-golden-image).
 
-The console does the same: **Images → New → Upload a file**, then **VMs → New → Boot from →
-Install from ISO**.
+The console does the same: **Images → New → Upload a file**, then **Create a machine → Boot from → Install from ISO**.
 
 ## Unattended setup and domain join
 
-`sysprep_secret` names a Secret with an `autounattend.xml` key, mounted as CD-ROM media because
-Windows Setup only reads answer files from optical drives. A missing key fails the request instead
-of booting into an interactive prompt.
-
-For domain join, put the domain, OU and a least-privilege join account in a Secret. Veyron renders
-it into the unattend `<Identification>` block, never into cloud-init, so the password stays out of
-in-guest logs. See [`examples/windows-domain-join/`](../examples/windows-domain-join).
+**Not supported on Kairon.** `POST /vms` still accepts `sysprep_secret` and `sysprep_config_map`, but neither reaches the
+`Machine`: no answer file is attached and nothing joins a domain, and no error is returned. Put the answer file and the
+join in the image or in your installation media.
 
 ## Remote Desktop
 
@@ -145,6 +140,5 @@ zero-trust gateway or `kubectl port-forward`. Connect with Microsoft Remote Desk
 
 ## Packer pipeline
 
-For fleets, build images in CI with Packer and QEMU, publish the QCOW2 and manage VMs with
-GitOps. An end-to-end
-example is in [`examples/windows-golden-image/`](../examples/windows-golden-image).
+For fleets, build images in CI with Packer and QEMU, publish the QCOW2 as a `MachineImage` and manage VMs with
+GitOps.

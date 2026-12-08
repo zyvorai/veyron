@@ -2,6 +2,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # API
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
 Everything the console does goes through the HTTPS API under `/api/v1`. The OpenAPI document is
 served at `GET /api/openapi.json` (it needs a valid key like any other route).
 
@@ -24,7 +26,8 @@ Notes that matter in practice:
   (`/console`, `/console/*`, and the legacy `/dashboard` redirect), `POST /auth/login`,
   `GET /auth/oidc/config`, `POST /auth/oidc/token`, `GET /platform/guestkit/binary` and the image-store blob download
   (the SHA-256 in its path is the credential).
-- Login needs `VEYRON_JWT_SECRET` and `VEYRON_JWT_ISSUER` (otherwise `503`). Logins are rate limited per client: 30
+- Login needs `VEYRON_JWT_ISSUER` (otherwise `503`); without `VEYRON_JWT_SECRET` a generated key from the Secret
+  `veyron-session-key` signs the tokens. Logins are rate limited per client: 30
   attempts per 5 minutes per client IP and 10 per 5 minutes per IP and username (`429 RATE_LIMITED`); one client's
   flood does not lock out others. The client IP is the TCP peer address (`X-Forwarded-For` is not trusted), so behind
   a reverse proxy all users share the proxy's address and its budget. Passwords are at least 8 characters, stored as
@@ -56,6 +59,9 @@ Three roles, each including the one below it. The rule is by route and method, f
 | `write` | Create, change and delete VMs, snapshots, networks, alerts and the rest; also `GET` on `/vms/:ns/:name/{vnc,serial,tunnel}` (the interactive consoles and the TCP tunnel), `/diagnostics/*` and `/network/capture/*`. Since 0.4.1 a `write` key can no longer approve a `VeyronAction` or change a `VeyronPolicy` (both `admin`), and a `readonly` key can no longer open VNC or serial |
 | `admin` | The routes below, and user management |
 
+Some `GET` routes need `write` because they can expose credentials: `/vms/:ns/:name/{manifest,yaml}` and
+`/gitops/export`.
+
 Admin-only routes:
 
 - `/auth/users*` and `/auth/api-keys*` for every method, including `GET`
@@ -64,7 +70,10 @@ Admin-only routes:
 - any non-read request to a path containing `/restore`
 - non-read methods on `/dr/*`, `/tenants*`, `/platform/*` (except the public GuestKit binary download),
   `/kairon/fleet/*`, `/machine-images*`, `/soc/playbooks/*`
-- `POST /gitops/sync`, `POST /catalog/sync`, `POST /clusters/:id/activate`, `POST /images/publish`
+- `POST /gitops/sync`, `POST /catalog/sync`, `POST /clusters/:id/activate`
+- `POST /health/fix/:id`; non-read methods on `/quotas*`, `/limit-ranges*` and `/backup-schedules*`
+- node maintenance (`/nodes/:name/maintenance*`), `POST /kairon/advice/migrations/apply`, `/vms/:ns/:name/freeze` and
+  `thaw`, and changes to `/vms/:ns/:name/network-policy`
 - `POST /nodes/:name/{cordon,uncordon,reboot}`, `DELETE /storage/orphans`
 - `DELETE /image-store/:name`, `POST /vms/:ns/:name/capture`
 - changes to a VM's network access (`/vms/:ns/:name/egress*`, `/egress/apply`, `/nodes/:name/egress-defaults`)
@@ -127,7 +136,9 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
 | Area | Examples |
 |---|---|
 | VMs | `GET/POST /vms`, `POST /vms/:ns/:name/{start,stop,restart,pause,unpause,migrate}`, `DELETE /vms/:ns/:name` |
-| Compute | `POST /vms/:ns/:name/hotplug`, `PUT /vms/:ns/:name/run-strategy`, `POST /vms/bulk` |
+| Compute | `POST /vms/:ns/:name/clone`, `GET/POST /vms/:ns/:name/resize`, `POST /vms/:ns/:name/hotplug`, `PUT /vms/:ns/:name/run-strategy`, `POST /vms/bulk` |
+| Health | `GET /health`, `GET /health/checks`, `POST /health/fix/:id` |
+| Manifests | `GET /vms/:ns/:name/manifest`, `GET/PUT /vms/:ns/:name/yaml`, `GET /gitops/export?namespace=` |
 | Access | `GET/PUT/DELETE /vms/:ns/:name/expose` (SSH), `/rdp-expose` (RDP). Outbound access is `/vms/:ns/:name/egress`; `PUT .../network/internet` answers 501 |
 | Console | `GET /vms/:ns/:name/vnc`, `/serial` (WebSocket, `write` role, ticket required) |
 | Guests | `GET /vms/:ns/:name/guest/{status,evidence,doctor,fix-plan}`, `/guest-filesystem`, `POST /vms/:ns/:name/guest/patch` |
@@ -140,7 +151,7 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
 | Guest logs | `GET /vms/:ns/:name/logs?tail=` |
 | Fleet | `/nodes`, `/gpus`, `/pods`, `/workloads`, `/capacity/headroom`, `/platform/capabilities` |
 | Operations | `/alerts`, `/events`, `/incidents/timeline`, `/logs`, `/metrics`, `/costs`, `/costs/budgets`, `/recommendations`, `/slo/*`, `/self-healing/*` |
-| Security | `/soc/*` ([soc.md](soc.md)), `/security/{findings,posture}`, `/compliance/*`, `/audit/{trail,stats}` (these two list Kubernetes Events; the API's own mutation audit is in `/soc/events`, filterable and exportable at `/soc/audit`), `/rbac/*`, `/vms/:ns/:name/security` |
+| Security | `/soc/*` ([soc.md](soc.md)), `/security/{findings,posture}`, `/compliance/*`, `/audit/{trail,stats}` (who changed what through Veyron; filter and export at `/soc/audit`), `/rbac/*`, `/vms/:ns/:name/security` |
 | Platform | `/operators`, `/helm/releases`, `/namespaces`, `/quotas`, `/gitops/*`, `/catalog/*`, `/custom-resources`, `/clusters` |
 | Network | `/network/{interfaces,bandwidth,nads}`, `/cilium/*`, `/network-policies`, `/ingress`, per-VM `/vms/:ns/:name/{network/*,egress*}` (see [kairon-ops.md](kairon-ops.md)) |
 | AI | `GET /ai/{status,tools,forecast,investigations}`, `POST /ai/{chat,chat/stream,search,intent/vm}`, `POST /ai/policies/{draft,preview}`, `POST /ai/investigations/run` |

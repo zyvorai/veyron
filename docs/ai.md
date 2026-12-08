@@ -2,6 +2,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Veyron AI
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live**: none of the AI features were part of the [live test](reference.md#what-has-been-tested).
+
 ![Veyron AI: MCP server, proposals, sandboxes, investigations, forecasts and in-cluster models](assets/readme-ai.jpg)
 
 Veyron ships an AI layer that reads the cluster, explains what it sees and proposes changes. It
@@ -14,7 +18,7 @@ your own agents) and to the background investigator.
 | MCP server | `POST /mcp` | No (your agent brings the model) |
 | Console assistant | Cmd+K → Ask, assistant panel | Yes |
 | Proposals (approve / reject) | **AI → Proposals** | No |
-| Agent sandboxes | **AI → Sandboxes**, `/api/v1/sandboxes` | No |
+| Agent sandboxes ([do not start on a default install](#agent-sandboxes)) | **AI → Sandboxes**, `/api/v1/sandboxes` | No |
 | VM from a sentence | New VM sheet → "Describe it" | Optional (rules work without) |
 | Search | Cmd+K → Find | Optional |
 | Incident investigations | **AI → Investigations** | Optional (evidence is gathered without) |
@@ -103,24 +107,26 @@ assistant can use their tools too (GitHub, Grafana, a ticketing system...).
 
 ## Agent sandboxes
 
-Disposable Ubuntu VMs (Python 3 included) where agents run code. Exec and file transfer go over
-the guest agent, so a sandbox works with no network. A warm pool keeps one VM ready so a claim
-takes seconds.
+> **Known issue: sandboxes do not start on a default install.** The default backend and template do not boot
+> together; a fix is in progress. The behaviour below is what the code intends, not something that has been run live.
 
-- Namespace `veyron-sandboxes`, with a deny-all egress NetworkPolicy. `internet: true` on create
-  lifts it for that sandbox.
+Short-lived Ubuntu VMs where agents run code, with a command and file API.
+
+- Namespace `veyron-sandboxes`. What a sandbox may reach is set on its Machine: the `platform` network access preset,
+  or `platform-packages` with `internet: true` (`VEYRON_SANDBOX_EGRESS_PRESET` overrides).
 - Sandbox VMs are left out of `GET /api/v1/vms` (and so the VM list, Mission Control and search)
   unless you list the `veyron-sandboxes` namespace or pass `include_sandboxes=true`.
 - Owners see only their own sandboxes; admins see all. TTL 5–1440 minutes (default 30); the leader
   tick deletes expired sandboxes.
-- Env: `VEYRON_SANDBOX_NAMESPACE`, `VEYRON_SANDBOX_POOL_SIZE` (1), `VEYRON_SANDBOX_MAX_PER_OWNER`
-  (3), `VEYRON_SANDBOX_MAX_TTL_MINUTES` (1440), `VEYRON_SANDBOX_TEMPLATE` (`ubuntu-24.04`),
-  `VEYRON_SANDBOX_MEMORY` (`1Gi`), `VEYRON_SANDBOX_WAIT_SECS` (240).
-- On Kairon (the default engine), sandboxes are Firecracker machines
-  (`VEYRON_SANDBOX_KAIRON_BACKEND`), forked from `VEYRON_SANDBOX_KAIRON_PARENT` when set. A
-  Firecracker create needs a guest kernel on the node (`firecracker_kernel` in FluxVM) and a
-  whole-disk root filesystem: the default `containerdisks` templates are partitioned cloud images
-  and do not boot that way. Use a fork parent, a FluxVM template, or backend `qemu`.
+- Env: `VEYRON_SANDBOX_NAMESPACE`, `VEYRON_SANDBOX_MAX_PER_OWNER` (3), `VEYRON_SANDBOX_MAX_TTL_MINUTES` (1440),
+  `VEYRON_SANDBOX_TEMPLATE` (`ubuntu-24.04`), `VEYRON_SANDBOX_MEMORY` (`1Gi`), `VEYRON_SANDBOX_WAIT_SECS` (240),
+  `VEYRON_SANDBOX_KAIRON_BACKEND` (`firecracker`; also `flux-vm`, `qemu`, `cloud-hypervisor`).
+- Sandboxes are Firecracker machines by default, forked from `VEYRON_SANDBOX_KAIRON_PARENT` when set, or claimed from
+  the `VEYRON_SANDBOX_KAIRON_POOL` MachinePool ([fork.md](fork.md#agent-lab-sandboxes)).
+- A Firecracker create needs a guest kernel on the node (`firecracker_kernel` in FluxVM) and a whole-disk root
+  filesystem: the default `containerdisks` templates are partitioned cloud images and do not boot that way. Use a fork
+  parent, a FluxVM template, or backend `qemu` (none of these was tested live).
+- A sandbox that Kairon cannot start reads `failed` with Kairon's `message`; the create gives up after 20 s of errors.
 
 ## Forking a VM
 
@@ -147,10 +153,10 @@ was in use.
 
 ## Custom cloud-init on Linux templates
 
-Linux templates already carry cloud-init that installs GuestKit. Cloud-init sent with
-`POST /api/v1/vms` is now **merged** into it instead of replacing it: `packages`, `write_files`,
-`runcmd`, `bootcmd`, `ssh_authorized_keys`, `users` and `mounts` are appended, other keys take your
-value, and a `#!` script runs once as an extra `runcmd`. GuestKit keeps working.
+Linux templates already carry cloud-init that installs GuestKit. Cloud-init sent with `POST /api/v1/vms` is merged
+into it. A Kairon `Machine` then carries only `hostname`, a user name, `ssh_authorized_keys`, `packages`, `runcmd`
+and `write_files` (a `#!` script becomes a file that runs once). Other keys, including `bootcmd`, `mounts` and any
+password, do not reach the guest.
 
 ## Testing
 

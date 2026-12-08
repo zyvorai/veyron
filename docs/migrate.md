@@ -2,6 +2,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Migrate VMs from VMware, Hyper-V and Azure
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live**: this was not part of the [live test](reference.md#what-has-been-tested).
+
 Existing VMs move to Kairon in two steps: [h2kvm](https://github.com/zyvorai/h2kvm) fixes and
 converts the guest offline, then Veyron boots the disk as a Kairon `Machine`. No PVC upload is involved.
 
@@ -253,5 +257,5 @@ equivalent JSON plan (`{"data": {"vms": [...]}}`) without creating anything.
 - **Windows RDP.** `POST /vms/:ns/:name/guest-agent/enable-rdp` works once the QEMU guest agent is
   running in the guest; see [windows.md](windows.md).
 
-Verified end to end on 2026-10-07: h2kvm served a 490 MB qcow2, Veyron created the Machine, and
-Kairon downloaded, verified and booted it to `Running` in about 30 seconds.
+An earlier build was reported working end to end on 2026-10-07 (h2kvm served a 490 MB qcow2, Veyron created the
+Machine, Kairon booted it). It was not part of the [latest live test](reference.md#what-has-been-tested).

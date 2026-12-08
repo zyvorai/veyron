@@ -1,4 +1,11 @@
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Fork Lab: live-fork a running VM
+
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live.** Forking needs the FluxVM `flux-vm` backend ([Limits](#limits)); machines created from the
+standard templates may not be forkable.
 
 Kairon + FluxVM can turn one **Running** VM into N live copies. The parent is
 paused for a few milliseconds while FluxVM snapshots it; each child restores
@@ -46,7 +53,9 @@ when the test VM is forkable, fork → list → delete; otherwise it records the
 
 ## Agent Lab (sandboxes)
 
-The same primitive powers agent sandboxes on the Kairon backend (`docs/ai.md`):
+> Agent sandboxes [do not start on a default install](troubleshooting.md#known-issues) today.
+
+The same primitive powers agent sandboxes ([ai.md](ai.md#agent-sandboxes)):
 
 | Route | Purpose |
 |---|---|

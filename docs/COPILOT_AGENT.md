@@ -1,4 +1,10 @@
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Copilot agent: search, plan, approve, execute
+
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live**: this was not part of the [live test](reference.md#what-has-been-tested).
 
 The console's one-stop assistant. Operators search every resource, ask questions, and have the agent
 draft VM/node operations that they approve explicitly. Requires `VEYRON_AI_MODE=agent` and an
@@ -13,7 +19,7 @@ message goes to the Copilot agent (`/experience/copilot/chat`) instead of the st
 agent. Its answer and evidence are shown, and any drafted plans appear as approval cards
 (`CopilotPlanCard.jsx`): steps with blocked reasons, destructive steps needing typed VM names,
 Approve & run / Cancel, and per-step results. The default mode (streaming `/ai` agent with its own
-proposals, see `docs/ai.md`) is unchanged.
+proposals, see [ai.md](ai.md)) is unchanged.
 
 ## Safety model
 

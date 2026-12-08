@@ -2,6 +2,12 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Network at kernel speed: eBPF on every VM
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live.** The TAP-level edge described here applies to guests with a host network interface (bridged `tap` or
+`macvtap`). Guests on user-mode networking, the default for the built-in templates, are governed by
+[network access](kairon-ops.md#network-access-per-vm-egress) instead.
+
 ![Network at kernel speed](assets/readme-ebpf.jpg)
 
 Traditional VM platforms push guest traffic through bridges, veth pairs and long iptables chains. They

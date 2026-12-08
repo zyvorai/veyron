@@ -1,6 +1,14 @@
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Kairon / FluxVM operations
 
-Kairon routes. Every route lives under `/api/v1`; roles follow `src/api/auth_context.rs`
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+The reference for what Veyron does through Kairon and FluxVM; day-to-day tasks are in
+[operations.md](operations.md). Of this page, only checkpoint save and the Network access page were
+[tested live](reference.md#what-has-been-tested).
+
+Every route lives under `/api/v1`; roles follow `src/api/auth_context.rs`
 (GET = read-only unless noted).
 
 ## Through the kairon-node relay
@@ -128,8 +136,7 @@ It installs an `iptables`/`ip6tables` chain `KAIRON_RELAY` that accepts loopback
 address (Veyron's pod reaches the relay at `https://{node_ip}:PORT`) and the `--allow` ranges, drops
 the rest, and a oneshot `kairon-relay-firewall.service` that restores it at boot. Verify from
 outside the cluster (`nc -z NODE PORT` should time out) and through Veyron
-(`GET /api/v1/nodes/NODE/runtime/memory` should still return 200). Applied on the 175 test node on
-2026-10-21; a node whose relay port was found open to the internet should also rotate
+(`GET /api/v1/nodes/NODE/runtime/memory` should still return 200). A node whose relay port was found open to the internet should also rotate
 `KAIRON_NODE_CONSOLE_TOKEN`.
 
 ## Drills

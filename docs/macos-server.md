@@ -2,6 +2,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Veyron, Kairon and FluxVM on one Mac
 
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
 Run the whole stack on a single Apple Silicon Mac: [FluxVM](https://github.com/zyvorai/zyvor-fluxvm) runs the VMs
 (Virtualization.framework), [Kairon](https://github.com/zyvorai/zyvor-kairon) turns Kubernetes `Machine`s into FluxVM
 calls, and Veyron is the console and API on top. Each piece runs as a launchd **LaunchAgent** of the logged-in user, not a
@@ -10,7 +12,7 @@ LaunchDaemon: FluxVM restores saved VM state only in an unlocked login session.
 > **Status.** Each piece has its own installer and offline test. The full chain below has **not** been run end to end
 > on a Mac. Treat the steps as the intended recipe, and report what differs.
 
-`veyron-darwin-arm64` is a release binary and the console is embedded. [macos-app.md](macos-app.md) is the native
+`veyron-darwin-arm64` is a [release binary](deploy.md#release-binaries) and the console is embedded. [macos-app.md](macos-app.md) is the native
 *client* window; this page is about running the *server* on a Mac.
 
 ## How the pieces connect
