@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A new sandbox's **Expires in** column showed `0s`; it now shows the time left.
+- After an upgrade, a console tab that was already open showed a blank page on pages not yet loaded. It now reloads
+  itself once.
 - Security results are no longer made up. Without a working scanner, `security-scan` and `security-assess` reported
   invented findings (such as an OpenSSL CVE) and a score; they now fail with the reason. With `VEYRON_TRIVY_URL` set,
   the CLI and `GET /api/v1/security/findings` panicked instead of scanning. A reply without a `vulnerabilities` list,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { McpServersBox } from './McpServersBox.jsx';
 import { Copy, Plus, Trash2, Play, Sparkles, Shield, TerminalSquare, Cpu, Search, GitBranch, Undo2 } from 'lucide-react';
-import { api, relTime } from './api.js';
+import { api, relTime, timeUntil } from './api.js';
 import { askConfirm } from './Dialogs.jsx';
 import { confirmDestroy, deletePrompt } from './destructive.js';
 import { Shell, Specs, Band, Note, DataTable, useSources, run, titleCase } from './insights.jsx';
@@ -596,7 +596,7 @@ export function SandboxesPage({ user, showToast }) {
     owner: x.owner,
     backend: BACKEND_LABEL[x.backend] || x.backend,
     vm: x.vm ? `${x.namespace}/${x.vm}` : '—',
-    expires: x.expires_at ? relTime(x.expires_at).replace(' ago', '') : '—',
+    expires: x.expires_at ? timeUntil(x.expires_at) : '—',
     act: (
       <span className="vt-acts">
         <button type="button" className="btn sm secondary" onClick={() => setSel(x.id)}>
