@@ -582,6 +582,9 @@ mod kairon {
             let state = if start { POWER_RUNNING } else { POWER_STOPPED };
             m.spec.power_state = Some(state.to_string());
         }
+        // A clone consumes tenant quota like any other create.
+        m.metadata.namespace = Some(ns.to_string());
+        crate::api::tenant_admission::reserve_machine(c, &m).await?;
         api(c, Some(ns))
             .create(&PostParams::default(), &m)
             .await

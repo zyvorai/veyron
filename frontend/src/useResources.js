@@ -145,11 +145,12 @@ const LOADERS = {
     ]);
     // Projects without a quota still get a row, so one can be created from the Inspector.
     const mapped = rows.map(mapQuota);
-    const have = new Set(mapped.map((r) => r.ns));
+    // A MachineQuota is not edited here, so it does not stop a ResourceQuota being created.
+    const have = new Set(mapped.filter((r) => r.source !== 'MachineQuota').map((r) => r.ns));
     const bare = (extra?.rows || [])
       .map((e) => e.name)
       .filter((n) => n && !have.has(n) && !n.startsWith('kube-'))
-      .map((n) => ({ id: `${n}/-`, name: '(no quota)', ns: n, cpu: '—', memory: '—', vms: '—', hard: {}, used: {}, tenant: false, noQuota: true }));
+      .map((n) => ({ id: `${n}/-`, name: '(no quota)', ns: n, cpu: '—', memory: '—', vms: '—', source: '—', enforcement: '—', hard: {}, used: {}, tenant: false, noQuota: true }));
     return { rows: [...mapped, ...bare], extra };
   },
   crds: async () => {

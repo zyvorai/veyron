@@ -2758,7 +2758,13 @@ mod tests {
             let svc = tower::service_fn(move |req: Request<::kube::client::Body>| {
                 let seen = seen.clone();
                 async move {
-                    let machine = if req.method() == Method::GET {
+                    let machine = if req.uri().path() == "/api/v1/namespaces/prod" {
+                        // Not a tenant, so the clone's quota check ends here.
+                        serde_json::to_vec(&serde_json::json!({
+                            "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "prod"}
+                        }))
+                        .unwrap()
+                    } else if req.method() == Method::GET {
                         let mut m = pvc_machine();
                         m["spec"] = serde_json::json!({
                             "image": {}, "resources": {"cpu": "2", "memory": "4Gi"},

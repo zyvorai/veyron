@@ -175,8 +175,29 @@ fn fits(total: &Capacity, count: u64, limits: &Capacity, max_vms: u64) -> bool {
 }
 
 pub async fn reserve(client: &KubeClient, config: &VMConfig) -> Result<()> {
+    reserve_sized(client, &config.namespace, &config.name, || {
+        config_size(config)
+    })
+    .await
+}
+
+/// The same check for a Machine that is about to be created as it is, such as a clone.
+pub async fn reserve_machine(client: &KubeClient, machine: &crate::kairon::Machine) -> Result<()> {
+    reserve_sized(client, machine.namespace(), machine.name(), || {
+        object_size(&serde_json::to_value(machine)?, true)
+    })
+    .await
+}
+
+/// `size` is only called for tenant namespaces, so unsized creates elsewhere are unaffected.
+async fn reserve_sized(
+    client: &KubeClient,
+    namespace: &str,
+    vm_name: &str,
+    size: impl FnOnce() -> Result<Capacity>,
+) -> Result<()> {
     let ns = Api::<Namespace>::all(client.client())
-        .get(&config.namespace)
+        .get(namespace)
         .await?;
     if !ns
         .metadata
@@ -198,7 +219,7 @@ pub async fn reserve(client: &KubeClient, config: &VMConfig) -> Result<()> {
             "managed namespace backend label is missing or mismatched; inspect inventory before adopting"
         );
     }
-    let quota = Api::<ResourceQuota>::namespaced(client.client(), &config.namespace)
+    let quota = Api::<ResourceQuota>::namespaced(client.client(), namespace)
         .get("tenant-quota")
         .await?;
     let hard = quota
@@ -222,14 +243,14 @@ pub async fn reserve(client: &KubeClient, config: &VMConfig) -> Result<()> {
     };
     let count_key = "count/machines.kairon.zyvor.dev";
     let max_vms = get(count_key, false)?;
-    let request = config_size(config)?;
-    let api = Api::<ConfigMap>::namespaced(client.client(), &config.namespace);
+    let request = size()?;
+    let api = Api::<ConfigMap>::namespaced(client.client(), namespace);
     for _ in 0..10 {
         let existing = api.get_opt(LEDGER).await?;
         let mut cm = existing.clone().unwrap_or_else(|| ConfigMap {
             metadata: kube::api::ObjectMeta {
                 name: Some(LEDGER.into()),
-                namespace: Some(config.namespace.clone()),
+                namespace: Some(namespace.to_string()),
                 labels: Some(BTreeMap::from([(
                     "veyron.io/type".into(),
                     "tenant-admission".into(),
@@ -244,7 +265,7 @@ pub async fn reserve(client: &KubeClient, config: &VMConfig) -> Result<()> {
             None => bail!("tenant admission ledger corrupt"),
         };
         let mut inventory = BTreeMap::new();
-        for vm in Api::<crate::kairon::Machine>::namespaced(client.client(), &config.namespace)
+        for vm in Api::<crate::kairon::Machine>::namespaced(client.client(), namespace)
             .list(&ListParams::default())
             .await?
             .items
@@ -259,7 +280,7 @@ pub async fn reserve(client: &KubeClient, config: &VMConfig) -> Result<()> {
         ledger
             .pending
             .retain(|name, _| !inventory.contains_key(name));
-        if inventory.contains_key(&config.name) || ledger.pending.contains_key(&config.name) {
+        if inventory.contains_key(vm_name) || ledger.pending.contains_key(vm_name) {
             bail!("VM already exists or a pending create requires review");
         }
         let mut total = request.clone();
@@ -274,7 +295,7 @@ pub async fn reserve(client: &KubeClient, config: &VMConfig) -> Result<()> {
         ) {
             bail!("tenant VM/CPU/memory/GPU quota exceeded");
         }
-        ledger.pending.insert(config.name.clone(), request.clone());
+        ledger.pending.insert(vm_name.to_string(), request.clone());
         cm.data
             .get_or_insert_with(BTreeMap::new)
             .insert("ledger.json".into(), serde_json::to_string(&ledger)?);

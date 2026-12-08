@@ -528,7 +528,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
   const isVm = res.kind === 'VirtualMachine';
   const isQuota = res.kind === 'Quota';
   const tabNames = isQuota
-    ? ['Info', ...(normRole(role) === 'admin' ? ['Quota', 'Limits'] : [])]
+    ? ['Info', ...(normRole(role) === 'admin' && row.source !== 'MachineQuota' ? ['Quota', 'Limits'] : [])]
     : isVm ? ['Info', 'Events', 'Guest', 'Network', 'Protection', ...(canMutate(role) ? ['YAML', 'Ops'] : [])] : ['Info', 'Events'];
   const acts = resolveActs(res, row).filter((a) => canAct(role, a));
   const vmAct = isVm ? vmActions(row.baseStatus || row.status, { deleting: row.deleting, pending: row.powerOp }) : null;
