@@ -3,7 +3,7 @@ import { accessCloudInit, sshForwardHint } from './access.js';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { sizeFields } from './instanceTypes.js';
 import {
-  Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
+  Trash2, X, Info, RefreshCw, Download, Activity, Sparkles, ChevronRight,
 } from 'lucide-react';
 import {
   api, getToken, clearSession, getAuthUser, UNAUTHORIZED_EVENT, unwrap, mapNode,
@@ -68,7 +68,7 @@ import { SnapshotBanner, ScheduleNote } from './SnapshotBanner.jsx';
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { attentionItems, warnCount } from './attention.js';
-import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash } from './routes.js';
+import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupTargetError } from './backups.js';
@@ -417,13 +417,18 @@ export default function App() {
   const go = useCallback(
     (p, id) => {
       back.current.push(page);
-      setVmRoute(null);
+      // A machine is opened on its own page; every other resource is selected in its list.
+      const vm = p === 'vms' && id != null
+        ? vmRouteFor(id, vmsRef.current?.rows?.find((r) => r.id === id)?.status)
+        : null;
+      setVmRoute(vm);
       setPage(p);
       setSelected(id != null ? new Set([id]) : new Set());
       setFocus(id ?? null);
       setQInput('');
       setQ('');
-      if (id != null) setTimeout(() => setShowInsp(true), 0);
+      if (vm) setShowInsp(false);
+      else if (id != null) setTimeout(() => setShowInsp(true), 0);
     },
     [page],
   );
@@ -1483,6 +1488,17 @@ export default function App() {
                 </button>
               );
             })}
+          {page === 'vms' && focus != null && (
+            <button
+              onClick={() => {
+                setMenu(null);
+                go('vms', focus);
+              }}
+            >
+              <ChevronRight size={14} />
+              Open
+            </button>
+          )}
           <button
             onClick={() => {
               setMenu(null);

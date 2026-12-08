@@ -21,6 +21,16 @@ export function vmHash(ns, name, tab = 'Info') {
   return tab === 'Info' ? base : `${base}/${tab.toLowerCase()}`;
 }
 
+/** Statuses whose reason is in the machine's events, so opening one lands there. */
+const TROUBLE = new Set(['Failed', 'Degraded', 'Error', 'Provisioning', 'Pending']);
+
+/** Where "Open" on a machine goes: its own page, on Events when something is wrong with it. */
+export function vmRouteFor(id, status) {
+  const [ns, name] = String(id).split('/');
+  if (!ns || !name) return null;
+  return { ns, name, tab: TROUBLE.has(status) ? 'Events' : 'Info' };
+}
+
 export const sameVmRoute = (a, b) => !!a && !!b && a.ns === b.ns && a.name === b.name && a.tab === b.tab;
 
 /** The page id in a hash that names no page (the console shows Overview then), else ''. */

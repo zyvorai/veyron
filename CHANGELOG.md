@@ -16,6 +16,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Open on a machine goes to its page.** From Overview, the bell, search and the topology diagram a machine now
+  opens on its own page, on the Events tab when it is failed, degraded or still provisioning. The right-click menu
+  on the machine list gained Open.
+
+### Changed
+
 - **VM usage comes from Kairon, and only what Kairon measures (API and CLI behaviour change).** The collector looked
   for KubeVirt launcher pods and read 0% on every Machine. It now reads `status.resourceUsage`: CPU averaged since the
   VM started, host memory and disk byte totals. Guest memory %, disk and network rates, IOPS, latency, p50/p95/p99,
