@@ -8,10 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- **Fork** on a sandbox whose backend is not FluxVM (for example QEMU) reported success and left copies that could
-  never start. The button is now disabled with the reason, and the API refuses the request.
-- The sandbox list only changed on a manual refresh, so it kept showing failed copies as starting and deleted
-  sandboxes as present. It now refreshes every 5 seconds.
+
 - A new sandbox's **Expires in** column showed `0s`; it now shows the time left.
 - After an upgrade, a console tab that was already open showed a blank page on pages not yet loaded. It now reloads
   itself once.

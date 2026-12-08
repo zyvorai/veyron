@@ -266,6 +266,17 @@ impl KubeClient {
             .collect())
     }
 
+    /// Machines in `scope` (one namespace or `"all"`). Unlike `list_vms_for_scope`, a failed
+    /// list is an error, for callers that must not read it as "there are none".
+    pub async fn list_machines_strict(&self, scope: &str) -> Result<Vec<crate::kairon::Machine>> {
+        let api: Api<crate::kairon::Machine> = if scope == "all" {
+            Api::all(self.client.clone())
+        } else {
+            Api::namespaced(self.client.clone(), scope)
+        };
+        Ok(api.list(&ListParams::default()).await?.items)
+    }
+
     /// `(namespace, pvc name) -> Machine name` for PVCs referenced by Machines in `scope`.
     pub async fn pvc_machine_index(
         &self,

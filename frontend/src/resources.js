@@ -712,7 +712,7 @@ export const NAV = [
       ['schedules', null, 'Recurring VM snapshots on a cron.'],
       ['backups', null, 'Copies of a machine’s disks, now or on a schedule.'],
       ['storagehealth', 'Storage health', 'Usage per volume and per pool.'],
-      ['orphans', null, 'Bound claims no VM references, and reclaim.'],
+      ['orphans', null, 'Bound claims that no machine or pod uses, and reclaim.'],
       ['atlas', null, 'Ceph snapshots and S3 backups via Atlas.'],
       ['dr', 'DR & Velero', 'Velero backups and restores of cluster objects.'],
       ['networks', null, 'Secondary networks and CIDRs.'],

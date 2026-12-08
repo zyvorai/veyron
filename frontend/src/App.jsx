@@ -1018,7 +1018,7 @@ export default function App() {
               title: `Reclaim ${names.length} volume(s)?`,
               message:
                 `Dry run: reclaiming ${ns} would permanently delete ${names.length} volume(s):\n\n${names.join('\n')}\n\n` +
-                'These claims are not referenced by any VM, but a pod may still mount them. Delete them?',
+                'No machine references these claims and no pod mounts them. A stopped workload may still need them. Delete them?',
               confirmLabel: 'Delete',
             },
             (d) => d.reclaimOrphans({ namespace: ns }),
