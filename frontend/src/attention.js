@@ -27,7 +27,10 @@ export function isStarting(row) {
   return m != null && m < STARTING_GRACE_MIN;
 }
 
-export const needsLook = (row) => WARN.has(row?.status) && !isStarting(row);
+/** The machine shows Running but FluxVM can no longer control it. */
+export const lostControl = (row) => /control socket is missing/i.test(row?.message || '');
+
+export const needsLook = (row) => (WARN.has(row?.status) && !isStarting(row)) || lostControl(row);
 
 export const warnCount = (rows) => (rows || []).filter(needsLook).length;
 
@@ -44,7 +47,7 @@ export function attentionItems(data) {
     (data?.[page]?.rows || []).filter(needsLook).map((row) => ({
       page,
       id: row.id,
-      title: `${kind} ${row.name} is ${row.status}`,
+      title: lostControl(row) ? `${kind} ${row.name} cannot be controlled: power-cycle it` : `${kind} ${row.name} is ${row.status}`,
       detail: [row.ns, row.reason].filter(Boolean).join(' · '),
     })),
   );

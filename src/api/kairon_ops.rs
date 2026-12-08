@@ -210,8 +210,75 @@ pub fn merge_checkpoints(
     out
 }
 
-/// Snapshots in `scope_ns` (`"all"` for every namespace), optionally for one VM. For one VM
-/// the live FluxVM tag list is consulted when the kairon-node relay offers it.
+/// How long one node may take to list its checkpoint tags before it is skipped.
+const LIVE_LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The checkpoint tags FluxVM holds for each Running or Paused Machine. A Machine whose node
+/// cannot be asked in time is left out, so its recorded checkpoints stay as they are.
+async fn live_checkpoints(
+    c: &KubeClient,
+    ns: Option<&str>,
+    vm: Option<&str>,
+) -> Vec<(Machine, Vec<VmCheckpoint>)> {
+    let api: Api<Machine> = match ns {
+        Some(ns) => Api::namespaced(c.client(), ns),
+        None => Api::all(c.client()),
+    };
+    let machines = match api.list(&ListParams::default()).await {
+        Ok(l) => l.items,
+        Err(_) => return Vec::new(),
+    };
+    let mut waiting = machines
+        .into_iter()
+        .filter(|m| vm.is_none_or(|v| m.name() == v))
+        .filter(|m| matches!(m.phase(), "Running" | "Paused"));
+    let mut running = tokio::task::JoinSet::new();
+    let mut out = Vec::new();
+    loop {
+        while running.len() < 8
+            && let Some(m) = waiting.next()
+        {
+            let client = c.client();
+            running.spawn(async move {
+                let live = tokio::time::timeout(LIVE_LIST_TIMEOUT, async {
+                    RelayTarget::for_machine(&client, &m)
+                        .await?
+                        .vm_snapshots()
+                        .await
+                })
+                .await;
+                match live {
+                    Ok(Ok(tags)) => Some((m, tags)),
+                    _ => None,
+                }
+            });
+        }
+        match running.join_next().await {
+            Some(done) => out.extend(done.ok().flatten()),
+            None => return out,
+        }
+    }
+}
+
+/// A checkpoint taken outside Veyron has no record here: find the one Machine holding the tag.
+async fn untracked_checkpoint(c: &KubeClient, ns: &str, tag: &str) -> Result<Option<Machine>> {
+    let mut holders: Vec<Machine> = live_checkpoints(c, Some(ns), None)
+        .await
+        .into_iter()
+        .filter(|(_, tags)| tags.iter().any(|t| t.tag == tag))
+        .map(|(m, _)| m)
+        .collect();
+    if holders.len() > 1 {
+        bail!(
+            "more than one Machine has a checkpoint named '{tag}'; use kaironctl for it (conflict)"
+        );
+    }
+    Ok(holders.pop())
+}
+
+/// Snapshots in `scope_ns` (`"all"` for every namespace), optionally for one VM. The live
+/// FluxVM tag lists are consulted when the kairon-node relay offers them, so checkpoints taken
+/// outside Veyron are listed too.
 pub async fn list_snapshots(
     c: &KubeClient,
     scope_ns: &str,
@@ -232,15 +299,12 @@ pub async fn list_snapshots(
         .iter()
         .filter_map(checkpoint_record)
         .collect();
-    if let (Some(vm), Some(ns)) = (vm, ns)
-        && let Ok(m) = Api::<Machine>::namespaced(c.client(), ns).get(vm).await
-        && matches!(m.phase(), "Running" | "Paused")
-        && let Ok(target) = RelayTarget::for_machine(&c.client(), &m).await
-        && let Ok(live) = target.vm_snapshots().await
-    {
-        let (mine, others): (Vec<_>, Vec<_>) = ckpts.into_iter().partition(|r| r.vm_name == vm);
+    for (m, live) in live_checkpoints(c, ns, vm).await {
+        let (mine, others): (Vec<_>, Vec<_>) = ckpts
+            .into_iter()
+            .partition(|r| r.vm_name == m.name() && r.namespace == m.namespace());
         ckpts = others;
-        ckpts.extend(merge_checkpoints(mine, &live, ns, vm));
+        ckpts.extend(merge_checkpoints(mine, &live, m.namespace(), m.name()));
     }
     out.extend(ckpts);
     if let Some(vm) = vm {
@@ -415,6 +479,19 @@ pub async fn delete_snapshot(c: &KubeClient, ns: &str, name: &str) -> Result<Opt
             .await?;
         return Ok(note);
     }
+    if snapshots(c, Some(ns))
+        .get_opt(name)
+        .await
+        .is_ok_and(|s| s.is_none())
+        && let Some(m) = untracked_checkpoint(c, ns, name).await?
+    {
+        RelayTarget::for_machine(&c.client(), &m)
+            .await?
+            .vm_snapshot_delete(name)
+            .await
+            .with_context(|| format!("deleting checkpoint '{name}' on the node"))?;
+        return Ok(None);
+    }
     snapshots(c, Some(ns))
         .delete(name, &DeleteParams::default())
         .await?;
@@ -490,13 +567,25 @@ pub async fn restore_snapshot(
     start: bool,
 ) -> Result<serde_json::Value> {
     let machines = Api::<Machine>::namespaced(c.client(), ns);
-    if let Some(cm) = configmaps(c, Some(ns))
+    let recorded = configmaps(c, Some(ns))
         .get_opt(&format!("{CHECKPOINT_PREFIX}{name}"))
-        .await?
-    {
-        let rec =
-            checkpoint_record(&cm).ok_or_else(|| anyhow!("checkpoint record is malformed"))?;
-        let m = machines.get(&rec.vm_name).await?;
+        .await?;
+    let checkpoint_of = match &recorded {
+        Some(cm) => {
+            let rec =
+                checkpoint_record(cm).ok_or_else(|| anyhow!("checkpoint record is malformed"))?;
+            Some(machines.get(&rec.vm_name).await?)
+        }
+        None if snapshots(c, Some(ns))
+            .get_opt(name)
+            .await
+            .is_ok_and(|s| s.is_none()) =>
+        {
+            untracked_checkpoint(c, ns, name).await?
+        }
+        None => None,
+    };
+    if let Some(m) = checkpoint_of {
         let facts =
             crate::api::handlers::snapshot_capabilities::machine_facts_for(&c.client(), &m).await;
         if facts.backend.contains("firecracker") {
@@ -512,10 +601,10 @@ pub async fn restore_snapshot(
             .await?;
         return Ok(serde_json::json!({
             "name": name,
-            "vm_name": rec.vm_name,
+            "vm_name": m.name(),
             "kind": KIND_VM_STATE,
             "in_place": true,
-            "message": format!("VM '{}' restarted from checkpoint '{name}'", rec.vm_name),
+            "message": format!("VM '{}' restarted from checkpoint '{name}'", m.name()),
         }));
     }
 

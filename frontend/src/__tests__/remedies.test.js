@@ -1,7 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 import { diagnose, errorRemedy, guestRemedy, remedyFor, splitByRole } from '../remedies.js';
 import { runRemedy, POWER_CYCLE_TEXT, addS3Credentials } from '../remedyRun.js';
-import { deletePlan } from '../destructive.js';
+import { deletePlan, powerPrompt } from '../destructive.js';
+import { attentionItems } from '../attention.js';
+import { overviewProblems } from '../overview.js';
+import { ActionBar, eventText } from '../Inspector.jsx';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { mapMigration, mapVm } from '../api.js';
 
 const NOPVC = 'machine has no PVC-backed spec.volumes to snapshot';
@@ -66,6 +71,33 @@ describe('machine remedies', () => {
   it('carries the server message through the mappers', () => {
     expect(mapVm({ name: 'a', status: 'Error', message: 'boom' }, 0).message).toBe('boom');
     expect(mapMigration({ id: 'm', status: 'Failed', message: 'no node' }, 0).reason).toBe('no node');
+  });
+});
+
+describe('a running machine FluxVM cannot control', () => {
+  const row = { id: 'default/web', ns: 'default', name: 'web', status: 'Running', message: QMP };
+
+  it('is on Overview with a power cycle, once, and behind the bell', () => {
+    const items = overviewProblems({ vms: { rows: [row] } });
+    expect(items).toHaveLength(1);
+    expect(items[0].fix).toMatchObject({ action: 'power-cycle', ns: 'default' });
+    expect(attentionItems({ vms: { rows: [row] } })[0].title).toMatch(/power-cycle/);
+  });
+
+  it('warns that Stop and Restart give the guest no clean shutdown', () => {
+    expect(powerPrompt('restart', [row]).message).toMatch(/without a clean shutdown/);
+    expect(powerPrompt('restart', [{ name: 'ok' }]).message).not.toMatch(/clean shutdown/);
+  });
+
+  it('turns Pause off, with the reason, and leaves Restart on', () => {
+    const html = renderToStaticMarkup(createElement(ActionBar, { res: { kind: 'VirtualMachine', acts: ['pause', 'restart'] }, row, role: 'admin', shown: 4 }));
+    expect(html).toMatch(/disabled=""[^>]*title="FluxVM cannot control[^>]*>(?:(?!<button).)*Pause/);
+    expect(html).not.toMatch(/disabled=""[^>]*>(?:(?!<button).)*Restart/);
+  });
+
+  it('dates its events', () => {
+    expect(eventText({ message: 'x', timestamp: '2026-01-02T03:04:05Z' })).toMatch(/^2026-01-02 03:04:05 UTC \(.*\) · x$/);
+    expect(eventText({ message: 'x', timestamp: '' })).toBe('x');
   });
 });
 

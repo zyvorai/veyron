@@ -21,6 +21,10 @@ All notable changes to this project are documented here. The format follows
 - Resolving an alert now hides it until it fires again (it was recorded and ignored), and reports a failure to save.
 - Cancelling a finished migration answers 409 instead of claiming a cancellation was requested.
 - A paused snapshot schedule can be resumed from the console.
+- The Snapshots page lists checkpoints taken outside Veyron, and they can be restored and deleted.
+- Warning events about deleted Machines are no longer alerts; the incidents "critical" count skips resolved ones.
+- The VM Events tab shows when each event happened, and a greyed-out Restore says why.
+- A running machine whose FluxVM control socket is gone is flagged when Kairon reports it on the Machine.
 
 - **Scheduled backups.** The Backups page and `/api/v1/backup-schedules` create, list and delete Kairon
   `MachineBackupPolicy` schedules (incremental and full copies to S3; experimental in Kairon). A schedule is refused

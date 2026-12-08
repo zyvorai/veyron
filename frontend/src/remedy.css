@@ -9,6 +9,7 @@
 .rem-role { display: block; margin-top: 8px; color: var(--ink-3); }
 .rem p.rem-err { color: var(--red); }
 .rem p.rem-ok { color: var(--green); }
+.insp-why { flex-basis: 100%; color: var(--ink-3); }
 .rem-steps { margin-top: 10px; }
 .page-pad { padding: 0 38px 12px; }
 .rem-steps summary { cursor: pointer; }

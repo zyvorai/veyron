@@ -3,6 +3,7 @@
 
 import { destructiveApi } from './api.js';
 import { askConfirm } from './dialogCore.js';
+import { lostControl } from './attention.js';
 
 /**
  * Ask first, then run `fn(destroy)`. Resolves false, with nothing called, when the user cancels.
@@ -40,7 +41,12 @@ const POWER_NOTE = {
 /** The question to ask before a power action that interrupts a guest; null for the harmless ones. */
 export function powerPrompt(action, targets) {
   const known = POWER_NOTE[action];
-  return known ? deletePrompt('machine', targets, { verb: known[0], note: known[1] }) : null;
+  if (!known) return null;
+  const lost = targets.filter(lostControl).map((t) => t.name);
+  const note = lost.length
+    ? `${known[1]} FluxVM cannot control ${lost.join(', ')}, so the guest is powered off without a clean shutdown; shut it down from inside first to avoid losing data.`
+    : known[1];
+  return deletePrompt('machine', targets, { verb: known[0], note });
 }
 
 /** Cordon, uncordon and reboot, saying what happens to the machines already on the host. */

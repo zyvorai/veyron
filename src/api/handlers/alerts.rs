@@ -96,6 +96,27 @@ pub fn is_live_warning(
     }
 }
 
+/// A Warning event about a Machine counts only while that Machine exists (same UID when the
+/// event names one). `machines` maps `(namespace, name)` to UID.
+pub fn about_a_gone_machine(
+    ev: &k8s_openapi::api::core::v1::Event,
+    machines: &std::collections::HashMap<(String, String), String>,
+) -> bool {
+    let o = &ev.involved_object;
+    if o.kind.as_deref() != Some("Machine") {
+        return false;
+    }
+    let ns = o
+        .namespace
+        .clone()
+        .or_else(|| ev.metadata.namespace.clone())
+        .unwrap_or_default();
+    match machines.get(&(ns, o.name.clone().unwrap_or_default())) {
+        Some(uid) => o.uid.as_ref().is_some_and(|u| !u.is_empty() && u != uid),
+        None => true,
+    }
+}
+
 const RESOLVED_LABEL: &str = "veyron.io/type=alert-resolved";
 
 /// A resolved alert stays hidden until its event fires again after the resolve.
@@ -136,6 +157,23 @@ async fn list_alerts(
         .ok()
         .map(|p| pod_readiness(&p));
 
+    // The same for Machines: a deleted one cannot still be failing.
+    let machines = kube::api::Api::<crate::kairon::Machine>::all(kube_client.client())
+        .list(&kube::api::ListParams::default())
+        .await
+        .ok()
+        .map(|l| {
+            l.items
+                .into_iter()
+                .map(|m| {
+                    (
+                        (m.namespace().to_string(), m.name().to_string()),
+                        m.metadata.uid.clone().unwrap_or_default(),
+                    )
+                })
+                .collect::<std::collections::HashMap<_, _>>()
+        });
+
     // Alerts someone resolved. If they cannot be read, show everything.
     let resolved: std::collections::HashMap<String, String> = {
         use k8s_openapi::api::core::v1::ConfigMap;
@@ -159,6 +197,11 @@ async fn list_alerts(
         .iter()
         .filter(|e| e.type_.as_deref() == Some("Warning"))
         .filter(|e| pods.as_ref().is_none_or(|p| is_live_warning(e, p)))
+        .filter(|e| {
+            machines
+                .as_ref()
+                .is_none_or(|m| !about_a_gone_machine(e, m))
+        })
         .map(|event| {
             let meta = &event.metadata;
             AlertResponse {
@@ -330,6 +373,24 @@ mod resolve_tests {
         assert!(!still_resolved(Some(&at), "2026-12-08T10:05:00+00:00"));
         assert!(!still_resolved(None, "2026-12-08T09:00:00Z"));
         assert!(still_resolved(Some(&at), ""));
+    }
+
+    #[test]
+    fn events_about_deleted_machines_are_not_alerts() {
+        let ev = |name: &str, uid: &str| -> k8s_openapi::api::core::v1::Event {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"namespace": "default"},
+                "involvedObject": {"kind": "Machine", "name": name, "uid": uid}
+            }))
+            .unwrap()
+        };
+        let live = std::collections::HashMap::from([(
+            ("default".to_string(), "web".to_string()),
+            "u1".to_string(),
+        )]);
+        assert!(!about_a_gone_machine(&ev("web", "u1"), &live));
+        assert!(about_a_gone_machine(&ev("web", "u0"), &live));
+        assert!(about_a_gone_machine(&ev("gone", "u1"), &live));
     }
 
     #[test]

@@ -74,6 +74,7 @@ import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupActionBlock, backupChoices } from './backups.js';
 import { BackupSchedules } from './BackupSchedules.jsx';
 import { diagnose } from './remedies.js';
+import { runRemedy } from './remedyRun.js';
 import { AtlasSnapshotsPanel, ImportsPanel, InstanceTypesPanel, NotificationTest } from './ApiOnlyPanels.jsx';
 import { SetupSteps } from './SetupSteps.jsx';
 
@@ -657,6 +658,18 @@ export default function App() {
       setIncludeCompleted(true);
       go('pods');
       setQInput('Failed');
+      return;
+    }
+    if (p.fix.action === 'power-cycle') {
+      if (!canMutate(role)) return;
+      try {
+        const done = await runRemedy({ id: 'power-cycle', ns: p.fix.ns, vm: p.name, why: 'qmp' });
+        if (done === null) return;
+        showToast(done);
+      } catch (e) {
+        showToast(e.message || String(e), true);
+      }
+      await reload('vms');
       return;
     }
     if (p.fix.action !== 'uncordon' || !canAct(role, 'uncordon')) return;

@@ -333,6 +333,17 @@ mod kairon {
         Some(format!("{node}{}", ports.join(" ")))
     }
 
+    /// `status.message`, else why Kairon could not apply the runtime configuration. A lost
+    /// FluxVM control socket reaches the Machine only this way.
+    pub(super) fn machine_problem(m: &Machine) -> Option<String> {
+        m.message().map(str::to_string).or_else(|| {
+            m.condition("RuntimeConfigReady")
+                .filter(|c| c.status == "False")
+                .and_then(|c| c.message.clone())
+                .filter(|s| !s.is_empty())
+        })
+    }
+
     pub(super) fn machine_info(m: &Machine) -> VmInfo {
         let guest_ip = m.guest_ip().unwrap_or_default();
         // Behind user-mode networking the guest's own address is the same everywhere; show how to reach it instead.
@@ -399,7 +410,7 @@ mod kairon {
             backend: m.backend().map(str::to_string),
             can_fork: Some(m.fork_backend_check().is_ok()),
             fork_blocker: m.fork_backend_check().err(),
-            message: m.message().map(str::to_string),
+            message: machine_problem(m),
         }
     }
 
@@ -854,6 +865,23 @@ mod tests {
         for p in ["Pending", "Running", "Blocked", "NeedsRecovery", "Cutover"] {
             assert!(!kairon::migration_finished(p), "{p}");
         }
+    }
+
+    #[test]
+    fn a_failed_runtime_config_condition_is_the_machine_problem() {
+        let m: crate::kairon::Machine = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "a"}, "spec": {},
+            "status": {"phase": "Running", "conditions": [
+                {"type": "RuntimeConfigReady", "status": "False", "reason": "ReconcileFailed",
+                 "message": "QEMU control socket is missing: x"}
+            ]}
+        }))
+        .unwrap();
+        assert_eq!(
+            kairon::machine_problem(&m).as_deref(),
+            Some("QEMU control socket is missing: x")
+        );
     }
 
     #[test]
