@@ -162,19 +162,19 @@ async fn get_incident_timeline(
             // VM-related events get the vm_name extracted from the object name
             let vm_name = (obj_kind == "Machine").then(|| obj.to_string());
 
-            // Resolved: the object is gone, or the event is over an hour old (a simple heuristic).
-            let resolved = age_hours > 1
-                || live.gone(&crate::ai::incidents::Target {
-                    kind: match obj_kind {
-                        "Machine" => "vm",
-                        "Node" => "node",
-                        _ => "object",
-                    }
-                    .to_string(),
-                    namespace: ev_ns.to_string(),
-                    name: obj.to_string(),
-                    object_kind: obj_kind.to_string(),
-                });
+            let target = crate::ai::incidents::Target {
+                kind: match obj_kind {
+                    "Machine" => "vm",
+                    "Node" => "node",
+                    _ => "object",
+                }
+                .to_string(),
+                namespace: ev_ns.to_string(),
+                name: obj.to_string(),
+                object_kind: obj_kind.to_string(),
+            };
+            // Resolved: the object is gone or has recovered, or the event is over an hour old.
+            let resolved = age_hours > 1 || live.gone(&target) || live.recovered(&target, reason);
 
             let id = format!("{}-{}-{}", ev_ns, obj, ts.timestamp());
 

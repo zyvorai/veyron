@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { askForm } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
+import { backupChoices } from './backups.js';
 import { SCHEDULE_NOTE, retentionText, scheduleBody, scheduleFields } from './backupSchedules.js';
 
 /** Backup schedules, above the list of backups. Changing them needs the admin role. */
@@ -28,7 +29,10 @@ export function BackupSchedules({ role, machines = [], onToast }) {
       title: 'Schedule backups',
       message: SCHEDULE_NOTE,
       confirmLabel: 'Create schedule',
-      fields: scheduleFields(machines[0] || ''),
+      // A picker with nothing chosen: a schedule must not land on whichever machine is listed first.
+      fields: scheduleFields('').map((f) => (f.name === 'target' && machines.length
+        ? { ...f, label: 'Which machine?', options: backupChoices(machines.map((m) => { const [ns, name] = m.split('/'); return { ns, name }; })) }
+        : f)),
     });
     if (!form) return;
     try {

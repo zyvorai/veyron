@@ -144,6 +144,7 @@ fn describe(method: &str, path: &str) -> Described {
         "snapshots" => "Snapshot",
         "snapshot-schedules" => "Snapshot schedule",
         "backups" => "Backup",
+        "backup-schedules" => "Backup schedule",
         "nodes" => "Node",
         "storage" => "Storage",
         "quotas" => "Quota",
@@ -159,6 +160,20 @@ fn describe(method: &str, path: &str) -> Described {
         kind,
         ..Default::default()
     };
+    // A POST to a collection one level down names nothing in the path.
+    let nested = match (area, tail) {
+        ("velero", ["backups"]) => Some("Velero backup"),
+        ("velero", ["restores"]) => Some("Velero restore"),
+        ("auth", ["users"]) => Some("Account"),
+        ("auth", ["api-keys"]) => Some("API key"),
+        ("ai", ["models"]) => Some("Model"),
+        ("costs", ["budgets"]) => Some("Budget"),
+        _ => None,
+    };
+    if let Some(kind) = nested {
+        d.kind = kind.to_string();
+        return d;
+    }
     // `<ns>/<name>[/<what>...]`, the shape of machine and snapshot routes.
     let namespaced = matches!(area, "vms" | "snapshots") && tail.len() >= 2;
     if namespaced {
@@ -288,5 +303,19 @@ mod tests {
             d("DELETE", "/api/v1/vms/default/web/expose"),
             s("remove expose", "Machine", "web")
         );
+    }
+}
+
+#[cfg(all(test, feature = "web"))]
+mod collection_tests {
+    use super::describe;
+
+    #[test]
+    fn a_post_to_a_nested_collection_does_not_name_the_collection() {
+        let d = describe("POST", "/api/v1/velero/backups");
+        assert_eq!((d.kind.as_str(), d.name.as_str()), ("Velero backup", ""));
+        let d = describe("POST", "/api/v1/auth/users");
+        assert_eq!((d.action.as_str(), d.name.as_str()), ("create", ""));
+        assert_eq!(describe("DELETE", "/api/v1/auth/users/ann").name, "ann");
     }
 }

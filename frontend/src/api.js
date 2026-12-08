@@ -1228,7 +1228,8 @@ export function mapIncident(raw, i) {
 export function mapAudit(raw, i) {
   return {
     id: raw.id || `audit-${i}`,
-    name: raw.resource_name || raw.action || `entry-${i}`,
+    // The action has its own column; repeating it here reads as if it were the resource's name.
+    name: raw.resource_name || '—',
     status: raw.outcome || '—',
     user: raw.user || '—',
     action: raw.action || '—',
