@@ -29,9 +29,8 @@ file hands the card back to the host.
 ## 2. Advertise the GPU to the cluster
 
 Install a GPU device plugin or the NVIDIA GPU Operator so that the node's allocatable resources list the GPU
-(`nvidia.com/gpu` by default); `GET /api/v1/gpus` shows the inventory per node. Veyron ships no script for this step,
-although the API's `GPU_RESOURCE_UNAVAILABLE` message still names one (`enable-gpu-passthrough.sh`) that is not in the
-repository.
+(`nvidia.com/gpu` by default); `GET /api/v1/gpus` shows the inventory per node. Veyron ships no script for this
+step.
 
 For the VM to get the device, create a DRA `ResourceClaim` in its namespace for each GPU, named `<vm>-gpu0`,
 `<vm>-gpu1` and so on, which is what Veyron writes into the Machine's `deviceClaims`.

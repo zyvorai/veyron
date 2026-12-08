@@ -96,7 +96,8 @@ pub struct VMConfig {
     pub interfaces: Vec<InterfaceConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_init: Option<CloudInitConfig>,
-    /// Windows unattended setup (`autounattend.xml`), mounted as a sysprep CD-ROM.
+    /// Windows unattended setup (`autounattend.xml`). Kairon cannot attach one, so
+    /// `machine_from_config` refuses a config that sets this.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sysprep: Option<SysprepConfig>,
     #[serde(default)]
@@ -343,7 +344,7 @@ pub enum DiskSource {
     },
 }
 
-/// Windows unattended-setup answer file, delivered to the guest as sysprep media.
+/// Windows unattended-setup answer file. Not supported on Kairon: see `VMConfig::sysprep`.
 ///
 /// Prefer `secret` — an `autounattend.xml` almost always carries the local
 /// administrator password and/or domain-join credentials.

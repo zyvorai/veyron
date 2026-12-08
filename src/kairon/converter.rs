@@ -25,10 +25,19 @@ pub fn initial_power_state(config: &VMConfig) -> &'static str {
         .unwrap_or(crate::kairon::POWER_RUNNING)
 }
 
+/// Why a request or config asking for Windows sysprep media is refused.
+pub const SYSPREP_UNSUPPORTED: &str = "sysprep (sysprep_secret, sysprep_config_map) is not \
+    supported: a Kairon Machine cannot attach a Windows answer file. Remove it and put \
+    autounattend.xml, including any domain join, in the image or installation media \
+    (see docs/windows.md)";
+
 /// Convert a [`VMConfig`] to a Kairon `Machine` custom resource.
 pub fn machine_from_config(config: &VMConfig) -> Result<Machine> {
     if config.name.trim().is_empty() {
         bail!("machine name is required");
+    }
+    if config.sysprep.is_some() {
+        bail!(SYSPREP_UNSUPPORTED);
     }
 
     let mut spec = MachineSpec {
@@ -239,7 +248,7 @@ fn apply_disks(config: &VMConfig, spec: &mut MachineSpec) -> Result<()> {
     }
 
     // Install media: catalog ISOs only. Template CD-ROMs that are KubeVirt
-    // containerDisks (the VirtIO driver CD, cloud-init, sysprep) don't apply.
+    // containerDisks (the VirtIO driver CD, cloud-init) don't apply.
     for disk in config
         .disks
         .iter()
@@ -662,6 +671,27 @@ mod tests {
         cfg.annotations
             .insert(ROOT_VOLUME_ANNOTATION.into(), "w-root".into());
         assert!(machine_from_config(&cfg).is_err());
+    }
+
+    #[test]
+    fn sysprep_is_refused_not_dropped() {
+        for sysprep in [
+            crate::config::SysprepConfig {
+                secret: Some("answers".into()),
+                config_map: None,
+            },
+            crate::config::SysprepConfig {
+                secret: None,
+                config_map: Some("answers".into()),
+            },
+        ] {
+            let mut cfg = VMConfigBuilder::new("w")
+                .add_container_disk("rootdisk", "quay.io/containerdisks/ubuntu:24.04", 1)
+                .build();
+            cfg.sysprep = Some(sysprep);
+            let err = machine_from_config(&cfg).expect_err("sysprep must not be dropped");
+            assert!(err.to_string().contains("sysprep"), "{err}");
+        }
     }
 
     #[test]

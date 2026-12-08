@@ -17,6 +17,11 @@ All notable changes to this project are documented here. The format follows
   covers. The console shows the same.
 - `security-harden`, `workflow-run`, `event-list` and `event-recent` reported work or events that never happened. They
   now fail and say so.
+- `sysprep_secret` and `sysprep_config_map` were accepted and dropped: the VM came up with no answer file and no error.
+  Kairon cannot attach one, so `POST /vms` now answers `422 SYSPREP_UNSUPPORTED`, and a `VMConfig` with a `sysprep`
+  block is refused. Remove the fields from requests and files that set them.
+- The `GPU_RESOURCE_UNAVAILABLE` message named a script that does not exist. It now points to
+  `scripts/cluster/prepare-gpu-node.sh` and `docs/gpu.md`.
 - A sandbox that Kairon could not start showed `starting` with no reason. It is now `failed` with Kairon's message (also
   as `message` in the API), creating it gives up after 20 s of errors instead of 4 minutes, and the Sandboxes page no
   longer promises a start in seconds.
