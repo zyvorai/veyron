@@ -9,6 +9,7 @@
 use axum::{
     Json, Router,
     extract::{Query, State},
+    http::StatusCode,
     routing::post,
 };
 use serde::{Deserialize, Serialize};
@@ -141,11 +142,17 @@ async fn get_policy(State(state): State<SharedState>) -> Json<SelfHealingPolicy>
 async fn set_policy(
     State(state): State<SharedState>,
     Json(policy): Json<SelfHealingPolicy>,
-) -> Json<serde_json::Value> {
+) -> (StatusCode, Json<serde_json::Value>) {
     let client = { state.read().await.kube_client.client().clone() };
     match write_policy(&client, &policy).await {
-        Ok(()) => Json(serde_json::json!({ "ok": true, "policy": policy })),
-        Err(e) => Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "policy": policy })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        ),
     }
 }
 
@@ -252,23 +259,30 @@ fn is_unhealthy(phase: &str) -> bool {
 async fn run_self_healing(
     State(state): State<SharedState>,
     Query(q): Query<HealQuery>,
-) -> Json<serde_json::Value> {
+) -> (StatusCode, Json<serde_json::Value>) {
     let (kube, default_ns) = {
         let s = state.read().await;
         (s.kube_client.clone(), s.namespace.clone())
     };
     let scope = namespace_scope::resolve_opt(q.namespace.clone(), &default_ns);
 
-    let vmis = if namespace_scope::is_all_namespaces(&scope) {
-        kube.list_all_vmis()
-            .await
-            .inspect_err(|e| log::error!("self-healing run: failed to list VMIs cluster-wide: {e}"))
-            .unwrap_or_default()
+    let listed = if namespace_scope::is_all_namespaces(&scope) {
+        kube.list_all_vmis().await
     } else {
-        kube.list_vmis(&scope)
-            .await
-            .inspect_err(|e| log::error!("self-healing run: failed to list VMIs in {scope}: {e}"))
-            .unwrap_or_default()
+        kube.list_vmis(&scope).await
+    };
+    // Not "0 unhealthy": nothing was looked at.
+    let vmis = match listed {
+        Ok(v) => v,
+        Err(e) => {
+            log::error!("self-healing run: failed to list machines in {scope}: {e}");
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(
+                    serde_json::json!({ "error": "Could not list machines; nothing was checked." }),
+                ),
+            );
+        }
     };
 
     let mut actions = Vec::new();
@@ -301,11 +315,14 @@ async fn run_self_healing(
     }
 
     let healed = actions.iter().filter(|a| a.healed).count();
-    Json(serde_json::json!({
-        "dry_run": !q.heal,
-        "unhealthy": actions.len(),
-        "healed": healed,
-        "actions": actions,
-        "note": if q.heal { "restarted unhealthy VMs" } else { "dry run — pass ?heal=true to remediate" }
-    }))
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "dry_run": !q.heal,
+            "unhealthy": actions.len(),
+            "healed": healed,
+            "actions": actions,
+            "note": if q.heal { "restarted unhealthy VMs" } else { "dry run — pass ?heal=true to remediate" }
+        })),
+    )
 }

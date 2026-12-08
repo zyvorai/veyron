@@ -1,25 +1,19 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! Per-VM internet egress policies (CiliumNetworkPolicy preferred, Kubernetes NetworkPolicy fallback).
-//!
-//! Selects virt-launcher pods via label `kubevirt.io/vm=<VirtualMachine.metadata.name>`.
+//! Reading and removing the per-VM internet policies older releases created. They selected KubeVirt
+//! launcher pods, so they never applied to a Kairon Machine; no new ones are made.
 
 use anyhow::{Context, Result};
 use kube::{
     Client,
-    api::{Api, ApiResource, DeleteParams, DynamicObject, GroupVersionKind, PostParams},
+    api::{Api, ApiResource, DeleteParams, DynamicObject, GroupVersionKind},
 };
 use serde::Serialize;
-use serde_json::json;
 
 const PREFIX: &str = "veyron-net-";
-const MANAGED_BY: &str = "veyron";
-const LABEL_MANAGED: &str = "veyron.io/managed-by";
-const LABEL_VM_NAME: &str = "veyron.io/vm-name";
-const LABEL_EGRESS: &str = "veyron.io/vm-egress";
 
-/// Build a stable, DNS-safe policy name (CNP + NP share this name in the same namespace).
+/// The name older releases gave a machine's policy (CNP and NP shared it).
 pub fn internet_policy_name(vm_name: &str) -> String {
     let slug: String = vm_name
         .chars()
@@ -56,72 +50,6 @@ fn cilium_cnp_resource() -> ApiResource {
     ar.plural = "ciliumnetworkpolicies".to_string();
     ar.api_version = "cilium.io/v2".to_string();
     ar
-}
-
-fn policy_labels(vm_name: &str) -> serde_json::Value {
-    json!({
-        LABEL_MANAGED: MANAGED_BY,
-        LABEL_VM_NAME: vm_name,
-        LABEL_EGRESS: "internet",
-    })
-}
-
-fn cilium_body(namespace: &str, vm_name: &str, pol_name: &str) -> serde_json::Value {
-    json!({
-        "apiVersion": "cilium.io/v2",
-        "kind": "CiliumNetworkPolicy",
-        "metadata": {
-            "name": pol_name,
-            "namespace": namespace,
-            "labels": policy_labels(vm_name),
-        },
-        "spec": {
-            "endpointSelector": {
-                "matchLabels": {
-                    "kubevirt.io/vm": vm_name
-                }
-            },
-            "egress": [
-                { "toEntities": ["all"] }
-            ]
-        }
-    })
-}
-
-fn network_policy_body(namespace: &str, vm_name: &str, pol_name: &str) -> serde_json::Value {
-    json!({
-        "apiVersion": "networking.k8s.io/v1",
-        "kind": "NetworkPolicy",
-        "metadata": {
-            "name": pol_name,
-            "namespace": namespace,
-            "labels": policy_labels(vm_name),
-        },
-        "spec": {
-            "podSelector": {
-                "matchLabels": {
-                    "kubevirt.io/vm": vm_name
-                }
-            },
-            "policyTypes": ["Egress"],
-            "egress": [ {} ]
-        }
-    })
-}
-
-async fn create_dynamic_np(
-    client: &Client,
-    ar: &ApiResource,
-    namespace: &str,
-    body: serde_json::Value,
-) -> std::result::Result<(), kube::Error> {
-    let api: Api<DynamicObject> = Api::namespaced_with(client.clone(), namespace, ar);
-    let obj: DynamicObject = serde_json::from_value(body).map_err(kube::Error::SerdeError)?;
-    match api.create(&PostParams::default(), &obj).await {
-        Ok(_) => Ok(()),
-        Err(kube::Error::Api(ref ae)) if ae.code == 409 => Ok(()),
-        Err(e) => Err(e),
-    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -163,58 +91,6 @@ pub async fn vm_internet_status(
         backend: None,
         policy_name: None,
     }
-}
-
-/// Create CiliumNetworkPolicy if the API is available; otherwise Kubernetes NetworkPolicy.
-pub async fn ensure_vm_internet_egress(
-    client: &Client,
-    namespace: &str,
-    vm_name: &str,
-) -> Result<VmInternetStatus> {
-    let pol_name = internet_policy_name(vm_name);
-    let cnp_res = cilium_cnp_resource();
-    let cnp_body = cilium_body(namespace, vm_name, &pol_name);
-    match create_dynamic_np(client, &cnp_res, namespace, cnp_body).await {
-        Ok(()) => {
-            return Ok(VmInternetStatus {
-                enabled: true,
-                backend: Some("cilium".into()),
-                policy_name: Some(pol_name),
-            });
-        }
-        Err(kube::Error::Api(ref ae)) if ae.code == 409 => {
-            return Ok(VmInternetStatus {
-                enabled: true,
-                backend: Some("cilium".into()),
-                policy_name: Some(pol_name),
-            });
-        }
-        Err(e) => {
-            log::warn!(
-                "CiliumNetworkPolicy not created for {namespace}/{vm_name} (falling back to Kubernetes NetworkPolicy if possible): {e}"
-            );
-        }
-    }
-
-    let gvk = GroupVersionKind::gvk("networking.k8s.io", "v1", "NetworkPolicy");
-    let mut np_ar = ApiResource::from_gvk(&gvk);
-    np_ar.plural = "networkpolicies".to_string();
-    np_ar.api_version = "networking.k8s.io/v1".to_string();
-    let np_body = network_policy_body(namespace, vm_name, &pol_name);
-    create_dynamic_np(client, &np_ar, namespace, np_body)
-        .await
-        .with_context(|| {
-            format!(
-                "failed to create NetworkPolicy {}/{} for VM internet egress",
-                namespace, pol_name
-            )
-        })?;
-
-    Ok(VmInternetStatus {
-        enabled: true,
-        backend: Some("kubernetes".into()),
-        policy_name: Some(pol_name),
-    })
 }
 
 /// Deletes Veyron-managed CiliumNetworkPolicy and/or NetworkPolicy with the expected name.

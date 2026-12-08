@@ -38,6 +38,30 @@ pub fn router(state: SharedState) -> Router {
         .with_state(state)
 }
 
+/// Why a command that ran in the guest did not succeed; `None` only for exit code 0.
+#[cfg(feature = "web")]
+fn exit_failure(result: &serde_json::Value) -> Option<String> {
+    let code = result.get("exit_code").and_then(|v| v.as_i64());
+    if code == Some(0) {
+        return None;
+    }
+    let code = code.map_or_else(|| "unknown".to_string(), |c| c.to_string());
+    let stderr = result.get("stderr").and_then(|v| v.as_str()).unwrap_or("");
+    let tail: String = stderr
+        .trim()
+        .lines()
+        .next_back()
+        .unwrap_or("")
+        .chars()
+        .take(300)
+        .collect();
+    Some(if tail.is_empty() {
+        format!("exit code {code} in the guest")
+    } else {
+        format!("exit code {code} in the guest: {tail}")
+    })
+}
+
 /// Distro-detecting one-shot OS update for guests reached over the QEMU guest agent.
 const QGA_PATCH_SCRIPT: &str = "if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get -y -q upgrade; elif command -v dnf >/dev/null; then dnf -y -q upgrade; elif command -v yum >/dev/null; then yum -y -q update; elif command -v zypper >/dev/null; then zypper -n -q update; else echo 'no supported package manager' >&2; exit 2; fi";
 
@@ -125,6 +149,17 @@ async fn guest_patch(
         guest_sh(&kube, &ns, &name, QGA_PATCH_SCRIPT).await
     };
     match result {
+        Ok(result) if exit_failure(&result).is_some() => {
+            let why = exit_failure(&result).unwrap_or_default();
+            let kept = snapshot
+                .map(|s| format!(" The pre-patch snapshot {s} was kept."))
+                .unwrap_or_default();
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("guest patch failed: {why}.{kept}"),
+            )
+                .into_response()
+        }
         Ok(result) => (
             StatusCode::OK,
             Json(serde_json::json!({
@@ -147,6 +182,14 @@ async fn disk_reclaim(
     let kube = { state.read().await.kube_client.clone() };
     let result = guest_sh(&kube, &ns, &name, "fstrim -av").await;
     match result {
+        Ok(result) if exit_failure(&result).is_some() => (
+            StatusCode::BAD_GATEWAY,
+            format!(
+                "fstrim failed: {}",
+                exit_failure(&result).unwrap_or_default()
+            ),
+        )
+            .into_response(),
         Ok(result) => (
             StatusCode::OK,
             Json(serde_json::json!({ "ok": true, "vm": name, "namespace": ns, "result": result })),
@@ -224,5 +267,19 @@ fn relay_status(e: &anyhow::Error) -> StatusCode {
         StatusCode::NOT_FOUND
     } else {
         StatusCode::BAD_GATEWAY
+    }
+}
+
+#[cfg(all(test, feature = "web"))]
+mod exit_tests {
+    use super::exit_failure;
+    use serde_json::json;
+
+    #[test]
+    fn only_exit_zero_is_success() {
+        assert_eq!(exit_failure(&json!({"exit_code": 0})), None);
+        let why = exit_failure(&json!({"exit_code": 100, "stderr": "a\nE: no space\n"})).unwrap();
+        assert!(why.contains("100") && why.ends_with("E: no space"), "{why}");
+        assert!(exit_failure(&json!({})).unwrap().contains("unknown"));
     }
 }

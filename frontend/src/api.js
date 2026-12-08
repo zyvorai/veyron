@@ -687,11 +687,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ sockets, memory }),
     }),
-  setRunStrategy: (ns, name, strategy) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/run-strategy`, {
-      method: 'PUT',
-      body: JSON.stringify({ strategy }),
-    }),
   getGuestStatus: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/status`, { timeout: 8000 }).then(unwrap),
   getVmNetwork: (ns, name) =>
@@ -701,13 +696,6 @@ export const api = {
     return bulkVms(namespace, names, action);
   },
 
-  getInternet: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`).then(unwrap),
-  putInternet: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`, {
-      method: 'PUT',
-      body: JSON.stringify({}),
-    }),
   guestPatch: (ns, name, body = {}) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest/patch`, {
       method: 'POST',
@@ -1689,10 +1677,6 @@ export const destructiveApi = {
     }),
   deleteInstanceType: (name, namespace = 'default') =>
     request(`/api/v1/instance-types/${encodeURIComponent(name)}?namespace=${encodeURIComponent(namespace)}`, {
-      method: 'DELETE',
-    }),
-  deleteInternet: (ns, name) =>
-    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/network/internet`, {
       method: 'DELETE',
     }),
   disableRdpGuest: (ns, name) =>

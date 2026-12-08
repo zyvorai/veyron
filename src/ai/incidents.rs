@@ -726,7 +726,6 @@ const FIX_TOOLS: &[&str] = &[
     "migrate_vm",
     "resize_vm",
     "set_run_strategy",
-    "enable_vm_internet",
     "snapshot_vm",
     "cordon_node",
     "uncordon_node",

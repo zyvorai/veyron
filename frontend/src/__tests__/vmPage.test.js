@@ -57,9 +57,9 @@ describe('VM summary panel', () => {
     expect(actionRow(html).match(/<button/g)).toHaveLength(4);
     expect(actionRow(html)).toContain('>More</button>');
   });
-  it('leaves the other kinds their tabs', () => {
+  it('gives other kinds no tab strip for a single tab', () => {
     const host = { id: 'n', name: 'n', status: 'Ready' };
-    expect(tabs(render(Inspector, { res: { ...RES_META.hosts, rows: [host] }, row: host, onAct() {} }))).toEqual(['Info', 'Events']);
+    expect(tabs(render(Inspector, { res: { ...RES_META.hosts, rows: [host] }, row: host, onAct() {} }))).toEqual([]);
   });
 });
 

@@ -64,8 +64,6 @@ export const ACT = {
   reclaim: ['Reclaim…', Unlink],
 };
 
-const RUN_STRATEGIES = ['Always', 'Manual', 'Halted', 'RerunOnFailure'];
-
 const gib = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 
 /** The configured size, plus what the host holds for the VM. The host figure includes hypervisor overhead and page
@@ -112,30 +110,34 @@ function resolveActs(res, row) {
   return acts.filter((a, i, s) => s.indexOf(a) === i);
 }
 
+/** The RDP routes answer 200 when the script in the guest failed; the body says so. */
+export function guestResult(resp) {
+  const r = resp?.data ?? resp;
+  if (r?.success === false) throw new Error(r.message || 'The command failed inside the guest');
+  return r;
+}
+
 function VmOps({ row, onDone }) {
   const ns = row.ns || 'default';
   const name = row.name;
   const [expose, setExpose] = useState(null);
   const [rdp, setRdp] = useState(null);
   const [guest, setGuest] = useState(null);
-  const [inet, setInet] = useState(null);
-  const [strategy, setStrategy] = useState('Always');
   const [sockets, setSockets] = useState(String(parseInt(String(row.cpu), 10) || 2));
   const [memory, setMemory] = useState(`${Number(row.ram) || 2}Gi`);
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
 
   const refresh = async () => {
-    const [ex, rd, gs, net] = await Promise.all([
-      api.getExpose(ns, name).catch(() => null),
-      api.getRdpExpose(ns, name).catch(() => null),
+    const unread = (e) => ({ unread: e?.message || String(e) });
+    const [ex, rd, gs] = await Promise.all([
+      api.getExpose(ns, name).catch(unread),
+      api.getRdpExpose(ns, name).catch(unread),
       api.getGuestStatus(ns, name).catch(() => null),
-      api.getInternet(ns, name).catch(() => null),
     ]);
     setExpose(ex);
     setRdp(rd);
     setGuest(gs);
-    setInet(net);
   };
 
   useEffect(() => {
@@ -188,7 +190,6 @@ function VmOps({ row, onDone }) {
   const rdpOn = !!(rdp?.enabled || rdp?.service);
   const sshFwd = forwardPort(expose) !== null;
   const rdpFwd = forwardPort(rdp) !== null;
-  const inetOn = !!(inet?.enabled || inet?.allowed || inet?.policy);
 
   return (
     <div className="ops">
@@ -201,7 +202,7 @@ function VmOps({ row, onDone }) {
           <span>
             SSH expose
             <small title={gatewayProblem(expose)}>
-              {sshOn ? (gatewayActive(expose) ? gatewayLabel(expose) : expose?.service_type || expose?.type || 'on') : 'off'}
+              {expose?.unread ? 'could not be read' : sshOn ? (gatewayActive(expose) ? gatewayLabel(expose) : expose?.service_type || expose?.type || 'on') : 'off'}
             </small>
           </span>
           {sshFwd ? (
@@ -209,7 +210,8 @@ function VmOps({ row, onDone }) {
           ) : (
           <button
             className="btn sm secondary"
-            disabled={!!busy}
+            disabled={!!busy || !!expose?.unread}
+            title={expose?.unread}
             onClick={() =>
               sshOn
                 ? remove('SSH off', `Disable SSH for ${name}?`, 'The SSH service is removed and open sessions through it drop.', (d) => d.deleteExpose(ns, name))
@@ -240,7 +242,7 @@ function VmOps({ row, onDone }) {
           <span>
             RDP expose
             <small title={gatewayProblem(rdp)}>
-              {rdpOn ? (gatewayActive(rdp) ? gatewayLabel(rdp) : rdp?.service_type || 'ClusterIP') : 'off'}
+              {rdp?.unread ? 'could not be read' : rdpOn ? (gatewayActive(rdp) ? gatewayLabel(rdp) : rdp?.service_type || 'ClusterIP') : 'off'}
             </small>
           </span>
           {rdpFwd ? (
@@ -248,7 +250,8 @@ function VmOps({ row, onDone }) {
           ) : (
           <button
             className="btn sm secondary"
-            disabled={!!busy}
+            disabled={!!busy || !!rdp?.unread}
+            title={rdp?.unread}
             onClick={() =>
               rdpOn
                 ? remove('RDP off', `Disable RDP for ${name}?`, 'The RDP service is removed and open sessions through it drop.', (d) => d.deleteRdpExpose(ns, name))
@@ -274,35 +277,18 @@ function VmOps({ row, onDone }) {
             </button>
           ) : null          )}
         </div>
-        <div className="ops-row">
-          <span>
-            Internet egress
-            <small>{inetOn ? 'allowed' : 'restricted / unknown'}</small>
-          </span>
-          <button
-            className="btn sm secondary"
-            disabled={!!busy}
-            onClick={() =>
-              inetOn
-                ? remove('Internet off', `Revoke internet access for ${name}?`, 'The internet allow rule is removed from this machine.', (d) => d.deleteInternet(ns, name))
-                : run('Internet on', () => api.putInternet(ns, name))
-            }
-          >
-            {busy.startsWith('Internet') ? '…' : inetOn ? 'Revoke' : 'Allow'}
-          </button>
-        </div>
         <div className="ops-acts" style={{ marginTop: 8 }}>
           <button
             className="btn sm secondary"
             disabled={!!busy}
-            onClick={() => run('Enable RDP guest', () => api.enableRdpGuest(ns, name))}
+            onClick={() => run('Enable RDP guest', async () => guestResult(await api.enableRdpGuest(ns, name)))}
           >
             Enable RDP in guest
           </button>
           <button
             className="btn sm secondary"
             disabled={!!busy}
-            onClick={() => remove('Disable RDP guest', `Disable RDP inside ${name}?`, 'Remote Desktop is turned off in the guest and RDP sessions drop.', (d) => d.disableRdpGuest(ns, name))}
+            onClick={() => remove('Disable RDP guest', `Disable RDP inside ${name}?`, 'Remote Desktop is turned off in the guest and RDP sessions drop.', async (d) => guestResult(await d.disableRdpGuest(ns, name)))}
           >
             Disable RDP in guest
           </button>
@@ -382,29 +368,6 @@ function VmOps({ row, onDone }) {
         </button>
       </div>
 
-      <div className="ops-block">
-        <h4>Run strategy</h4>
-        <div className="ops-fields">
-          <label>
-            Strategy
-            <select value={strategy} onChange={(e) => setStrategy(e.target.value)}>
-              {RUN_STRATEGIES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <button
-          className="btn sm secondary"
-          disabled={!!busy}
-          onClick={() => run('Run strategy', () => api.setRunStrategy(ns, name, strategy))}
-        >
-          Set strategy
-        </button>
-      </div>
-
       <VmDisks row={row} onDone={onDone} />
       <VmRelay row={row} />
     </div>
@@ -414,6 +377,7 @@ function VmOps({ row, onDone }) {
 /** Events, security checks and live CPU history of one machine; nothing for other kinds. */
 export function useVmLive(res, row, { events: wantEvents = true } = {}) {
   const [events, setEvents] = useState([]);
+  const [eventsError, setEventsError] = useState('');
   const [metrics, setMetrics] = useState(null);
   const [security, setSecurity] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -422,6 +386,7 @@ export function useVmLive(res, row, { events: wantEvents = true } = {}) {
   useEffect(() => {
     setHist({ cpu: [] });
     setEvents([]);
+    setEventsError('');
     setMetrics(null);
     setSecurity(null);
     if (!row || res?.kind !== 'VirtualMachine') return;
@@ -430,7 +395,12 @@ export function useVmLive(res, row, { events: wantEvents = true } = {}) {
     (async () => {
       try {
         const [ev, met, sec] = await Promise.all([
-          wantEvents ? api.vmEvents(row.ns || 'default', row.name).catch(() => []) : [],
+          wantEvents
+            ? api.vmEvents(row.ns || 'default', row.name).catch((e) => {
+              if (!cancelled) setEventsError(e?.message || String(e));
+              return [];
+            })
+            : [],
           api.vmMetrics(row.name, row.ns || 'default').catch(() => null),
           api.vmSecurity(row.ns || 'default', row.name).catch(() => null),
         ]);
@@ -471,7 +441,7 @@ export function useVmLive(res, row, { events: wantEvents = true } = {}) {
     };
   }, [rowKey, rowName, rowNs, running, res?.kind]);
 
-  return { events, metrics, security, loading, hist };
+  return { events, eventsError, metrics, security, loading, hist };
 }
 
 /** CPU and memory cards. */
@@ -525,7 +495,7 @@ export function VmTab({ tab, res, row, role, live, onOpsDone }) {
   if (tab === 'Events') {
     const events = live.events.length
       ? live.events.map((e) => [e.reason || e.type_ || e.type || 'Event', e.message || e.timestamp || '—'])
-      : [['Events', live.loading ? 'Loading…' : 'No recent events']];
+      : [['Events', live.loading ? 'Loading…' : live.eventsError ? `Could not read events: ${live.eventsError}` : 'No recent events']];
     return <Facts rows={events} />;
   }
   const rows = factRows(res, row);
@@ -618,7 +588,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
   const isQuota = res.kind === 'Quota';
   const tabNames = isQuota
     ? ['Info', ...(normRole(role) === 'admin' && row.source !== 'MachineQuota' ? ['Quota', 'Limits'] : [])]
-    : ['Info', 'Events'];
+    : ['Info'];
   const summary = factRows(res, row);
   if (isVm && live.security?.score != null) summary.push(['Security score', `${live.security.score} / 100`]);
 
@@ -658,13 +628,13 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
           <Facts rows={summary} />
         ) : (
           <>
-            <ITabs names={tabNames} tab={tab} onPick={setTab} />
+            {tabNames.length > 1 && <ITabs names={tabNames} tab={tab} onPick={setTab} />}
             {tab === 'Quota' && isQuota ? (
               <QuotaEditor row={row} onDone={(l) => onOpsDone?.(l)} />
             ) : tab === 'Limits' && isQuota ? (
               <LimitRangeEditor row={row} onDone={(l) => onOpsDone?.(l)} />
             ) : (
-              <Facts rows={tab === 'Events' ? [['Events', 'No recent events']] : summary} />
+              <Facts rows={summary} />
             )}
           </>
         )}
