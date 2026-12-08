@@ -41,7 +41,7 @@ async fn list_helm_releases(State(state): State<SharedState>) -> Json<Vec<HelmRe
         Err(_) => return Json(vec![]),
     };
 
-    let mut releases: std::collections::HashMap<String, HelmReleaseResponse> =
+    let mut releases: std::collections::HashMap<(String, String), (HelmReleaseResponse, &Secret)> =
         std::collections::HashMap::new();
 
     for secret in &secrets.items {
@@ -66,55 +66,57 @@ async fn list_helm_releases(State(state): State<SharedState>) -> Json<Vec<HelmRe
             .and_then(|v| v.parse().ok())
             .unwrap_or(1);
 
-        let (chart, chart_version) = labels
-            .and_then(|l| l.get("helm.sh/chart").or_else(|| l.get("chart")))
-            .map(|v| parse_chart_label(v))
-            .unwrap_or_else(|| (String::new(), String::new()));
-        let app_version = labels
-            .and_then(|l| l.get("app.kubernetes.io/version"))
-            .cloned()
-            .or_else(|| {
-                annotations
-                    .and_then(|a| a.get("app.kubernetes.io/version"))
-                    .cloned()
-            })
-            .unwrap_or_default();
-
-        // Keep only the latest revision per release name
-        let entry = releases
-            .entry(name.clone())
-            .or_insert_with(|| HelmReleaseResponse {
-                name: name.clone(),
-                namespace: secret.metadata.namespace.clone().unwrap_or_default(),
-                chart: chart.clone(),
-                chart_version: chart_version.clone(),
-                app_version: app_version.clone(),
-                status: status.clone(),
-                revision: 0,
-                updated_at: secret
-                    .metadata
-                    .creation_timestamp
-                    .as_ref()
-                    .map(|t| t.0.to_rfc3339())
-                    .unwrap_or_default(),
-            });
-
-        if version > entry.revision {
-            entry.revision = version;
-            entry.status = status;
-            entry.chart = chart.clone();
-            entry.chart_version = chart_version.clone();
-            entry.app_version = app_version.clone();
-            entry.updated_at = secret
-                .metadata
-                .creation_timestamp
-                .as_ref()
-                .map(|t| t.0.to_rfc3339())
-                .unwrap_or_default();
+        // Keep only the latest revision per release; releases are named per namespace.
+        let namespace = secret.metadata.namespace.clone().unwrap_or_default();
+        if releases
+            .get(&(namespace.clone(), name.clone()))
+            .is_some_and(|(r, _)| r.revision >= version)
+        {
+            continue;
         }
+        releases.insert(
+            (namespace.clone(), name.clone()),
+            (
+                HelmReleaseResponse {
+                    name,
+                    namespace,
+                    chart: String::new(),
+                    chart_version: String::new(),
+                    app_version: String::new(),
+                    status,
+                    revision: version,
+                    updated_at: secret
+                        .metadata
+                        .creation_timestamp
+                        .as_ref()
+                        .map(|t| t.0.to_rfc3339())
+                        .unwrap_or_default(),
+                },
+                secret,
+            ),
+        );
     }
 
-    Json(releases.into_values().collect())
+    // Only the latest revision of each release is decoded.
+    let mut out: Vec<HelmReleaseResponse> = releases
+        .into_values()
+        .map(|(mut r, secret)| {
+            if let Some(chart) = secret
+                .data
+                .as_ref()
+                .and_then(|d| d.get("release"))
+                .and_then(|v| chart_metadata(&v.0))
+            {
+                r.chart = chart.name;
+                r.chart_version = chart.version;
+                r.app_version = chart.app_version;
+            }
+            r
+        })
+        .collect();
+    out.sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
+
+    Json(out)
 }
 
 #[cfg(feature = "web")]
@@ -124,19 +126,42 @@ fn parse_release_name(secret_name: &str) -> Option<String> {
     Some(name.to_string())
 }
 
+/// `chart.metadata` of a release record. The rest of the record (values, manifests) is never kept.
 #[cfg(feature = "web")]
-fn parse_chart_label(label: &str) -> (String, String) {
-    if let Some((name, version)) = label.rsplit_once('-') {
-        if version
-            .chars()
-            .next()
-            .map(|c| c.is_ascii_digit())
-            .unwrap_or(false)
-        {
-            return (name.to_string(), version.to_string());
-        }
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ChartMetadata {
+    name: String,
+    version: String,
+    #[serde(rename = "appVersion")]
+    app_version: String,
+}
+
+/// Largest release record that will be unpacked.
+#[cfg(feature = "web")]
+const MAX_RELEASE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// A Helm 3 release Secret holds base64 of gzipped JSON under `release`.
+#[cfg(feature = "web")]
+fn chart_metadata(release: &[u8]) -> Option<ChartMetadata> {
+    use base64::Engine;
+    use std::io::Read;
+
+    #[derive(Deserialize)]
+    struct Release {
+        chart: Chart,
     }
-    (label.to_string(), String::new())
+    #[derive(Deserialize)]
+    struct Chart {
+        metadata: ChartMetadata,
+    }
+
+    let packed = base64::engine::general_purpose::STANDARD
+        .decode(release)
+        .ok()?;
+    let reader = flate2::read::GzDecoder::new(packed.as_slice()).take(MAX_RELEASE_BYTES);
+    let record: Release = serde_json::from_reader(std::io::BufReader::new(reader)).ok()?;
+    Some(record.chart.metadata)
 }
 
 #[cfg(all(test, feature = "web"))]
@@ -152,14 +177,20 @@ mod tests {
     }
 
     #[test]
-    fn parse_chart_label_splits_chart_and_version() {
+    fn chart_metadata_is_read_from_a_release_record() {
+        use base64::Engine;
+        use std::io::Write;
+
+        let json = br#"{"name":"kairon","chart":{"metadata":{"name":"kairon","version":"0.10.11","appVersion":"0.10.11"}},"config":{"token":"x"}}"#;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(json).unwrap();
+        let record = base64::engine::general_purpose::STANDARD.encode(gz.finish().unwrap());
+
+        let m = chart_metadata(record.as_bytes()).unwrap();
         assert_eq!(
-            parse_chart_label("veyron-0.2.0"),
-            ("veyron".to_string(), "0.2.0".to_string())
+            (m.name.as_str(), m.version.as_str(), m.app_version.as_str()),
+            ("kairon", "0.10.11", "0.10.11")
         );
-        assert_eq!(
-            parse_chart_label("custom-chart"),
-            ("custom-chart".to_string(), String::new())
-        );
+        assert!(chart_metadata(b"not a release").is_none());
     }
 }
