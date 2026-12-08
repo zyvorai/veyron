@@ -301,6 +301,7 @@ async fn capture_steps(
     let mut b = MachineBackup::new(
         &job.backup,
         MachineBackupSpec {
+            mode: None,
             machine_name: job.vm.clone(),
             quiesce: req.quiesce.clone().filter(|q| !q.is_empty()),
             atlas: None,

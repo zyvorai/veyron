@@ -17,6 +17,8 @@ pub mod http_server;
 #[cfg(feature = "web")]
 pub mod integrations;
 #[cfg(feature = "web")]
+pub mod kairon_backup_schedules;
+#[cfg(feature = "web")]
 pub mod kairon_ops;
 pub mod kairon_snapshot_schedules;
 pub mod key_store;

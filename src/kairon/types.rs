@@ -786,6 +786,9 @@ pub struct MachineSnapshotScheduleSpec {
 #[serde(rename_all = "camelCase")]
 pub struct MachineBackupSpec {
     pub machine_name: String,
+    /// `full` | `incremental` | `synthetic-full`; set on S3 backups such as a schedule's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     /// `""` (best effort) | `required` | `none`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quiesce: Option<String>,

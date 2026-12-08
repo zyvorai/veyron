@@ -242,7 +242,7 @@ export const RES_META = {
   backups: {
     l: 'Backups',
     empty: 'No backups yet.',
-    emptyHint: 'Use New to copy a machine’s disks now. Scheduled backups are not set up from this console.',
+    emptyHint: 'Use New to copy a machine’s disks now, or add a schedule above.',
     canCreate: true,
     I: Archive,
     kind: 'Backup',
@@ -705,7 +705,7 @@ export const NAV = [
       ['pvcs', null, 'Volumes, classes and resize.'],
       ['snapshots', null, 'Point-in-time copies and restore.'],
       ['schedules', null, 'Recurring VM snapshots on a cron.'],
-      ['backups', null, 'On-demand copies of a machine’s disks.'],
+      ['backups', null, 'Copies of a machine’s disks, now or on a schedule.'],
       ['storagehealth', 'Storage health', 'Usage per volume and per pool.'],
       ['orphans', null, 'Bound claims no VM references, and reclaim.'],
       ['atlas', null, 'Ceph snapshots and S3 backups via Atlas.'],

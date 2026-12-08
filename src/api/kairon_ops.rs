@@ -1126,7 +1126,11 @@ pub fn backup_json(b: &MachineBackup) -> serde_json::Value {
         "name": b.metadata.name,
         "vm_name": b.spec.machine_name,
         "namespace": b.metadata.namespace,
-        "backup_type": if b.spec.atlas.is_some() { "atlas" } else { "full" },
+        "backup_type": if b.spec.atlas.is_some() {
+            "atlas"
+        } else {
+            b.spec.mode.as_deref().unwrap_or("full")
+        },
         "status": phase,
         "size_bytes": serde_json::Value::Null,
         "compressed": false,
@@ -1179,6 +1183,7 @@ pub async fn create_backup(
     let mut b = MachineBackup::new(
         name,
         MachineBackupSpec {
+            mode: None,
             machine_name: vm.to_string(),
             quiesce: None,
             atlas: None,
@@ -1436,6 +1441,7 @@ mod tests {
         let mut b = MachineBackup::new(
             "nightly",
             MachineBackupSpec {
+                mode: None,
                 machine_name: "web".into(),
                 quiesce: None,
                 atlas: None,

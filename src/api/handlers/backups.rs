@@ -52,6 +52,11 @@ pub fn router(state: SharedState) -> Router {
         .route("/backups", get(list_backups).post(create_backup))
         .route("/backups/:id/restore", post(restore_backup))
         .route("/backups/:id", delete(delete_backup))
+        .route(
+            "/backup-schedules",
+            get(list_schedules).post(create_schedule),
+        )
+        .route("/backup-schedules/:ns/:name", delete(delete_schedule))
         .with_state(state)
 }
 
@@ -147,6 +152,75 @@ async fn delete_backup(
         }))),
         Err(e) => Err(backup_error(&e)),
     };
+}
+
+#[cfg(feature = "web")]
+type ApiError = (StatusCode, Json<serde_json::Value>);
+
+/// Like [`backup_error`], and also passes on what was wrong with a request or why the
+/// API server refused it.
+#[cfg(feature = "web")]
+fn schedule_error(e: &anyhow::Error) -> ApiError {
+    let text = format!("{e:#}");
+    let reply = |status, message: String| (status, Json(serde_json::json!({ "error": message })));
+    if let Some(message) = text.strip_suffix(" (invalid)") {
+        return reply(StatusCode::UNPROCESSABLE_ENTITY, message.to_string());
+    }
+    if let Some(message) = text.strip_suffix(" (conflict)") {
+        return reply(StatusCode::CONFLICT, message.to_string());
+    }
+    if let Some(kube::Error::Api(ae)) = e.downcast_ref::<kube::Error>() {
+        let status = match ae.code {
+            400 | 422 => StatusCode::UNPROCESSABLE_ENTITY,
+            403 => StatusCode::FORBIDDEN,
+            404 => StatusCode::NOT_FOUND,
+            409 => StatusCode::CONFLICT,
+            _ => StatusCode::BAD_GATEWAY,
+        };
+        return reply(status, ae.message.clone());
+    }
+    log::error!("backup schedule request failed: {text}");
+    reply(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "The request failed; see the Veyron server log.".to_string(),
+    )
+}
+
+#[cfg(feature = "web")]
+async fn list_schedules(
+    State(state): State<SharedState>,
+    Query(query): Query<BackupQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let s = state.read().await;
+    let scope = query.namespace.unwrap_or_else(|| s.namespace.clone());
+    crate::api::kairon_backup_schedules::list(s.client(), &scope)
+        .await
+        .map(Json)
+        .map_err(|e| schedule_error(&e))
+}
+
+#[cfg(feature = "web")]
+async fn create_schedule(
+    State(state): State<SharedState>,
+    Json(req): Json<crate::api::kairon_backup_schedules::ScheduleRequest>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    let client = state.read().await.kube_client.clone();
+    crate::api::kairon_backup_schedules::create(&client, &req)
+        .await
+        .map(|row| (StatusCode::CREATED, Json(row)))
+        .map_err(|e| schedule_error(&e))
+}
+
+#[cfg(feature = "web")]
+async fn delete_schedule(
+    State(state): State<SharedState>,
+    Path((ns, name)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let client = state.read().await.kube_client.clone();
+    crate::api::kairon_backup_schedules::delete(&client, &ns, &name)
+        .await
+        .map(|()| Json(serde_json::json!({ "status": "deleted", "name": name, "namespace": ns })))
+        .map_err(|e| schedule_error(&e))
 }
 
 /// The status plus, for the refusals a user can act on, the reason in words.
