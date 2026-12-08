@@ -69,6 +69,56 @@ export function bannerModel(caps, { ns, name } = {}) {
   };
 }
 
+const VERDICT_TITLE = {
+  'yes yes': 'Checkpoints and disk snapshots both work',
+  'yes no': "Checkpoints work, disk snapshots don't",
+  'yes unknown': 'Checkpoints work; disk snapshots are unconfirmed',
+  'no yes': "Disk snapshots work, checkpoints don't",
+  'no no': 'No snapshot can be taken right now',
+  'no unknown': "Checkpoints don't work; disk snapshots are unconfirmed",
+};
+
+/** `yes`, `no`, or `unknown`. Unavailable with nothing named as missing means the server could not read it. */
+function capState(cap) {
+  if (!cap || typeof cap.available !== 'boolean') return 'unknown';
+  if (cap.available) return 'yes';
+  return cap.missing?.length ? 'no' : 'unknown';
+}
+
+const BUTTON = { disk: 'Take disk snapshot', checkpoint: 'Take checkpoint' };
+
+/**
+ * The short answer for one Machine's Protection tab, from the capability data only.
+ * `failed` means the capability request itself failed.
+ */
+export function protectionVerdict(caps, ns, name, { failed = false } = {}) {
+  const unknown = (title, hint) => ({
+    checkpoint: 'unknown', disk: 'unknown', tone: 'info', title, hint, action: 'Take snapshot', reasons: [],
+  });
+  if (!caps) {
+    return failed
+      ? unknown('Snapshot support is unknown', 'Veyron could not ask the cluster what works.')
+      : unknown('Checking what snapshots work…', '');
+  }
+  const m = machineEntry(caps, ns, name);
+  if (!m) return unknown('Snapshot support is unknown', 'The cluster reported nothing for this machine yet.');
+  const checkpoint = capState(m.checkpoints);
+  const disk = capState(m.csi_snapshots);
+  let title = VERDICT_TITLE[`${checkpoint} ${disk}`];
+  if (!title) title = disk === 'yes' ? 'Disk snapshots work; checkpoints are unconfirmed' : 'Snapshot support is unknown';
+  const needsStart = (m.checkpoints?.missing || []).includes('Running or Paused Machine');
+  let hint = '';
+  if (checkpoint === 'no' && disk !== 'yes') {
+    hint = needsStart ? 'Start the machine to take a checkpoint.' : 'Details says what is missing.';
+  }
+  const tone = checkpoint === 'yes' && disk === 'yes' ? 'ok' : checkpoint === 'no' && disk === 'no' ? 'warn' : 'info';
+  const reasons = [
+    ['Checkpoint', checkpoint, m.checkpoints?.reason || 'Not reported.'],
+    ['Disk snapshot', disk, m.csi_snapshots?.reason || 'Not reported.'],
+  ];
+  return { checkpoint, disk, tone, title, hint, action: BUTTON[m.mechanism] || 'Take snapshot', reasons };
+}
+
 /** Small, non-blocking notice on the create-machine flow; `null` when disk snapshots work. */
 export function createNotice(caps) {
   if (!caps?.cluster || caps.kairon === false) return null;
