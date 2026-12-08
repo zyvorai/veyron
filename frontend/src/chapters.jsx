@@ -4,6 +4,7 @@ import { api } from './api.js';
 import { Status } from './status.jsx';
 import { PageHero } from './PageHero.jsx';
 import { askText } from './Dialogs.jsx';
+import { useCanMutate, useIsAdmin } from './roles.js';
 
 function ChapterShell({ kicker, title, lede, children, onRefresh, busy }) {
   return (
@@ -228,6 +229,8 @@ export function DrPage({ showToast }) {
   };
 
   const dr = veleroView(status);
+  const canWrite = useCanMutate();
+  const admin = useIsAdmin(); // Velero restore is an administrator route
 
   return (
     <ChapterShell
@@ -246,7 +249,8 @@ export function DrPage({ showToast }) {
           <div className="apple-shelf" style={{ marginTop: 24 }}>
             <button
               className="apple-tile"
-              disabled={!!busy || !dr.usable}
+              disabled={!!busy || !dr.usable || !canWrite}
+              title={canWrite ? undefined : 'Your role can only view'}
               onClick={async () => {
                 const namespace = await askText({
                   title: 'Create Velero backup',
@@ -266,7 +270,8 @@ export function DrPage({ showToast }) {
             </button>
             <button
               className="apple-tile"
-              disabled={!!busy || !dr.usable || !dr.backups.length}
+              disabled={!!busy || !dr.usable || !dr.backups.length || !admin}
+              title={admin ? undefined : 'Administrator only'}
               onClick={async () => {
                 const name = await askText({
                   title: 'Restore from Velero backup',

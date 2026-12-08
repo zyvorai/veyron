@@ -4,6 +4,7 @@ import { api, relTime } from './api.js';
 import { Meter } from './status.jsx';
 import { filesystemNote, guestViewModel } from './vmTabs.js';
 import { confirmDestroy } from './destructive.js';
+import { useIsAdmin } from './roles.js';
 import { askConfirm } from './Dialogs.jsx';
 
 /** Kairon deletes a machine at its maximum age, and on idle when asked to: say so before saving that. */
@@ -326,6 +327,8 @@ export function VmRelay({ row }) {
   const [placement, setPlacement] = useState('');
   const [shot, setShot] = useState(null);
   const [typed, setTyped] = useState('');
+  const admin = useIsAdmin();
+  const adminOnly = admin ? undefined : 'Administrator only';
 
   const run = async (label, fn) => {
     setBusy(label);
@@ -607,7 +610,7 @@ export function VmRelay({ row }) {
           })}>
             Load
           </button>
-          <button className="btn sm secondary" disabled={!!busy || !netPolicy} onClick={() => confirmDestroy(
+          <button className="btn sm secondary" title={adminOnly} disabled={!admin || !!busy || !netPolicy} onClick={() => confirmDestroy(
             { title: 'Remove network policy?', message: `Remove the network policy of ${name}? Its egress is no longer limited to the allow-list.`, confirmLabel: 'Remove' },
             (d) => run('np-del', async () => { await d.deleteNetworkPolicy(ns, name); setNetPolicy(null); setFqdns(''); setMsg('Network policy removed.'); }),
           )}>
@@ -625,7 +628,7 @@ export function VmRelay({ row }) {
       <div className="ops-acts">
         <button
           className="btn sm secondary"
-          disabled={!!busy || !fqdns.trim()}
+          title={adminOnly} disabled={!admin || !!busy || !fqdns.trim()}
           onClick={() =>
             run('np-put', async () => {
               const allowFqdns = fqdns.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -646,7 +649,7 @@ export function VmRelay({ row }) {
         <span className="ops-acts">
           <button
             className="btn sm secondary"
-            disabled={!running || !!busy}
+            title={adminOnly} disabled={!admin || !running || !!busy}
             onClick={() =>
               run('shot', async () => {
                 const next = await api.vmScreenshot(ns, name);
@@ -662,7 +665,7 @@ export function VmRelay({ row }) {
           <input className="input" value={typed} placeholder="text to type" onChange={(e) => setTyped(e.target.value)} />
           <button
             className="btn sm secondary"
-            disabled={!running || !!busy || !typed}
+            title={adminOnly} disabled={!admin || !running || !!busy || !typed}
             onClick={() => run('type', async () => { await api.vmInput(ns, name, { action: 'type', text: typed }); setTyped(''); })}
           >
             Type

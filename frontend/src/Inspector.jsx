@@ -514,7 +514,7 @@ export function ActionBar({ res, row, role, onAct, shown }) {
   useEffect(() => setMoreOpen(false), [row.id]);
 
   const isVm = res.kind === 'VirtualMachine';
-  const acts = resolveActs(res, row).filter((a) => canAct(role, a));
+  const acts = resolveActs(res, row).filter((a) => canAct(role, a, res));
   const vmAct = isVm ? vmActions(row.baseStatus || row.status, { deleting: row.deleting, pending: row.powerOp }) : null;
   const actState = (a) => {
     const st = vmAct?.[a];

@@ -102,6 +102,7 @@ export const RES_META = {
       ['Namespace', 'ns'],
     ],
     acts: ['publish', 'delete'],
+    adminActs: ['delete'],
     canCreate: true,
     extraTitle: 'DataSources',
     extraCols: [

@@ -599,6 +599,7 @@ export function SandboxesPage({ user, showToast }) {
         <button type="button" className="btn sm secondary" onClick={() => setSel(x.id)}>
           <TerminalSquare size={12} /> Open
         </button>
+        {canWrite(user) && (
         <button
           type="button"
           className="btn sm secondary"
@@ -613,6 +614,7 @@ export function SandboxesPage({ user, showToast }) {
         >
           <Trash2 size={12} />
         </button>
+        )}
       </span>
     ),
   }));

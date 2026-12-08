@@ -439,7 +439,7 @@ pub fn builtin_tools() -> Vec<ToolSpec> {
     t.push(change(
         "set_vm_network_policy",
         "Replace a VM's network policy with allowed egress hosts (FQDNs) and CIDRs, or remove it (Kairon only).",
-        ApiRole::Write,
+        ApiRole::Admin,
         obj(
             json!({
                 "namespace": {"type": "string"},

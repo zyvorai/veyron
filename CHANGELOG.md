@@ -83,6 +83,12 @@ All notable changes to this project are documented here. The format follows
   not list machines answers 502, and unreadable events, disks, migrations, snapshots and SSH/RDP state say so instead
   of showing as empty or off. The KubeVirt run-strategy control and an Events tab that never fetched anything were
   removed from the console.
+- **Network policy changes are administrator only (API behaviour change).** `PUT`/`DELETE`
+  `/vms/:ns/:name/network-policy` (and the old `/network/internet`) now need Admin, like `/egress`, which changes the
+  same thing; the `set_vm_network_policy` AI tool too.
+- **The console offers only what the signed-in role may do.** Viewers no longer get consoles, sandbox destroy, threat
+  hunts or self-healing controls; operators no longer get network access changes, snapshot restore, capture, image
+  or orphan deletion, VM screen control or Velero restore.
 
 ### Removed
 
