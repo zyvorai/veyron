@@ -4,10 +4,11 @@
 
 export const TYPE_DISK = 'Disk (CSI)';
 export const TYPE_CHECKPOINT = 'Checkpoint (RAM+disk)';
+export const TYPE_CHECKPOINT_DISK_ONLY = 'Checkpoint (disk only)';
 
 /** `kind` from the API (`disk` | `vm-state`) to the label shown in tables. */
 export const typeLabel = (kind) => (kind === 'vm-state' ? TYPE_CHECKPOINT : kind === 'disk' ? TYPE_DISK : '—');
-export const isCheckpoint = (row) => row?.kind === 'vm-state' || row?.type === TYPE_CHECKPOINT;
+export const isCheckpoint = (row) => row?.kind === 'vm-state' || row?.type === TYPE_CHECKPOINT || row?.type === TYPE_CHECKPOINT_DISK_ONLY;
 
 /** The capabilities entry of one Machine, or null. */
 export function machineEntry(caps, ns, name) {
@@ -171,7 +172,7 @@ export function restorePlan(row) {
     return {
       mode: 'in-place',
       title: `Restore checkpoint ${row.name}?`,
-      message: `${row.vm} stops and starts again from this checkpoint. Its running state (memory, processes, disk) is replaced by what it was at ${row.age && row.age !== '—' ? `${row.age} ago` : 'that time'}. Anything since is lost.`,
+      message: `${row.vm} stops and starts again from this checkpoint. ${row.type === TYPE_CHECKPOINT_DISK_ONLY ? 'It holds no memory: the disk' : 'Its running state (memory, processes, disk)'} is replaced by what it was at ${row.age && row.age !== '—' ? `${row.age} ago` : 'that time'}. Anything since is lost.`,
       hint: 'Tip: take a checkpoint of the current state first so you can come back.',
       confirmLabel: 'Restore in place',
       danger: true,

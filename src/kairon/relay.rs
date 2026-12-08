@@ -661,7 +661,16 @@ pub struct VmCheckpoint {
     pub has_memory: Option<bool>,
 }
 
-/// Accepts `{"snapshots":[...]}`, `{"items":[...]}` or a bare array.
+/// FluxVM's temporary rollback point while it restores a checkpoint. It is not the user's:
+/// never listed, counted or restorable.
+const INTERNAL_TAG_PREFIX: &str = "fluxvm-before-restore-";
+
+pub fn is_internal_tag(tag: &str) -> bool {
+    tag.starts_with(INTERNAL_TAG_PREFIX)
+}
+
+/// Accepts `{"snapshots":[...]}`, `{"items":[...]}` or a bare array. FluxVM's own temporary
+/// tags are left out.
 pub fn parse_checkpoints(body: &str) -> Result<Vec<VmCheckpoint>> {
     let v: serde_json::Value =
         serde_json::from_str(body).context("decode relay /vm-snapshots response")?;
@@ -678,7 +687,10 @@ pub fn parse_checkpoints(body: &str) -> Result<Vec<VmCheckpoint>> {
     } else {
         arr
     };
-    serde_json::from_value(arr).context("decode relay /vm-snapshots entries")
+    let mut tags: Vec<VmCheckpoint> =
+        serde_json::from_value(arr).context("decode relay /vm-snapshots entries")?;
+    tags.retain(|c| !is_internal_tag(&c.tag));
+    Ok(tags)
 }
 
 fn urlencode(s: &str) -> String {
@@ -722,6 +734,14 @@ mod tests {
                 .is_empty()
         );
         assert!(super::parse_checkpoints("nope").is_err());
+    }
+
+    #[test]
+    fn fluxvm_temporary_restore_tags_are_never_listed() {
+        let body = r#"[{"tag":"fluxvm-before-restore-1e4942d1","size_bytes":0,"has_memory":false},{"tag":"mine"}]"#;
+        let tags = super::parse_checkpoints(body).unwrap();
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].tag, "mine");
     }
 
     use super::*;
