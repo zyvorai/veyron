@@ -1,6 +1,11 @@
 # Windows domain join (Secret refs)
 
-Example Secrets for **VeyronVM** / blueprint specs that use `userDataSecretRef`, `windows.sysprepSecretRef`, and `windows.domainJoinSecretRef` instead of inline passwords.
+Example Secrets (`secrets.yaml`) that keep Windows setup passwords out of VM specs.
+
+**Not a working domain join:** the `VeyronVM` CRD has `userDataSecretRef`, `windows.sysprepSecretRef` and
+`windows.domainJoinSecretRef` fields, but nothing in this repository renders a domain join from these Secrets. On the
+Kairon engine, `POST /api/v1/vms` takes `sysprep_secret`: a Secret with an `autounattend.xml` key, which you write
+(including any `<Identification>` block). The `win-sysprep` Secret here has a `userdata` key, so it is not that.
 
 ## Apply
 
@@ -8,9 +13,9 @@ Example Secrets for **VeyronVM** / blueprint specs that use `userDataSecretRef`,
 kubectl apply -f secrets.yaml
 ```
 
-Edit placeholder values before production use. Wire Secret names into your `VeyronBlueprint` or `VeyronVM` spec — see [docs/architecture.md](../../docs/architecture.md) and [operator/config/samples/windows-ad-blueprint.yaml](../../operator/config/samples/windows-ad-blueprint.yaml).
+Replace the placeholder values first. CRD definitions: [operator/config/crd/bases](../../operator/config/crd/bases).
 
 ## Related
 
 - Windows production runbook: [docs/windows.md](../../docs/windows.md)
-- Built-in role blueprints: `veyron blueprints list` (jumpbox, ad, ad-member, rds, iis, sql, dev)
+- Built-in blueprints: `veyron blueprints --tag windows` (`windows-jumpbox`, `windows-ad`, `windows-ad-member`, `windows-rds`, `windows-iis`, `windows-sql`, `windows-dev`)

@@ -13,8 +13,8 @@ Optional **Prometheus + Grafana + Alertmanager** stack for Veyron clusters, pack
 
 ## Ports
 
-- **Grafana** ClusterIP HTTP is **3000** (not 80) so `kubectl port-forward … 3000:3000` avoids binding to remote port 80.
-- **Veyron operator** metrics Service ports are **9280** / **9281** (pod containers still use 8080 / 8081); `ServiceMonitor` continues to use port **names** `metrics` and `health`.
+- **Grafana** is a `NodePort` Service: port 80, node port **30080** (`kps.grafana.service`). To reach it without the node port: `kubectl -n monitoring port-forward svc/veyron-monitoring-grafana 3000:80`.
+- The operator `ServiceMonitor` scrapes the port **named** `metrics` on Services labelled `app.kubernetes.io/name: veyron-operator`.
 
 ## Install
 
@@ -23,6 +23,8 @@ From the repository root:
 ```bash
 ./scripts/install-veyron-monitoring.sh monitoring
 ```
+
+The script generates a Grafana admin password and prints it once, unless `GRAFANA_ADMIN_PASSWORD` is set. It needs a default StorageClass.
 
 Or manually:
 
