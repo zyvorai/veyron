@@ -25,6 +25,7 @@
       <a href="#numbers">Benchmark</a>
       <a href="#console">Console</a>
       <a href="#start">Get started</a>
+      <a href="#docs">Docs</a>
     </nav>
     <a class="btn sm" href="https://zyvor.dev/schedule?utm_source=site&amp;utm_medium=veyron&amp;utm_campaign=nav">Book a demo</a>
   </div>
@@ -200,7 +201,7 @@
       <div class="tile reveal" style="--c:#2997ff"><h3>Current OS templates</h3><p>Ubuntu 26.04, Debian 13, Fedora 44, EL10, Windows Server 2025 and 11. Pick, size, boot, or install from your own ISO.</p></div>
       <div class="tile reveal" style="--c:#bf5af2"><h3>Day-2 as buttons</h3><p>Hotplug, bulk actions, node maintenance, guest patching, disk reclaim, self-healing.</p></div>
       <div class="tile reveal" style="--c:#30d158"><h3>Protect</h3><p>Snapshots, clones, backups, DR failback, Ceph snapshots and S3 backups through Atlas.</p></div>
-      <div class="tile reveal" style="--c:#ff9f0a"><h3>GPU and Windows</h3><p>GPU passthrough with a live-migration guard. A versioned image catalog with uploads, golden images, sysprep, domain join, RDP guardrails. No CDI.</p></div>
+      <div class="tile reveal" style="--c:#ff9f0a"><h3>GPU and Windows</h3><p>GPU passthrough with a live-migration guard. A versioned image catalog with uploads, golden images, ISO installs and RDP guardrails.</p></div>
       <div class="tile reveal" style="--c:#ff453a"><h3>Secure</h3><p>Admin, write and read-only roles, OIDC SSO, and a SOC with SIEM export.</p></div>
       <div class="tile reveal" style="--c:#64d2ff"><h3>No database</h3><p>State lives in Kubernetes. Unsupported actions return 501 with a reason, never a fake success.</p></div>
       <div class="tile reveal" style="--c:#5e5ce6"><h3>Ask, then approve</h3><p>The Copilot agent drafts a plan: start, stop, restart, migrate, snapshot, resize, heal, delete. Nothing runs until you approve it. Plans are single-use, expire, and delete needs the VM name typed back.</p></div>
@@ -209,20 +210,36 @@
     </div>
   </section>
 
+  <!-- Docs -->
+  <section class="chapter" id="docs">
+    <div class="ch-head reveal">
+      <p class="kicker">Documentation</p>
+      <h2>Find your way.</h2>
+    </div>
+    <div class="tiles">
+      <a class="tile reveal" style="--c:#2997ff" href="https://github.com/zyvorai/veyron/blob/main/docs/install.md"><h3>Install</h3><p>A bare server, or a cluster you already run.</p></a>
+      <a class="tile reveal" style="--c:#30d158" href="https://github.com/zyvorai/veyron/blob/main/docs/getting-started.md"><h3>First VM</h3><p>Create a machine you can log in to, and open its console.</p></a>
+      <a class="tile reveal" style="--c:#bf5af2" href="https://github.com/zyvorai/veyron/blob/main/docs/operations.md"><h3>Everyday operations</h3><p>Power, resize, clone, snapshots, network access, audit and health.</p></a>
+      <a class="tile reveal" style="--c:#ff9f0a" href="https://github.com/zyvorai/veyron/blob/main/docs/troubleshooting.md"><h3>Troubleshooting</h3><p>Known issues, symptoms and fixes.</p></a>
+      <a class="tile reveal" style="--c:#64d2ff" href="https://github.com/zyvorai/veyron/blob/main/docs/reference.md"><h3>Reference</h3><p>API, settings, every page, and what has been tested.</p></a>
+      <a class="tile reveal" style="--c:#8e8e93" href="https://github.com/zyvorai/veyron/blob/main/docs/architecture.md"><h3>Architecture</h3><p>How Veyron, Kairon and FluxVM fit together.</p></a>
+    </div>
+    <p class="honest reveal"><b>What has been tried live:</b> on one node (k3s, Ubuntu 26.04, KVM): create, VNC console, restart, pause and unpause, clone, delete, checkpoint save, network access, compliance and findings, audit, health and the GitOps preview. Agent sandboxes do not start on a default install yet.</p>
+  </section>
+
   <!-- Quickstart -->
   <section class="chapter dark" id="start">
     <div class="ch-head reveal">
       <p class="kicker">Get started</p>
-      <h2>Two commands to your first VM.</h2>
+      <h2>One command on a bare server.</h2>
+      <p class="sub">Ubuntu 24.04 or 26.04, or Debian 12 or 13, 64-bit Intel or AMD with virtualization on, 8 GB of memory and 40 GB of disk.</p>
     </div>
     <div class="code reveal">
       <button class="copy" type="button" aria-label="Copy commands">Copy</button>
-<pre><code><span class="c"># build on the node, deploy to veyron-system</span>
-git clone https://github.com/zyvorai/veyron.git &amp;&amp; cd veyron
-./scripts/deploy-remote.sh &lt;node-host&gt; &lt;ssh-user&gt;
-
-<span class="c"># then open https://&lt;node-ip&gt;:30151/console, or:</span>
-veyron create demo --template ubuntu-24.04 --cpus 2 --memory 4Gi</code></pre>
+<pre><code><span class="c"># builds on the server (about 45 minutes, about 12 GB with swap):</span>
+<span class="c"># the published image needs registry credentials</span>
+curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install.sh \
+  | sudo bash -s -- --build-from-source</code></pre>
     </div>
     <div class="final reveal">
       <h2>Ready to retire <code>virt-launcher</code>?</h2>

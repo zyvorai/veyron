@@ -176,6 +176,8 @@ h1,h2,h3 { margin:0; letter-spacing:-.03em; }
 .tile.in:hover { transform:translateY(-4px); box-shadow:0 0 0 1px var(--line), 0 24px 60px rgba(0,0,0,.12); }
 .tile h3 { font-size:22px; }
 .tile p { margin:8px 0 0; color:var(--soft); font-size:16px; }
+a.tile { display:block; color:inherit; }
+a.tile:hover { text-decoration:none; }
 
 /* Code + final */
 .code { position:relative; max-width:820px; margin:0 auto; border-radius:22px; background:#161618; box-shadow:inset 0 0 0 1px rgba(255,255,255,.12); }
