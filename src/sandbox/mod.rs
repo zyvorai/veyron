@@ -69,6 +69,9 @@ pub struct Sandbox {
     pub owner: String,
     /// `ready` | `starting` | `failed` | `warm`
     pub status: String,
+    /// What Kairon says about a sandbox that is not ready: the error, or what it is waiting for.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
     pub backend: String,
     pub internet: bool,
     pub created_at: String,
@@ -187,8 +190,17 @@ pub fn backend_summary() -> Value {
         "backend": "kairon",
         "namespace": namespace(),
         "fork_parent": kairon::fork_parent(),
-        "typical_start": if kairon::fork_parent().is_some() { "under a second (fork)" } else { "seconds (Firecracker)" },
+        "typical_start": typical_start(kairon::fork_parent().is_some(), &kairon::runtime_backend()),
     })
+}
+
+/// A create boots a new machine, and the first one on a node also prepares the image.
+fn typical_start(forked: bool, backend: &str) -> String {
+    if forked {
+        "under a second (fork)".into()
+    } else {
+        format!("a full boot ({backend}); minutes while the image is prepared")
+    }
 }
 
 fn valid_path(p: &str) -> Result<String, String> {

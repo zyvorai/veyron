@@ -116,8 +116,11 @@ takes seconds.
 - Env: `VEYRON_SANDBOX_NAMESPACE`, `VEYRON_SANDBOX_POOL_SIZE` (1), `VEYRON_SANDBOX_MAX_PER_OWNER`
   (3), `VEYRON_SANDBOX_MAX_TTL_MINUTES` (1440), `VEYRON_SANDBOX_TEMPLATE` (`ubuntu-24.04`),
   `VEYRON_SANDBOX_MEMORY` (`1Gi`), `VEYRON_SANDBOX_WAIT_SECS` (240).
-- On Kairon (the default engine), sandboxes are Firecracker machines, forked from
-  `VEYRON_SANDBOX_KAIRON_PARENT` when set.
+- On Kairon (the default engine), sandboxes are Firecracker machines
+  (`VEYRON_SANDBOX_KAIRON_BACKEND`), forked from `VEYRON_SANDBOX_KAIRON_PARENT` when set. A
+  Firecracker create needs a guest kernel on the node (`firecracker_kernel` in FluxVM) and a
+  whole-disk root filesystem: the default `containerdisks` templates are partitioned cloud images
+  and do not boot that way. Use a fork parent, a FluxVM template, or backend `qemu`.
 
 ## Forking a VM
 

@@ -70,7 +70,8 @@ fn to_sandbox(m: &Machine) -> Sandbox {
     let idle_suspended = !ann("kairon.zyvor.dev/idle-suspended").is_empty();
     let status = match m.phase() {
         "Running" if m.runtime_id().is_some() => "ready",
-        "Failed" => "failed",
+        // Kairon reports a create it cannot make as `Error` (and keeps retrying).
+        "Failed" | "Error" | "Blocked" => "failed",
         _ if idle_suspended || m.power_state() == crate::kairon::POWER_PAUSED => "paused",
         _ => "starting",
     };
@@ -79,6 +80,11 @@ fn to_sandbox(m: &Machine) -> Sandbox {
         namespace: m.namespace().to_string(),
         owner: ann(ANN_OWNER),
         status: status.into(),
+        message: if status == "ready" {
+            String::new()
+        } else {
+            m.message().unwrap_or_default().to_string()
+        },
         backend: if fork_parent().is_some() {
             "kairon-fork".into()
         } else {
@@ -168,7 +174,7 @@ fn uses_vsock_agent(m: &Machine) -> bool {
 
 /// FluxVM backend for sandbox Machines (`VEYRON_SANDBOX_KAIRON_BACKEND`, default
 /// `firecracker`; `flux-vm` or `qemu` where Firecracker isn't available).
-fn runtime_backend() -> String {
+pub(super) fn runtime_backend() -> String {
     std::env::var("VEYRON_SANDBOX_KAIRON_BACKEND")
         .ok()
         .filter(|b| {
@@ -178,6 +184,15 @@ fn runtime_backend() -> String {
             )
         })
         .unwrap_or_else(|| "firecracker".into())
+}
+
+/// How long a sandbox may stay failed before its create gives up: Kairon retries, so one
+/// error need not be the end.
+const FAILED_GRACE: Duration = Duration::from_secs(20);
+
+/// Whether the create stops waiting. `failed_for` is how long it has been failed.
+fn give_up(status: &str, failed_for: Duration) -> bool {
+    status == "failed" && failed_for >= FAILED_GRACE
 }
 
 /// Annotation recording the `MachineClaim` a pool-backed sandbox came from.
@@ -390,16 +405,27 @@ pub async fn claim(
         .with_context(|| format!("create sandbox Machine {name}"))?;
 
     let deadline = Instant::now() + wait;
+    let mut failed_since = None;
     loop {
-        let cur = api(client).get(&name).await?;
-        let sb = to_sandbox(&cur);
-        if sb.status != "starting" || Instant::now() >= deadline {
-            if sb.status == "failed" {
-                bail!(
-                    "sandbox {name} failed to start: {}",
-                    cur.message().unwrap_or("unknown")
-                );
-            }
+        let sb = to_sandbox(&api(client).get(&name).await?);
+        let failed_for = if sb.status == "failed" {
+            failed_since.get_or_insert_with(Instant::now).elapsed()
+        } else {
+            failed_since = None;
+            Duration::ZERO
+        };
+        let timed_out = Instant::now() >= deadline;
+        if give_up(&sb.status, failed_for) || (timed_out && sb.status == "failed") {
+            bail!(
+                "sandbox {name} failed to start: {}",
+                if sb.message.is_empty() {
+                    "unknown"
+                } else {
+                    &sb.message
+                }
+            );
+        }
+        if !matches!(sb.status.as_str(), "starting" | "failed") || timed_out {
             return Ok(sb);
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -497,6 +523,23 @@ mod tests {
                 .map(String::as_str),
             Some("true")
         );
+    }
+
+    #[test]
+    fn a_kairon_error_is_a_failed_sandbox_with_its_reason() {
+        let m: Machine = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1", "kind": "Machine",
+            "metadata": {"name": "sbx-1", "namespace": "veyron-sandboxes"},
+            "spec": {},
+            "status": {"phase": "Error", "message": "backend firecracker needs a guest kernel"},
+        }))
+        .unwrap();
+        let sb = to_sandbox(&m);
+        assert_eq!(sb.status, "failed");
+        assert_eq!(sb.message, "backend firecracker needs a guest kernel");
+        assert!(!give_up(&sb.status, Duration::ZERO));
+        assert!(give_up(&sb.status, FAILED_GRACE));
+        assert!(!give_up("starting", FAILED_GRACE));
     }
 
     #[test]

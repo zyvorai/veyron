@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A sandbox that Kairon could not start showed `starting` with no reason. It is now `failed` with Kairon's message (also
+  as `message` in the API), creating it gives up after 20 s of errors instead of 4 minutes, and the Sandboxes page no
+  longer promises a start in seconds.
 - A restart or power cycle whose guest took longer than the 30 s request timeout to stop left the machine off. Restart
   and cold resize now run to the end whatever happens to the request, wait up to 5 minutes for the stop, and are
   finished by the next `veyron-api` if it restarts mid-way (for up to 15 minutes; otherwise reported as failed). A later
