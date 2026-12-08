@@ -3,7 +3,7 @@ import { accessCloudInit, sshForwardHint } from './access.js';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { sizeFields } from './instanceTypes.js';
 import {
-  Search, Plus, List, LayoutGrid, Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
+  Trash2, X, Info, RefreshCw, Download, Activity, Sparkles,
 } from 'lucide-react';
 import {
   api, getToken, clearSession, getAuthUser, UNAUTHORIZED_EVENT, unwrap, mapNode,
@@ -14,7 +14,7 @@ import {
 } from './powerOps.js';
 import { eligibleTargets, noTargetMessage, followMigration } from './migration.js';
 import { readThemePref, writeThemePref, nextTheme, resolveTheme, systemPrefersDark, applyTheme } from './theme.js';
-import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb, pageGroup } from './resources.js';
+import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb } from './resources.js';
 import { useResources } from './useResources.js';
 import { createBody, scheduleAction } from './snapshotSchedules.js';
 import { Table } from './Table.jsx';
@@ -60,20 +60,24 @@ import { CommandPalette } from './CommandPalette.jsx';
 import { canAct, canMutate, normRole } from './roles.js';
 import { InvestigationStrip } from './InvestigationStrip.jsx';
 import { Assistant } from './Assistant.jsx';
-import { EmptyArt, OsBadge, Reveal } from './story.jsx';
+import { OsBadge } from './story.jsx';
+import { ListToolbar, ListSummary, ListEmpty, emptyHint } from './ListChrome.jsx';
 import { useFocusTrap } from './a11y.js';
 import { askConfirm, askText, askForm, notice, DialogProvider } from './Dialogs.jsx';
 import { SnapshotBanner, ScheduleNote } from './SnapshotBanner.jsx';
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { attentionItems, warnCount } from './attention.js';
-import { noSuchPage, unknownRoute } from './routes.js';
+import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash } from './routes.js';
+import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupTargetError } from './backups.js';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
 
 function pageFromHash() {
+  // A VM's own page is part of Virtual machines: same data, same actions.
+  if (parseVmRoute(window.location.hash)) return 'vms';
   const id = window.location.hash.replace(/^#\/?/, '');
   return PAGE_ORDER.includes(id) ? id : 'mission';
 }
@@ -241,6 +245,8 @@ export default function App() {
   const [user, setUser] = useState(() => getAuthUser());
   const role = normRole(user?.role);
   const [page, setPage] = useState(pageFromHash);
+  const [vmRoute, setVmRoute] = useState(() => parseVmRoute(window.location.hash));
+  const vmRouteId = vmRoute ? `${vmRoute.ns}/${vmRoute.name}` : null;
   const [view, setView] = useState('list');
   const [qInput, setQInput] = useState('');
   const [q, setQ] = useState('');
@@ -294,7 +300,13 @@ export default function App() {
   useEffect(() => {
     setShowInsp(false);
     document.querySelector('.stage')?.scrollTo({ top: 0 });
-  }, [page]);
+  }, [page, vmRouteId]);
+  // On a VM's page that machine is the selection, so actions and the console sheet apply to it.
+  useEffect(() => {
+    if (!vmRouteId) return;
+    setFocus(vmRouteId);
+    setSelected(new Set([vmRouteId]));
+  }, [vmRouteId]);
 
   const onLogin = async (username, password) => {
     try {
@@ -381,18 +393,21 @@ export default function App() {
   const alerts = attention.length + (notifications || []).filter((n) => !n.read).length;
 
   useEffect(() => {
-    const want = `#/${page}`;
-    if (window.location.hash === want) return;
+    const want = vmRoute ? vmHash(vmRoute.ns, vmRoute.name, vmRoute.tab) : `#/${page}`;
+    if (window.location.hash === want || sameVmRoute(parseVmRoute(window.location.hash), vmRoute)) return;
     if (window.location.hash) window.history.pushState(null, '', want);
     else window.history.replaceState(null, '', want);
-  }, [page]);
+  }, [page, vmRoute]);
 
   useEffect(() => {
     const onHash = () => {
       const lost = unknownRoute(window.location.hash);
       if (lost) showToast(noSuchPage(lost), true);
       const p = pageFromHash();
+      const next = parseVmRoute(window.location.hash);
       setPage((cur) => (cur === p ? cur : p));
+      setVmRoute((cur) => (sameVmRoute(cur, next) ? cur : next));
+      if (next) setShowInsp(false);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -401,6 +416,7 @@ export default function App() {
   const go = useCallback(
     (p, id) => {
       back.current.push(page);
+      setVmRoute(null);
       setPage(p);
       setSelected(id != null ? new Set([id]) : new Set());
       setFocus(id ?? null);
@@ -468,6 +484,7 @@ export default function App() {
   const onNew = () => (page === 'schedules' ? createSchedule() : page === 'backups' ? createBackupNow() : openCreate());
 
   const openConsole = useCallback((vm) => {
+    setVmRoute(null);
     setPage('vms');
     setFocus(vm.id);
     setSelected(new Set([vm.id]));
@@ -592,6 +609,26 @@ export default function App() {
     showToast(reports.map((r) => r.message).join('; '), reports.some((r) => r.error));
   };
 
+  /** The one-click actions Overview offers next to a problem. */
+  const fixProblem = async (p) => {
+    if (p.fix.action === 'failed-pods') {
+      setIncludeCompleted(true);
+      go('pods');
+      setQInput('Failed');
+      return;
+    }
+    if (p.fix.action !== 'uncordon' || !canAct(role, 'uncordon')) return;
+    const message = `Let machines be scheduled on ${p.name} again? Check first that nobody is working on it.`;
+    if (!(await askConfirm({ title: `Uncordon ${p.name}?`, message, confirmLabel: 'Uncordon' }))) return;
+    try {
+      await api.uncordonNode(p.name);
+      showToast(`${p.name} uncordoned`);
+      await reload('hosts');
+    } catch (e) {
+      showToast(e.message || String(e), true);
+    }
+  };
+
   const act = async (a, ids = selected) => {
     if (!canAct(role, a)) {
       showToast(`Your ${role} role can't ${ACT[a]?.[0]?.toLowerCase() || a}`, true);
@@ -647,6 +684,7 @@ export default function App() {
         }
         setSelected(new Set());
         setFocus(null);
+        setVmRoute(null);
         await load();
         if (page === 'vms') showToast(targets.length === 1 ? `Deleting ${targets[0].name}…` : `Deleting ${targets.length} machines…`);
         else if (page === 'migrations') showToast('Cancellation requested');
@@ -998,7 +1036,7 @@ export default function App() {
         setShowInsp((s) => !s);
       }
       const inTable = document.activeElement === document.body || !!document.activeElement?.closest('.table-card');
-      if ((e.metaKey || e.ctrlKey) && e.key === 'a' && res && !typing && inTable) {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'a' && res && !vmRoute && !typing && inTable) {
         e.preventDefault();
         setSelected(new Set(rows.map((r) => r.id)));
       }
@@ -1013,7 +1051,7 @@ export default function App() {
       window.removeEventListener('keydown', k);
       window.removeEventListener('click', c);
     };
-  }, [rows, res, role]);
+  }, [rows, res, role, vmRoute]);
 
   useFocusTrap(inspRef, !!(showInsp && focusRow));
 
@@ -1043,6 +1081,7 @@ export default function App() {
     setAiSeed(question || null);
     setAiOpen(true);
   };
+  const askAboutVm = (row) => askAi(`Check ${row.ns || 'default'}/${row.name}: is anything wrong with it, and is it sized right?`);
   const aiContext = {
     page,
     ...(page === 'vms' && focusRow ? { namespace: focusRow.ns || 'default', vm_name: focusRow.name } : {}),
@@ -1117,7 +1156,7 @@ export default function App() {
       <main className="stage" data-tone={tone} data-page={page}>
         <Suspense fallback={<div className="empty"><div><b>Loading…</b></div></div>}>
         {page === 'mission' ? (
-          <Mission data={data} go={go} onCreate={openCreate} onConsole={openConsole} healthOk={healthOk} podSummary={podSummary} loaded={loaded('vms') && loaded('hosts')} loadError={errors.vms || errors.hosts} />
+          <Mission data={data} role={role} onFix={fixProblem} go={go} onCreate={openCreate} onConsole={openConsole} healthOk={healthOk} podSummary={podSummary} loaded={loaded('vms') && loaded('hosts')} loadError={errors.vms || errors.hosts} />
         ) : page === 'enterprise' ? (
           <EnterprisePage user={user} />
         ) : page === 'settings' ? (
@@ -1159,75 +1198,65 @@ export default function App() {
             }}
             onOpen={openConsole}
           />
+        ) : page === 'vms' && vmRoute ? (
+          <VmPage
+            key={vmRouteId}
+            route={vmRoute}
+            res={res}
+            row={res.rows.find((r) => r.id === vmRouteId)}
+            role={role}
+            loaded={loaded('vms')}
+            loadError={errors.vms}
+            onRetry={() => load()}
+            onTab={(tab) => {
+              const next = { ...vmRoute, tab };
+              // Tabs replace the history entry, so Back leaves the machine instead of walking its tabs.
+              window.history.replaceState(null, '', vmHash(next.ns, next.name, tab));
+              setVmRoute(next);
+            }}
+            onAct={(a) => {
+              setFocus(vmRouteId);
+              act(a, new Set([vmRouteId]));
+            }}
+            onAskAi={askAboutVm}
+            onOpsDone={(l) => {
+              showToast(`${l} · done`);
+              load();
+            }}
+          />
         ) : res ? (
           <div className="res-page">
-            <div className="localnav">
-              <div className="localnav-inner">
-                <h1 className="localnav-title">
-                  {res.I && <res.I size={18} strokeWidth={1.9} />}
-                  {pageLabel(page)}
-                </h1>
-                <label className="tsearch">
-                  <Search size={14} />
-                  <input value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder={`Search ${res.l.toLowerCase()}`} />
-                  {qInput && (
-                    <button type="button" onClick={() => { setQInput(''); setQ(''); }} aria-label="Clear search">
-                      <X size={13} />
-                    </button>
-                  )}
-                </label>
-                <div className="seg">
-                  <button className="tb" aria-pressed={view === 'list'} onClick={() => setView('list')} aria-label="List view">
-                    <List size={15} />
-                  </button>
-                  <button className="tb" aria-pressed={view === 'grid'} onClick={() => setView('grid')} aria-label="Grid view">
-                    <LayoutGrid size={15} />
-                  </button>
-                </div>
-                {page === 'pods' && (
-                  <button
-                    className="btn sm secondary"
-                    aria-pressed={includeCompleted}
-                    onClick={() => setIncludeCompleted(!includeCompleted)}
-                    title="Completed and failed pods are hidden by default"
-                  >
-                    {includeCompleted ? 'Hide completed' : 'Include completed'}
-                  </button>
-                )}
-                <button className="tb" onClick={() => load()} title="Refresh" aria-label="Refresh">
-                  <RefreshCw size={15} className={loading ? 'spin' : ''} />
+            <ListToolbar
+              title={pageLabel(page)}
+              Icon={res.I}
+              search={`Search ${res.l.toLowerCase()}`}
+              query={qInput}
+              onQuery={(v) => { setQInput(v); if (!v) setQ(''); }}
+              view={view}
+              onView={setView}
+              extra={page === 'pods' && (
+                <button
+                  className="btn sm secondary"
+                  aria-pressed={includeCompleted}
+                  onClick={() => setIncludeCompleted(!includeCompleted)}
+                  title="Completed and failed pods are hidden by default"
+                >
+                  {includeCompleted ? 'Hide completed' : 'Include completed'}
                 </button>
-                {canMutate(role) && res.canCreate && (
-                  <button className="btn primary sm" onClick={onNew}>
-                    <Plus size={14} />
-                    New
-                  </button>
-                )}
-              </div>
-            </div>
+              )}
+              onRefresh={() => load()}
+              busy={loading}
+              onNew={canMutate(role) && res.canCreate ? onNew : undefined}
+            />
 
             <div className="list">
-              <Reveal className="res-hero">
-                <p className="kicker">{pageGroup(page) || res.kind}</p>
-                <h2>{pageLabel(page)}.</h2>
-                <p className="res-lede">{pageBlurb(page)}</p>
-                {!atlasOff && (
-                <div className="res-metrics">
-                  {metrics.map(([n, label, warn]) => (
-                    <div key={label} data-warn={(warn && n > 0) || undefined}>
-                      <b>{loaded(page) ? n.toLocaleString() : '—'}</b>
-                      <span>{label}</span>
-                    </div>
-                  ))}
-                  {q && (
-                    <div>
-                      <b>{rows.length}</b>
-                      <span>match “{q}”</span>
-                    </div>
-                  )}
-                </div>
-                )}
-              </Reveal>
+              <ListSummary
+                blurb={pageBlurb(page)}
+                metrics={atlasOff ? [] : metrics}
+                loaded={loaded(page)}
+                query={atlasOff ? '' : q}
+                matches={rows.length}
+              />
 
               {errors[page] && (
                 <div className="load-error" role="alert">
@@ -1255,41 +1284,14 @@ export default function App() {
 
               {rows.length === 0 ? (
                 errors[page] && !loaded(page) ? null : (
-                <div className="empty">
-                  <div>
-                    <EmptyArt tone={tone} />
-                    <b>
-                      {!loaded(page)
-                        ? 'Loading…'
-                        : q
-                          ? 'Nothing matches.'
-                          : atlasOff
-                            ? 'Atlas isn’t connected.'
-                            : res.empty || `No ${res.l.toLowerCase()} yet.`}
-                    </b>
-                    <p className="lede">
-                      {!loaded(page)
-                        ? 'Fetching live data from your cluster.'
-                        : q
-                          ? 'Try a different search, or clear it.'
-                          : atlasOff
-                            ? 'Set VEYRON_ATLAS_URL (and VEYRON_ATLAS_TOKEN if Atlas requires auth) on the Veyron deployment to enable Ceph snapshots and off-cluster backups.'
-                            : page === 'pods' && !includeCompleted
-                              ? 'Completed pods are hidden. Use “Include completed” to show them.'
-                              : page === 'vms'
-                            ? 'Create a machine from a current OS template. It takes about a minute.'
-                            : res.emptyHint || pageBlurb(page)}
-                    </p>
-                    {loaded(page) && !q && canMutate(role) && res.canCreate && (
-                      <div className="acts">
-                        <button className="pill" onClick={onNew}>
-                          <Plus size={16} />
-                          {page === 'vms' ? 'Create a machine' : page === 'backups' ? 'Back up a machine' : `New ${res.kind}`}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
+                  <ListEmpty
+                    tone={tone}
+                    title={!loaded(page) ? 'Loading…' : q ? 'Nothing matches.' : atlasOff ? 'Atlas isn’t connected.' : res.empty || `No ${res.l.toLowerCase()} yet.`}
+                    hint={emptyHint({
+                      loaded: loaded(page), query: q, atlasOff, page, includeCompleted,
+                      own: res.emptyHint, canNew: canMutate(role) && !!res.canCreate,
+                    })}
+                  />
                 )
               ) : view === 'grid' ? (
                 <div className="grid">
@@ -1389,7 +1391,7 @@ export default function App() {
         </Suspense>
       </main>
 
-      {res && (
+      {res && !(page === 'vms' && vmRoute) && (
         <>
           <div className={`insp-scrim${showInsp && focusRow ? ' on' : ''}`} onClick={() => setShowInsp(false)} />
           <div
@@ -1411,11 +1413,7 @@ export default function App() {
               row={focusRow}
               hide={false}
               onAct={(a) => act(a, new Set([focus].filter(Boolean)))}
-              onAskAi={
-                res.kind === 'VirtualMachine'
-                  ? (row) => askAi(`Check ${row.ns || 'default'}/${row.name}: is anything wrong with it, and is it sized right?`)
-                  : undefined
-              }
+              onAskAi={res.kind === 'VirtualMachine' ? askAboutVm : undefined}
               onOpsDone={(l) => {
                 showToast(`${l} · done`);
                 load();

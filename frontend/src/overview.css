@@ -1,0 +1,23 @@
+/* Overview: headline and problems first, the fleet diagram after. */
+.story-hero.compact { padding-top: 36px; padding-bottom: 36px; }
+.story-hero.compact h1 { font-size: clamp(28px, 3.4vw, 42px); }
+.story-hero.compact .story-lede { margin-top: 8px; font-size: 16px; max-width: none; }
+.story-hero.compact .story-eyebrow { margin-bottom: 8px; }
+.story-hero.compact .story-cta { margin-top: 24px; }
+.story-hero.fleet-band { padding-top: 24px; }
+.story-hero.fleet-band .story-hero-art { margin-top: 0; }
+.problems { position: relative; max-width: 860px; margin: 22px auto 0; text-align: left; }
+.problems ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--hairline-1); border-radius: 18px; background: var(--bg-elevated); color: var(--ink); overflow: hidden; }
+.problems li { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.problems li:last-child { border-bottom: 0; }
+.problems li > :first-child { flex: 0 0 110px; }
+.problem-what { flex: 1; min-width: 0; display: grid; }
+.problem-what b { font-family: var(--mono); font-weight: 500; font-size: 14px; overflow-wrap: anywhere; }
+.problem-what small { color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
+.problem-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.problems-more { margin-top: 10px; }
+.problems.clear { display: flex; justify-content: center; align-items: center; gap: 10px; color: var(--success-text); }
+@media (max-width: 560px) {
+  .problems li { flex-wrap: wrap; gap: 6px 12px; }
+  .problems li > :first-child { flex-basis: 100%; }
+}

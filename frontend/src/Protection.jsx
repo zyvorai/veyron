@@ -3,8 +3,9 @@ import { api, unwrap } from './api.js';
 import { confirmDestroy, deletePrompt } from './destructive.js';
 import { retentionLabel, protectionState } from './snapshotSchedules.js';
 import { askConfirm, askText, notice } from './Dialogs.jsx';
-import { SnapshotBanner, loadCapabilities, useCapabilities } from './SnapshotBanner.jsx';
-import { canRestore, machineEntry, mechanismFor, protectionRows, quiesceHint, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
+import { InstallCommands, useCapabilityState } from './SnapshotBanner.jsx';
+import { bannerModel, canRestore, machineEntry, mechanismFor, protectionRows, protectionVerdict, quiesceHint, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
+import './protection.css';
 
 /** "name · Failed: reason" for a recent snapshot; a failed one is never shown as ready or pending. */
 export function snapshotLine(s) {
@@ -12,10 +13,46 @@ export function snapshotLine(s) {
   return `${s.name} · ${state}${s.reason && !s.ready ? `: ${s.reason}` : ''}`;
 }
 
-/** Inspector tab: snapshots of both kinds, schedules covering the VM, and what is missing. */
+/** The short answer and the one action that goes with it. */
+export function ProtectionVerdict({ verdict, canWrite, busy, onTake, onRecheck }) {
+  return (
+    <div className={`prot-verdict ${verdict.tone}`} role="status">
+      <b>{verdict.title}</b>
+      {verdict.hint && <p>{verdict.hint}</p>}
+      <div className="prot-verdict-acts">
+        {canWrite && (
+          <button className="btn sm primary" onClick={onTake} disabled={busy}>{busy ? 'Working…' : verdict.action}</button>
+        )}
+        {onRecheck && <button className="btn sm secondary" onClick={onRecheck}>Check again</button>}
+      </div>
+    </div>
+  );
+}
+
+/** Everything technical, collapsed: the reasons per mechanism, the way forward and install commands. */
+export function ProtectionDetails({ verdict, banner, notes = [] }) {
+  const shownNotes = notes.filter(Boolean);
+  if (!verdict.reasons.length && !banner && !shownNotes.length) return null;
+  return (
+    <details className="prot-details">
+      <summary>Details</summary>
+      {verdict.reasons.map(([label, state, reason]) => (
+        <p key={label}>
+          <b>{label}: {state === 'yes' ? 'works' : state === 'no' ? 'not available' : 'unconfirmed'}.</b> {reason}
+        </p>
+      ))}
+      {banner?.missing?.length > 0 && <p><b>Missing:</b> {banner.missing.join(', ')}</p>}
+      {banner?.snippet && verdict.disk === 'no' && <p>{banner.fix}</p>}
+      {shownNotes.map((n) => <p key={n}>{n}</p>)}
+      {banner?.snippet && verdict.disk === 'no' && <InstallCommands snippet={banner.snippet} note={banner.note} />}
+    </details>
+  );
+}
+
+/** VM page tab: snapshots of both kinds, schedules covering the VM, and what is missing. */
 export function VmProtection({ row, canWrite }) {
   const ns = row.ns || 'default';
-  const caps = useCapabilities();
+  const { caps, failed, reload } = useCapabilityState();
   const [policy, setPolicy] = useState(null);
   const [snaps, setSnaps] = useState([]);
   const [err, setErr] = useState('');
@@ -47,7 +84,7 @@ export function VmProtection({ row, canWrite }) {
     try {
       const r = unwrap(await api.createSnapshot(ns, row.name));
       setMsg(r?.message || 'Snapshot created.');
-      await loadCapabilities(true).catch(() => {});
+      await reload(true);
       await load();
     } catch (e) {
       const f = snapshotFailure(e);
@@ -101,23 +138,24 @@ export function VmProtection({ row, canWrite }) {
 
   const st = protectionState(policy);
   const mech = mechanismFor(caps, ns, row.name);
+  const verdict = protectionVerdict(caps, ns, row.name, { failed });
+  const banner = bannerModel(caps, { ns, name: row.name });
   const quiesce = quiesceHint(machineEntry(caps, ns, row.name));
   return (
     <div className="form">
-      <SnapshotBanner ns={ns} name={row.name} compact />
+      <ProtectionVerdict
+        verdict={verdict}
+        canWrite={canWrite}
+        busy={busy}
+        onTake={take}
+        onRecheck={(caps || failed) && (verdict.checkpoint === 'unknown' || verdict.disk === 'unknown') ? () => reload(true) : undefined}
+      />
       {err && <div className="ops-err">{err}</div>}
       {msg && <div className="frow"><span>{msg}</span></div>}
       <div className="frow prot-row">
-        <label>Protection</label>
+        <label>Schedule</label>
         <span><span className={`badge-pill ${st.tone}`}>{st.label}</span> <small>{st.detail}</small></span>
       </div>
-      {mech.mechanism !== 'unknown' && (
-        <div className="frow">
-          <label>Next snapshot</label>
-          <span>{mech.mechanism === 'none' ? 'Not possible yet (see above)' : mech.label}</span>
-        </div>
-      )}
-      {quiesce && <small className="ops-hint">{quiesce}</small>}
       {(policy?.schedules || []).map((s) => (
         <div className="frow" key={s.name}>
           <label>{s.name}</label>
@@ -145,14 +183,16 @@ export function VmProtection({ row, canWrite }) {
           </span>
         </div>
       ))}
-      {canWrite && (
-        <div className="frow">
-          <label />
-          <button className="btn sm secondary" onClick={take} disabled={busy}>{busy ? 'Working…' : 'Take snapshot'}</button>
-        </div>
-      )}
-      {policy && !policy.protected && !err && mech.mechanism === 'disk' && <small className="ops-hint">Create a schedule from the Snapshot schedules page.</small>}
-      {policy && !policy.protected && !err && mech.mechanism !== 'disk' && <small className="ops-hint">Schedules take disk snapshots only; checkpoints are taken by hand.</small>}
+      <ProtectionDetails
+        verdict={verdict}
+        banner={banner}
+        notes={[
+          quiesce,
+          policy && !policy.protected && !err && (mech.mechanism === 'disk'
+            ? 'Create a schedule from the Snapshot schedules page.'
+            : 'Schedules take disk snapshots only; checkpoints are taken by hand.'),
+        ]}
+      />
     </div>
   );
 }

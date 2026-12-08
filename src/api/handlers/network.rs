@@ -34,10 +34,11 @@ pub struct BandwidthResponse {
     pub interface: String,
     pub vm_namespace: String,
     pub vm_name: String,
-    pub rx_bytes_per_sec: u64,
-    pub tx_bytes_per_sec: u64,
-    pub rx_packets_per_sec: u64,
-    pub tx_packets_per_sec: u64,
+    /// The four rates are null: Kairon reports no per-Machine network counters.
+    pub rx_bytes_per_sec: Option<u64>,
+    pub tx_bytes_per_sec: Option<u64>,
+    pub rx_packets_per_sec: Option<u64>,
+    pub tx_packets_per_sec: Option<u64>,
     pub timestamp: String,
 }
 
@@ -124,26 +125,15 @@ async fn get_bandwidth(
             .and_then(|i| i.interface_name.clone())
             .unwrap_or_else(|| "eth0".to_string());
 
-        let collector = crate::monitoring::metrics::MetricsCollector::new(vm_namespace.to_string());
-        let (rx, tx, rx_pkt, tx_pkt) = if let Ok(m) = collector.collect(vm_name).await {
-            (
-                m.network.rx_bytes_per_sec,
-                m.network.tx_bytes_per_sec,
-                m.network.rx_packets_per_sec,
-                m.network.tx_packets_per_sec,
-            )
-        } else {
-            (0, 0, 0, 0)
-        };
-
         results.push(BandwidthResponse {
             interface: iface_name,
             vm_namespace: vm_namespace.to_string(),
             vm_name: vm_name.to_string(),
-            rx_bytes_per_sec: rx,
-            tx_bytes_per_sec: tx,
-            rx_packets_per_sec: rx_pkt,
-            tx_packets_per_sec: tx_pkt,
+            // Kairon reports no per-Machine network counters.
+            rx_bytes_per_sec: None,
+            tx_bytes_per_sec: None,
+            rx_packets_per_sec: None,
+            tx_packets_per_sec: None,
             timestamp: now.clone(),
         });
     }

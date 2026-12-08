@@ -14,17 +14,65 @@ use crate::api::http_server::web::SharedState;
 
 use super::feature_context::VmrogueFeatureContext;
 
-/// Forecast prediction
+/// One capacity figure. Only `current_value` is measured: Veyron records no history, so the
+/// prediction fields are null.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ForecastPrediction {
     pub metric: String,
     pub current_value: f64,
-    pub predicted_value: f64,
-    pub confidence: f64,
-    pub prediction_window: String,
-    pub trend: String,
+    pub predicted_value: Option<f64>,
+    pub confidence: Option<f64>,
+    pub prediction_window: Option<String>,
+    pub trend: Option<String>,
     pub alert_threshold: Option<f64>,
     pub estimated_breach: Option<String>,
+    pub unavailable_reason: String,
+}
+
+const NO_HISTORY: &str = "no history is recorded, so nothing can be projected";
+
+fn current_only(metric: &str, current_value: f64) -> ForecastPrediction {
+    ForecastPrediction {
+        metric: metric.to_string(),
+        current_value: (current_value * 10.0).round() / 10.0,
+        predicted_value: None,
+        confidence: None,
+        prediction_window: None,
+        trend: None,
+        alert_threshold: None,
+        estimated_breach: None,
+        unavailable_reason: NO_HISTORY.to_string(),
+    }
+}
+
+/// The figures that can be read off the cluster right now.
+fn current_figures(
+    total_vms: usize,
+    running_vms: usize,
+    nodes: usize,
+    vm_vcpus: u64,
+    node_cpus: f64,
+) -> Vec<ForecastPrediction> {
+    let mut out = vec![current_only("vm_count", total_vms as f64)];
+    if nodes > 0 {
+        out.push(current_only(
+            "vm_density_per_node",
+            running_vms as f64 / nodes as f64,
+        ));
+    }
+    if total_vms > 0 {
+        out.push(current_only(
+            "running_vm_ratio",
+            running_vms as f64 / total_vms as f64 * 100.0,
+        ));
+    }
+    if node_cpus > 0.0 {
+        out.push(current_only(
+            "cpu_allocation_percent",
+            vm_vcpus as f64 / node_cpus * 100.0,
+        ));
+    }
+    out
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -45,7 +93,7 @@ pub fn router(state: SharedState) -> Router {
         .with_state(state)
 }
 
-/// Generate resource forecasts based on current cluster utilization.
+/// Current capacity figures. No forecast is made; see [`ForecastPrediction`].
 #[cfg(feature = "web")]
 async fn list_predictions(
     State(state): State<SharedState>,
@@ -62,113 +110,11 @@ async fn list_predictions(
         .await
         .map_err(crate::api::handlers::kube_list_error("nodes"))?;
 
-    let total_vms = vms.len() as f64;
     let running_vms = vms
         .iter()
         .filter(|vm| vm.spec.running.unwrap_or(false))
-        .count() as f64;
-
-    let total_nodes = nodes.len().max(1) as f64;
-
-    let vm_density = running_vms / total_nodes;
-
-    // Use running ratio as a proxy for growth pressure:
-    // high ratio → more VMs likely to be provisioned → higher growth rate estimate.
-    let running_ratio = if total_vms > 0.0 {
-        running_vms / total_vms
-    } else {
-        0.0
-    };
-    let growth_rate = if running_ratio > 0.9 {
-        1.20 // cluster under pressure, fast growth expected
-    } else if running_ratio > 0.7 {
-        1.12
-    } else if running_ratio > 0.4 {
-        1.06
-    } else {
-        1.02 // mostly idle, minimal expected growth
-    };
-
-    let predicted_density = vm_density * growth_rate;
-    let _predicted_vms = (total_vms * growth_rate).ceil();
-
-    // Estimate days until density threshold breach at current growth rate
-    let density_threshold = 20.0f64;
-    let breach_days = if vm_density > 0.0 && growth_rate > 1.0 {
-        let days = (density_threshold / vm_density).ln() / (growth_rate - 1.0).ln();
-        if days > 0.0 && days < 365.0 {
-            Some(format!("~{:.0} days", days))
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    let trend_label = if growth_rate >= 1.15 {
-        "increasing_fast"
-    } else if growth_rate >= 1.08 {
-        "increasing"
-    } else if growth_rate >= 1.03 {
-        "stable"
-    } else {
-        "flat"
-    };
-
-    let mut ctx = VmrogueFeatureContext::forecasting_predictions();
-    let mut prom_growth_rate = growth_rate;
-    if let Ok(base) = std::env::var("VEYRON_PROMETHEUS_URL") {
-        if let Some(rate) = prometheus_vm_count_growth_rate(&base).await {
-            prom_growth_rate = rate;
-            ctx = VmrogueFeatureContext::forecasting_prometheus();
-        }
-    }
-    let predicted_vms_prom = (total_vms * prom_growth_rate).ceil();
-
-    let mut predictions = vec![
-        ForecastPrediction {
-            metric: "vm_count".to_string(),
-            current_value: total_vms,
-            predicted_value: predicted_vms_prom,
-            confidence: 0.70,
-            prediction_window: "7d".to_string(),
-            trend: trend_label.to_string(),
-            alert_threshold: Some(total_nodes * density_threshold),
-            estimated_breach: None,
-        },
-        ForecastPrediction {
-            metric: "vm_density_per_node".to_string(),
-            current_value: (vm_density * 10.0).round() / 10.0,
-            predicted_value: (predicted_density * 10.0).round() / 10.0,
-            confidence: 0.65,
-            prediction_window: "7d".to_string(),
-            trend: trend_label.to_string(),
-            alert_threshold: Some(density_threshold),
-            estimated_breach: breach_days,
-        },
-        ForecastPrediction {
-            metric: "running_vm_ratio".to_string(),
-            current_value: (running_ratio * 100.0 * 10.0).round() / 10.0,
-            predicted_value: ((running_ratio * growth_rate).min(1.0) * 100.0 * 10.0).round() / 10.0,
-            confidence: 0.80,
-            prediction_window: "24h".to_string(),
-            trend: if running_ratio > 0.85 {
-                "increasing"
-            } else {
-                "stable"
-            }
-            .to_string(),
-            alert_threshold: Some(90.0),
-            estimated_breach: if running_ratio > 0.85 {
-                Some("~24h".to_string())
-            } else {
-                None
-            },
-        },
-    ];
-
-    // Node capacity prediction
-    let total_cpu: f64 = nodes
+        .count();
+    let node_cpus: f64 = nodes
         .iter()
         .filter_map(|n| {
             n.status
@@ -178,66 +124,40 @@ async fn list_predictions(
                 .and_then(|v| v.0.parse::<f64>().ok())
         })
         .sum();
-
-    if total_cpu > 0.0 {
-        let vm_cpu: f64 = vms
-            .iter()
-            .filter_map(|vm| {
-                vm.spec
-                    .template
-                    .spec
-                    .domain
-                    .cpu
-                    .as_ref()
-                    .and_then(|c| c.cores)
-                    .map(|c| c as f64)
-            })
-            .sum();
-
-        let cpu_util = vm_cpu / total_cpu * 100.0;
-        predictions.push(ForecastPrediction {
-            metric: "cpu_allocation_percent".to_string(),
-            current_value: (cpu_util * 10.0).round() / 10.0,
-            predicted_value: ((cpu_util * 1.1) * 10.0).round() / 10.0,
-            confidence: 0.6,
-            prediction_window: "7d".to_string(),
-            trend: if cpu_util > 70.0 {
-                "increasing"
-            } else {
-                "stable"
-            }
-            .to_string(),
-            alert_threshold: Some(90.0),
-            estimated_breach: if cpu_util > 80.0 {
-                Some("~14 days".to_string())
-            } else {
-                None
-            },
-        });
-    }
+    let vm_vcpus: u64 = vms
+        .iter()
+        .filter_map(|vm| vm.spec.template.spec.domain.cpu.as_ref()?.cores)
+        .map(u64::from)
+        .sum();
 
     Ok(Json(ForecastPredictionsResponse {
-        veyron_context: ctx,
-        predictions,
+        veyron_context: VmrogueFeatureContext::forecasting_predictions(),
+        predictions: current_figures(vms.len(), running_vms, nodes.len(), vm_vcpus, node_cpus),
     }))
 }
 
-#[cfg(feature = "web")]
-async fn prometheus_vm_count_growth_rate(base: &str) -> Option<f64> {
-    let end = chrono::Utc::now().timestamp();
-    let start = end - 7 * 86400;
-    let query = "count(kubevirt_vmi_phase_count{phase=\"Running\"})";
-    let series = crate::api::prometheus::range_query_series(base, query, start, end, 3600)
-        .await
-        .ok()?;
-    let values: Vec<f64> = series
-        .into_iter()
-        .flat_map(|(_, pts)| pts.into_iter().map(|(_, v)| v))
-        .collect();
-    if values.len() < 2 {
-        return None;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_projected_without_history() {
+        // 9 of 10 running on one node: this used to claim growth, confidence and a breach date.
+        let figures = current_figures(10, 9, 1, 18, 20.0);
+        assert_eq!(figures.len(), 4);
+        for f in &figures {
+            assert_eq!(f.predicted_value, None);
+            assert_eq!(f.confidence, None);
+            assert_eq!(f.trend, None);
+            assert_eq!(f.estimated_breach, None);
+            assert_eq!(f.unavailable_reason, NO_HISTORY);
+        }
+        assert_eq!(figures[2].current_value, 90.0);
+        assert_eq!(figures[3].current_value, 90.0);
     }
-    let first = values.first()?.max(1.0);
-    let last = *values.last()?;
-    Some((last / first).clamp(1.0, 2.0))
+
+    #[test]
+    fn unknown_denominators_drop_the_row() {
+        assert_eq!(current_figures(0, 0, 0, 0, 0.0).len(), 1);
+    }
 }

@@ -128,19 +128,11 @@ async fn list_unhealthy_vms(client: &KubeClient, scope: &str) -> CopilotResponse
             .unwrap_or("Unknown");
         if matches!(status, "Failed" | "Error" | "Unknown") || status == "Pending" {
             unhealthy.push(format!("{ns}/{name} — {status}"));
-        } else if status == "Stopped" {
-            continue;
-        } else if status == "Running" {
-            let (score, label) = super::fixit::vm_health_score(status, false);
-            if score < 65 {
-                unhealthy.push(format!("{ns}/{name} — {label} ({score}%)"));
-            }
         }
     }
     if unhealthy.is_empty() {
         r.summary = "No clearly unhealthy VMs in the active workspace scope.".into();
-        r.evidence
-            .push("Checked printable VM status and fleet health heuristics.".into());
+        r.evidence.push("Checked VM status only.".into());
     } else {
         r.summary = format!("Found {} VM(s) needing attention.", unhealthy.len());
         r.evidence = unhealthy;

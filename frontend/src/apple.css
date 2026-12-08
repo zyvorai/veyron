@@ -332,15 +332,11 @@
 .localnav .tsearch { width: 240px; height: 32px; }
 .localnav .tsearch button { color: var(--text-tertiary); display: grid; place-items: center; }
 .res-page .list { max-width: var(--page-max); width: 100%; margin: 0 auto; padding: 0 var(--page-gutter) 96px; overflow: visible; flex: 1; }
-.res-hero { padding: 56px 0 28px; }
-.res-hero .kicker { font-size: 13px; font-weight: 600; color: var(--tone-color); margin-bottom: 8px; }
-.res-hero h2 { font-family: var(--font-display); font-size: clamp(34px, 4.6vw, 56px); font-weight: 600; letter-spacing: -0.045em; line-height: 1.04; }
-.vy .res-lede { font-size: 19px; color: var(--text-secondary); margin-top: 10px; max-width: 48ch; letter-spacing: -0.012em; }
-.res-metrics { display: flex; gap: 0; margin-top: 28px; border-top: 1px solid var(--hairline-1); border-bottom: 1px solid var(--hairline-1); }
-.res-metrics div { flex: 1; padding: 16px 0; border-right: 1px solid var(--hairline-1); padding-left: 18px; }
-.res-metrics div:first-child { padding-left: 0; }
-.res-metrics div:last-child { border-right: 0; }
-.res-metrics b { display: block; font-family: var(--font-display); font-size: 30px; font-weight: 600; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; }
+.res-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 32px; padding: 16px 0; }
+.vy .res-lede { font-size: 14px; color: var(--text-secondary); }
+.res-metrics { display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.res-metrics div { display: flex; align-items: baseline; gap: 6px; }
+.res-metrics b { font-family: var(--font-display); font-size: 18px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .res-metrics span { font-size: 13px; color: var(--text-secondary); }
 .res-metrics [data-warn] b { color: var(--accent-amber-text); }
 .table-card { border-radius: 18px; border: 1px solid var(--hairline-1); background: var(--bg-elevated); overflow: auto; box-shadow: var(--card-shadow); }
@@ -433,7 +429,6 @@
   .localnav .seg { display: none; }
   .cap-row { grid-template-columns: 1fr 1fr; }
   .cap-num { display: none; }
-  .res-metrics { flex-wrap: wrap; }
 }
 
 /* Phones: the actions must fit, or the menu button ends up outside the viewport. */

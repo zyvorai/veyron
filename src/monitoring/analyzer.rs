@@ -30,10 +30,13 @@ pub struct Bottleneck {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PerformanceReport {
     pub vm_name: String,
-    pub performance_score: u8,
+    /// Null unless CPU, memory and disk are all measured.
+    pub performance_score: Option<u8>,
     pub current_metrics: VMMetrics,
-    pub average_usage: ResourceUsage,
-    pub peak_usage: ResourceUsage,
+    /// Null: Veyron keeps no usage history to average.
+    pub average_usage: Option<ResourceUsage>,
+    /// Null: Veyron keeps no usage history to take a peak from.
+    pub peak_usage: Option<ResourceUsage>,
     pub bottlenecks: Vec<Bottleneck>,
     pub recommendations: Vec<String>,
     pub status: PerformanceStatus,
@@ -46,6 +49,7 @@ pub enum PerformanceStatus {
     Good,      // 70-89
     Fair,      // 50-69
     Poor,      // 0-49
+    Unknown,   // not enough measurements to score
 }
 
 impl PerformanceStatus {
@@ -64,6 +68,7 @@ impl PerformanceStatus {
             PerformanceStatus::Good => "Good",
             PerformanceStatus::Fair => "Fair",
             PerformanceStatus::Poor => "Poor",
+            PerformanceStatus::Unknown => "Not rated",
         }
     }
 }
@@ -87,34 +92,18 @@ impl PerformanceAnalyzer {
     /// Analyze VM performance
     pub fn analyze(&self, vm_name: &str, metrics: &VMMetrics) -> PerformanceReport {
         let current_usage = ResourceUsage::from_metrics(metrics);
-
-        // Derive average and peak from current metrics using statistical estimation.
-        // Average is typically lower than current (regression to mean), peak is higher.
-        let average_usage = ResourceUsage {
-            cpu_percent: (current_usage.cpu_percent * 0.85).min(100.0),
-            memory_percent: (current_usage.memory_percent * 0.90).min(100.0),
-            disk_percent: (current_usage.disk_percent * 0.95).min(100.0),
-            network_mb_per_sec: current_usage.network_mb_per_sec * 0.75,
-        };
-
-        let peak_usage = ResourceUsage {
-            cpu_percent: (current_usage.cpu_percent * 1.3).min(100.0),
-            memory_percent: (current_usage.memory_percent * 1.2).min(100.0),
-            disk_percent: (current_usage.disk_percent * 1.1).min(100.0),
-            network_mb_per_sec: current_usage.network_mb_per_sec * 1.5,
-        };
-
         let bottlenecks = self.detect_bottlenecks(&current_usage);
-        let recommendations = self.generate_recommendations(&current_usage, &bottlenecks);
+        let recommendations = self.generate_recommendations(&current_usage, &bottlenecks, metrics);
         let performance_score = self.calculate_performance_score(&current_usage);
-        let status = PerformanceStatus::from_score(performance_score);
+        let status =
+            performance_score.map_or(PerformanceStatus::Unknown, PerformanceStatus::from_score);
 
         PerformanceReport {
             vm_name: vm_name.to_string(),
             performance_score,
             current_metrics: metrics.clone(),
-            average_usage,
-            peak_usage,
+            average_usage: None,
+            peak_usage: None,
             bottlenecks,
             recommendations,
             status,
@@ -124,54 +113,58 @@ impl PerformanceAnalyzer {
     /// Detect performance bottlenecks
     fn detect_bottlenecks(&self, usage: &ResourceUsage) -> Vec<Bottleneck> {
         let mut bottlenecks = Vec::new();
+        // A resource with no reading cannot be a bottleneck, nor be cleared of being one.
+        let cpu = usage.cpu_percent.unwrap_or(f64::NAN);
+        let memory = usage.memory_percent.unwrap_or(f64::NAN);
+        let disk = usage.disk_percent.unwrap_or(f64::NAN);
 
         // Check CPU
-        if usage.cpu_percent >= self.thresholds.cpu_critical {
+        if cpu >= self.thresholds.cpu_critical {
             bottlenecks.push(Bottleneck {
                 bottleneck_type: BottleneckType::CPU,
                 severity: "Critical".to_string(),
-                current_usage: usage.cpu_percent,
+                current_usage: cpu,
                 recommendation: "Consider increasing CPU cores or optimize workload".to_string(),
             });
-        } else if usage.cpu_percent >= self.thresholds.cpu_warning {
+        } else if cpu >= self.thresholds.cpu_warning {
             bottlenecks.push(Bottleneck {
                 bottleneck_type: BottleneckType::CPU,
                 severity: "Warning".to_string(),
-                current_usage: usage.cpu_percent,
+                current_usage: cpu,
                 recommendation: "Monitor CPU usage, may need more cores soon".to_string(),
             });
         }
 
         // Check Memory
-        if usage.memory_percent >= self.thresholds.memory_critical {
+        if memory >= self.thresholds.memory_critical {
             bottlenecks.push(Bottleneck {
                 bottleneck_type: BottleneckType::Memory,
                 severity: "Critical".to_string(),
-                current_usage: usage.memory_percent,
+                current_usage: memory,
                 recommendation: "Increase memory allocation immediately".to_string(),
             });
-        } else if usage.memory_percent >= self.thresholds.memory_warning {
+        } else if memory >= self.thresholds.memory_warning {
             bottlenecks.push(Bottleneck {
                 bottleneck_type: BottleneckType::Memory,
                 severity: "Warning".to_string(),
-                current_usage: usage.memory_percent,
+                current_usage: memory,
                 recommendation: "Consider increasing memory allocation".to_string(),
             });
         }
 
         // Check Disk
-        if usage.disk_percent >= self.thresholds.disk_critical {
+        if disk >= self.thresholds.disk_critical {
             bottlenecks.push(Bottleneck {
                 bottleneck_type: BottleneckType::Disk,
                 severity: "Critical".to_string(),
-                current_usage: usage.disk_percent,
+                current_usage: disk,
                 recommendation: "Expand disk space immediately or clean up data".to_string(),
             });
-        } else if usage.disk_percent >= self.thresholds.disk_warning {
+        } else if disk >= self.thresholds.disk_warning {
             bottlenecks.push(Bottleneck {
                 bottleneck_type: BottleneckType::Disk,
                 severity: "Warning".to_string(),
-                current_usage: usage.disk_percent,
+                current_usage: disk,
                 recommendation: "Plan for disk expansion".to_string(),
             });
         }
@@ -184,51 +177,57 @@ impl PerformanceAnalyzer {
         &self,
         usage: &ResourceUsage,
         bottlenecks: &[Bottleneck],
+        metrics: &VMMetrics,
     ) -> Vec<String> {
-        let mut recommendations = Vec::new();
-
-        if bottlenecks.is_empty() {
-            recommendations.push("VM is performing well with no bottlenecks detected".to_string());
-        } else {
-            for bottleneck in bottlenecks {
-                recommendations.push(format!(
+        let mut recommendations: Vec<String> = bottlenecks
+            .iter()
+            .map(|b| {
+                format!(
                     "{:?} {} ({:.1}%): {}",
-                    bottleneck.bottleneck_type,
-                    bottleneck.severity.to_lowercase(),
-                    bottleneck.current_usage,
-                    bottleneck.recommendation
-                ));
-            }
-        }
+                    b.bottleneck_type,
+                    b.severity.to_lowercase(),
+                    b.current_usage,
+                    b.recommendation
+                )
+            })
+            .collect();
 
-        // Overall usage recommendation
-        let overall = usage.overall_usage();
-        if overall > 80.0 {
-            recommendations
-                .push("Overall resource usage is high. Consider scaling up resources".to_string());
-        } else if overall < 30.0 {
-            recommendations.push(
-                "Overall resource usage is low. Consider downsizing to save costs".to_string(),
-            );
+        if let Some(reason) = &metrics.unavailable {
+            recommendations.push(format!("No usage data: {reason}"));
+            return recommendations;
+        }
+        let missing: Vec<&str> = [
+            ("CPU", usage.cpu_percent),
+            ("memory", usage.memory_percent),
+            ("disk", usage.disk_percent),
+        ]
+        .iter()
+        .filter(|(_, v)| v.is_none())
+        .map(|(n, _)| *n)
+        .collect();
+        if !missing.is_empty() {
+            recommendations.push(format!(
+                "Not assessed: {} usage is not measured for this VM",
+                missing.join(", ")
+            ));
+        } else if bottlenecks.is_empty() {
+            recommendations.push("No bottlenecks detected".to_string());
         }
 
         recommendations
     }
 
-    /// Calculate performance score (0-100)
-    fn calculate_performance_score(&self, usage: &ResourceUsage) -> u8 {
-        // Inverted scoring: lower usage = better performance potential
-        // But also consider balance
-
-        let cpu_score = Self::resource_score(usage.cpu_percent, 60.0);
-        let memory_score = Self::resource_score(usage.memory_percent, 70.0);
-        let disk_score = Self::resource_score(usage.disk_percent, 75.0);
+    /// Performance score (0-100), only when CPU, memory and disk are all measured.
+    fn calculate_performance_score(&self, usage: &ResourceUsage) -> Option<u8> {
+        let cpu_score = Self::resource_score(usage.cpu_percent?, 60.0);
+        let memory_score = Self::resource_score(usage.memory_percent?, 70.0);
+        let disk_score = Self::resource_score(usage.disk_percent?, 75.0);
 
         // Weighted average: CPU 40%, Memory 35%, Disk 25%
         let total_score =
             (cpu_score as f64 * 0.4) + (memory_score as f64 * 0.35) + (disk_score as f64 * 0.25);
 
-        total_score.clamp(0.0, 100.0).round() as u8
+        Some(total_score.clamp(0.0, 100.0).round() as u8)
     }
 
     /// Calculate score for a single resource (0-100)
@@ -251,19 +250,18 @@ impl PerformanceAnalyzer {
     }
 
     /// Compare multiple VMs by performance
-    pub fn compare(&self, reports: Vec<PerformanceReport>) -> Vec<(String, u8, String)> {
-        let mut comparison: Vec<_> = reports
-            .into_iter()
-            .map(|r| {
-                (
-                    r.vm_name,
-                    r.performance_score,
-                    r.status.as_str().to_string(),
-                )
+    pub fn compare(&self, reports: Vec<PerformanceReport>) -> Vec<PerformanceReport> {
+        let mut comparison = reports;
+        // Unscored VMs sort last, then by CPU so the busiest still come first.
+        comparison.sort_by(|a, b| {
+            b.performance_score.cmp(&a.performance_score).then_with(|| {
+                b.current_metrics
+                    .cpu
+                    .usage_percent
+                    .partial_cmp(&a.current_metrics.cpu.usage_percent)
+                    .unwrap_or(std::cmp::Ordering::Equal)
             })
-            .collect();
-
-        comparison.sort_by_key(|b| std::cmp::Reverse(b.1)); // Sort by score descending
+        });
         comparison
     }
 }
@@ -272,6 +270,24 @@ impl PerformanceAnalyzer {
 mod tests {
     use super::*;
     use crate::monitoring::metrics::{CPUMetrics, DiskMetrics, MemoryMetrics, VMMetrics};
+
+    fn measured(cpu: Option<f64>, memory: Option<f64>, disk: Option<f64>) -> VMMetrics {
+        VMMetrics {
+            cpu: CPUMetrics {
+                usage_percent: cpu,
+                ..Default::default()
+            },
+            memory: MemoryMetrics {
+                usage_percent: memory,
+                ..Default::default()
+            },
+            disk: DiskMetrics {
+                usage_percent: disk,
+                ..Default::default()
+            },
+            ..VMMetrics::new()
+        }
+    }
 
     #[test]
     fn test_performance_status_from_score() {
@@ -286,47 +302,28 @@ mod tests {
 
     #[test]
     fn test_bottleneck_detection() {
-        let analyzer = PerformanceAnalyzer::with_default_thresholds();
-
-        // High CPU usage
-        let usage = ResourceUsage {
-            cpu_percent: 92.0,
-            memory_percent: 50.0,
-            disk_percent: 40.0,
-            network_mb_per_sec: 5.0,
-        };
-
-        let bottlenecks = analyzer.detect_bottlenecks(&usage);
-        assert!(!bottlenecks.is_empty());
-        assert!(
-            bottlenecks
-                .iter()
-                .any(|b| b.bottleneck_type == BottleneckType::CPU)
-        );
+        let report = PerformanceAnalyzer::with_default_thresholds()
+            .analyze("vm", &measured(Some(92.0), None, None));
+        assert_eq!(report.bottlenecks.len(), 1);
+        assert_eq!(report.bottlenecks[0].bottleneck_type, BottleneckType::CPU);
     }
 
     #[test]
-    fn test_performance_analysis() {
-        let analyzer = PerformanceAnalyzer::with_default_thresholds();
-
-        let mut metrics = VMMetrics::new();
-        metrics.cpu = CPUMetrics {
-            usage_percent: 65.0,
-            ..Default::default()
-        };
-        metrics.memory = MemoryMetrics {
-            usage_percent: 70.0,
-            ..Default::default()
-        };
-        metrics.disk = DiskMetrics {
-            usage_percent: 55.0,
-            ..Default::default()
-        };
-
-        let report = analyzer.analyze("test-vm", &metrics);
-        assert_eq!(report.vm_name, "test-vm");
-        assert!(report.performance_score > 0);
+    fn full_measurements_are_scored_without_invented_history() {
+        let report = PerformanceAnalyzer::with_default_thresholds()
+            .analyze("vm", &measured(Some(65.0), Some(70.0), Some(55.0)));
+        assert!(report.performance_score.is_some_and(|s| s > 0));
+        assert!(report.average_usage.is_none() && report.peak_usage.is_none());
         assert!(!report.recommendations.is_empty());
+    }
+
+    #[test]
+    fn partial_measurements_are_not_scored() {
+        let report = PerformanceAnalyzer::with_default_thresholds()
+            .analyze("vm", &measured(Some(5.0), None, None));
+        assert_eq!(report.performance_score, None);
+        assert_eq!(report.status, PerformanceStatus::Unknown);
+        assert!(report.recommendations[0].contains("memory, disk"));
     }
 
     #[test]
@@ -340,37 +337,12 @@ mod tests {
     #[test]
     fn test_compare_vms() {
         let analyzer = PerformanceAnalyzer::with_default_thresholds();
-
-        let report1 = PerformanceReport {
-            vm_name: "vm1".to_string(),
-            performance_score: 85,
-            current_metrics: VMMetrics::new(),
-            average_usage: ResourceUsage {
-                cpu_percent: 50.0,
-                memory_percent: 60.0,
-                disk_percent: 40.0,
-                network_mb_per_sec: 5.0,
-            },
-            peak_usage: ResourceUsage {
-                cpu_percent: 70.0,
-                memory_percent: 75.0,
-                disk_percent: 50.0,
-                network_mb_per_sec: 10.0,
-            },
-            bottlenecks: Vec::new(),
-            recommendations: Vec::new(),
-            status: PerformanceStatus::Good,
-        };
-
-        let report2 = PerformanceReport {
-            vm_name: "vm2".to_string(),
-            performance_score: 95,
-            ..report1.clone()
-        };
-
-        let comparison = analyzer.compare(vec![report1, report2]);
-        assert_eq!(comparison.len(), 2);
-        assert_eq!(comparison[0].0, "vm2"); // Higher score comes first
-        assert_eq!(comparison[0].1, 95);
+        let reports = vec![
+            analyzer.analyze("unscored", &measured(Some(99.0), None, None)),
+            analyzer.analyze("scored", &measured(Some(10.0), Some(10.0), Some(10.0))),
+        ];
+        let comparison = analyzer.compare(reports);
+        assert_eq!(comparison[0].vm_name, "scored");
+        assert_eq!(comparison[1].vm_name, "unscored");
     }
 }

@@ -478,7 +478,7 @@ pub async fn handle_monitor_compare(
     } else {
         // Table format
         let comparison = analyzer.compare(reports);
-        println!("{}", reporter.format_comparison(comparison));
+        println!("{}", reporter.format_comparison(&comparison));
     }
     Ok(())
 }
@@ -560,18 +560,22 @@ pub async fn handle_monitor_top(
                 .usage_percent
                 .partial_cmp(&a.current_metrics.cpu.usage_percent)
                 .unwrap_or(std::cmp::Ordering::Equal),
+            // Host memory: guest usage is not measured.
             "memory" => b
                 .current_metrics
                 .memory
-                .usage_percent
-                .partial_cmp(&a.current_metrics.memory.usage_percent)
-                .unwrap_or(std::cmp::Ordering::Equal),
-            "disk" => b
-                .current_metrics
-                .disk
-                .usage_percent
-                .partial_cmp(&a.current_metrics.disk.usage_percent)
-                .unwrap_or(std::cmp::Ordering::Equal),
+                .host_bytes
+                .cmp(&a.current_metrics.memory.host_bytes),
+            // Bytes moved since start: filesystem fill is not measured.
+            "disk" => {
+                let moved = |r: &crate::monitoring::PerformanceReport| {
+                    let d = &r.current_metrics.disk;
+                    d.read_bytes_total
+                        .zip(d.write_bytes_total)
+                        .map(|(r, w)| r.saturating_add(w))
+                };
+                moved(b).cmp(&moved(a))
+            }
             _ => b.performance_score.cmp(&a.performance_score), // default: score
         }
     });
@@ -579,18 +583,7 @@ pub async fn handle_monitor_top(
     // Truncate to limit after sorting
     reports.truncate(limit);
 
-    let comparison: Vec<_> = reports
-        .into_iter()
-        .map(|r| {
-            (
-                r.vm_name,
-                r.performance_score,
-                r.status.as_str().to_string(),
-            )
-        })
-        .collect();
-
-    println!("{}", reporter.format_comparison(comparison));
+    println!("{}", reporter.format_comparison(&reports));
 
     println!();
     println!("{}", color::info(&format!("ℹ Sorted by: {}", sort_by)));
@@ -1194,115 +1187,43 @@ pub async fn handle_network_get(
 pub async fn handle_network_bandwidth(
     vm: String,
     interface: Option<String>,
-    watch: bool,
-    interval: u64,
+    _watch: bool,
+    _interval: u64,
     namespace: &str,
 ) -> Result<()> {
-    use crate::monitoring::MetricsCollector;
-    use crate::network::bandwidth::BandwidthMetrics;
-
     let iface_name = interface.unwrap_or_else(|| "eth0".to_string());
-    let collector = MetricsCollector::new(namespace);
+    println!("{}", color::header(&format!("Network Bandwidth: {}", vm)));
+    println!("  Interface: {}", color::value(&iface_name));
+    println!();
 
-    let mut first = true;
-    loop {
-        if !first {
-            println!("\n{}", "═".repeat(75));
-        }
-        first = false;
-
-        println!("{}", color::header(&format!("Network Bandwidth: {}", vm)));
-        println!("  Interface: {}", color::value(&iface_name));
-        println!();
-
-        // Fetch real interface info from VMI
-        let client = crate::kube::KubeClient::new().await.ok();
-        if let Some(ref client) = client {
-            if let Ok(vmi) = client.get_vmi(namespace, &vm).await {
-                if let Some(status) = &vmi.status {
-                    if !status.interfaces.is_empty() {
-                        println!("{}", color::header("VMI Interfaces:"));
-                        for iface in &status.interfaces {
-                            if let Some(ref name) = iface.name {
-                                println!(
-                                    "  {} - IP: {}, MAC: {}",
-                                    color::value(name),
-                                    iface.ip_address.as_deref().unwrap_or("n/a"),
-                                    iface.mac.as_deref().unwrap_or("n/a")
-                                );
-                            }
+    // Fetch real interface info from VMI
+    let client = crate::kube::KubeClient::new().await.ok();
+    if let Some(ref client) = client {
+        if let Ok(vmi) = client.get_vmi(namespace, &vm).await {
+            if let Some(status) = &vmi.status {
+                if !status.interfaces.is_empty() {
+                    println!("{}", color::header("VMI Interfaces:"));
+                    for iface in &status.interfaces {
+                        if let Some(ref name) = iface.name {
+                            println!(
+                                "  {} - IP: {}, MAC: {}",
+                                color::value(name),
+                                iface.ip_address.as_deref().unwrap_or("n/a"),
+                                iface.mac.as_deref().unwrap_or("n/a")
+                            );
                         }
-                        println!();
                     }
+                    println!();
                 }
             }
         }
-
-        // Collect metrics from the VM
-        let metrics = collector.collect(&vm).await?;
-
-        println!(
-            "{:<15} {:<15} {:<15} {:<12} {:<12}",
-            color::label("INTERFACE"),
-            color::label("RX"),
-            color::label("TX"),
-            color::label("RX RATE"),
-            color::label("TX RATE")
-        );
-        println!("{}", "-".repeat(75));
-
-        let rx_rate = format!(
-            "{}/s",
-            BandwidthMetrics::format_bytes(metrics.network.rx_bytes_per_sec)
-        );
-        let tx_rate = format!(
-            "{}/s",
-            BandwidthMetrics::format_bytes(metrics.network.tx_bytes_per_sec)
-        );
-
-        println!(
-            "{:<15} {:<15} {:<15} {:<12} {:<12}",
-            iface_name,
-            format!("{} pkt/s", metrics.network.rx_packets_per_sec),
-            format!("{} pkt/s", metrics.network.tx_packets_per_sec),
-            rx_rate,
-            tx_rate
-        );
-
-        println!();
-        println!("{}", color::header("Statistics:"));
-        println!("  RX Packets/s:  {}", metrics.network.rx_packets_per_sec);
-        println!("  TX Packets/s:  {}", metrics.network.tx_packets_per_sec);
-        println!(
-            "  RX Errors:     {}",
-            if metrics.network.rx_errors > 0 {
-                color::warning(&metrics.network.rx_errors.to_string())
-            } else {
-                "0".to_string()
-            }
-        );
-        println!(
-            "  TX Errors:     {}",
-            if metrics.network.tx_errors > 0 {
-                color::warning(&metrics.network.tx_errors.to_string())
-            } else {
-                "0".to_string()
-            }
-        );
-        println!(
-            "  Bandwidth:     {:.2} MB/s",
-            metrics.network.total_bandwidth_mb_per_sec()
-        );
-
-        if !watch {
-            break;
-        }
-
-        tokio::select! {
-            _ = tokio::time::sleep(tokio::time::Duration::from_secs(interval)) => {}
-            _ = tokio::signal::ctrl_c() => { break; }
-        }
     }
+
+    // Kairon reports no per-Machine network counters, so there is nothing to watch.
+    println!(
+        "{}",
+        color::info("Bandwidth is not available: Kairon reports no network usage per Machine")
+    );
     Ok(())
 }
 

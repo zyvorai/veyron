@@ -29,74 +29,43 @@ pub async fn performance_advisor(client: &KubeClient, scope: &str) -> CopilotRes
         return r;
     }
 
-    let prom = std::env::var("VEYRON_PROMETHEUS_URL")
-        .ok()
-        .filter(|u| !u.trim().is_empty())
-        .is_some();
     r.evidence.push(format!("Running VMs: {}", running.len()));
-    r.evidence.push(if prom {
-        "Data source: live metrics + Prometheus kubevirt_vmi_* (when available)".into()
-    } else {
-        "Data source: live kubelet-style estimates — set VEYRON_PROMETHEUS_URL for p95 history"
-            .into()
-    });
+    r.evidence.push(
+        "Data source: Kairon resource usage. CPU is the average since each VM started; guest memory use is not measured."
+            .into(),
+    );
 
     let mut hot = Vec::new();
-    let mut prom_hot = Vec::new();
+    let mut measured = 0usize;
     for vm in running.iter().take(12) {
         let name = vm.metadata.name.as_deref().unwrap_or("?");
         let ns = vm.metadata.namespace.as_deref().unwrap_or("default");
-        if prom {
-            if let Some((cpu_p95, mem_p95)) = prom_percentiles(ns, name).await {
-                if cpu_p95 >= 80.0 || mem_p95 >= 85.0 {
-                    prom_hot.push(format!(
-                        "{ns}/{name} — CPU p95 {cpu_p95:.0}%, memory p95 {mem_p95:.0}%"
-                    ));
-                    continue;
-                }
-                r.evidence.push(format!(
-                    "{ns}/{name}: CPU p95 {cpu_p95:.0}%, memory p95 {mem_p95:.0}%"
-                ));
-                continue;
-            }
-        }
         let collector = crate::monitoring::metrics::MetricsCollector::new(ns.to_string());
-        if let Ok(m) = collector.collect(name).await {
-            let cpu = m.cpu.usage_percent;
-            let mem = m.memory.usage_percent;
-            if cpu >= 80.0 || mem >= 85.0 {
-                hot.push(format!("{ns}/{name} — CPU {cpu:.0}%, memory {mem:.0}%"));
-            } else {
-                r.evidence
-                    .push(format!("{ns}/{name}: CPU {cpu:.0}%, memory {mem:.0}%"));
-            }
+        let Ok(m) = collector.collect(name).await else {
+            continue;
+        };
+        let Some(cpu) = m.cpu.usage_percent else {
+            continue;
+        };
+        measured += 1;
+        let host = crate::monitoring::metrics::bytes_or_na(m.memory.host_bytes);
+        let row = format!("{ns}/{name}: CPU average {cpu:.0}%, host memory {host}");
+        if cpu >= 80.0 {
+            hot.push(row);
+        } else {
+            r.evidence.push(row);
         }
     }
 
-    for row in prom_hot.iter().chain(hot.iter()).take(8) {
+    for row in hot.iter().take(8) {
         r.evidence.push(format!("Hot: {row}"));
     }
 
-    let total_hot = prom_hot.len() + hot.len();
-    r.summary = if total_hot == 0 {
-        format!(
-            "{} running VM(s) — no VM above 80% CPU / 85% memory{}.",
-            running.len(),
-            if prom { " (24h Prometheus p95)" } else { "" }
-        )
-    } else {
-        format!("{total_hot} VM(s) show high CPU or memory — review sizing or noisy neighbors.")
-    };
+    r.summary = summarize(running.len(), measured, hot.len());
 
-    if total_hot > 0 {
+    if !hot.is_empty() {
         r.recommendations
-            .push("Right-size CPU/memory or migrate noisy VMs before they throttle.".into());
-    }
-    if !prom {
-        r.recommendations.push(
-            "Install kube-prometheus-stack and set VEYRON_PROMETHEUS_URL for historical p95/p99."
-                .into(),
-        );
+            .push("Right-size CPU or migrate busy VMs before they throttle.".into());
     }
 
     r.actions = vec![
@@ -114,36 +83,22 @@ pub async fn performance_advisor(client: &KubeClient, scope: &str) -> CopilotRes
     r
 }
 
-#[cfg(feature = "web")]
-async fn prom_percentiles(ns: &str, vm: &str) -> Option<(f64, f64)> {
-    let base = std::env::var("VEYRON_PROMETHEUS_URL").ok()?;
-    let end = chrono::Utc::now().timestamp();
-    let start = end - 86400;
-    let cpu_q =
-        format!("rate(kubevirt_vmi_vcpu_seconds{{namespace=\"{ns}\", name=\"{vm}\"}}[5m]) * 100");
-    let mem_q = format!("kubevirt_vmi_memory_resident_bytes{{namespace=\"{ns}\", name=\"{vm}\"}}");
-    let cpu_p95 = prom_p95(&base, &cpu_q, start, end).await?;
-    let mem_p95 = prom_p95(&base, &mem_q, start, end).await?;
-    Some((cpu_p95, mem_p95))
-}
-
-#[cfg(feature = "web")]
-async fn prom_p95(base: &str, query: &str, start: i64, end: i64) -> Option<f64> {
-    let series = crate::api::prometheus::range_query_series(base, query, start, end, 300)
-        .await
-        .ok()?;
-    let mut values: Vec<f64> = series
-        .into_iter()
-        .flat_map(|(_, pts)| pts.into_iter().map(|(_, v)| v))
-        .collect();
-    if values.is_empty() {
-        return None;
+fn summarize(running: usize, measured: usize, hot: usize) -> String {
+    if measured == 0 {
+        format!("{running} running VM(s), but no CPU usage is reported for any of them.")
+    } else if hot == 0 {
+        format!(
+            "{measured} of {running} running VM(s) report usage; none averages 80% CPU or more. Memory pressure is not measured."
+        )
+    } else {
+        format!("{hot} VM(s) have averaged 80% CPU or more since they started.")
     }
-    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    Some(crate::api::prometheus::percentile_sorted(&values, 0.95))
 }
 
-#[cfg(not(feature = "web"))]
-async fn prom_percentiles(_ns: &str, _vm: &str) -> Option<(f64, f64)> {
-    None
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn no_readings_is_not_reported_as_healthy() {
+        assert!(super::summarize(3, 0, 0).contains("no CPU usage"));
+    }
 }

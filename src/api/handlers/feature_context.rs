@@ -86,30 +86,29 @@ impl VmrogueFeatureContext {
 
     pub fn performance_profiles() -> Self {
         Self {
-            data_source: "vm_metrics_snapshot_estimates".to_string(),
-            scope: "Live VM metrics from Veyron collectors, with percentile and latency fields derived from the current sample."
+            data_source: "kairon_machine_resource_usage".to_string(),
+            scope: "What Kairon reports per Machine: CPU averaged since start, host memory, disk byte totals."
                 .to_string(),
-            limitations: "cpu_p95/p99 and memory_p95/p99 are scaled estimates from the instantaneous usage, not historical histograms. latency_avg_ms is a rough model from I/O counters when present, not block-storage latency percentiles."
+            limitations: "No history is read, so percentiles are null; guest memory use, IOPS and latency are not measured."
                 .to_string(),
         }
     }
 
     pub fn performance_flamegraph() -> Self {
         Self {
-            data_source: "synthetic_flamegraph_from_cpu".to_string(),
-            scope: "Illustrative flame-style breakdown from current guest CPU usage percent."
-                .to_string(),
-            limitations: "Not a sampled CPU profile (no perf/parca). Frame proportions use fixed KVM guest ratios for visualization only."
+            data_source: "not_available".to_string(),
+            scope: "No flame graphs: no CPU profiler runs for Machines.".to_string(),
+            limitations: "Veyron samples no stacks (no perf or parca), so none are shown."
                 .to_string(),
         }
     }
 
     pub fn heatmap() -> Self {
         Self {
-            data_source: "node_capacity_allocatable_vmi_density".to_string(),
-            scope: "Per-node CPU/memory/disk from capacity vs allocatable; VM count from VMIs; network column is a density heuristic."
+            data_source: "metrics_server_node_usage".to_string(),
+            scope: "Per-node CPU and memory usage over allocatable from metrics-server; VM count from running Machines."
                 .to_string(),
-            limitations: "CPU/memory/disk are not kubelet-reported utilization. network_utilization is estimated from VM count, not NIC metrics. heat_score is a weighted blend of those signals."
+            limitations: "Node usage includes everything on the node, not only VMs. Disk and network utilization are not measured; without metrics-server CPU, memory and heat_score are null."
                 .to_string(),
         }
     }
@@ -183,30 +182,9 @@ impl VmrogueFeatureContext {
 
     pub fn forecasting_predictions() -> Self {
         Self {
-            data_source: "cluster_density_heuristic".to_string(),
-            scope: "Capacity-style rows derived from VM/node counts and running ratios in scope."
-                .to_string(),
-            limitations: "Not a metrics-backed forecast: growth and breach hints are heuristics from density and running VM ratio, not time-series models."
-                .to_string(),
-        }
-    }
-
-    pub fn forecasting_prometheus() -> Self {
-        Self {
-            data_source: "prometheus_vm_growth".to_string(),
-            scope: "VM count trend from Prometheus kubevirt_vmi_* series over 7d when configured."
-                .to_string(),
-            limitations: "Requires VEYRON_PROMETHEUS_URL. Falls back to cluster density heuristics when Prometheus is unavailable."
-                .to_string(),
-        }
-    }
-
-    pub fn performance_prometheus() -> Self {
-        Self {
-            data_source: "prometheus_histogram_percentiles".to_string(),
-            scope: "CPU/memory p50/p95/p99 from Prometheus range queries over the last hour."
-                .to_string(),
-            limitations: "Requires VEYRON_PROMETHEUS_URL and kubevirt_vmi_* metrics. Falls back to single-sample estimates when unavailable."
+            data_source: "current_vm_and_node_counts".to_string(),
+            scope: "VM and node counts and vCPU allocation in scope, as of now.".to_string(),
+            limitations: "No forecast: no history is recorded, so predicted_value, confidence, trend and estimated_breach are null."
                 .to_string(),
         }
     }

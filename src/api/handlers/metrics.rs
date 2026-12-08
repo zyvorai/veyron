@@ -19,7 +19,9 @@ use super::namespace_scope::{self, DashboardNamespaceQuery};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MetricsResponse {
     pub vm_name: String,
-    pub cpu_usage_percent: f64,
+    /// Kairon `status.resourceUsage.cpuPercent`: percent of one core averaged since the VM
+    /// started (not the load right now). Null when not reported.
+    pub cpu_usage_percent: Option<f64>,
     /// Share of its memory the guest is using. Null for Kairon Machines: nothing they report is a current guest-side
     /// reading, and `host_memory_bytes` must not stand in for one.
     pub memory_usage_percent: Option<f64>,
@@ -28,10 +30,12 @@ pub struct MetricsResponse {
     pub host_memory_bytes: Option<u64>,
     /// Memory the VM is configured with.
     pub memory_size_bytes: Option<u64>,
-    pub disk_read_bytes: u64,
-    pub disk_write_bytes: u64,
-    pub network_rx_bytes: u64,
-    pub network_tx_bytes: u64,
+    /// Bytes since the VM started.
+    pub disk_read_bytes: Option<u64>,
+    pub disk_write_bytes: Option<u64>,
+    /// Null: Kairon reports no per-Machine network counters.
+    pub network_rx_bytes: Option<u64>,
+    pub network_tx_bytes: Option<u64>,
     pub timestamp: String,
 }
 
@@ -69,6 +73,8 @@ pub struct MetricsTimelineResponse {
     pub metric: String,
     pub unit: String,
     pub points: Vec<MetricsTimelinePoint>,
+    /// Why `points` is empty, when it is.
+    pub unavailable_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -201,8 +207,7 @@ async fn get_vm_metrics(
     } else {
         scope
     };
-    // A Kairon Machine carries its usage in status.resourceUsage (kairon-node samples it); the collector below only
-    // knows KubeVirt and Prometheus, so on the Kairon backend it always failed and the console said "No live metrics".
+    // A Kairon Machine carries its usage in status.resourceUsage (kairon-node samples it).
     let detail = crate::api::vm_backend::VmBackend::for_client(s.client())
         .get(&metrics_ns, &vm)
         .await
@@ -211,7 +216,7 @@ async fn get_vm_metrics(
 }
 
 /// CPU percentage and host memory from a Kairon Machine's `status.resourceUsage`, or None when the node has not
-/// reported usage yet. Network rates are not sampled for Machines and stay zero.
+/// reported usage yet. Network counters are not sampled for Machines and stay null.
 fn machine_usage(vm: &str, machine: &serde_json::Value) -> Option<MetricsResponse> {
     let usage = machine
         .pointer("/status/resourceUsage")
@@ -227,23 +232,14 @@ fn machine_usage(vm: &str, machine: &serde_json::Value) -> Option<MetricsRespons
         .filter(|b| *b > 0);
     Some(MetricsResponse {
         vm_name: vm.to_string(),
-        cpu_usage_percent: usage
-            .get("cpuPercent")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0),
+        cpu_usage_percent: usage.get("cpuPercent").and_then(|v| v.as_f64()),
         memory_usage_percent: None,
         host_memory_bytes: host,
         memory_size_bytes: size,
-        disk_read_bytes: usage
-            .get("diskReadBytes")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        disk_write_bytes: usage
-            .get("diskWriteBytes")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        network_rx_bytes: 0,
-        network_tx_bytes: 0,
+        disk_read_bytes: usage.get("diskReadBytes").and_then(|v| v.as_u64()),
+        disk_write_bytes: usage.get("diskWriteBytes").and_then(|v| v.as_u64()),
+        network_rx_bytes: None,
+        network_tx_bytes: None,
         timestamp: chrono::Utc::now().to_rfc3339(),
     })
 }
@@ -266,54 +262,92 @@ async fn get_metrics_timeline(
     let ctx = super::feature_context::VmrogueFeatureContext {
         data_source: "prometheus_range_query".to_string(),
         scope: format!("Prometheus range series for VM {vm_name} ({metric}) over {hours}h."),
-        limitations: "Requires VEYRON_PROMETHEUS_URL. Uses kubevirt_vmi_* metrics when present."
+        limitations: "Needs VEYRON_PROMETHEUS_URL with kairon-node scraped. cpu is the percent of one core averaged since the VM started (not the load at that moment); memory is host memory held for the VM, not guest usage."
             .to_string(),
     };
 
-    let mut points = Vec::new();
     let unit = if metric == "memory" {
-        "bytes".to_string()
+        "host bytes"
     } else {
-        "percent".to_string()
+        "percent of one core, average since start"
     };
-
-    if let Ok(prom_base) = std::env::var("VEYRON_PROMETHEUS_URL") {
-        if !vm_name.is_empty() && !namespace_scope::is_all_namespaces(&scope) {
-            let end = chrono::Utc::now().timestamp();
-            let start = end - (hours as i64 * 3600);
-            let prom_query = match metric.as_str() {
-                "memory" => format!(
-                    "kubevirt_vmi_memory_resident_bytes{{namespace=\"{scope}\", name=\"{vm_name}\"}}"
-                ),
-                _ => format!(
-                    "rate(kubevirt_vmi_vcpu_seconds{{namespace=\"{scope}\", name=\"{vm_name}\"}}[5m]) * 100"
-                ),
-            };
-            if let Ok(series) =
-                crate::api::prometheus::range_query_series(&prom_base, &prom_query, start, end, 300)
-                    .await
-            {
-                if let Some((_, vals)) = series.into_iter().next() {
-                    points = vals
-                        .into_iter()
-                        .map(|(ts, v)| MetricsTimelinePoint {
-                            timestamp: ts,
-                            value: v,
-                        })
-                        .collect();
-                }
-            }
-        }
-    }
+    let result = timeline_points(&scope, &vm_name, &metric, hours).await;
+    let (points, unavailable_reason) = match result {
+        Ok(points) => (points, None),
+        Err(reason) => (Vec::new(), Some(reason)),
+    };
 
     Json(MetricsTimelineResponse {
         veyron_context: ctx,
         namespace: scope,
         vm_name,
         metric,
-        unit,
+        unit: unit.to_string(),
         points,
+        unavailable_reason,
     })
+}
+
+#[cfg(feature = "web")]
+async fn timeline_points(
+    namespace: &str,
+    vm: &str,
+    metric: &str,
+    hours: u32,
+) -> Result<Vec<MetricsTimelinePoint>, String> {
+    let query = timeline_query(namespace, vm, metric)?;
+    let base = std::env::var("VEYRON_PROMETHEUS_URL")
+        .ok()
+        .filter(|u| !u.trim().is_empty())
+        .ok_or("history needs Prometheus: VEYRON_PROMETHEUS_URL is not set")?;
+    let end = chrono::Utc::now().timestamp();
+    let start = end - i64::from(hours) * 3600;
+    let series = crate::api::prometheus::range_query_series(&base, &query, start, end, 300)
+        .await
+        .map_err(|e| {
+            log::warn!("metrics timeline query failed: {e:#}");
+            "the Prometheus query failed".to_string()
+        })?;
+    let points: Vec<MetricsTimelinePoint> = series
+        .into_iter()
+        .next()
+        .map(|(_, vals)| vals)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(timestamp, value)| MetricsTimelinePoint { timestamp, value })
+        .collect();
+    if points.is_empty() {
+        return Err(
+            "Prometheus has no kairon_machine_resource_usage samples for this Machine".to_string(),
+        );
+    }
+    Ok(points)
+}
+
+/// PromQL for one Machine's series of what kairon-node exports.
+#[cfg(feature = "web")]
+fn timeline_query(namespace: &str, vm: &str, metric: &str) -> Result<String, String> {
+    let resource = match metric {
+        "cpu" => "cpu_percent",
+        "memory" => "memory_bytes",
+        other => {
+            return Err(format!(
+                "Kairon exports no '{other}' series; use cpu or memory"
+            ));
+        }
+    };
+    // Names go into a PromQL string, so only Kubernetes name characters are let through.
+    let is_name = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    };
+    if !is_name(namespace) || !is_name(vm) || namespace_scope::is_all_namespaces(namespace) {
+        return Err("choose one namespace and one VM".to_string());
+    }
+    Ok(format!(
+        "kairon_machine_resource_usage{{namespace=\"{namespace}\",machine=\"{vm}\",resource=\"{resource}\"}}"
+    ))
 }
 
 fn parse_k8s_memory(s: &str) -> u64 {
@@ -331,10 +365,11 @@ mod machine_usage_tests {
             "status": {"resourceUsage": {"cpuPercent": 12.5, "memoryBytes": 1073741824u64, "diskReadBytes": 5, "diskWriteBytes": 7}}
         });
         let u = machine_usage("vm", &m).expect("usage");
-        assert_eq!(u.cpu_usage_percent, 12.5);
+        assert_eq!(u.cpu_usage_percent, Some(12.5));
         assert_eq!(u.host_memory_bytes, Some(1 << 30));
         assert_eq!(u.memory_size_bytes, Some(2 << 30));
-        assert_eq!(u.disk_write_bytes, 7);
+        assert_eq!(u.disk_write_bytes, Some(7));
+        assert_eq!(u.network_rx_bytes, None);
     }
 
     /// A fresh idle 1 GiB VM whose cgroup held 1664 MB (guest pages, overhead, page cache) used to read "100%".
@@ -345,11 +380,25 @@ mod machine_usage_tests {
             "status": {"resourceUsage": {"memoryBytes": 1664u64 << 20}}
         });
         let u = machine_usage("vm", &m).expect("usage");
+        assert_eq!(u.cpu_usage_percent, None);
         assert_eq!(u.memory_usage_percent, None);
         assert_eq!(u.host_memory_bytes, Some(1664 << 20));
         assert!(u.host_memory_bytes > u.memory_size_bytes);
         let json = serde_json::to_value(&u).expect("json");
         assert!(json["memory_usage_percent"].is_null());
+    }
+
+    #[cfg(feature = "web")]
+    #[test]
+    fn timeline_queries_what_kairon_exports() {
+        let q = super::timeline_query("ns", "vm", "memory").expect("query");
+        assert_eq!(
+            q,
+            r#"kairon_machine_resource_usage{namespace="ns",machine="vm",resource="memory_bytes"}"#
+        );
+        assert!(super::timeline_query("ns", "vm", "network").is_err());
+        assert!(super::timeline_query("all", "vm", "cpu").is_err());
+        assert!(super::timeline_query("ns", "x\"} or up{", "cpu").is_err());
     }
 
     #[test]

@@ -3,7 +3,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::fixit;
 use crate::kube::KubeClient;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,7 +25,6 @@ pub async fn fleet_briefing(client: &KubeClient, scope: &str) -> Vec<CopilotBrie
     let mut running = 0usize;
     let mut pending = 0usize;
     let mut failed = 0usize;
-    let mut degraded = 0usize;
 
     for vm in &vms {
         let status = vm
@@ -35,13 +33,7 @@ pub async fn fleet_briefing(client: &KubeClient, scope: &str) -> Vec<CopilotBrie
             .and_then(|s| s.printable_status.as_deref())
             .unwrap_or("Unknown");
         match status {
-            "Running" => {
-                running += 1;
-                let (score, _) = fixit::vm_health_score(status, false);
-                if score < 65 {
-                    degraded += 1;
-                }
-            }
+            "Running" => running += 1,
             "Pending" => pending += 1,
             "Failed" | "Error" | "Unknown" => failed += 1,
             _ => {}
@@ -65,16 +57,6 @@ pub async fn fleet_briefing(client: &KubeClient, scope: &str) -> Vec<CopilotBrie
             title: format!("{pending} VM(s) stuck Pending"),
             detail: "Scheduling Explainer can surface unbound PVCs or capacity gaps.".into(),
             action: "copilot:scheduling".into(),
-            query: None,
-        });
-    }
-    if degraded > 0 {
-        items.push(CopilotBriefingItem {
-            id: "degraded-vms".into(),
-            severity: "warn".into(),
-            title: format!("{degraded} running VM(s) look degraded"),
-            detail: "Health score below 65 — review events and guest agent.".into(),
-            action: "copilot:unhealthy".into(),
             query: None,
         });
     }

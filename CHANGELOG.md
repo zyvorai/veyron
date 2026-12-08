@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **VM usage comes from Kairon, and only what Kairon measures (API and CLI behaviour change).** The collector looked
+  for KubeVirt launcher pods and read 0% on every Machine. It now reads `status.resourceUsage`: CPU averaged since the
+  VM started, host memory and disk byte totals. Guest memory %, disk and network rates, IOPS, latency, p50/p95/p99,
+  performance scores and flame graphs are `null` or empty, no longer estimated from one sample. The metrics timeline
+  queries `kairon_machine_resource_usage` and says why it is empty (`unavailable_reason`). CPU anomalies use the
+  average; memory and disk anomalies are not detected.
 - **SLO figures describe right now, and only what is known (API behaviour change).** `/api/v1/slo/*` counts only
   machines meant to be running (stopped, paused, idle-suspended and deleting ones are listed under `excluded`).
   `error_budget_remaining` and `budget_consumed_percent` are percentages of the error budget (0-100, with
@@ -22,6 +28,11 @@ All notable changes to this project are documented here. The format follows
 - **Tenant quotas now apply to resizes.** CPU, memory and GPU were checked only on create and clone. Resize,
   hot-plug (API, console, copilot plans, CLI) and YAML edits that grow a VM in a tenant namespace are now checked
   too and answer 409 when over budget. `kubectl` and other writers outside Veyron are still not covered.
+- **Forecasts, heatmap and health scores no longer show made-up numbers (API behaviour change).** Forecasting returns
+  current figures only (`predicted_value`, `confidence`, `trend`, `estimated_breach` are `null`). The heatmap uses
+  metrics-server node usage; disk and network are `null`. `health_score` on the home and fleet-health APIs is `null`,
+  `health_label` just names the state, and VM Doctor gives no score. The TUI shows "Not available" where it drew CPU,
+  memory, disk and network from the share of running VMs.
 - **`start: false` on `POST /vms` was ignored** and the VM booted. It is now created stopped, which also covers the
   console's template "clone", AI and MCP create proposals, and model servers (labelled before their first boot).
   `started` and `message` now say whether the VM was created running, so a request that omits `start` reports

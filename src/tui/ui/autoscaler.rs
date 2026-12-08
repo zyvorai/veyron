@@ -51,8 +51,6 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
     let stats = state.get_stats();
     let total_vms = stats.total.max(1);
 
-    let cpu_now = state.cpu_history.last().copied().unwrap_or(0).min(100) as u16;
-    let mem_now = state.memory_history.last().copied().unwrap_or(0).min(100) as u16;
     let vm_density = if total_vms > 0 {
         ((stats.running as f64 / total_vms as f64) * 100.0).round() as u16
     } else {
@@ -69,37 +67,8 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
         ])
         .split(chunks[1]);
 
-    let cpu_gauge = Gauge::default()
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Rgb(222, 115, 86)))
-                .title(" CPU Utilization "),
-        )
-        .gauge_style(
-            Style::default()
-                .fg(gradient::health().at(cpu_now as f64 / 100.0))
-                .bg(Color::Rgb(40, 35, 55)),
-        )
-        .percent(cpu_now)
-        .label(format!("{}%", cpu_now));
-    f.render_widget(cpu_gauge, gauge_chunks[0]);
-
-    let mem_gauge = Gauge::default()
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::Rgb(222, 115, 86)))
-                .title(" Memory Utilization "),
-        )
-        .gauge_style(
-            Style::default()
-                .fg(Color::Rgb(100, 150, 255))
-                .bg(Color::Rgb(40, 35, 55)),
-        )
-        .percent(mem_now)
-        .label(format!("{}%", mem_now));
-    f.render_widget(mem_gauge, gauge_chunks[1]);
+    super::render_unavailable(f, gauge_chunks[0], " CPU Utilization ", "Not collected");
+    super::render_unavailable(f, gauge_chunks[1], " Memory Utilization ", "Not collected");
 
     let vm_gauge = Gauge::default()
         .block(
@@ -201,12 +170,10 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
     recommendations.push(Line::from(""));
 
     // Scaling status
-    let scaling_status = if cpu_now > 80 {
-        ("Scaling Recommended", Color::Rgb(255, 200, 0))
-    } else if stats.failed > 0 {
+    let scaling_status = if stats.failed > 0 {
         ("Attention Needed", Color::Rgb(220, 50, 47))
     } else {
-        ("Stable", Color::Rgb(50, 205, 50))
+        ("Scaling not assessed (no usage data)", Color::Gray)
     };
     recommendations.push(Line::from(Span::styled(
         format!("  Cluster Status: {}", scaling_status.0),
@@ -263,20 +230,11 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
             ),
         ]));
     }
-    if cpu_now > 75 {
+    if stats.failed == 0 && stats.stopped <= 2 {
         recommendations.push(Line::from(vec![
-            Span::styled("  [!] ", Style::default().fg(Color::Rgb(255, 200, 0))),
+            Span::styled("  [i] ", Style::default().fg(Color::Gray)),
             Span::styled(
-                format!("CPU at {}% - consider scaling", cpu_now),
-                Style::default().fg(Color::White),
-            ),
-        ]));
-    }
-    if stats.failed == 0 && stats.stopped <= 2 && cpu_now <= 75 {
-        recommendations.push(Line::from(vec![
-            Span::styled("  [ok] ", Style::default().fg(Color::Rgb(50, 205, 50))),
-            Span::styled(
-                "No scaling actions needed",
+                "Nothing to report from VM states",
                 Style::default().fg(Color::White),
             ),
         ]));
