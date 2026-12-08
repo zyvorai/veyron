@@ -24,13 +24,13 @@ describe('money', () => {
 });
 
 describe('operations mappers', () => {
-  it('maps a recommendation with savings', () => {
+  it('maps a recommendation without claiming a saving', () => {
     const r = mapRecommendation(
       { id: 'REC-1', category: 'ResourceOptimization', priority: 'High', title: 'Set limits', resource: 'default/vm', estimated_savings: 9.46, effort: 'Low' },
       0,
     );
     expect(r).toMatchObject({ id: 'REC-1', name: 'Set limits', status: 'High', resource: 'default/vm', effort: 'Low' });
-    expect(r.savings).toMatch(/9\.46/);
+    expect(r.savings).toBeUndefined();
   });
 
   it('marks resolved incidents and keeps ids unique', () => {

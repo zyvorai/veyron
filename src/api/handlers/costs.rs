@@ -51,13 +51,14 @@ pub struct CostSummary {
     pub disclaimer: String,
 }
 
-/// Cost forecast
+/// Cost forecast. No cost history is stored, so there is nothing to project from: `projected_monthly` and
+/// `trend` are always null. `current_monthly` is the run-rate of the machines as configured now.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CostForecast {
     pub veyron_context: VmrogueFeatureContext,
     pub current_monthly: f64,
-    pub projected_monthly: f64,
-    pub trend: String,
+    pub projected_monthly: Option<f64>,
+    pub trend: Option<String>,
     pub currency: String,
 }
 
@@ -273,14 +274,14 @@ async fn get_cost_summary(
 
 #[cfg(feature = "web")]
 async fn get_cost_forecast(State(state): State<SharedState>) -> Json<CostForecast> {
-    let (costs, ctx) = compute_cost_entries(&state, "all").await;
+    let (costs, _) = compute_cost_entries(&state, "all").await;
     let current: f64 = costs.iter().map(|c| c.total_cost).sum();
 
     Json(CostForecast {
-        veyron_context: ctx,
+        veyron_context: VmrogueFeatureContext::costs_forecast(),
         current_monthly: round2(current),
-        projected_monthly: round2(current * 1.05),
-        trend: if current > 0.0 { "growing" } else { "stable" }.to_string(),
+        projected_monthly: None,
+        trend: None,
         currency: "USD".to_string(),
     })
 }
@@ -303,51 +304,9 @@ async fn list_budgets(
         .await
         .map_err(crate::api::handlers::kube_list_error("budgets"))?;
 
-    // Current spend is derived from KubeVirt VirtualMachines. `list_vms_for_scope` degrades to an
-    // empty list when that CRD is absent (Kairon backend), like the sibling cost endpoints, instead
-    // of failing the whole budgets listing with a 500.
-    let vms = s.client().list_vms_for_scope("all").await;
-
-    // Build namespace -> total cost mapping
-    let mut namespace_costs: std::collections::HashMap<String, f64> =
-        std::collections::HashMap::new();
+    // `current_spend` is the monthly run-rate of the Machines in the budget's namespace.
     let (machines, types) = list_machines_for_cost(s.client(), "all").await;
-    for e in cost_entries_from_machines(&machines, &types) {
-        *namespace_costs.entry(e.namespace).or_default() += e.total_cost;
-    }
-    for vm in &vms {
-        let ns = vm
-            .metadata
-            .namespace
-            .clone()
-            .unwrap_or_else(|| "default".to_string());
-        let cpu_cores = vm
-            .spec
-            .template
-            .spec
-            .domain
-            .cpu
-            .as_ref()
-            .map(|c| c.cores.unwrap_or(1) as f64)
-            .unwrap_or(1.0);
-        let memory_str = vm
-            .spec
-            .template
-            .spec
-            .domain
-            .resources
-            .requests
-            .as_ref()
-            .and_then(|r| r.get("memory"))
-            .map(|v| v.as_str())
-            .unwrap_or("0");
-        let memory_gib = parse_memory_gib(memory_str);
-        let cpu_cost = cpu_cores * CPU_RATE * HOURS_PER_MONTH;
-        let memory_cost = memory_gib * MEMORY_RATE * HOURS_PER_MONTH;
-        let storage_cost = 20.0 * STORAGE_RATE * HOURS_PER_MONTH;
-        let total = cpu_cost + memory_cost + storage_cost;
-        *namespace_costs.entry(ns).or_default() += total;
-    }
+    let entries = cost_entries_from_machines(&machines, &types);
 
     let budgets: Vec<Budget> = cm_list
         .items
@@ -362,7 +321,7 @@ async fn list_budgets(
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(80.0);
 
-            let current_spend = namespace_costs.get(&namespace).copied().unwrap_or(0.0);
+            let current_spend = budget_spend(&entries, &namespace);
             let utilization = if monthly_limit > 0.0 {
                 (current_spend / monthly_limit) * 100.0
             } else {
@@ -389,6 +348,15 @@ async fn list_budgets(
         .collect();
 
     Ok(Json(budgets))
+}
+
+/// Monthly run-rate a budget covers: one namespace, or every namespace for `all`.
+fn budget_spend(entries: &[CostEntry], namespace: &str) -> f64 {
+    entries
+        .iter()
+        .filter(|e| namespace == "all" || e.namespace == namespace)
+        .map(|e| e.total_cost)
+        .sum()
 }
 
 #[cfg(feature = "web")]
@@ -575,6 +543,18 @@ mod tests {
             e[1].memory_cost,
             round2(32.0 * MEMORY_RATE * HOURS_PER_MONTH)
         );
+    }
+
+    #[test]
+    fn budgets_count_each_machine_once_and_all_means_every_namespace() {
+        let ms = vec![
+            machine("a", "default", res("1", "1Gi"), None),
+            machine("b", "team", res("1", "1Gi"), None),
+        ];
+        let e = cost_entries_from_machines(&ms, &[]);
+        assert_eq!(budget_spend(&e, "default"), e[0].total_cost);
+        assert_eq!(budget_spend(&e, "all"), e[0].total_cost + e[1].total_cost);
+        assert_eq!(budget_spend(&e, "nobody"), 0.0);
     }
 
     #[test]

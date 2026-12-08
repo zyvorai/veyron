@@ -155,14 +155,12 @@ export async function run(showToast, fn, done) {
 export function CostsPage({ user, showToast }) {
   const s = useSources({
     summary: api.costSummary,
-    forecast: api.costForecast,
     costs: api.costs,
     budgets: api.listBudgets,
     namespaces: api.listNamespaces,
   });
   const summary = s.get('summary') || {};
-  const forecast = s.get('forecast') || {};
-  const cur = summary.currency || forecast.currency || 'USD';
+  const cur = summary.currency || 'USD';
   const [form, setForm] = useState({ name: '', namespace: 'default', limit: '500', threshold: '80' });
   const canWrite = user?.role === 'admin' || user?.role === 'write';
 
@@ -236,21 +234,23 @@ export function CostsPage({ user, showToast }) {
     <Shell
       kicker="Operations"
       title="Costs"
-      lede="What your machines cost each month, where it is heading, and the budgets that keep it in check."
+      lede="What your machines would cost over a full month as configured now, and the budgets that keep it in check."
       busy={s.busy}
       onRefresh={s.reload}
     >
       <Specs
-        loading={s.loading('summary', 'forecast', 'costs', 'budgets')}
+        loading={s.loading('summary', 'costs', 'budgets')}
         items={[
-          ['This month', s.loaded('summary') ? money(summary.total_cost, cur) : s.pending('summary')],
-          ['Projected', s.loaded('forecast') ? money(forecast.projected_monthly, cur) : s.pending('forecast')],
-          ['Trend', forecast.trend ? titleCase(forecast.trend) : s.pending('forecast')],
+          ['Monthly run-rate', s.loaded('summary') ? money(summary.total_cost, cur) : s.pending('summary')],
           ['Machines priced', s.loaded('costs') ? vmRows.length : s.pending('costs')],
           ['Budgets', s.loaded('budgets') ? budgetRows.length : s.pending('budgets')],
         ]}
       />
       <Band kicker="Breakdown" title="Where it goes">
+        <Note>
+          An estimate at fixed reference rates for a full month, not spend so far. Stopped machines are counted, and
+          storage and network are flat assumptions. No cost history is kept, so there is no forecast or trend.
+        </Note>
         <div className="rows">
           {byType.length ? (
             byType.map(([k, v]) => (
@@ -305,7 +305,7 @@ export function CostsPage({ user, showToast }) {
             ['name', 'Budget'],
             ['status', 'Status', 'st'],
             ['ns', 'Namespace', 'm'],
-            ['spend', 'Spent of limit', 'n'],
+            ['spend', 'Run-rate of limit', 'n'],
             ['used', 'Used', 'meter'],
             ['act', '', 'act'],
           ]}
