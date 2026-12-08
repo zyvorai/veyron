@@ -1,8 +1,8 @@
 import { forkDisabledReason } from './forkGate.js';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Play, Square, Pause, ArrowLeftRight, Terminal, Camera, Trash2, RefreshCw,
-  Activity, Copy, HardDrive, Ban, CheckCircle, Network, Monitor, Zap, Unlink, Sparkles, Disc,
+  Activity, Copy, HardDrive, Ban, CheckCircle, Network, Monitor, Zap, Unlink, Sparkles, Disc, ChevronRight,
 } from 'lucide-react';
 import { Status, Spark } from './status.jsx';
 import { api } from './api.js';
@@ -19,38 +19,14 @@ import {
 } from './gatewayAccess.js';
 import { POWER_ACTIONS, vmActions } from './vmActions.js';
 import { watchDismiss } from './dismiss.js';
+import { VM_TABS, vmHash } from './routes.js';
 import { confirmDestroy } from './destructive.js';
 import { askConfirm } from './Dialogs.jsx';
 
-/** Tab strip that scrolls sideways when the tabs outgrow the panel, with edge fades hinting at what is cut off. */
-function ITabs({ names, tab, onPick }) {
-  const ref = useRef(null);
-  const [edge, setEdge] = useState({ start: false, end: false });
-  const measure = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    const start = el.scrollLeft > 1;
-    const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-    setEdge((e) => (e.start === start && e.end === end ? e : { start, end }));
-  }, []);
-  useEffect(() => {
-    const el = ref.current;
-    el?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-    measure();
-  }, [tab, names.length, measure]);
-  useEffect(() => {
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [measure]);
+/** Tab strip. It wraps rather than scrolling sideways, so no tab is ever hidden. */
+export function ITabs({ names, tab, onPick }) {
   return (
-    <div
-      ref={ref}
-      className="itabs"
-      role="tablist"
-      data-fade-start={edge.start || undefined}
-      data-fade-end={edge.end || undefined}
-      onScroll={measure}
-    >
+    <div className="itabs" role="tablist">
       {names.map((t) => (
         <button key={t} role="tab" aria-selected={tab === t} onClick={() => onPick(t)}>
           {t}
@@ -434,31 +410,26 @@ function VmOps({ row, onDone }) {
   );
 }
 
-export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'admin' }) {
-  const [tab, setTab] = useState('Info');
+/** Events, security checks and live CPU history of one machine; nothing for other kinds. */
+export function useVmLive(res, row, { events: wantEvents = true } = {}) {
   const [events, setEvents] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [security, setSecurity] = useState(null);
-  const [loadingExtra, setLoadingExtra] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [hist, setHist] = useState({ cpu: [] });
-  const moreRef = useRef(null);
-  useEffect(() => (moreOpen ? watchDismiss(document, () => moreRef.current, () => setMoreOpen(false)) : undefined), [moreOpen]);
 
   useEffect(() => {
-    setTab('Info');
     setHist({ cpu: [] });
     setEvents([]);
     setMetrics(null);
     setSecurity(null);
-    setMoreOpen(false);
     if (!row || res?.kind !== 'VirtualMachine') return;
     let cancelled = false;
-    setLoadingExtra(true);
+    setLoading(true);
     (async () => {
       try {
         const [ev, met, sec] = await Promise.all([
-          api.vmEvents(row.ns || 'default', row.name).catch(() => []),
+          wantEvents ? api.vmEvents(row.ns || 'default', row.name).catch(() => []) : [],
           api.vmMetrics(row.name, row.ns || 'default').catch(() => null),
           api.vmSecurity(row.ns || 'default', row.name).catch(() => null),
         ]);
@@ -469,15 +440,15 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
           setSecurity(sec);
         }
       } finally {
-        if (!cancelled) setLoadingExtra(false);
+        if (!cancelled) setLoading(false);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [row?.id, res?.kind]);
+  }, [row?.id, res?.kind, wantEvents]);
 
-  // Real history: poll live metrics every 10s while a running VM is selected and keep the last 30
+  // Real history: poll live metrics every 10s while a running VM is shown and keep the last 30
   // samples (the sparkline used to be drawn from a single reading, so it was always a flat line).
   const rowKey = row?.id;
   const rowName = row?.name;
@@ -499,6 +470,134 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
     };
   }, [rowKey, rowName, rowNs, running, res?.kind]);
 
+  return { events, metrics, security, loading, hist };
+}
+
+/** CPU and memory cards. */
+export function Vitals({ row, live }) {
+  const cpuPct = live.metrics?.cpu_usage_percent;
+  return (
+    <div className="spark">
+      <div>
+        <small>
+          <span title="Percent of one core, averaged since the VM started">CPU avg</span> <span>{cpuPct != null ? `${Math.round(cpuPct)}%` : '—'}</span>
+        </small>
+        <b>{row.cpu ?? '—'} vCPU</b>
+        {cpuPct != null ? (
+          <Spark data={series(live.hist.cpu, cpuPct)} color="var(--accent)" />
+        ) : (
+          <small style={{ color: 'var(--ink-3)' }}>{live.loading ? 'Loading metrics…' : 'No live metrics'}</small>
+        )}
+      </div>
+      <MemoryCard ram={row.ram} metrics={live.metrics} loading={live.loading} />
+    </div>
+  );
+}
+
+function factRows(res, row) {
+  return (res.insp || []).filter(([, k]) => k !== 'reason' || row.reason).map(([l, k]) => [l, row[k]]);
+}
+
+export function Facts({ rows }) {
+  return (
+    <div className="form">
+      {rows.map(([l, v], i) => (
+        <div className="frow" key={`${l}-${i}`}>
+          <label>{l}</label>
+          <span className="mono">{String(v ?? '—')}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export const vmTabNames = (role) => VM_TABS.filter((t) => canMutate(role) || (t !== 'YAML' && t !== 'Ops'));
+
+/** The content of one VM tab. */
+export function VmTab({ tab, res, row, role, live, onOpsDone }) {
+  const done = (l) => onOpsDone?.(l);
+  if (tab === 'Ops') return <VmOps row={row} onDone={done} />;
+  if (tab === 'Guest') return <VmGuest row={row} />;
+  if (tab === 'YAML') return <VmYaml row={row} role={role} onDone={done} />;
+  if (tab === 'Network') return <VmNetworkAccess row={row} />;
+  if (tab === 'Protection') return <VmProtection row={row} canWrite={canMutate(role)} />;
+  if (tab === 'Events') {
+    const events = live.events.length
+      ? live.events.map((e) => [e.reason || e.type_ || e.type || 'Event', e.message || e.timestamp || '—'])
+      : [['Events', live.loading ? 'Loading…' : 'No recent events']];
+    return <Facts rows={events} />;
+  }
+  const rows = factRows(res, row);
+  if (live.security?.score != null) {
+    rows.push(['Security score', `${live.security.score} / 100`]);
+    for (const c of live.security.checks || []) rows.push([c.name, `${c.pass ? '✓' : '✗'} ${c.detail || ''}`.trim()]);
+  }
+  return <Facts rows={rows} />;
+}
+
+/** One row of buttons: the first `shown` actions, the rest under More. */
+export function ActionBar({ res, row, role, onAct, shown }) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef(null);
+  useEffect(() => (moreOpen ? watchDismiss(document, () => moreRef.current, () => setMoreOpen(false)) : undefined), [moreOpen]);
+  useEffect(() => setMoreOpen(false), [row.id]);
+
+  const isVm = res.kind === 'VirtualMachine';
+  const acts = resolveActs(res, row).filter((a) => canAct(role, a));
+  const vmAct = isVm ? vmActions(row.baseStatus || row.status, { deleting: row.deleting, pending: row.powerOp }) : null;
+  const actState = (a) => {
+    const st = vmAct?.[a];
+    if (st) return st;
+    if (isVm && a === 'migrate' && row.powerOp) return { enabled: false, why: `${row.powerOp} wait for it to finish` };
+    if (isVm && a === 'delete' && row.deleting) return { enabled: false, why: 'Already being deleted' };
+    return { enabled: true, why: '' };
+  };
+  const button = (a, menu) => {
+    const [l0, I] = ACT[a] || [a, Activity];
+    const l = a === 'clone' && res.kind === 'Template' ? 'Create VM' : l0;
+    const tone = menu
+      ? a === 'delete' ? 'danger' : ''
+      : `btn ${a === 'console' || a === 'logs' ? 'primary' : a === 'delete' ? 'danger' : ''}`;
+    return (
+      <button
+        key={a}
+        className={tone}
+        disabled={!actState(a).enabled || (a === 'fork' && !!forkDisabledReason(row))}
+        title={actState(a).why || (a === 'fork' ? forkDisabledReason(row) : undefined) || undefined}
+        onClick={() => {
+          setMoreOpen(false);
+          onAct(a);
+        }}
+      >
+        <I size={13} />
+        {l}
+      </button>
+    );
+  };
+  const more = acts.slice(shown);
+
+  return (
+    <div className="insp-acts">
+      {acts.slice(0, shown).map((a) => button(a, false))}
+      {more.length > 0 && (
+        <div className="insp-more" ref={moreRef}>
+          <button className="btn" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+            More
+          </button>
+          {moreOpen && <div className="insp-more-menu">{more.map((a) => button(a, true))}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The slide-over panel. For a VM it is a summary; everything else about the VM is on its own page. */
+export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'admin' }) {
+  const [tab, setTab] = useState('Info');
+  const isVm = res?.kind === 'VirtualMachine';
+  const live = useVmLive(res, row, { events: false });
+  useEffect(() => setTab('Info'), [row?.id, res?.kind]);
+
   if (!row) {
     return (
       <aside className={`insp ${hide ? 'hide' : ''}`}>
@@ -512,149 +611,56 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
     );
   }
 
-  const infoRows = (res.insp || []).filter(([, k]) => k !== 'reason' || row.reason).map(([l, k]) => [l, row[k]]);
-  if (res.kind === 'VirtualMachine' && security?.score != null) {
-    infoRows.push(['Security score', `${security.score} / 100`]);
-    for (const c of security.checks || []) infoRows.push([c.name, `${c.pass ? '✓' : '✗'} ${c.detail || ''}`.trim()]);
-  }
-  const eventRows =
-    events.length > 0
-      ? events.map((e) => [
-          e.reason || e.type_ || e.type || 'Event',
-          e.message || e.timestamp || '—',
-        ])
-      : [['Events', loadingExtra ? 'Loading…' : 'No recent events']];
-
-  const isVm = res.kind === 'VirtualMachine';
   const isQuota = res.kind === 'Quota';
   const tabNames = isQuota
     ? ['Info', ...(normRole(role) === 'admin' && row.source !== 'MachineQuota' ? ['Quota', 'Limits'] : [])]
-    : isVm ? ['Info', 'Events', 'Guest', 'Network', 'Protection', ...(canMutate(role) ? ['YAML', 'Ops'] : [])] : ['Info', 'Events'];
-  const acts = resolveActs(res, row).filter((a) => canAct(role, a));
-  const vmAct = isVm ? vmActions(row.baseStatus || row.status, { deleting: row.deleting, pending: row.powerOp }) : null;
-  const actState = (a) => {
-    const st = vmAct?.[a];
-    if (st) return st;
-    if (isVm && a === 'migrate' && row.powerOp) return { enabled: false, why: `${row.powerOp} wait for it to finish` };
-    if (isVm && a === 'delete' && row.deleting) return { enabled: false, why: 'Already being deleted' };
-    return { enabled: true, why: '' };
-  };
-  const primary = acts.slice(0, 4);
-  const more = acts.slice(4);
-
-  const cpuPct = metrics?.cpu_usage_percent;
-  const hasMetrics = cpuPct != null;
+    : ['Info', 'Events'];
+  const summary = factRows(res, row);
+  if (isVm && live.security?.score != null) summary.push(['Security score', `${live.security.score} / 100`]);
 
   return (
     <aside className={`insp ${hide ? 'hide' : ''}`}>
       <div className="insp-scroll">
-      <div className="insp-h">
-        <h2>{row.name}</h2>
-        <div className="kind">
-          {res.kind}
-          {row.status && (
-            <>
-              {' · '}
-              <Status s={row.status} />
-            </>
+        <div className="insp-h">
+          <h2>{row.name}</h2>
+          <div className="kind">
+            {res.kind}
+            {row.status && (
+              <>
+                {' · '}
+                <Status s={row.status} />
+              </>
+            )}
+          </div>
+          {onAskAi && (
+            <button type="button" className="btn sm secondary insp-ai" onClick={() => onAskAi(row)}>
+              <Sparkles size={12} /> Ask AI
+            </button>
           )}
         </div>
-        {onAskAi && (
-          <button type="button" className="btn sm secondary insp-ai" onClick={() => onAskAi(row)}>
-            <Sparkles size={12} /> Ask AI
-          </button>
-        )}
-      </div>
-      {res.spark && (
-        <div className="spark">
-          <div>
-            <small>
-              <span title="Percent of one core, averaged since the VM started">CPU avg</span> <span>{cpuPct != null ? `${Math.round(cpuPct)}%` : '—'}</span>
-            </small>
-            <b>{row.cpu ?? '—'} vCPU</b>
-            {hasMetrics ? (
-              <Spark data={series(hist.cpu, cpuPct)} color="var(--accent)" />
+        {res.spark && <Vitals row={row} live={live} />}
+        {isVm ? (
+          <>
+            <Facts rows={summary} />
+            <a className="insp-full" href={vmHash(row.ns || 'default', row.name)}>
+              Open full page <ChevronRight size={14} />
+              <small>Events, guest, network, protection{canMutate(role) ? ', YAML and operations' : ''}</small>
+            </a>
+          </>
+        ) : (
+          <>
+            <ITabs names={tabNames} tab={tab} onPick={setTab} />
+            {tab === 'Quota' && isQuota ? (
+              <QuotaEditor row={row} onDone={(l) => onOpsDone?.(l)} />
+            ) : tab === 'Limits' && isQuota ? (
+              <LimitRangeEditor row={row} onDone={(l) => onOpsDone?.(l)} />
             ) : (
-              <small style={{ color: 'var(--ink-3)' }}>{loadingExtra ? 'Loading metrics…' : 'No live metrics'}</small>
+              <Facts rows={tab === 'Events' ? [['Events', 'No recent events']] : summary} />
             )}
-          </div>
-          <MemoryCard ram={row.ram} metrics={metrics} loading={loadingExtra} />
-        </div>
-      )}
-      <ITabs names={tabNames} tab={tab} onPick={setTab} />
-      {tab === 'Quota' && isQuota ? (
-        <QuotaEditor row={row} onDone={(l) => onOpsDone?.(l)} />
-      ) : tab === 'Limits' && isQuota ? (
-        <LimitRangeEditor row={row} onDone={(l) => onOpsDone?.(l)} />
-      ) : tab === 'Ops' && isVm ? (
-        <VmOps row={row} onDone={(l) => onOpsDone?.(l)} />
-      ) : tab === 'Guest' && isVm ? (
-        <VmGuest row={row} />
-      ) : tab === 'YAML' && isVm ? (
-        <VmYaml row={row} role={role} onDone={(l) => onOpsDone?.(l)} />
-      ) : tab === 'Network' && isVm ? (
-        <VmNetworkAccess row={row} />
-      ) : tab === 'Protection' && isVm ? (
-        <VmProtection row={row} canWrite={canMutate(role)} />
-      ) : (
-        <div className="form">
-          {(tab === 'Events' ? eventRows : infoRows).map(([l, v], i) => (
-            <div className="frow" key={`${l}-${i}`}>
-              <label>{l}</label>
-              <span className="mono">{String(v ?? '—')}</span>
-            </div>
-          ))}
-        </div>
-      )}
-      </div>
-      <div className="insp-acts">
-        {primary.map((a) => {
-          const [l0, I] = ACT[a] || [a, Activity];
-          const l = a === 'clone' && res.kind === 'Template' ? 'Create VM' : l0;
-          return (
-            <button
-              key={a}
-              className={`btn ${a === 'console' || a === 'logs' ? 'primary' : a === 'delete' ? 'danger' : ''}`}
-              onClick={() => onAct(a)}
-              disabled={!actState(a).enabled || (a === 'fork' && !!forkDisabledReason(row))}
-              title={actState(a).why || (a === 'fork' ? forkDisabledReason(row) : undefined) || undefined}
-            >
-              <I size={13} />
-              {l}
-            </button>
-          );
-        })}
-        {more.length > 0 && (
-          <div className="insp-more" ref={moreRef}>
-            <button className="btn" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
-              More
-            </button>
-            {moreOpen && (
-              <div className="insp-more-menu">
-                {more.map((a) => {
-                  const [l0, I] = ACT[a] || [a, Activity];
-                  const l = a === 'clone' && res.kind === 'Template' ? 'Create VM' : l0;
-                  return (
-                    <button
-                      key={a}
-                      className={a === 'delete' ? 'danger' : ''}
-                      disabled={!actState(a).enabled || (a === 'fork' && !!forkDisabledReason(row))}
-                      title={actState(a).why || (a === 'fork' ? forkDisabledReason(row) : undefined) || undefined}
-                      onClick={() => {
-                        setMoreOpen(false);
-                        onAct(a);
-                      }}
-                    >
-                      <I size={13} />
-                      {l}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          </>
         )}
       </div>
+      <ActionBar res={res} row={row} role={role} onAct={onAct} shown={isVm ? 3 : 4} />
     </aside>
   );
 }

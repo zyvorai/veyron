@@ -68,13 +68,16 @@ import { SnapshotBanner, ScheduleNote } from './SnapshotBanner.jsx';
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { attentionItems, warnCount } from './attention.js';
-import { noSuchPage, unknownRoute } from './routes.js';
+import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash } from './routes.js';
+import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupTargetError } from './backups.js';
 
 const DELETING_TTL_MS = 2 * 60 * 1000;
 
 function pageFromHash() {
+  // A VM's own page is part of Virtual machines: same data, same actions.
+  if (parseVmRoute(window.location.hash)) return 'vms';
   const id = window.location.hash.replace(/^#\/?/, '');
   return PAGE_ORDER.includes(id) ? id : 'mission';
 }
@@ -242,6 +245,8 @@ export default function App() {
   const [user, setUser] = useState(() => getAuthUser());
   const role = normRole(user?.role);
   const [page, setPage] = useState(pageFromHash);
+  const [vmRoute, setVmRoute] = useState(() => parseVmRoute(window.location.hash));
+  const vmRouteId = vmRoute ? `${vmRoute.ns}/${vmRoute.name}` : null;
   const [view, setView] = useState('list');
   const [qInput, setQInput] = useState('');
   const [q, setQ] = useState('');
@@ -295,7 +300,13 @@ export default function App() {
   useEffect(() => {
     setShowInsp(false);
     document.querySelector('.stage')?.scrollTo({ top: 0 });
-  }, [page]);
+  }, [page, vmRouteId]);
+  // On a VM's page that machine is the selection, so actions and the console sheet apply to it.
+  useEffect(() => {
+    if (!vmRouteId) return;
+    setFocus(vmRouteId);
+    setSelected(new Set([vmRouteId]));
+  }, [vmRouteId]);
 
   const onLogin = async (username, password) => {
     try {
@@ -382,18 +393,21 @@ export default function App() {
   const alerts = attention.length + (notifications || []).filter((n) => !n.read).length;
 
   useEffect(() => {
-    const want = `#/${page}`;
-    if (window.location.hash === want) return;
+    const want = vmRoute ? vmHash(vmRoute.ns, vmRoute.name, vmRoute.tab) : `#/${page}`;
+    if (window.location.hash === want || sameVmRoute(parseVmRoute(window.location.hash), vmRoute)) return;
     if (window.location.hash) window.history.pushState(null, '', want);
     else window.history.replaceState(null, '', want);
-  }, [page]);
+  }, [page, vmRoute]);
 
   useEffect(() => {
     const onHash = () => {
       const lost = unknownRoute(window.location.hash);
       if (lost) showToast(noSuchPage(lost), true);
       const p = pageFromHash();
+      const next = parseVmRoute(window.location.hash);
       setPage((cur) => (cur === p ? cur : p));
+      setVmRoute((cur) => (sameVmRoute(cur, next) ? cur : next));
+      if (next) setShowInsp(false);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -402,6 +416,7 @@ export default function App() {
   const go = useCallback(
     (p, id) => {
       back.current.push(page);
+      setVmRoute(null);
       setPage(p);
       setSelected(id != null ? new Set([id]) : new Set());
       setFocus(id ?? null);
@@ -469,6 +484,7 @@ export default function App() {
   const onNew = () => (page === 'schedules' ? createSchedule() : page === 'backups' ? createBackupNow() : openCreate());
 
   const openConsole = useCallback((vm) => {
+    setVmRoute(null);
     setPage('vms');
     setFocus(vm.id);
     setSelected(new Set([vm.id]));
@@ -668,6 +684,7 @@ export default function App() {
         }
         setSelected(new Set());
         setFocus(null);
+        setVmRoute(null);
         await load();
         if (page === 'vms') showToast(targets.length === 1 ? `Deleting ${targets[0].name}…` : `Deleting ${targets.length} machines…`);
         else if (page === 'migrations') showToast('Cancellation requested');
@@ -1019,7 +1036,7 @@ export default function App() {
         setShowInsp((s) => !s);
       }
       const inTable = document.activeElement === document.body || !!document.activeElement?.closest('.table-card');
-      if ((e.metaKey || e.ctrlKey) && e.key === 'a' && res && !typing && inTable) {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'a' && res && !vmRoute && !typing && inTable) {
         e.preventDefault();
         setSelected(new Set(rows.map((r) => r.id)));
       }
@@ -1034,7 +1051,7 @@ export default function App() {
       window.removeEventListener('keydown', k);
       window.removeEventListener('click', c);
     };
-  }, [rows, res, role]);
+  }, [rows, res, role, vmRoute]);
 
   useFocusTrap(inspRef, !!(showInsp && focusRow));
 
@@ -1064,6 +1081,7 @@ export default function App() {
     setAiSeed(question || null);
     setAiOpen(true);
   };
+  const askAboutVm = (row) => askAi(`Check ${row.ns || 'default'}/${row.name}: is anything wrong with it, and is it sized right?`);
   const aiContext = {
     page,
     ...(page === 'vms' && focusRow ? { namespace: focusRow.ns || 'default', vm_name: focusRow.name } : {}),
@@ -1179,6 +1197,32 @@ export default function App() {
               openCreate();
             }}
             onOpen={openConsole}
+          />
+        ) : page === 'vms' && vmRoute ? (
+          <VmPage
+            key={vmRouteId}
+            route={vmRoute}
+            res={res}
+            row={res.rows.find((r) => r.id === vmRouteId)}
+            role={role}
+            loaded={loaded('vms')}
+            loadError={errors.vms}
+            onRetry={() => load()}
+            onTab={(tab) => {
+              const next = { ...vmRoute, tab };
+              // Tabs replace the history entry, so Back leaves the machine instead of walking its tabs.
+              window.history.replaceState(null, '', vmHash(next.ns, next.name, tab));
+              setVmRoute(next);
+            }}
+            onAct={(a) => {
+              setFocus(vmRouteId);
+              act(a, new Set([vmRouteId]));
+            }}
+            onAskAi={askAboutVm}
+            onOpsDone={(l) => {
+              showToast(`${l} · done`);
+              load();
+            }}
           />
         ) : res ? (
           <div className="res-page">
@@ -1347,7 +1391,7 @@ export default function App() {
         </Suspense>
       </main>
 
-      {res && (
+      {res && !(page === 'vms' && vmRoute) && (
         <>
           <div className={`insp-scrim${showInsp && focusRow ? ' on' : ''}`} onClick={() => setShowInsp(false)} />
           <div
@@ -1369,11 +1413,7 @@ export default function App() {
               row={focusRow}
               hide={false}
               onAct={(a) => act(a, new Set([focus].filter(Boolean)))}
-              onAskAi={
-                res.kind === 'VirtualMachine'
-                  ? (row) => askAi(`Check ${row.ns || 'default'}/${row.name}: is anything wrong with it, and is it sized right?`)
-                  : undefined
-              }
+              onAskAi={res.kind === 'VirtualMachine' ? askAboutVm : undefined}
               onOpsDone={(l) => {
                 showToast(`${l} · done`);
                 load();
