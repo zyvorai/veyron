@@ -243,7 +243,6 @@ export const RES_META = {
   backups: {
     l: 'Backups',
     empty: 'No backups yet.',
-    emptyHint: 'Use New to copy a machine’s disks now, or add a schedule above.',
     canCreate: true,
     I: Archive,
     kind: 'Backup',

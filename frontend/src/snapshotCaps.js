@@ -127,9 +127,14 @@ export function createNotice(caps) {
 }
 
 /** Scheduled snapshots are Kairon-native disk snapshots; say so when they cannot run. */
+/** True only when the cluster is known to have no way to run a snapshot schedule. */
+export function schedulesBlocked(caps) {
+  return !!caps?.cluster && caps.kairon !== false && !caps.cluster.csi_snapshots?.available;
+}
+
 export function scheduleNote(caps) {
   if (!caps?.cluster || caps.kairon === false) return null;
-  if (caps.cluster.csi_snapshots?.available) {
+  if (!schedulesBlocked(caps)) {
     return 'Schedules take disk (CSI) snapshots of machines with a PVC-backed volume. They cannot take checkpoints; take those by hand.';
   }
   return 'Schedules cannot run here: Kairon schedules take disk (CSI) snapshots only, and disk snapshots are not set up on this cluster. Checkpoints cannot be scheduled; take them by hand from a machine.';
