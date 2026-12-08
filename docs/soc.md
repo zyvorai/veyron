@@ -19,13 +19,16 @@ your SIEM, runs threat hunts, maps the attack surface and fires SOAR webhooks.
 Events come from Kubernetes Events, VM security findings and the API's own audit trail. New detections join the
 event stream and can call `VEYRON_SOAR_WEBHOOK_URL`.
 
-**What the audit trail records.** Every non-`GET` call whose path touches `/vms/`, `/snapshots`, `/expose` (and
-`/rdp-expose`), `/guest-agent`, `/soc/`, `/ai/proposals`, `/ai/models` or `/sandboxes`, written after authentication
+**What the audit trail records.** Every non-`GET` call that changes something (machines, snapshots, backups, storage,
+images, nodes, quotas, accounts, `/soc/`, `/ai/proposals`, `/ai/models`, sandboxes and the other resource areas;
+signing in and calls that only answer a question are left out), written after authentication
 succeeds (a request rejected with `401` or `403` by the role check is not recorded). Each entry carries the method,
 the path, success or failure (any non-2xx answer), and the actor: the API key's name, the local username, or the
 JWT/OIDC `sub` or email. Copilot plan steps are recorded separately with the plan id and prompt
-([COPILOT_AGENT.md](COPILOT_AGENT.md#audit)). The `GET /audit/trail` route is something else: it lists Kubernetes
-Events.
+([COPILOT_AGENT.md](COPILOT_AGENT.md#audit)). For create, clone and bulk calls the machine names are recorded too;
+request bodies are not. The `GET /audit/trail` route and the console's Audit trail page show these request records,
+newest first. Changes made with `kubectl` or another client of the Kubernetes API are not recorded. The records survive
+a restart of Veyron; they share the bounded log below with other security events, so old ones are dropped.
 
 **Bounds (0.4.1).** The log lives in one ConfigMap, and a ConfigMap tops out at 1 MiB. Request paths are cut at 256
 bytes and actors at 128, and the stored log keeps the newest 500 events that fit in 900 KB, dropping the oldest first,

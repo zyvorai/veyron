@@ -164,14 +164,22 @@ async fn bulk_action(
         .await;
     results.sort_by_key(|r| req.names.iter().position(|n| *n == r.name));
     let ok = results.iter().filter(|r| r.ok).count();
-    (
+    let subject = crate::soc::collect::AuditSubject {
+        namespace: req.namespace.clone(),
+        name: req.names.join(", "),
+        detail: action.clone(),
+        failed: ok < results.len(),
+    };
+    let mut response = (
         StatusCode::OK,
         Json(serde_json::json!({
             "action": action, "total": results.len(), "succeeded": ok,
             "failed": results.len() - ok, "results": results
         })),
     )
-        .into_response()
+        .into_response();
+    response.extensions_mut().insert(subject);
+    response
 }
 
 #[cfg(feature = "web")]

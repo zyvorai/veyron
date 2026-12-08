@@ -442,7 +442,7 @@ export const RES_META = {
   audit: {
     l: 'Audit trail',
     chrono: true,
-    empty: 'No audit entries yet.',
+    empty: 'No changes recorded yet.',
     I: ScrollText,
     kind: 'Audit entry',
     cols: [
@@ -725,7 +725,7 @@ export const NAV = [
       ['hunting', 'Threat hunting', 'Hunts, playbooks, attack surface and SIEM export.'],
       ['findings', null, 'Configuration risks found in VM specs.'],
       ['compliance', 'Compliance', 'CIS and framework scores with reports.'],
-      ['audit', null, 'Who changed what, and when.'],
+      ['audit', null, 'Changes made through Veyron and who made them. kubectl changes are not recorded here.'],
       ['users', 'Users & roles', 'Console accounts and Kubernetes RBAC.'],
     ],
   },

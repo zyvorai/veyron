@@ -329,6 +329,7 @@ pub async fn record_api_audit(
     method: &str,
     path: &str,
     outcome: &str,
+    subject: Option<crate::soc::collect::AuditSubject>,
 ) {
     if !is_soc_audit_path(path, method) {
         return;
@@ -337,7 +338,14 @@ pub async fn record_api_audit(
     let ns = s.namespace.clone();
     let k8s = s.client().client();
     drop(s);
-    let ev = collect::api_audit_event(actor, method, path, outcome, None);
+    let outcome = match &subject {
+        Some(s) if s.failed => "failure",
+        _ => outcome,
+    };
+    let mut ev = collect::api_audit_event(actor, method, path, outcome, None);
+    if let Some(s) = &subject {
+        ev = ev.with_audit_subject(s);
+    }
     store::append_events(&k8s, &ns, vec![ev]).await;
 }
 
@@ -389,20 +397,127 @@ pub async fn record_agent_audit(
     store::append_events(&k8s, &ns, vec![ev]).await;
 }
 
+/// First path segments under `/api/v1` whose mutating calls change something and so belong in the audit log.
+#[cfg(feature = "web")]
+const AUDITED_AREAS: &[&str] = &[
+    "ai",
+    "atlas",
+    "auth",
+    "autoscaler",
+    "backups",
+    "catalog",
+    "clusters",
+    "containers",
+    "costs",
+    "crds",
+    "egress",
+    "gitops",
+    "health",
+    "image-captures",
+    "image-store",
+    "imports",
+    "import-mappings",
+    "instance-types",
+    "kairon",
+    "kryton",
+    "limit-ranges",
+    "machine-images",
+    "network",
+    "nodes",
+    "pods",
+    "quotas",
+    "sandboxes",
+    "self-healing",
+    "setup",
+    "snapshot-schedules",
+    "snapshots",
+    "soc",
+    "storage",
+    "tenants",
+    "velero",
+    "vms",
+    "webhooks",
+];
+
+/// POSTs that only compute an answer, and signing in: recording them would push real changes out of the log.
+#[cfg(feature = "web")]
+const NOT_CHANGES: &[&str] = &[
+    "explain",
+    "egress-check",
+    "plan",
+    "start-plan",
+    "validate",
+    "csv-to-json",
+    "login",
+    "token",
+    "chat",
+    "intent",
+    "search",
+    "ask",
+];
+
 #[cfg(feature = "web")]
 fn is_soc_audit_path(path: &str, method: &str) -> bool {
     if method == "GET" || method == "HEAD" || method == "OPTIONS" {
         return false;
     }
-    path.contains("/vms/")
-        || path.contains("/snapshots")
-        || path.contains("/rdp-expose")
-        || path.contains("/expose")
-        || path.contains("/guest-agent")
-        || path.contains("/soc/")
-        || path.contains("/ai/proposals")
-        || path.contains("/ai/models")
-        || path.contains("/sandboxes")
-        || path.contains("/quotas")
-        || path.contains("/limit-ranges")
+    let Some(rest) = path
+        .strip_prefix("/api/v1/veyron/")
+        .or_else(|| path.strip_prefix("/api/v1/"))
+    else {
+        return false;
+    };
+    let area = rest.split('/').next().unwrap_or_default();
+    // `path.contains` keeps routes outside these areas that were audited before (e.g. guest agent, expose).
+    let audited = AUDITED_AREAS.contains(&area)
+        || ["/expose", "/rdp-expose", "/guest-agent", "/sandboxes"]
+            .iter()
+            .any(|p| path.contains(p));
+    // `/ai/proposals` and `/ai/models` change things; the rest of `/ai` is conversation.
+    if area == "ai" && !(rest.starts_with("ai/proposals") || rest.starts_with("ai/models")) {
+        return false;
+    }
+    let last = rest.rsplit('/').next().unwrap_or_default();
+    // A machine may be named `search` or `plan`: only exclude a trailing verb, never `vms/<ns>/<name>`.
+    let named_vm = area == "vms" && rest.split('/').count() == 3;
+    audited && (named_vm || !NOT_CHANGES.contains(&last))
+}
+
+#[cfg(all(test, feature = "web"))]
+mod audit_path_tests {
+    use super::is_soc_audit_path;
+
+    #[test]
+    fn changes_are_audited() {
+        for (m, p) in [
+            ("POST", "/api/v1/vms"),
+            ("POST", "/api/v1/veyron/vms"),
+            ("DELETE", "/api/v1/vms/default/web"),
+            ("DELETE", "/api/v1/vms/default/plan"),
+            ("POST", "/api/v1/vms/default/web/clone"),
+            ("POST", "/api/v1/vms/bulk"),
+            ("POST", "/api/v1/backups"),
+            ("POST", "/api/v1/snapshot-schedules"),
+            ("DELETE", "/api/v1/storage/pvcs/default/data"),
+            ("POST", "/api/v1/nodes/n1/cordon"),
+            ("POST", "/api/v1/auth/users"),
+        ] {
+            assert!(is_soc_audit_path(p, m), "{m} {p}");
+        }
+    }
+
+    #[test]
+    fn reads_sign_ins_and_questions_are_not() {
+        for (m, p) in [
+            ("GET", "/api/v1/vms"),
+            ("POST", "/api/v1/auth/login"),
+            ("POST", "/api/v1/ws/ticket"),
+            ("POST", "/api/v1/notifications/read"),
+            ("POST", "/api/v1/vms/default/web/egress/explain"),
+            ("POST", "/api/v1/ai/chat"),
+            ("POST", "/mcp"),
+        ] {
+            assert!(!is_soc_audit_path(p, m), "{m} {p}");
+        }
+    }
 }

@@ -582,6 +582,10 @@ pub mod web {
             .map(|c| c.subject.clone())
             .unwrap_or_else(|| "api".to_string());
         let response = next.run(request).await;
+        let subject = response
+            .extensions()
+            .get::<crate::soc::collect::AuditSubject>()
+            .cloned();
         let outcome = if response.status().is_success() {
             "success"
         } else {
@@ -593,7 +597,7 @@ pub mod web {
         let outcome_c = outcome.to_string();
         tokio::spawn(async move {
             crate::api::handlers::soc::record_api_audit(
-                &state_c, &actor, &method_c, &path_c, &outcome_c,
+                &state_c, &actor, &method_c, &path_c, &outcome_c, subject,
             )
             .await;
         });

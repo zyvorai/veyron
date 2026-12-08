@@ -70,6 +70,34 @@ async fn collect_finding_events(client: &KubeClient, scope: &str) -> Vec<Securit
     out
 }
 
+/// What a mutating call was about when its path does not say, because the names travel in the body. A handler
+/// puts this in its response extensions. Names only: never request bodies or secrets.
+#[derive(Debug, Clone, Default)]
+pub struct AuditSubject {
+    pub namespace: String,
+    pub name: String,
+    /// A short word on what was done, e.g. `delete` for a bulk delete or the new name of a clone.
+    pub detail: String,
+    /// The call answered success although the work failed (a bulk action with failures).
+    pub failed: bool,
+}
+
+#[cfg(feature = "web")]
+impl SecurityEvent {
+    pub fn with_audit_subject(mut self, s: &AuditSubject) -> Self {
+        self.labels
+            .insert("name".into(), clip(&s.name, MAX_AUDIT_PATH));
+        if !s.detail.is_empty() {
+            self.labels
+                .insert("detail".into(), clip(&s.detail, MAX_AUDIT_ACTOR));
+        }
+        if !s.namespace.is_empty() {
+            self.namespace = clip(&s.namespace, MAX_AUDIT_ACTOR);
+        }
+        self
+    }
+}
+
 const MAX_AUDIT_PATH: usize = 256;
 const MAX_AUDIT_ACTOR: usize = 128;
 
@@ -83,6 +111,17 @@ fn clip(s: &str, max: usize) -> String {
         end -= 1;
     }
     format!("{}…", &s[..end])
+}
+
+/// Diagnostics download tokens are credentials that travel in the path; they are not recorded.
+fn redact_path(path: &str) -> String {
+    match path.split_once("/diagnostics/") {
+        Some((head, tail)) => {
+            let rest = tail.find('/').map_or("", |i| &tail[i..]);
+            format!("{head}/diagnostics/redacted{rest}")
+        }
+        None => path.to_string(),
+    }
 }
 
 /// Record an API mutation for SOC audit (called from middleware).
@@ -101,7 +140,7 @@ pub fn api_audit_event(
     };
     // The path is whatever the caller sent. Bound it (and the actor) so one request cannot
     // bloat the stored event log past the ConfigMap size limit and silence all later audit.
-    let path = clip(path, MAX_AUDIT_PATH);
+    let path = clip(&redact_path(path), MAX_AUDIT_PATH);
     let path = path.as_str();
     let actor = clip(actor, MAX_AUDIT_ACTOR);
     let actor = actor.as_str();
@@ -141,6 +180,18 @@ mod audit_tests {
         assert!(size < 2_000, "event is {size} bytes");
         assert!(ev.target.ends_with('…'));
         assert!(ev.actor.len() <= 132);
+    }
+
+    #[test]
+    fn diagnostics_tokens_are_not_recorded() {
+        let ev = api_audit_event(
+            "ops",
+            "DELETE",
+            "/api/v1/vms/ns/vm/diagnostics/s3cret",
+            "success",
+            None,
+        );
+        assert!(!ev.target.contains("s3cret") && !ev.message.contains("s3cret"));
     }
 
     #[test]

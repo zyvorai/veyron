@@ -106,8 +106,8 @@ const PAGE_METRICS = {
   ],
   audit: (rows, count) => [
     [rows.length, 'entries'],
-    [new Set(rows.map((r) => r.user)).size, 'actors'],
-    [count((r) => r.status === 'Warning'), 'warnings', true],
+    [new Set(rows.map((r) => r.user).filter((u) => u && u !== '—')).size, 'actors'],
+    [count((r) => r.status === 'Failed'), 'failed', true],
   ],
   operators: (rows, count) => [
     [rows.length, 'operators'],
