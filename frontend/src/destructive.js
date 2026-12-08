@@ -32,6 +32,57 @@ export function deletePrompt(noun, targets, { plural = `${noun}s`, note = 'This 
   };
 }
 
+const POWER_NOTE = {
+  stop: ['Stop', 'Anything running in the guest is interrupted and the machine stays off until you start it. Its disk is kept.'],
+  restart: ['Restart', 'The machine is powered off and on again. Anything held in memory is lost; its disk is kept.'],
+};
+
+/** The question to ask before a power action that interrupts a guest; null for the harmless ones. */
+export function powerPrompt(action, targets) {
+  const known = POWER_NOTE[action];
+  return known ? deletePrompt('machine', targets, { verb: known[0], note: known[1] }) : null;
+}
+
+/** Cordon, uncordon and reboot, saying what happens to the machines already on the host. */
+export function hostPrompt(action, targets) {
+  const notes = {
+    cordon: ['Cordon', 'Nothing new is scheduled there. Machines already on it keep running; use Maintenance to move them.'],
+    uncordon: ['Uncordon', 'Machines can be scheduled there again. Check first that nobody is working on it.'],
+    reboot: ['Reboot', 'Each host is cordoned, then rebooted without moving anything off it first: every machine and pod on it goes down, and it stays cordoned until you uncordon it.'],
+  };
+  const [verb, note] = notes[action];
+  return deletePrompt('host', targets, { verb, note });
+}
+
+const UNFINISHED_BACKUP = /^(pending|running|in ?progress|failed|error)$/i;
+
+/**
+ * What restoring backups does, or why it cannot work. Kairon restores in place into the machine the
+ * backup came from and refuses unless that machine is Halted. `machines` are the VM rows.
+ */
+export function backupRestorePlan(targets, machines = []) {
+  for (const t of targets) {
+    if (UNFINISHED_BACKUP.test(t.status || '')) {
+      return { error: `Backup ${t.name} is ${t.status}; only a finished backup can be restored.` };
+    }
+    const m = machines.find((v) => v.name === t.vm && v.ns === t.ns);
+    if (machines.length && !m) return { error: `Machine ${t.ns}/${t.vm} no longer exists, so there is nothing to restore ${t.name} into.` };
+    if (m && m.status !== 'Halted') {
+      return { error: `Stop ${t.ns}/${t.vm} first: a backup is restored into a halted machine, and it is ${m.status}.` };
+    }
+  }
+  const into = [...new Set(targets.map((t) => `${t.ns}/${t.vm}`))];
+  if (into.length < targets.length) return { error: 'Select one backup per machine: each restore replaces the same disks.' };
+  const one = targets.length === 1;
+  return {
+    title: one ? `Restore ${targets[0].name} into ${into[0]}?` : `Restore ${targets.length} backups?`,
+    message:
+      `The disks of ${into.join(', ')} are replaced with the copy in the backup. Everything written since the backup was taken is lost, ` +
+      'and replacing the root disk on FluxVM also deletes the machine’s checkpoints. The backup copy is read from the machine’s own node. This cannot be undone.',
+    confirmLabel: 'Replace disks',
+  };
+}
+
 const nsOf = (t) => t.ns || 'default';
 const each = (targets, call) => async (d) => {
   for (const t of targets) await call(d, t);
@@ -70,7 +121,7 @@ export function deletePlan(page, targets, { onNote } = {}) {
       const one = targets.length === 1;
       return {
         ...deletePrompt('machine', targets, {
-          note: `The machine${one ? '' : 's'} and ${one ? 'its' : 'their'} disks are removed. This cannot be undone.`,
+          note: `The machine${one ? '' : 's'}, ${one ? 'its' : 'their'} local disks and checkpoints are removed. Volume claims ${one ? 'it uses' : 'they use'} are kept. This cannot be undone.`,
         }),
         run: (d) => deleteMachines(d, targets),
       };
@@ -82,7 +133,9 @@ export function deletePlan(page, targets, { onNote } = {}) {
         if (note) onNote?.(note);
       });
     case 'backups':
-      return plan('backup', (d, t) => d.deleteBackup(t.name || t.id, t.ns));
+      return plan('backup', (d, t) => d.deleteBackup(t.name || t.id, t.ns), {
+        note: 'It can no longer be restored from. The machine itself is not changed. This cannot be undone.',
+      });
     case 'pvcs':
       return plan('disk', (d, t) => d.deletePvc(nsOf(t), t.name), { note: 'The volume and the data on it are removed. This cannot be undone.' });
     case 'images':

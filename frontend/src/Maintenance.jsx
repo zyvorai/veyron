@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Wrench, Scale, Play, LogOut } from 'lucide-react';
+import { askConfirm } from './Dialogs.jsx';
 import { api } from './api.js';
 import { PageHero } from './PageHero.jsx';
 import { canAct } from './roles.js';
@@ -175,6 +176,8 @@ function RebalanceCard({ admin, showToast }) {
     }
   };
   const apply = async () => {
+    const message = 'Starts live migrations for the moves in the preview. The plan is worked out again first, so it can differ if the cluster changed since.';
+    if (!(await askConfirm({ title: 'Rebalance now?', message, confirmLabel: 'Migrate' }))) return;
     setBusy(true);
     setErr('');
     try {
@@ -276,6 +279,8 @@ export function MaintenancePage({ user, showToast }) {
   }, [draining, load]);
 
   const exit = async (name) => {
+    const message = 'The node is uncordoned so machines can be scheduled on it again, and any evacuation still running stops. Machines already moved stay where they are.';
+    if (!(await askConfirm({ title: `End maintenance on ${name}?`, message, confirmLabel: 'End maintenance' }))) return;
     try {
       await api.maintenanceExit(name);
       showToast?.(`${name} is back in service`);
