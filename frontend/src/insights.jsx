@@ -18,19 +18,21 @@ import { useCanMutate } from './roles.js';
 export function useSources(sources) {
   const [state, setState] = useState({});
   const [busy, setBusy] = useState(false);
-  const reload = useCallback(async () => {
-    setBusy(true);
+  // `{ quiet: true }` is for polling: no spinner, and a failed read keeps what is shown.
+  const reload = useCallback(async (opts) => {
+    const quiet = opts?.quiet === true;
+    if (!quiet) setBusy(true);
     await Promise.all(
       Object.entries(sources).map(async ([k, fn]) => {
         try {
           const v = await fn();
           setState((s) => ({ ...s, [k]: { v } }));
         } catch (e) {
-          setState((s) => ({ ...s, [k]: { err: e.message || String(e) } }));
+          if (!quiet) setState((s) => ({ ...s, [k]: { err: e.message || String(e) } }));
         }
       }),
     );
-    setBusy(false);
+    if (!quiet) setBusy(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {

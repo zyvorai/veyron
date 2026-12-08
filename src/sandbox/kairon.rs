@@ -103,6 +103,7 @@ fn to_sandbox(m: &Machine) -> Sandbox {
             .cloned()
             .unwrap_or_default(),
         idle_suspended,
+        fork_blocker: m.fork_backend_check().err().unwrap_or_default(),
     }
 }
 
@@ -573,5 +574,22 @@ mod tests {
             console: true,
         });
         assert!(uses_vsock_agent(&m));
+    }
+
+    #[test]
+    fn only_fluxvm_sandboxes_can_be_forked() {
+        let on = |backend: &str| -> String {
+            let m: Machine = serde_json::from_value(serde_json::json!({
+                "apiVersion": "kairon.zyvor.dev/v1alpha1",
+                "kind": "Machine",
+                "metadata": {"name": "sbx-1"},
+                "spec": {"image": {}, "runtime": {"backend": backend}}
+            }))
+            .unwrap();
+            to_sandbox(&m).fork_blocker
+        };
+        assert_eq!(on("flux-vm"), "");
+        assert!(on("qemu").contains("runs on QEMU"));
+        assert!(on("firecracker").contains("runs on firecracker"));
     }
 }

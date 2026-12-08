@@ -86,6 +86,9 @@ pub struct Sandbox {
     /// Suspended by `spec.lifecycle` idle handling; the next exec wakes it.
     #[serde(default)]
     pub idle_suspended: bool,
+    /// Why this sandbox's backend cannot be forked; empty when it can.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fork_blocker: String,
 }
 
 impl Sandbox {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { McpServersBox } from './McpServersBox.jsx';
 import { Copy, Plus, Trash2, Play, Sparkles, Shield, TerminalSquare, Cpu, Search, GitBranch, Undo2 } from 'lucide-react';
 import { api, relTime, timeUntil } from './api.js';
+import { forkDisabledReason } from './forkGate.js';
 import { askConfirm } from './Dialogs.jsx';
 import { confirmDestroy, deletePrompt } from './destructive.js';
 import { Shell, Specs, Band, Note, DataTable, useSources, run, titleCase } from './insights.jsx';
@@ -524,6 +525,12 @@ export function SandboxesPage({ user, showToast }) {
   const s = useSources({ data: api.listSandboxes });
   const data = s.get('data') || {};
   const items = data.items || [];
+  // Sandboxes start, fail and expire on their own, so keep the list current.
+  const { reload } = s;
+  useEffect(() => {
+    const t = setInterval(() => !document.hidden && reload({ quiet: true }), 5_000);
+    return () => clearInterval(t);
+  }, [reload]);
   const [ttl, setTtl] = useState('30');
   const [internet, setInternet] = useState(false);
   const [template, setTemplate] = useState('');
@@ -544,6 +551,7 @@ export function SandboxesPage({ user, showToast }) {
   const [out, setOut] = useState(null);
   const [running, setRunning] = useState(false);
   const selected = items.find((x) => x.id === sel);
+  const noFork = forkDisabledReason(selected && { canFork: !selected.fork_blocker, forkBlocker: selected.fork_blocker });
   const [lab, setLab] = useState({ checkpoints: [], ledger: null, error: '' });
   const loadLab = useCallback(async (id) => {
     if (!id) return;
@@ -703,6 +711,8 @@ export function SandboxesPage({ user, showToast }) {
               <button
                 type="button"
                 className="btn sm secondary"
+                disabled={!!noFork}
+                title={noFork || undefined}
                 onClick={async () => {
                   if (await run(showToast, () => api.sandboxFork(sel, 2), `Forked ${sel} into 2 live copies`)) {
                     s.reload();
@@ -740,6 +750,7 @@ export function SandboxesPage({ user, showToast }) {
               )}
             </div>
           )}
+          {canWrite(user) && !lab.error && noFork && <Note>Fork is unavailable. {noFork}.</Note>}
           {lab.error && <Note>Agent lab unavailable: {lab.error}</Note>}
           {lab.checkpoints.length > 0 && (
             <Note>
