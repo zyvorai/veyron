@@ -4,7 +4,7 @@ Veyron monitoring stack (Prometheus Operator + Prometheus + Grafana + Alertmanag
 
    Password from chart value kps.grafana.adminPassword (override for production).
 
-     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }}-grafana 3000:3000
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }}-grafana 3000:80
 
 2) Prometheus UI
 
