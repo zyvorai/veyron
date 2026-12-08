@@ -625,17 +625,28 @@ mod kairon {
         cpus: Option<u32>,
         memory: Option<&str>,
     ) -> Result<()> {
+        let current = api(c, Some(ns)).get(name).await?;
+        let mut target = current.clone();
+        target.metadata.namespace = Some(ns.to_string());
         let mut resources = serde_json::Map::new();
         if let Some(n) = cpus {
             resources.insert("cpu".into(), n.to_string().into());
+            target.spec.resources.cpu = n.to_string();
         }
         if let Some(mem) = memory {
             resources.insert("memory".into(), mem.into());
+            target.spec.resources.memory = mem.to_string();
         }
+        // Growing a tenant VM needs budget, like creating one.
+        let hold = crate::api::tenant_admission::reserve_resize(c, &current, &target).await?;
         let patch = serde_json::json!({ "spec": { "resources": resources } });
-        api(c, Some(ns))
+        let patched = api(c, Some(ns))
             .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
-            .await?;
+            .await;
+        if let Some(hold) = hold {
+            hold.release().await;
+        }
+        patched?;
         Ok(())
     }
 

@@ -1397,6 +1397,10 @@ pub(super) async fn update_vm_handler(
                 &ctx.request_id,
             ))
         }
+        // The budget message is ours and safe to show as it is.
+        Err(e) if e.is::<crate::api::tenant_admission::QuotaExceeded>() => {
+            err_json(409, "QUOTA_EXCEEDED", &e.to_string())
+        }
         Err(e) => {
             let msg = sanitize_error(&e);
             err_json(status_for_sanitized_error(&msg), "UPDATE_FAILED", &msg)

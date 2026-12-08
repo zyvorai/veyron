@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Tenant quotas now apply to resizes.** CPU, memory and GPU were checked only on create and clone. Resize,
+  hot-plug (API, console, copilot plans, CLI) and YAML edits that grow a VM in a tenant namespace are now checked
+  too and answer 409 when over budget. `kubectl` and other writers outside Veyron are still not covered.
 - **`start: false` on `POST /vms` was ignored** and the VM booted. It is now created stopped, which also covers the
   console's template "clone", AI and MCP create proposals, and model servers (labelled before their first boot).
   `started` and `message` now say whether the VM was created running, so a request that omits `start` reports
