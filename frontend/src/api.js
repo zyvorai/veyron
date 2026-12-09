@@ -563,6 +563,11 @@ export const api = {
   listStorageClasses: () => request('/api/v1/storage/classes').then(asArray),
   listSnapshots: () => request('/api/v1/snapshots?namespace=all').then(asArray),
   listBackups: () => request('/api/v1/backups?namespace=all').then(asArray),
+  listPowerSchedules: async () => unwrap(await request('/api/v1/power-schedules')) || {},
+  createPowerSchedule: async (body) =>
+    unwrap(await request('/api/v1/power-schedules', { method: 'POST', body: JSON.stringify(body) })),
+  setPowerScheduleEnabled: (ns, id, enabled) =>
+    request(`/api/v1/power-schedules/${encodeURIComponent(ns)}/${encodeURIComponent(id)}/enabled`, { method: 'POST', body: JSON.stringify({ enabled }) }),
   listBackupSchedules: async () => unwrap(await request('/api/v1/backup-schedules?namespace=all')) || {},
   createBackupSchedule: async (body) =>
     unwrap(await request('/api/v1/backup-schedules', { method: 'POST', body: JSON.stringify(body) })),
@@ -1686,6 +1691,8 @@ export const destructiveApi = {
     request(`/api/v1/backups/${encodeURIComponent(id)}${ns ? `?namespace=${encodeURIComponent(ns)}` : ''}`, { method: 'DELETE' }),
   restoreBackup: (id, ns = '') =>
     request(`/api/v1/backups/${encodeURIComponent(id)}/restore${ns ? `?namespace=${encodeURIComponent(ns)}` : ''}`, { method: 'POST', body: JSON.stringify({}) }),
+  deletePowerSchedule: (ns, id) =>
+    request(`/api/v1/power-schedules/${encodeURIComponent(ns)}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteBackupSchedule: (ns, name) =>
     request(`/api/v1/backup-schedules/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deletePvc: (ns, name) =>

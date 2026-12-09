@@ -88,6 +88,7 @@ pub mod operators;
 pub mod paqtra;
 pub mod performance;
 pub mod pods;
+pub mod power_schedules;
 pub mod quota_edit;
 pub mod quotas;
 pub mod rbac;
@@ -190,6 +191,7 @@ pub fn all_routes(
         .merge(guest_ops::router(state.clone()))
         .merge(capacity::router(state.clone()))
         .merge(self_healing::router(state.clone()))
+        .merge(power_schedules::router(state.clone()))
         .merge(catalog::router(state.clone()))
         .merge(experience::router(state.clone()))
         .merge(copilot::router(state.clone()))

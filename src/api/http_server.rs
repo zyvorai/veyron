@@ -1586,6 +1586,21 @@ pub mod web {
                 {
                     log::warn!("self-healing tick: {}", e);
                 }
+                // Scheduled start and stop of machines.
+                {
+                    let (kube_for_power, api_ns) = {
+                        let s = schedule_state.read().await;
+                        (s.kube_client.clone(), s.namespace.clone())
+                    };
+                    if let Err(e) = crate::api::handlers::power_schedules::power_schedule_tick(
+                        kube_for_power,
+                        api_ns,
+                    )
+                    .await
+                    {
+                        log::warn!("power schedule tick: {}", e);
+                    }
+                }
                 // End timed network-access changes whose time is up (Kairon backend).
                 {
                     let (kube_for_egress, api_ns) = {
