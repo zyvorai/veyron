@@ -1048,7 +1048,7 @@ export function ClustersPage({ user, showToast }) {
             return {
               id: c.context || c.name,
               name: c.name,
-              status: err ? 'Unreachable' : c.health || 'Unknown',
+              status: err ? (/not installed/i.test(err) ? 'No Kairon' : 'Unreachable') : c.health || 'Unknown',
               context: c.context,
               env: c.environment || '—',
               vms: err ? '—' : c.vm_count ?? 0,
