@@ -980,19 +980,58 @@ export function GitopsPage({ user, showToast }) {
   );
 }
 
-export function ClustersPage() {
+export function ClustersPage({ user, showToast }) {
   const s = useSources({ clusters: api.listClusters });
   const d = s.get('clusters') || {};
-  const list = d.clusters || [];
+  const admin = isAdmin(user);
+  // What a sync learned about each cluster: its summary, or why it could not be read.
+  const [synced, setSynced] = useState({});
+  const [syncing, setSyncing] = useState('');
+  const syncOne = useCallback(async (name) => {
+    try {
+      const sum = await api.syncCluster(name);
+      setSynced((m) => ({ ...m, [name]: { sum } }));
+    } catch (e) {
+      setSynced((m) => ({ ...m, [name]: { err: e.message || String(e) } }));
+    }
+  }, []);
+  const syncAll = useCallback(
+    async (names) => {
+      setSyncing('all');
+      await Promise.all(names.map(syncOne));
+      setSyncing('');
+    },
+    [syncOne],
+  );
+  const names = (d.clusters || []).map((c) => c.name).join('|');
+  useEffect(() => {
+    if (names) syncAll(names.split('|'));
+  }, [names, syncAll]);
+  const list = (d.clusters || []).map((c) => ({ ...c, ...(synced[c.name]?.sum || {}) }));
+  const switchTo = async (c) => {
+    if (!(await askConfirm({ title: `Switch to ${c.name}?`, message: `Every page will show and act on ${c.name} until you switch again. The page reloads.`, confirmLabel: 'Switch' }))) return;
+    if (await run(showToast, () => api.activateCluster(c.name))) window.location.reload();
+  };
   return (
-    <Shell kicker="Platform" title="Clusters" lede="Kubeconfig contexts this API can switch between." busy={s.busy} onRefresh={s.reload}>
+    <Shell kicker="Platform" title="Clusters" lede="Kubeconfig contexts this API can switch between." busy={s.busy || !!syncing} onRefresh={() => { s.reload(); }}>
       <Specs
         items={[
           ['Active context', d.current_context || (s.loaded('clusters') ? 'In-cluster' : s.pending('clusters'))],
           ['Contexts', s.loaded('clusters') ? list.length : s.pending('clusters')],
         ]}
       />
-      <Band wide kicker="Contexts" title="Known clusters">
+      <Band
+        wide
+        kicker="Contexts"
+        title="Known clusters"
+        actions={
+          list.length > 0 && (
+            <button type="button" className="btn sm secondary" disabled={!!syncing} onClick={() => syncAll(list.map((c) => c.name))}>
+              <RefreshCw size={12} /> Sync all
+            </button>
+          )
+        }
+      >
         <DataTable
           cols={[
             ['name', 'Cluster'],
@@ -1002,21 +1041,42 @@ export function ClustersPage() {
             ['vms', 'VMs', 'n'],
             ['nodes', 'Nodes', 'n'],
             ['active', 'Active', 'm'],
+            ['act', ''],
           ]}
-          rows={list.map((c) => ({
-            id: c.context || c.name,
-            name: c.name,
-            status: c.health || 'Unknown',
-            context: c.context,
-            env: c.environment || '—',
-            vms: c.vm_count ?? 0,
-            nodes: c.node_count ?? 0,
-            active: c.is_active ? 'Yes' : '—',
-          }))}
+          rows={list.map((c) => {
+            const err = synced[c.name]?.err;
+            return {
+              id: c.context || c.name,
+              name: c.name,
+              status: err ? 'Unreachable' : c.health || 'Unknown',
+              context: c.context,
+              env: c.environment || '—',
+              vms: err ? '—' : c.vm_count ?? 0,
+              nodes: err ? '—' : c.node_count ?? 0,
+              active: c.is_active ? 'Yes' : '—',
+              act: (
+                <span>
+                  <button type="button" className="btn sm secondary" disabled={!!syncing} onClick={() => syncOne(c.name)}>
+                    <RefreshCw size={12} /> Sync
+                  </button>{' '}
+                  {admin && !c.is_active && (
+                    <button type="button" className="btn sm secondary" onClick={() => switchTo(c)}>
+                      Switch
+                    </button>
+                  )}
+                </span>
+              ),
+            };
+          })}
           loading={!s.loaded('clusters')}
           error={s.err('clusters')}
           empty="This API runs in-cluster with its service account, so there is only the local cluster."
         />
+        {Object.entries(synced).filter(([, v]) => v.err).map(([name, v]) => (
+          <Note key={name} warn>
+            {name}: {v.err}
+          </Note>
+        ))}
         {d.veyron_context?.limitations && <Note>{d.veyron_context.limitations}</Note>}
       </Band>
     </Shell>
