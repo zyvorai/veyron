@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 
 - The Clusters page had no way to sync or switch clusters, and showed health "Unknown" and 0 VMs and nodes for every
   one. It now syncs each cluster on open, has Sync and Sync all buttons, and a Switch button for admins.
+  A reachable cluster that only lacks Kairon shows "No Kairon" rather than "Unreachable".
 - After switching clusters, open pages kept showing the previous cluster until a manual reload. Switching now reloads.
 - A cluster without Kairon showed "404 page not found" or "Resource not found". It now says Kairon is not installed
   there.
