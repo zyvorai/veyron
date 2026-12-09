@@ -98,6 +98,7 @@ pub fn detect_intent(query: &str) -> CopilotIntent {
 
     if lower.contains("node advisor")
         || lower.contains("node capacity")
+        || (lower.contains("node") && (lower.contains("capacity") || lower.contains("running out")))
         || lower.contains("node pressure")
         || (lower.contains("nodes") && lower.contains("ready"))
     {
@@ -164,6 +165,9 @@ pub fn detect_intent(query: &str) -> CopilotIntent {
     if lower.contains("cost advisor")
         || lower.contains("cost copilot")
         || lower.contains("expensive")
+        || lower.contains("idle")
+        || lower.contains("oversized")
+        || lower.contains("rightsiz")
         || (lower.contains("cost") && lower.contains("spend"))
         || lower.contains("finops")
         || (lower.contains("how much") && lower.contains("vm"))
@@ -222,7 +226,14 @@ pub fn detect_intent(query: &str) -> CopilotIntent {
         return CopilotIntent::ErrorExplainer;
     }
 
-    if lower.contains("unhealthy") || lower.contains("degraded") || lower.contains("failed vm") {
+    if lower.contains("unhealthy")
+        || lower.contains("degraded")
+        || lower.contains("failed vm")
+        || lower.contains("needs my attention")
+        || lower.contains("need attention")
+        || lower.contains("needs attention")
+        || (lower.contains("fail") && lower.contains("start"))
+    {
         return CopilotIntent::UnhealthyFleet;
     }
 

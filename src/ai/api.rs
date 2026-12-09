@@ -158,8 +158,8 @@ async fn advisor_reply(ctx: &registry::ToolCtx, req: &AgentRequest) -> String {
         }
     }
     text.push_str(
-        "\n\n_No language model is configured, so this answer comes from Veyron's built-in advisors. \
-         Set VEYRON_AI_URL / VEYRON_AI_API_KEY, or serve a model from AI → Models, for full agent answers._",
+        "\n\nNo language model is configured, so this answer comes from Veyron's built-in advisors. \
+         Set VEYRON_AI_URL / VEYRON_AI_API_KEY, or serve a model from AI → Models, for full agent answers.",
     );
     text
 }

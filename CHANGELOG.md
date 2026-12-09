@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (AI assistant without a language model)
+
+- Three of the four suggested questions (needs attention, idle or oversized VMs, a node running out of capacity) got
+  a generic help list instead of an answer. They now reach the built-in advisors.
+- "Why did my last VM fail to start?" took the word "did" for a VM name and showed a raw 404. A word is now taken
+  for a VM only if a VM of that name exists.
+- The note that no model is configured showed its markdown underscores as text.
+
 ### Fixed (open dialogs close when the page changes)
 
 - A confirmation or form stayed open, still able to act, after Back, a link or an edited address moved the console to
