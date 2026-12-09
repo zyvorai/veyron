@@ -123,6 +123,12 @@ async fn resolve_config() -> Result<Config> {
     if let Some(ctx) = active_kube_context() {
         return resolve_config_for_context(&ctx).await;
     }
+    resolve_home_config().await
+}
+
+/// The cluster this API started on (the kubeconfig default or the in-cluster account),
+/// ignoring any context switched to at runtime.
+async fn resolve_home_config() -> Result<Config> {
     let config = CACHED_CONFIG
         .get_or_try_init(|| async {
             let cfg = if let Some(path) =
@@ -186,6 +192,14 @@ impl KubeClient {
     pub async fn new() -> Result<Self> {
         let client = get_client().await?;
         Ok(Self { client })
+    }
+
+    /// A client for the cluster this API started on, whatever context is active now.
+    /// Settings Veyron keeps about itself (such as the active context) live there.
+    pub async fn home() -> Result<Self> {
+        Ok(Self {
+            client: Client::try_from(resolve_home_config().await?)?,
+        })
     }
 
     /// Create a client using an explicit kubeconfig context (does not mutate global override).

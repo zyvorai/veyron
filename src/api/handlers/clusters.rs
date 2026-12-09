@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::api::http_server::web::SharedState;
 
 pub const ACTIVE_CONTEXT_CM: &str = "veyron-active-kube-context";
-pub const ACTIVE_CONTEXT_LABEL: &str = "veyron.io/type=active-kube-context";
+pub const ACTIVE_CONTEXT_LABEL_KEY: &str = "veyron.io/type";
+pub const ACTIVE_CONTEXT_LABEL_VALUE: &str = "active-kube-context";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClusterSummary {
@@ -121,7 +122,10 @@ async fn persist_kube_context(
     let mut labels = std::collections::BTreeMap::new();
     labels.insert("app.kubernetes.io/name".to_string(), "veyron".to_string());
     labels.insert("app.kubernetes.io/component".to_string(), "api".to_string());
-    labels.insert(ACTIVE_CONTEXT_LABEL.to_string(), "true".to_string());
+    labels.insert(
+        ACTIVE_CONTEXT_LABEL_KEY.to_string(),
+        ACTIVE_CONTEXT_LABEL_VALUE.to_string(),
+    );
 
     let mut data = std::collections::BTreeMap::new();
     data.insert("context".to_string(), context.to_string());
@@ -205,6 +209,19 @@ async fn list_clusters(State(state): State<SharedState>) -> Json<ClustersRespons
     })
 }
 
+/// The reason a cluster could not be read, in words an operator can act on.
+fn sync_error_message(raw: &str) -> String {
+    let lower = raw.to_lowercase();
+    if lower.contains("page not found") || lower.contains("could not find the requested resource") {
+        "Kairon is not installed on this cluster (its Machine API was not found).".to_string()
+    } else if lower.contains("forbidden") {
+        "This cluster refused the request: the account in its kubeconfig cannot read VMs or nodes."
+            .to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
 #[cfg(feature = "web")]
 async fn sync_cluster(
     Path(name): Path<String>,
@@ -215,7 +232,7 @@ async fn sync_cluster(
     manager.sync_cluster(&name).await.map_err(|e| {
         (
             axum::http::StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": e.to_string() })),
+            Json(serde_json::json!({ "error": sync_error_message(&e.to_string()) })),
         )
     })?;
     let c = manager.get_cluster(&name).ok_or((
@@ -268,6 +285,16 @@ async fn activate_cluster(
     };
 
     {
+        // Remember the choice on the cluster this API started on: that is where the next
+        // start looks for it, and the target cluster may be one we can only read.
+        match crate::kube::KubeClient::home().await {
+            Ok(home) => {
+                if let Err(e) = persist_kube_context(&home, &ns, &name, &ctx).await {
+                    log::warn!("persist active kube context: {e}");
+                }
+            }
+            Err(e) => log::warn!("persist active kube context: {e}"),
+        }
         let mut s = state.write().await;
         s.apply_kube_context(Some(ctx.clone())).await.map_err(|e| {
             (
@@ -275,9 +302,6 @@ async fn activate_cluster(
                 Json(serde_json::json!({ "error": e.to_string() })),
             )
         })?;
-        if let Err(e) = persist_kube_context(s.client(), &ns, &name, &ctx).await {
-            log::warn!("persist active kube context: {e}");
-        }
     }
 
     Ok(Json(ActivateClusterResponse {
@@ -286,4 +310,34 @@ async fn activate_cluster(
         context: ctx,
         message: "API kube client switched to this context. Refresh dashboard views to see the new cluster.".to_string(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_context_label_is_a_valid_key_and_value() {
+        // A label is key=value; the old constant held both in the key, so the write was refused.
+        assert!(!ACTIVE_CONTEXT_LABEL_KEY.contains('='));
+        assert!(!ACTIVE_CONTEXT_LABEL_VALUE.contains('='));
+    }
+
+    #[test]
+    fn a_cluster_without_kairon_says_so() {
+        let m = sync_error_message(
+            "ApiError: 404 page not found: NotFound (ErrorResponse { code: 404 })",
+        );
+        assert!(m.contains("Kairon is not installed"), "{m}");
+        assert!(!m.contains("page not found"));
+    }
+
+    #[test]
+    fn other_sync_errors_pass_through() {
+        assert_eq!(
+            sync_error_message("connection refused"),
+            "connection refused"
+        );
+        assert!(sync_error_message("nodes is Forbidden: cannot list").contains("cannot read"));
+    }
 }

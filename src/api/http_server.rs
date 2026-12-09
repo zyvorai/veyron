@@ -1928,6 +1928,7 @@ pub mod web {
         }
 
         if lower.contains("could not find the requested resource")
+            || lower.contains("404 page not found")
             || lower.contains("doesn't have a resource type")
             || (lower.contains("kairon.zyvor.dev") && lower.contains("could not find"))
         {

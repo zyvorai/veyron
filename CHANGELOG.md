@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (multi-cluster)
+
+- The Clusters page had no way to sync or switch clusters, and showed health "Unknown" and 0 VMs and nodes for every
+  one. It now syncs each cluster on open, has Sync and Sync all buttons, and a Switch button for admins.
+- After switching clusters, open pages kept showing the previous cluster until a manual reload. Switching now reloads.
+- A cluster without Kairon showed "404 page not found" or "Resource not found". It now says Kairon is not installed
+  there.
+- The active cluster was never remembered across restarts: it was written to the cluster just switched to, with a
+  malformed label that the API server always refused. It is now written to the cluster the API started on.
+
 ### Fixed (AI assistant without a language model)
 
 - Three of the four suggested questions (needs attention, idle or oversized VMs, a node running out of capacity) got
