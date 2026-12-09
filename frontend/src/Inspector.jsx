@@ -628,7 +628,11 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
     ? ['Info', ...(normRole(role) === 'admin' && row.source !== 'MachineQuota' ? ['Quota', 'Limits'] : [])]
     : ['Info'];
   const summary = factRows(res, row);
-  if (isVm && live.security?.score != null) summary.push(['Configuration score', `${live.security.score} / 100`]);
+  if (isVm && live.security?.score != null) {
+    // Say what costs the points here too; the checks are otherwise only on the full page.
+    const failing = (live.security.checks || []).filter((c) => !c.pass).map((c) => c.name);
+    summary.push(['Configuration score', `${live.security.score} / 100${failing.length ? ` · off: ${failing.join(', ')}` : ''}`]);
+  }
 
   return (
     <aside className={`insp ${hide ? 'hide' : ''}`}>
