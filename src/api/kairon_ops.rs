@@ -36,7 +36,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::Api;
 use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::time::Duration;
 
@@ -457,6 +457,32 @@ const LIVE_LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5)
 
 /// The checkpoint tags FluxVM holds for each Running or Paused Machine. A Machine whose node
 /// cannot be asked in time is left out, so its recorded checkpoints stay as they are.
+/// `(namespace, name)` of every Machine in scope, or `None` when they cannot be listed.
+async fn existing_machines(c: &KubeClient, ns: Option<&str>) -> Option<BTreeSet<(String, String)>> {
+    let api: Api<Machine> = match ns {
+        Some(ns) => Api::namespaced(c.client(), ns),
+        None => Api::all(c.client()),
+    };
+    let list = api.list(&ListParams::default()).await.ok()?;
+    Some(
+        list.items
+            .iter()
+            .map(|m| (m.namespace().to_string(), m.name().to_string()))
+            .collect(),
+    )
+}
+
+/// Checkpoint records of Machines that still exist.
+fn without_orphans(
+    records: Vec<SnapshotRecord>,
+    existing: &BTreeSet<(String, String)>,
+) -> Vec<SnapshotRecord> {
+    records
+        .into_iter()
+        .filter(|r| existing.contains(&(r.namespace.clone(), r.vm_name.clone())))
+        .collect()
+}
+
 async fn live_checkpoints(
     c: &KubeClient,
     ns: Option<&str>,
@@ -544,6 +570,11 @@ pub async fn list_snapshots(
         .iter()
         .filter_map(checkpoint_record)
         .collect();
+    // A record whose Machine is gone describes nothing a user can restore. Records written by older builds carry no
+    // owner reference, so deleting the Machine did not remove them. If the Machines cannot be listed, show them all.
+    if let Some(existing) = existing_machines(c, ns).await {
+        ckpts = without_orphans(ckpts, &existing);
+    }
     for (m, live) in live_checkpoints(c, ns, vm).await {
         let (mine, others): (Vec<_>, Vec<_>) = ckpts
             .into_iter()
@@ -2133,6 +2164,26 @@ mod tests {
     fn restore_requires_boot_volume() {
         let claims = BTreeMap::from([("share".to_string(), "x".to_string())]);
         assert!(restored_machine(&pvc_machine(), "db-restored", &claims, true).is_err());
+    }
+
+    #[test]
+    fn records_of_deleted_machines_are_not_listed() {
+        let mut kept = checkpoint_record(&checkpoint_configmap(&pvc_machine(), "keep")).unwrap();
+        let mut gone = kept.clone();
+        kept.namespace = "default".into();
+        kept.vm_name = "db".into();
+        gone.namespace = "default".into();
+        gone.vm_name = "deleted-vm".into();
+        let mut other_ns = kept.clone();
+        other_ns.namespace = "team-b".into();
+        let existing: BTreeSet<(String, String)> =
+            [("default".to_string(), "db".to_string())].into();
+        let out = without_orphans(vec![kept.clone(), gone, other_ns], &existing);
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            (out[0].namespace.as_str(), out[0].vm_name.as_str()),
+            ("default", "db")
+        );
     }
 
     #[test]

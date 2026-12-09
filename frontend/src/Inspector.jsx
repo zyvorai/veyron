@@ -18,7 +18,7 @@ import { ForwardAccess, forwardPort } from './ForwardAccess.jsx';
 import {
   gatewayActive, gatewayAvailable, gatewayExposeBody, gatewayLabel, gatewayProblem,
 } from './gatewayAccess.js';
-import { POWER_ACTIONS, vmActions } from './vmActions.js';
+import { POWER_ACTIONS, consoleBlock, vmActions } from './vmActions.js';
 import { watchDismiss } from './dismiss.js';
 import { VM_TABS, vmHash } from './routes.js';
 import { canRestore } from './snapshotCaps.js';
@@ -553,6 +553,10 @@ export function ActionBar({ res, row, role, onAct, shown }) {
     if (blocked) return { enabled: false, why: blocked };
     const st = vmAct?.[a];
     if (st) return st;
+    if (isVm && a === 'console') {
+      const why = consoleBlock(row.baseStatus || row.status, { deleting: row.deleting });
+      if (why) return { enabled: false, why };
+    }
     if (res.kind === 'Backup' && backupActionBlock(a, row)) return { enabled: false, why: backupActionBlock(a, row) };
     if (res.kind === 'Snapshot' && a === 'restore' && !canRestore(row)) {
       return { enabled: false, why: 'Only a Ready snapshot can be restored' };
