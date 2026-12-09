@@ -72,6 +72,7 @@ export function vmActions(phase, flags = {}) {
 /** Why a Machine has no screen to open right now, or '' when Console can be tried. Only a stopped or deleting
  *  Machine is certain to fail; one that is starting or in an error state may still be worth a try. */
 export function consoleBlock(phase, flags = {}) {
+  if (flags.pending) return `${flags.pending} wait for it to finish`;
   const kind = phaseKind(phase, flags);
   if (kind === 'halted') return 'The machine is stopped; start it to open its screen';
   if (kind === 'deleting') return 'The machine is being deleted';
