@@ -66,12 +66,15 @@ more than one node:
 
 ```bash
 kubectl -n veyron-system create secret generic veyron-kairon \
-  --from-literal=VEYRON_KAIRON_NODE_URL='http://{node_ip}:8090' \
+  --from-literal=VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' \
+  --from-literal=VEYRON_KAIRON_NODE_TLS_INSECURE=1 \
   --from-literal=KAIRON_NODE_CONSOLE_TOKEN=<kairon-node console token>
 kubectl -n veyron-system rollout restart deploy/veyron-api
 ```
 
-`deploy/k8s.yaml` and the remote script load this Secret when it exists. The Helm chart does not: put the same
+Kairon's console relay serves HTTPS with its own certificate, hence `https` and `TLS_INSECURE` (fine for a lab; set
+`console.tls` in the Kairon chart to use your own CA). Without them the console answers "Client sent an HTTP request to an HTTPS
+server". `deploy/k8s.yaml` and the remote script load this Secret when it exists. The Helm chart does not: put the same
 variables in a Secret and name it in `integrations.existingSecret` ([deploy.md](deploy.md#2-helm)).
 
 ## 3. Sign in

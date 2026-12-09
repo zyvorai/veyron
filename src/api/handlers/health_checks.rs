@@ -845,6 +845,24 @@ mod http {
         }
     }
 
+    /// What the `veyron-kairon` Secret holds. Kairon's console relay serves HTTPS with its own private certificate
+    /// by default, so a token alone is not enough: without the URL Veyron falls back to plain `http://`, and the relay
+    /// answers "Client sent an HTTP request to an HTTPS server". Same values as `scripts/deploy-all-remote.sh`
+    /// and the one-command installer.
+    pub(super) fn console_link_data(token: String) -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("KAIRON_NODE_CONSOLE_TOKEN".to_string(), token),
+            (
+                "VEYRON_KAIRON_NODE_URL".to_string(),
+                "https://{node_ip}:8090".to_string(),
+            ),
+            (
+                "VEYRON_KAIRON_NODE_TLS_INSECURE".to_string(),
+                "1".to_string(),
+            ),
+        ])
+    }
+
     async fn link_console(c: &Ctx) -> Result<String, String> {
         let secrets: Api<Secret> = Api::namespaced(c.client.clone(), &c.ns);
         if secrets
@@ -866,10 +884,7 @@ mod http {
             .ok_or("Kairon's console key is empty.")?;
         let mut secret = Secret::default();
         secret.metadata.name = Some(KAIRON_SECRET.into());
-        secret.string_data = Some(BTreeMap::from([(
-            "KAIRON_NODE_CONSOLE_TOKEN".to_string(),
-            token,
-        )]));
+        secret.string_data = Some(console_link_data(token));
         match secrets.create(&PostParams::default(), &secret).await {
             Ok(_) => Ok("Linked. Press Restart Veyron next so it picks this up.".into()),
             Err(kube::Error::Api(e)) if e.code == 409 => Ok("Already linked.".into()),
@@ -955,6 +970,15 @@ pub use http::router;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "web")]
+    #[test]
+    fn the_console_link_names_the_https_relay_not_just_the_token() {
+        let d = super::http::console_link_data("tok".into());
+        assert_eq!(d["KAIRON_NODE_CONSOLE_TOKEN"], "tok");
+        assert_eq!(d["VEYRON_KAIRON_NODE_URL"], "https://{node_ip}:8090");
+        assert_eq!(d["VEYRON_KAIRON_NODE_TLS_INSECURE"], "1");
+    }
+
     use super::*;
 
     const CERT_UTC: &str = "-----BEGIN CERTIFICATE-----\nMIIB/DCCAaICCQDifzsr5z125jAKBggqhkjOPQQDAjAMMQowCAYDVQQDDAFhMB4X\nDTI2MTIwNzA0NTgzMloXDTM2MTIwNDA0NTgzMlowDDEKMAgGA1UEAwwBYTCCAUsw\nggEDBgcqhkjOPQIBMIH3AgEBMCwGByqGSM49AQECIQD/////AAAAAQAAAAAAAAAA\nAAAAAP///////////////zBbBCD/////AAAAAQAAAAAAAAAAAAAAAP//////////\n/////AQgWsY12Ko6k+ez671VdpiGvGUdBrDMU7D2O848PifSYEsDFQDEnTYIhucE\nk2pmeOETnSa3gZ9+kARBBGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKW\nT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfUCIQD/////AAAAAP//////\n////vOb6racXnoTzucrC/GMlUQIBAQNCAASAW3zV9vuF9mpDTsnXb4jXHww3kLgL\n6MAisZnknN+NeDRWAIk5lkDAqUIUrAGPSPiWUktD/JbNObuqVpsXiIvKMAoGCCqG\nSM49BAMCA0gAMEUCIQCURYh267fo6DeLeMredmH7WkTUcWTcOnQZPnRjyg2qBQIg\naIN0uW9qed9sv5CkiEhm7dpPVu6o6NP1HB/1y/6f6AU=\n-----END CERTIFICATE-----\n";
