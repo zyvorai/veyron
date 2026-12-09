@@ -352,8 +352,13 @@ async fn audit_key_event(
 }
 
 #[cfg(feature = "web")]
-fn key_store_for(client: &crate::kube::KubeClient, namespace: &str) -> KeyStore<KubeKeyBackend> {
-    KeyStore::new(KubeKeyBackend::new(client, namespace), Pepper::from_env())
+async fn key_store_for(
+    client: &crate::kube::KubeClient,
+    namespace: &str,
+) -> KeyStore<KubeKeyBackend> {
+    // API keys live on the home cluster, whichever cluster is being shown.
+    let home = client.home_or_self().await;
+    KeyStore::new(KubeKeyBackend::new(&home, namespace), Pepper::from_env())
 }
 
 /// `GET /api/v1/auth/api-keys` — Admin only. Metadata only; never a token, salt or hash.
@@ -367,6 +372,7 @@ async fn list_api_keys(
         (s.kube_client.clone(), s.namespace.clone())
     };
     match key_store_for(&client, &namespace)
+        .await
         .list(q.include_inactive, chrono::Utc::now())
         .await
     {
@@ -394,6 +400,7 @@ async fn create_api_key(
         expires_in_days: req.expires_in_days,
     };
     match key_store_for(&client, &namespace)
+        .await
         .create(spec, &ctx.subject, chrono::Utc::now())
         .await
     {
@@ -428,6 +435,7 @@ async fn revoke_api_key(
         (s.kube_client.clone(), s.namespace.clone())
     };
     match key_store_for(&client, &namespace)
+        .await
         .revoke(&id, &ctx.subject, chrono::Utc::now())
         .await
     {

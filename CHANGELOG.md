@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format follows
   there.
 - The active cluster was never remembered across restarts: it was written to the cluster just switched to, with a
   malformed label that the API server always refused. It is now written to the cluster the API started on.
+- With another cluster active, a restart locked everyone out: accounts, the session key and API keys were looked up on
+  the active cluster, which has none. They are now always read from the cluster the API started on.
 
 ### Fixed (AI assistant without a language model)
 

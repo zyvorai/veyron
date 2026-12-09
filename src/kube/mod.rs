@@ -202,6 +202,12 @@ impl KubeClient {
         })
     }
 
+    /// The home-cluster client, or this one if the home config cannot be resolved.
+    /// Accounts, sessions and API keys live on the home cluster, whichever cluster is shown.
+    pub async fn home_or_self(&self) -> Self {
+        Self::home().await.unwrap_or_else(|_| self.clone())
+    }
+
     /// Create a client using an explicit kubeconfig context (does not mutate global override).
     pub async fn for_context(context: &str) -> Result<Self> {
         let config = resolve_config_for_context(context).await?;

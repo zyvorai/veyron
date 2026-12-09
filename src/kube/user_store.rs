@@ -87,7 +87,8 @@ pub fn validate_role(role: &str) -> bool {
 impl KubeClient {
     /// List all user accounts (namespace = the API's operating namespace).
     pub async fn list_users(&self, namespace: &str) -> Result<Vec<UserAccount>> {
-        let secrets: kube::Api<Secret> = kube::Api::namespaced(self.client.clone(), namespace);
+        let secrets: kube::Api<Secret> =
+            kube::Api::namespaced(self.home_or_self().await.client.clone(), namespace);
         match secrets.get(USERS_SECRET_NAME).await {
             Ok(secret) => Ok(decode_users(&secret)),
             Err(kube::Error::Api(e)) if e.code == 404 => Ok(Vec::new()),
@@ -205,7 +206,8 @@ impl KubeClient {
 
     async fn write_users(&self, namespace: &str, users: &[UserAccount]) -> Result<()> {
         clear_user_cache();
-        let secrets: kube::Api<Secret> = kube::Api::namespaced(self.client.clone(), namespace);
+        let secrets: kube::Api<Secret> =
+            kube::Api::namespaced(self.home_or_self().await.client.clone(), namespace);
         let body = serde_json::to_string(users).context("serialize veyron-users")?;
         let mut data = BTreeMap::new();
         data.insert(USERS_SECRET_KEY.to_string(), body.clone());
