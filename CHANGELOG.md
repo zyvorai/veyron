@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (deploy)
+
+- `scripts/deploy-remote.sh` put the API key, JWT secret, admin password and OIDC client secret on `sudo kubectl`
+  command lines, so they were written to the remote host's sudo journal and process list. Secrets are now sent
+  over ssh stdin as a manifest and the Kairon relay token never leaves the remote host. If a host was deployed with
+  the old script, rotate those values.
+
 ### Fixed (multi-cluster)
 
 - The Clusters page had no way to sync or switch clusters, and showed health "Unknown" and 0 VMs and nodes for every

@@ -418,6 +418,30 @@ deploy_ssh "${REMOTE}" "
 deploy_phase_end
 
 # ── Step 5: Deploy Veyron API ──
+# Creates a generic Secret on the remote without its values ever appearing in a command line: the
+# manifest travels over ssh's stdin, so neither the remote process list nor the sudo journal
+# (which records every `sudo kubectl ...` argument) holds them.
+# Usage: deploy_secret NAME KEY=ENV_VAR_NAME ...   (values are read from the named variables)
+deploy_secret() {
+    local name="$1" pair var
+    shift
+    for pair in "$@"; do
+        var="${pair#*=}"
+        export "${var?}"
+    done
+    DEPLOY_SECRET_NAME="${name}" DEPLOY_SECRET_NS="${NAMESPACE}" DEPLOY_SECRET_MAP="$*" python3 -c '
+import json, os
+data = {}
+for pair in os.environ["DEPLOY_SECRET_MAP"].split(" "):
+    key, var = pair.split("=", 1)
+    data[key] = os.environ[var]
+print(json.dumps({
+    "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+    "metadata": {"name": os.environ["DEPLOY_SECRET_NAME"], "namespace": os.environ["DEPLOY_SECRET_NS"]},
+    "stringData": data,
+}))
+' | deploy_ssh "${REMOTE}" "${K8S_CMD} create -f -" 2>&1
+}
 echo ""
 deploy_phase_start "🚀 [5/7] Deploying Veyron API"
 
@@ -436,13 +460,7 @@ deploy_ssh "${REMOTE}" "
 
 # Create API key + JWT + bootstrap admin password (resolved by veyron_resolve_deploy_secrets)
 JWT_ISSUER="${VEYRON_JWT_ISSUER:-veyron}"
-deploy_ssh "${REMOTE}" "
-    ${K8S_CMD} -n ${NAMESPACE} create secret generic veyron-api-key \
-        --from-literal=api-key='${API_KEY}' \
-        --from-literal=jwt-secret='${JWT_SECRET}' \
-        --from-literal=jwt-issuer='${JWT_ISSUER}' \
-        --from-literal=admin-password='${ADMIN_PASSWORD}'
-" 2>&1
+deploy_secret veyron-api-key api-key=API_KEY jwt-secret=JWT_SECRET jwt-issuer=JWT_ISSUER admin-password=ADMIN_PASSWORD
 
 # Enterprise SSO (Keycloak/Auth0/Okta) — only touched when --with-oidc is passed,
 # so a plain redeploy never disturbs an OIDC config set up by an earlier run.
@@ -456,23 +474,22 @@ if [ "${DEPLOY_WITH_OIDC}" = true ]; then
     fi
     deploy_substep "🔐 Wiring OIDC SSO Secret (veyron-oidc)…"
     deploy_ssh "${REMOTE}" "${K8S_CMD} -n ${NAMESPACE} delete secret veyron-oidc --ignore-not-found --wait=false" 2>&1
-    OIDC_LITERALS="--from-literal=VEYRON_OIDC_ISSUER='${VEYRON_OIDC_ISSUER}' --from-literal=VEYRON_OIDC_CLIENT_ID='${VEYRON_OIDC_CLIENT_ID}'"
-    [ -n "${VEYRON_OIDC_CLIENT_SECRET:-}" ] && OIDC_LITERALS="${OIDC_LITERALS} --from-literal=VEYRON_OIDC_CLIENT_SECRET='${VEYRON_OIDC_CLIENT_SECRET}'"
-    [ -n "${VEYRON_OIDC_AUTHORIZATION_URL:-}" ] && OIDC_LITERALS="${OIDC_LITERALS} --from-literal=VEYRON_OIDC_AUTHORIZATION_URL='${VEYRON_OIDC_AUTHORIZATION_URL}'"
-    [ -n "${VEYRON_OIDC_TOKEN_URL:-}" ] && OIDC_LITERALS="${OIDC_LITERALS} --from-literal=VEYRON_OIDC_TOKEN_URL='${VEYRON_OIDC_TOKEN_URL}'"
-    [ -n "${VEYRON_OIDC_JWKS_URL:-}" ] && OIDC_LITERALS="${OIDC_LITERALS} --from-literal=VEYRON_OIDC_JWKS_URL='${VEYRON_OIDC_JWKS_URL}'"
-    [ -n "${VEYRON_OIDC_REDIRECT_URI:-}" ] && OIDC_LITERALS="${OIDC_LITERALS} --from-literal=VEYRON_OIDC_REDIRECT_URI='${VEYRON_OIDC_REDIRECT_URI}'"
-    [ -n "${VEYRON_OIDC_ROLE_CLAIM:-}" ] && OIDC_LITERALS="${OIDC_LITERALS} --from-literal=VEYRON_OIDC_ROLE_CLAIM='${VEYRON_OIDC_ROLE_CLAIM}'"
-    [ -n "${VEYRON_OIDC_GROUP_ADMIN:-}" ] && OIDC_LITERALS="${OIDC_LITERALS} --from-literal=VEYRON_OIDC_GROUP_ADMIN='${VEYRON_OIDC_GROUP_ADMIN}'"
-    [ -n "${VEYRON_OIDC_GROUP_WRITE:-}" ] && OIDC_LITERALS="${OIDC_LITERALS} --from-literal=VEYRON_OIDC_GROUP_WRITE='${VEYRON_OIDC_GROUP_WRITE}'"
-    deploy_ssh "${REMOTE}" "${K8S_CMD} -n ${NAMESPACE} create secret generic veyron-oidc ${OIDC_LITERALS}" 2>&1
+    OIDC_PAIRS="VEYRON_OIDC_ISSUER=VEYRON_OIDC_ISSUER VEYRON_OIDC_CLIENT_ID=VEYRON_OIDC_CLIENT_ID"
+    for oidc_key in CLIENT_SECRET AUTHORIZATION_URL TOKEN_URL JWKS_URL REDIRECT_URI ROLE_CLAIM GROUP_ADMIN GROUP_WRITE; do
+        oidc_var="VEYRON_OIDC_${oidc_key}"
+        [ -n "${!oidc_var:-}" ] && OIDC_PAIRS="${OIDC_PAIRS} ${oidc_var}=${oidc_var}"
+    done
+    # shellcheck disable=SC2086  # one word per KEY=VAR pair
+    deploy_secret veyron-oidc ${OIDC_PAIRS}
 fi
 
 # Link Veyron to Kairon's node relay (snapshots, consoles, exec, logs). Without this Secret those calls answer 503
 # "kairon-node relay is not configured". When Kairon is installed with its console token and the admin has not
 # made a veyron-kairon Secret, build it from kairon-console-token. Kairon's relay is HTTPS with a private CA by
 # default, so TLS verification is off here (lab); put the CA in the Secret for production.
-deploy_ssh "${REMOTE}" "if ! ${K8S_CMD} -n ${NAMESPACE} get secret veyron-kairon >/dev/null 2>&1 && ${K8S_CMD} -n kairon-system get secret kairon-console-token >/dev/null 2>&1; then echo 'Linking Veyron to the Kairon node relay (Secret veyron-kairon)'; kc_token=\$(${K8S_CMD} -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d); ${K8S_CMD} -n ${NAMESPACE} create secret generic veyron-kairon --from-literal=VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' --from-literal=VEYRON_KAIRON_NODE_TLS_INSECURE=1 --from-literal=KAIRON_NODE_CONSOLE_TOKEN=\"\$kc_token\"; fi" 2>&1
+# The token is read on the remote and stays there: it is piped between the two kubectl calls as a manifest, never
+# placed in an argument (arguments reach the process list and the sudo journal).
+deploy_ssh "${REMOTE}" "if ! ${K8S_CMD} -n ${NAMESPACE} get secret veyron-kairon >/dev/null 2>&1 && ${K8S_CMD} -n kairon-system get secret kairon-console-token >/dev/null 2>&1; then echo 'Linking Veyron to the Kairon node relay (Secret veyron-kairon)'; ${K8S_CMD} -n kairon-system get secret kairon-console-token -o json | python3 -c 'import json,sys; t=json.load(sys.stdin)[\"data\"][\"token\"]; print(json.dumps({\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"type\":\"Opaque\",\"metadata\":{\"name\":\"veyron-kairon\",\"namespace\":\"${NAMESPACE}\"},\"data\":{\"KAIRON_NODE_CONSOLE_TOKEN\":t},\"stringData\":{\"VEYRON_KAIRON_NODE_URL\":\"https://{node_ip}:8090\",\"VEYRON_KAIRON_NODE_TLS_INSECURE\":\"1\"}}))' | ${K8S_CMD} create -f -; fi" 2>&1
 
 # Persistent API TLS cert (Secret veyron-tls, mounted at /certs). Created once, never overwritten: a fresh
 # self-signed cert on every pod start made every browser warn again after each deploy. Delete the Secret to rotate.
