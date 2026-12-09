@@ -26,6 +26,25 @@
 
 ---
 
+## See it
+
+![Mission Control: machines running, host CPU, VM memory and alerts above a live fleet map](docs/assets/console-mission.png)
+
+| Virtual machines | VM details |
+|---|---|
+| ![Virtual machines list: status, vCPU, memory, host and address](docs/assets/console-vms.png) | ![VM details panel: CPU, memory, guest OS, host, address, and Console, Stop, Pause actions](docs/assets/console-dark.png) |
+| **Veyron AI** | **Clusters** |
+| ![Veyron AI panel with suggested questions and a built-in advisor answer](docs/assets/console-ai.png) | ![Known clusters: demo and demo-b healthy, dev marked No Kairon](docs/assets/console-clusters.png) |
+
+- **A live fleet map.** Mission Control opens with the health headline, host CPU and VM memory, and every host with its VMs around the control plane.
+- **A details panel from any row.** Open a VM without leaving the list: usage, guest OS, host, address, then Console, Stop, Pause or More.
+- **Ask about your fleet.** The assistant panel offers questions for the VM you are looking at. With no model configured it answers from the built-in advisors and says so; every change it wants to make is a proposal you approve.
+- **More than one cluster.** The Clusters page syncs each kubeconfig context, shows its health, VM and node counts, and switches the console to it. A cluster without Kairon is labelled **No Kairon**, not "Unreachable". Accounts and API keys always stay on the home cluster, so switching does not sign anyone out.
+
+A top nav with mega-menus, a ⌘K palette for everything, and a dark theme by default. Screenshots are from a single-node test install, not a mock-up.
+
+---
+
 ## Why not KubeVirt?
 
 KubeVirt turns every VM into a Pod. That means a scheduler round-trip, an image pull, a `virt-launcher` container, libvirt and domain XML on the path to every boot. Each layer is one more thing to patch, one more log to read and one more process to crash at 2 a.m. We measured what it costs.
@@ -89,18 +108,6 @@ the Kairon `Machine`. Policy changes are map writes (about 100-120 ms p50, never
 Drops come with a reason. Connection tracking is designed to move with a live-migrated VM; live migration with the
 eBPF edge has not been run.
 [Network at kernel speed →](docs/ebpf.md)
-
-## See it
-
-| Mission Control | Virtual machines |
-|---|---|
-| ![Mission Control: live fleet map, health headline, create button](docs/assets/console-mission.png) | ![Virtual machines list](docs/assets/console-vms.png) |
-| **Sign in** | **VM details panel** |
-| ![Sign in](docs/assets/console-login.png) | ![VM details panel](docs/assets/console-dark.png) |
-
-A frosted top nav with mega-menus, a ⌘K palette for everything, a live fleet map, and a details panel that slides in from any row. Dark by default.
-
----
 
 ## What you can do with it
 
