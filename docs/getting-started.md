@@ -36,14 +36,31 @@ does not apply to hostPath volumes, so it must own the directory:
 sudo install -d -o 65532 -g 65532 /var/lib/fluxvm/images/cache      # on each VM host
 ```
 
-Then install:
+For the browser console, `kairon-node` must also reach each VM's console socket. On each VM host, give UID 65532 access
+to FluxVM's instance directory and make new sockets group-writable (this restarts FluxVM; the one-command installer does
+the same):
+
+```bash
+sudo setfacl -m u:65532:rwx /var/lib/fluxvm/instances && sudo setfacl -d -m u:65532:rwx /var/lib/fluxvm/instances
+sudo install -d /etc/systemd/system/fluxvm.service.d
+printf '[Service]\nUMask=0002\n' | sudo tee /etc/systemd/system/fluxvm.service.d/console-acl.conf
+sudo systemctl daemon-reload && sudo systemctl restart fluxvm
+```
+
+Then install, with the dashboard and the console relay on:
 
 ```bash
 kubectl label node <vm-host> kairon.zyvor.dev/capable=true
 helm upgrade --install kairon oci://ghcr.io/zyvorai/charts/kairon \
   -n kairon-system --create-namespace \
-  --set node.imageCacheDir=/var/lib/fluxvm/images/cache
+  --set node.imageCacheDir=/var/lib/fluxvm/images/cache \
+  --set ui.enabled=true --set console.enabled=true \
+  --set console.vmSocketDir=/var/lib/fluxvm/instances
 ```
+
+Leave out the last two `--set` lines (and the host step) if you do not need the browser console. Everything else works, and
+Veyron's Health page then reports the console link as not working. Machines created before the host step need a restart
+before their screen opens.
 
 ## 2. Deploy Veyron
 
