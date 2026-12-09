@@ -504,6 +504,12 @@ table.vt { width: 100%; border-collapse: collapse; font-size: 14px; user-select:
 }
 .console .p { color: #30d158; }
 .console-canvas { width: 100%; height: 100%; }
+.console-keys {
+  position: absolute; top: 8px; right: 8px; z-index: 2; display: flex; gap: 6px; align-items: center;
+  opacity: .35; transition: opacity .15s;
+}
+.console-keys:hover, .console-keys:focus-within { opacity: 1; }
+.console-keys-note { font-size: 11.5px; color: #8b949e; margin-right: 4px; }
 .console-status {
   position: absolute; inset: 0; display: grid; place-items: center; padding: 24px;
   text-align: center; color: #8b949e; background: #0b0b0d; z-index: 1;
