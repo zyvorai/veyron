@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed (multi-cluster)
 
+- The API crash-looped at start when the saved active cluster could not be resolved, for example after the
+  kubeconfig it names was unmounted by a redeploy. It now logs a warning and starts on its own cluster.
 - The Clusters page had no way to sync or switch clusters, and showed health "Unknown" and 0 VMs and nodes for every
   one. It now syncs each cluster on open, has Sync and Sync all buttons, and a Switch button for admins.
   A reachable cluster that only lacks Kairon shows "No Kairon" rather than "Unreachable".

@@ -308,7 +308,21 @@ pub mod web {
                 crate::kube::set_active_kube_context(Some(ctx.clone()));
                 active_kube_context = Some(ctx);
             }
-            let kube_client = KubeClient::new().await?;
+            // A saved cluster that can no longer be resolved (its kubeconfig was unmounted, or the
+            // context was removed) must not stop the API from starting: fall back to the home cluster.
+            let kube_client = match KubeClient::new().await {
+                Ok(c) => c,
+                Err(e) if active_kube_context.is_some() => {
+                    log::warn!(
+                        "saved cluster {:?} cannot be used ({e}); starting on the home cluster",
+                        active_kube_context.as_deref().unwrap_or_default()
+                    );
+                    crate::kube::set_active_kube_context(None);
+                    active_kube_context = None;
+                    KubeClient::new().await?
+                }
+                Err(e) => return Err(e),
+            };
             Ok(Self {
                 namespace,
                 kube_client,
