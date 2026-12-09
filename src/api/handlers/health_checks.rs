@@ -173,6 +173,8 @@ pub struct Snapshot {
     pub controller: Option<(i32, i32)>,
     pub node_agent: Option<(i32, i32)>,
     pub kairon_secret_present: bool,
+    /// The Secret holds a console key but no `VEYRON_KAIRON_NODE_URL`, so Veyron dials plain http. Made by Veyron before it wrote the URL.
+    pub kairon_secret_lacks_url: bool,
     pub console_token_present: bool,
     pub relay: Option<RelayProbe>,
     /// `None` when the node log could not be read.
@@ -343,6 +345,11 @@ pub fn evaluate(s: &Snapshot) -> Vec<Check> {
     out
 }
 
+/// Kairon's relay answers a plain-http request with this when it serves HTTPS.
+fn relay_wants_https(error: &str) -> bool {
+    error.contains("HTTP request to an HTTPS server")
+}
+
 fn console_link(s: &Snapshot) -> Check {
     const T: &str = "Console link is working";
     match (&s.relay, s.kairon_secret_present) {
@@ -380,6 +387,24 @@ fn console_link(s: &Snapshot) -> Check {
             "ok",
             "Veyron can open machine screens.",
             None,
+        ),
+        (Some(RelayProbe::Failed(e)), true)
+            if relay_wants_https(e) && s.kairon_secret_lacks_url =>
+        {
+            check(
+                "console_link",
+                T,
+                "fail",
+                "Veyron has the console key but not the address of Kairon's console server, so it asks in plain http and Kairon refuses. One click adds the address.",
+                Some("link-console"),
+            )
+        }
+        (Some(RelayProbe::Failed(e)), true) if relay_wants_https(e) => check(
+            "console_link",
+            T,
+            "warn",
+            "The console address is saved, but Veyron has not loaded it yet. Restart Veyron once to finish linking.",
+            Some("restart-api"),
         ),
         (Some(RelayProbe::Failed(e)), true) => check(
             "console_link",
@@ -504,7 +529,7 @@ mod http {
     use k8s_openapi::api::apps::v1::{DaemonSet, Deployment};
     use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod, Secret};
     use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-    use kube::api::{Api, DeleteParams, ListParams, LogParams, PostParams};
+    use kube::api::{Api, DeleteParams, ListParams, LogParams, Patch, PatchParams, PostParams};
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
 
@@ -683,7 +708,11 @@ mod http {
             s.node_agent = Some((st.number_ready, st.desired_number_scheduled));
         }
 
-        s.kairon_secret_present = secret_text(c, &c.ns, KAIRON_SECRET).await.is_some();
+        let link = secret_text(c, &c.ns, KAIRON_SECRET).await;
+        s.kairon_secret_present = link.is_some();
+        s.kairon_secret_lacks_url = link
+            .as_ref()
+            .is_some_and(|d| !d.contains_key("VEYRON_KAIRON_NODE_URL"));
         s.console_token_present = secret_text(c, KAIRON_NAMESPACE, CONSOLE_TOKEN_SECRET)
             .await
             .is_some();
@@ -871,7 +900,25 @@ mod http {
             .map_err(|e| e.to_string())?
             .is_some()
         {
-            return Ok("Already linked. Restart Veyron once if it still does not work.".into());
+            // A Secret from before Veyron wrote the address holds only the key: add what is missing.
+            let have = secret_text(c, &c.ns, KAIRON_SECRET)
+                .await
+                .unwrap_or_default();
+            let missing: BTreeMap<String, String> = console_link_data(String::new())
+                .into_iter()
+                .filter(|(k, _)| k != "KAIRON_NODE_CONSOLE_TOKEN" && !have.contains_key(k))
+                .collect();
+            if missing.is_empty() {
+                return Ok("Already linked. Restart Veyron once if it still does not work.".into());
+            }
+            let patch = json!({ "stringData": missing });
+            return match secrets
+                .patch(KAIRON_SECRET, &PatchParams::default(), &Patch::Merge(&patch))
+                .await
+            {
+                Ok(_) => Ok("Added the console address. Veyron needs one restart to pick this up: press the button again.".into()),
+                Err(e) => Err(format!("Could not update the link: {e}")),
+            };
         }
         let data = secret_text(c, KAIRON_NAMESPACE, CONSOLE_TOKEN_SECRET)
             .await
@@ -999,6 +1046,7 @@ mod tests {
             controller: Some((1, 1)),
             node_agent: Some((1, 1)),
             kairon_secret_present: true,
+            kairon_secret_lacks_url: false,
             console_token_present: true,
             relay: Some(RelayProbe::Answers),
             cache_permission_error: Some(false),
@@ -1122,6 +1170,28 @@ mod tests {
         s.console_token_present = false;
         let c = evaluate(&s);
         assert!(by(&c, "console_link").fix.is_none(), "nothing to link from");
+    }
+
+    #[test]
+    fn a_token_only_secret_that_the_relay_refuses_offers_to_add_the_address() {
+        let mut s = healthy();
+        let refused = "kairon-node relay /capabilities returned 400 Bad Request: Client sent an HTTP request to an HTTPS server.";
+        s.relay = Some(RelayProbe::Failed(refused.into()));
+        s.kairon_secret_lacks_url = true;
+        let c = evaluate(&s);
+        let l = by(&c, "console_link");
+        assert_eq!(l.status, "fail");
+        assert_eq!(l.fix.as_ref().unwrap().id, "link-console");
+        // Address now saved, pod still running on the old environment: a restart is what is left.
+        s.kairon_secret_lacks_url = false;
+        let c = evaluate(&s);
+        assert_eq!(
+            by(&c, "console_link").fix.as_ref().unwrap().id,
+            "restart-api"
+        );
+        // Any other relay failure offers no fix.
+        s.relay = Some(RelayProbe::Failed("connection refused".into()));
+        assert!(by(&evaluate(&s), "console_link").fix.is_none());
     }
 
     #[test]
