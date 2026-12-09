@@ -10,7 +10,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../assets"
 OUT="$HERE/assets"
 mkdir -p "$OUT"
-for f in console-mission.png console-vms.png console-dark.png console-login.png veyron-share-card.png; do
+for f in console-mission.png console-vms.png console-dark.png console-ai.png console-clusters.png veyron-share-card.png; do
   [[ -f "$SRC/$f" ]] || { echo "missing docs/assets/$f" >&2; exit 1; }
   cp "$SRC/$f" "$OUT/$f"
 done
