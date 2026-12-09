@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import RFB from '@novnc/novnc';
-import { api, wsUrl } from './api.js';
+import { api, healthApi, wsUrl } from './api.js';
+import { consoleLinkProblem } from './consoleHint.js';
 
 /** Live noVNC viewer for a Kairon machine (ticket → /vnc WebSocket). */
 export function VncConsole({ vm }) {
@@ -12,6 +13,7 @@ export function VncConsole({ vm }) {
   useEffect(() => {
     let cancelled = false;
     let rfb = null;
+    let connected = false;
 
     (async () => {
       try {
@@ -28,13 +30,24 @@ export function VncConsole({ vm }) {
         rfb.resizeSession = true;
         rfb.background = '#0b0b0d';
         rfb.addEventListener('connect', () => {
+          connected = true;
           if (!cancelled) setStatus('');
         });
-        rfb.addEventListener('disconnect', (e) => {
+        rfb.addEventListener('disconnect', async (e) => {
           if (cancelled) return;
           const clean = e?.detail?.clean;
           setStatus(clean ? 'Disconnected' : 'Connection lost');
-          if (!clean) setErr('VNC session ended unexpectedly. Is the VM running?');
+          if (clean) return;
+          setErr('VNC session ended unexpectedly. Is the VM running?');
+          if (connected) return;
+          // Never connected: the usual cause is a console link that was never set up, not a stopped VM.
+          let why = '';
+          try {
+            why = consoleLinkProblem(await healthApi.checks());
+          } catch {
+            /* keep the generic message */
+          }
+          if (why && !cancelled) setErr(`${why} See Operations → Health.`);
         });
         rfb.addEventListener('credentialsrequired', () => {
           try {
