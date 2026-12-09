@@ -492,4 +492,28 @@ mod tests {
             CopilotIntent::VeleroDrAdvisor
         ));
     }
+
+    #[test]
+    fn every_suggested_question_reaches_an_advisor() {
+        for (q, want) in [
+            (
+                "What needs my attention right now?",
+                CopilotIntent::UnhealthyFleet,
+            ),
+            (
+                "Which VMs are idle or oversized, and what would I save?",
+                CopilotIntent::CostAdvisor,
+            ),
+            (
+                "Why did my last VM fail to start?",
+                CopilotIntent::UnhealthyFleet,
+            ),
+            (
+                "Is any node running out of capacity?",
+                CopilotIntent::NodeAdvisor,
+            ),
+        ] {
+            assert_eq!(intent::detect_intent(q), want, "{q}");
+        }
+    }
 }
