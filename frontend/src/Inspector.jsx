@@ -554,7 +554,7 @@ export function ActionBar({ res, row, role, onAct, shown }) {
     const st = vmAct?.[a];
     if (st) return st;
     if (isVm && a === 'console') {
-      const why = consoleBlock(row.baseStatus || row.status, { deleting: row.deleting });
+      const why = consoleBlock(row.baseStatus || row.status, { deleting: row.deleting, pending: row.powerOp });
       if (why) return { enabled: false, why };
     }
     if (res.kind === 'Backup' && backupActionBlock(a, row)) return { enabled: false, why: backupActionBlock(a, row) };

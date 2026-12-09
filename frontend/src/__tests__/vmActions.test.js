@@ -47,6 +47,9 @@ describe('consoleBlock', () => {
     expect(consoleBlock('Halted')).toMatch(/start it/);
     expect(consoleBlock('Running', { deleting: true })).toMatch(/deleted/);
   });
+  it('waits while a power action is in flight, instead of calling a starting machine stopped', () => {
+    expect(consoleBlock('Halted', { pending: 'Starting…' })).toBe('Starting… wait for it to finish');
+  });
   it('leaves Console available for running, paused, starting and error machines', () => {
     for (const p of ['Running', 'Paused', 'Starting', 'Error', 'Pending']) expect(consoleBlock(p)).toBe('');
   });

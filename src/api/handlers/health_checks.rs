@@ -886,7 +886,9 @@ mod http {
         secret.metadata.name = Some(KAIRON_SECRET.into());
         secret.string_data = Some(console_link_data(token));
         match secrets.create(&PostParams::default(), &secret).await {
-            Ok(_) => Ok("Linked. Press Restart Veyron next so it picks this up.".into()),
+            Ok(_) => Ok(
+                "Linked. Veyron needs one restart to pick this up: press the button again.".into(),
+            ),
             Err(kube::Error::Api(e)) if e.code == 409 => Ok("Already linked.".into()),
             Err(e) => Err(format!("Could not save the link: {e}")),
         }
