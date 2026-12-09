@@ -110,6 +110,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Without this the job relies on whatever the runner happens to have on PATH, and failed
+      # with "cargo: command not found" (exit 127) on a runner that had none.
+      - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
