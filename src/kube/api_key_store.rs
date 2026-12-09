@@ -142,7 +142,10 @@ impl KubeClient {
                 return Ok(keys.clone());
             }
         }
-        let keys = KubeKeyBackend::new(self, namespace).load().await?.keys;
+        let keys = KubeKeyBackend::new(&self.home_or_self().await, namespace)
+            .load()
+            .await?
+            .keys;
         *CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((std::time::Instant::now(), keys.clone()));
         Ok(keys)
