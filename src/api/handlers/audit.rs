@@ -124,6 +124,26 @@ struct Described {
     namespace: String,
 }
 
+/// Actions that can follow a machine name directly in a path.
+#[cfg(feature = "web")]
+const NAME_ACTIONS: &[&str] = &[
+    "start",
+    "stop",
+    "restart",
+    "pause",
+    "unpause",
+    "resume",
+    "snapshots",
+    "clone",
+    "fork",
+    "migrate",
+    "expose",
+    "capture",
+    "resize",
+    "yaml",
+    "halt",
+];
+
 /// Plain words for an API call, from its method and path alone.
 #[cfg(feature = "web")]
 fn describe(method: &str, path: &str) -> Described {
@@ -172,6 +192,22 @@ fn describe(method: &str, path: &str) -> Described {
     };
     if let Some(kind) = nested {
         d.kind = kind.to_string();
+        return d;
+    }
+    // `/vms/<name>/<action>` (default namespace) has the same two segments as `/vms/<ns>/<name>`;
+    // a trailing action word tells them apart. A DELETE of a machine named like an action stays a delete.
+    if matches!(area, "vms" | "snapshots")
+        && method != "DELETE"
+        && tail.len() == 2
+        && NAME_ACTIONS.contains(&tail[1])
+    {
+        d.name = tail[0].to_string();
+        d.action = tail[1].to_string();
+        return d;
+    }
+    // `/self-healing/run` is an action on the feature, not a thing called "run".
+    if area == "self-healing" && tail.len() == 1 {
+        d.action = tail[0].to_string();
         return d;
     }
     // `<ns>/<name>[/<what>...]`, the shape of machine and snapshot routes.
@@ -303,6 +339,22 @@ mod tests {
             d("DELETE", "/api/v1/vms/default/web/expose"),
             s("remove expose", "Machine", "web")
         );
+    }
+
+    #[test]
+    fn an_action_after_a_bare_machine_name_is_not_read_as_the_name() {
+        let d = describe("POST", "/api/v1/vms/vdemo/stop");
+        assert_eq!(
+            (d.action.as_str(), d.name.as_str(), d.namespace.as_str()),
+            ("stop", "vdemo", "")
+        );
+        let d = describe("POST", "/api/v1/vms/vdemo/snapshots");
+        assert_eq!((d.action.as_str(), d.name.as_str()), ("snapshots", "vdemo"));
+        // namespace/name still reads as before, including a DELETE of a machine called "stop".
+        let d = describe("DELETE", "/api/v1/vms/default/stop");
+        assert_eq!((d.name.as_str(), d.namespace.as_str()), ("stop", "default"));
+        let d = describe("POST", "/api/v1/self-healing/run");
+        assert_eq!((d.action.as_str(), d.name.as_str()), ("run", ""));
     }
 }
 
