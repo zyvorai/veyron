@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { phaseKind, vmActions } from '../vmActions.js';
+import { consoleBlock, phaseKind, vmActions } from '../vmActions.js';
 
 const shown = (p, f) => Object.entries(vmActions(p, f)).filter(([, v]) => v.visible).map(([k]) => k);
 const enabled = (p, f) => Object.entries(vmActions(p, f)).filter(([, v]) => v.enabled).map(([k]) => k);
@@ -39,5 +39,15 @@ describe('vmActions', () => {
   it('deleting flag disables everything', () => {
     expect(enabled('Running', { deleting: true })).toEqual([]);
     expect(phaseKind('Deleting…')).toBe('deleting');
+  });
+});
+
+describe('consoleBlock', () => {
+  it('blocks a stopped or deleting machine, with a reason', () => {
+    expect(consoleBlock('Halted')).toMatch(/start it/);
+    expect(consoleBlock('Running', { deleting: true })).toMatch(/deleted/);
+  });
+  it('leaves Console available for running, paused, starting and error machines', () => {
+    for (const p of ['Running', 'Paused', 'Starting', 'Error', 'Pending']) expect(consoleBlock(p)).toBe('');
   });
 });
