@@ -477,7 +477,9 @@ export function SettingsPage({ theme, setTheme }) {
                       try {
                         const r = await api.runSelfHealing(false);
                         setErr('');
-                        await notice({ title: 'Dry-run', message: `Dry-run: unhealthy=${r?.unhealthy ?? '?'} (heal=${r?.healed ?? 0})` });
+                        await notice({ title: 'Dry-run', message: (r?.unhealthy ?? 0) === 0
+                            ? 'Every machine is healthy. Nothing would be restarted.'
+                            : `${r.unhealthy} unhealthy machine${r.unhealthy === 1 ? '' : 's'} would be restarted.` });
                       } catch (e) {
                         setErr(e.message || String(e));
                       } finally {

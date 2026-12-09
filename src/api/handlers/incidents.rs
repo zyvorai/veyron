@@ -174,7 +174,11 @@ async fn get_incident_timeline(
                 object_kind: obj_kind.to_string(),
             };
             // Resolved: the object is gone or has recovered, or the event is over an hour old.
-            let resolved = age_hours > 1 || live.gone(&target) || live.recovered(&target, reason);
+            let gone = live.gone(&target);
+            if is_replaced_pod_noise(obj_kind, reason, gone) {
+                continue;
+            }
+            let resolved = age_hours > 1 || gone || live.recovered(&target, reason);
 
             let id = format!("{}-{}-{}", ev_ns, obj, ts.timestamp());
 
@@ -250,4 +254,24 @@ async fn get_incident_timeline(
         warning,
         events: incidents,
     })
+}
+
+/// A pod that was replaced (a rollout with `hostPort`, or `maxSurge: 0`) leaves "could not schedule" and
+/// "probe failed" events behind. Once the pod is gone they describe a planned swap, not a failure.
+fn is_replaced_pod_noise(object_kind: &str, reason: &str, gone: bool) -> bool {
+    gone && object_kind == "Pod" && matches!(reason, "FailedScheduling" | "Unhealthy")
+}
+
+#[cfg(test)]
+mod replaced_pod_tests {
+    use super::is_replaced_pod_noise as noise;
+
+    #[test]
+    fn events_of_a_replaced_pod_are_not_incidents() {
+        assert!(noise("Pod", "FailedScheduling", true));
+        assert!(noise("Pod", "Unhealthy", true));
+        assert!(!noise("Pod", "FailedScheduling", false));
+        assert!(!noise("Pod", "BackOff", true));
+        assert!(!noise("Machine", "FailedScheduling", true));
+    }
 }
