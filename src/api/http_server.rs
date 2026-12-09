@@ -1500,8 +1500,10 @@ pub mod web {
         {
             let kube = { state.read().await.kube_client.clone() };
             crate::api::vm_backend::resolve(&kube.client()).await;
-            crate::kube::session_key::init(&kube, &namespace).await;
-            crate::kube::user_store::bootstrap_dashboard_admin(&kube, &namespace).await;
+            // Sessions and accounts live on the home cluster, not the one being shown.
+            let home = kube.home_or_self().await;
+            crate::kube::session_key::init(&home, &namespace).await;
+            crate::kube::user_store::bootstrap_dashboard_admin(&home, &namespace).await;
             // Restarts and resizes a previous veyron-api did not finish.
             crate::api::power::set_audit_namespace(&namespace);
             tokio::spawn(async move {
