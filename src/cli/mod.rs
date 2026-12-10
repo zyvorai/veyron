@@ -2281,6 +2281,9 @@ pub enum Commands {
         no_git: bool,
     },
 
+    /// Print the veyron version
+    Version,
+
     /// Show environment and version information
     Info {
         /// Show detailed information

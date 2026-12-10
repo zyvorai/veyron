@@ -1176,6 +1176,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             no_git,
         )?,
 
+        Commands::Version => println!("veyron {}", env!("CARGO_PKG_VERSION")),
         Commands::Info {
             detailed,
             diagnostics,
@@ -1251,10 +1252,10 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::api::handle_webhook_delete(webhook, yes)?
         }
         Commands::EventList { vm, limit, output } => {
-            handlers::api::handle_event_list(cli.namespace.clone(), vm, limit, output)?
+            handlers::api::handle_event_list(cli.namespace.clone(), vm, limit, output).await?
         }
         Commands::EventRecent { limit, output } => {
-            handlers::api::handle_event_recent(cli.namespace.clone(), limit, output)?
+            handlers::api::handle_event_recent(cli.namespace.clone(), limit, output).await?
         }
         Commands::Tui {
             no_splash,
