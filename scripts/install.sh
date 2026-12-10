@@ -68,7 +68,7 @@ source "${SCRIPT_DIR}/lib/installer/host-fixes.sh"
 source "${SCRIPT_DIR}/cluster/versions.env"
 
 CARGO_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "${REPO_DIR}/Cargo.toml" 2>/dev/null | head -n1)"
-VEYRON_VERSION="${VEYRON_VERSION:-${CARGO_VERSION:-0.6.1}}"
+VEYRON_VERSION="${VEYRON_VERSION:-${CARGO_VERSION:-0.7.0}}"
 K3S_VERSION="${K3S_VERSION:-v1.35.6+k3s1}"
 HELM_VERSION="${HELM_VERSION:-v3.18.6}"
 FLUXVM_VERSION="${FLUXVM_VERSION:-0.4.27}"

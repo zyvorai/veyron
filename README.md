@@ -143,7 +143,7 @@ An operator that asks first: it reads your cluster with your permissions, invest
 
 ## Quickstart
 
-Release binaries for `v0.6.1` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.6.1). The container image is not public, so running Veyron in a cluster means building the image yourself unless you have registry access. `main` has fixes that `v0.6.1` does not ([CHANGELOG](CHANGELOG.md), Unreleased).
+Release binaries for `v0.7.0` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.7.0). The container image is not public, so running Veyron in a cluster means building the image yourself unless you have registry access.
 
 **One bare server:** the [installer](docs/install.md) sets up k3s, FluxVM, Kairon and Veyron. Its default image is the private one, so without access run it with `--build-from-source`:
 
@@ -175,7 +175,7 @@ It installs the C toolchain, `pkg-config`, OpenSSL headers, `rsync`, SSH, Rust, 
 Download and check a release binary (also `linux-arm64`, `darwin-amd64`, `darwin-arm64`; signature checks: [docs/deploy.md](docs/deploy.md#release-binaries)):
 
 ```bash
-V=v0.6.1; A=linux-amd64
+V=v0.7.0; A=linux-amd64
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/veyron-$A
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS
 grep " veyron-$A\$" SHA256SUMS | sha256sum -c -        # macOS: shasum -a 256 -c -
@@ -265,8 +265,8 @@ Helm, plain manifests, the production checklist and the standalone client tarbal
 
 ### Tested in December 2026
 
-One node (k3s, Ubuntu 26.04, KVM), running `main`. It is not a production or multi-node certification, and some of
-it is newer than `v0.6.1`.
+One node (k3s, Ubuntu 26.04, KVM), running the code released as `v0.7.0`. It is not a production or multi-node
+certification.
 
 | Status | What |
 |---|---|
@@ -300,7 +300,7 @@ it is newer than `v0.6.1`.
 | Kairon engine | The only VM engine. KubeVirt and CDI support has been removed |
 | VM import (h2kvm → Kairon) | Stable (verified live, 2026-10-07) |
 | Multi-node live migration on Kairon | API done; hardware matrix needs a second node |
-| Release artifacts | `v0.6.1`: four binaries, `SHA256SUMS` with a cosign bundle, SBOM. macOS binaries are not Developer ID signed. The container image is private ([docs/deploy.md](docs/deploy.md#container-image)) |
+| Release artifacts | `v0.7.0`: four binaries, `SHA256SUMS` with a cosign bundle, SBOM. macOS binaries are not Developer ID signed. The container image is private ([docs/deploy.md](docs/deploy.md#container-image)) |
 
 ---
 

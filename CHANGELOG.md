@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
+### Fixed (command line)
+
+- `veyron event-list` and `event-recent` listed in `--help` but always failed with "the CLI has no event source". They
+  now show the namespace's events, newest first, as a table or `-o json|yaml`; `--vm` keeps one VM's events, `--limit`
+  cuts the list, and `VEYRON_NAMESPACE=all` covers every namespace. `veyron version` prints the version.
+- `start` and `stop` wait up to 120 s and, when a VM is slow, point at `veyron status`; `restart` shows progress and
+  stops on Ctrl-C; `pause` and `unpause` explain a power-state conflict; `ssh` to a VM with no address explains NAT and
+  how to expose it. `export` now includes the boot disk and the pod network, so an exported VM can be created again.
+  `profiles` says its figures are for sizing, and `health` no longer scores a disk size it does not know.
+
 ### Fixed (deploy)
 
 - `scripts/deploy-remote.sh` put the API key, JWT secret, admin password and OIDC client secret on `sudo kubectl`
