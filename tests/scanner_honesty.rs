@@ -11,6 +11,9 @@ fn veyron(args: &[&str], trivy_url: Option<&str>) -> (Output, String) {
     cmd.args(args)
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        // No cluster, whatever the machine running the test has configured.
+        .env("KUBECONFIG", home.join("no-kubeconfig"))
+        .env_remove("KUBERNETES_SERVICE_HOST")
         .env_remove("VEYRON_TRIVY_URL");
     if let Some(url) = trivy_url {
         cmd.env("VEYRON_TRIVY_URL", url);
@@ -74,13 +77,21 @@ fn harden_does_not_claim_to_have_applied_or_verified_anything() {
     }
 }
 
+/// `event-list` and `event-recent` read the cluster's Events. With no cluster they must say so and
+/// fail, not print a table of made-up ones.
 #[test]
 fn event_commands_do_not_invent_events() {
-    for args in [&["event-list"][..], &["event-recent"][..]] {
+    for args in [
+        &["event-list"][..],
+        &["event-recent"][..],
+        &["event-list", "--vm", "vm-a", "-o", "json"][..],
+    ] {
         let (out, text) = veyron(args, None);
         assert!(!out.status.success(), "{text}");
         assert!(!text.contains("backup.completed"), "{text}");
-        assert!(text.contains("kubectl get events"), "{text}");
+        assert!(!text.contains("PhaseRunning"), "{text}");
+        assert!(!text.contains("TIME\t"), "{text}");
+        assert!(text.contains("Failed to connect to Kubernetes"), "{text}");
     }
 }
 
