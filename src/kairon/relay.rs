@@ -16,7 +16,7 @@
 //!   (only meaningful with an `https://` template).
 
 use super::Machine;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use k8s_openapi::api::core::v1::Node;
 use kube::{Api, Client};
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,11 @@ pub struct ExecResult {
 /// How long Veyron waits on a node for a checkpoint save or restore, which writes or reads all
 /// guest memory. The calls run in their own task, not inside the HTTP request.
 pub const CHECKPOINT_CALL_LIMIT: Duration = Duration::from_secs(35 * 60);
+
+/// What the CLI tells someone whose shell has no relay token. Keep the leading words: the API
+/// classifies this error by the phrase "relay is not configured".
+pub const RELAY_NOT_CONFIGURED: &str = "kairon-node relay is not configured: logs, snapshots and backups go through it. \
+Export the token first: export KAIRON_NODE_CONSOLE_TOKEN=$(kubectl -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d)";
 
 pub fn relay_token() -> Option<String> {
     std::env::var("KAIRON_NODE_CONSOLE_TOKEN")
@@ -147,9 +152,7 @@ pub struct RelayTarget {
 
 impl RelayTarget {
     pub async fn for_machine(client: &Client, m: &Machine) -> Result<Self> {
-        let token = relay_token().ok_or_else(|| {
-            anyhow!("kairon-node relay is not configured: set KAIRON_NODE_CONSOLE_TOKEN from the kairon-console-token Secret")
-        })?;
+        let token = relay_token().ok_or_else(|| anyhow!(RELAY_NOT_CONFIGURED))?;
         let runtime_id = m
             .runtime_id()
             .ok_or_else(|| {
@@ -188,9 +191,7 @@ impl RelayTarget {
     /// Target for node-level relay routes that aren't about one runtime
     /// (e.g. backup downloads).
     pub async fn for_node(client: &Client, node: &str) -> Result<Self> {
-        let token = relay_token().ok_or_else(|| {
-            anyhow!("kairon-node relay is not configured: set KAIRON_NODE_CONSOLE_TOKEN from the kairon-console-token Secret")
-        })?;
+        let token = relay_token().ok_or_else(|| anyhow!(RELAY_NOT_CONFIGURED))?;
         let template = relay_template();
         warn_if_fixed_template(&template);
         let node_ip = if template.contains("{node_ip}") {
@@ -728,11 +729,9 @@ mod tests {
             super::parse_checkpoints(r#"[{"tag":"c"}]"#).unwrap().len(),
             1
         );
-        assert!(
-            super::parse_checkpoints(r#"{"snapshots":null}"#)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(super::parse_checkpoints(r#"{"snapshots":null}"#)
+            .unwrap()
+            .is_empty());
         assert!(super::parse_checkpoints("nope").is_err());
     }
 

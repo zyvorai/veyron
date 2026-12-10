@@ -1,12 +1,12 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-use crate::config::{InterfaceConfig, NetworkType, VMConfig, VMConfigBuilder, validate_vm_config};
+use crate::config::{validate_vm_config, InterfaceConfig, NetworkType, VMConfig, VMConfigBuilder};
 use crate::kube::types::VirtualMachine;
-use crate::output::{OutputFormat, format_output};
+use crate::output::{format_output, OutputFormat};
 use crate::templates::TEMPLATES;
 use crate::tui::colors::cli as color;
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 
 /// Convert a KubeVirt `VirtualMachine` into a [`VMConfig`].
 ///
@@ -696,7 +696,9 @@ pub async fn handle_list(all_namespaces: bool, output: String, namespace: &str) 
                     .as_ref()
                     .and_then(|s| s.printable_status.as_deref())
                     .unwrap_or("Unknown");
-                let running = if vm.spec.running.unwrap_or(false) {
+                // "Running" is what the VM is doing now (status.ready), not what was requested:
+                // a VM whose start failed must not show "Yes" next to "Error".
+                let running = if vm.status.as_ref().and_then(|s| s.ready).unwrap_or(false) {
                     color::success("Yes")
                 } else {
                     color::muted("No")
@@ -764,8 +766,8 @@ pub async fn handle_start(name: String, namespace: &str) -> Result<()> {
     client.start_vm(namespace, &name).await?;
     sp.set_message(format!("Waiting for VM '{}' to become running...", name));
 
-    // Poll until actually running (up to 30s)
-    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(30);
+    // Poll until actually running (up to 2 minutes)
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(120);
     loop {
         tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
         match client.is_running(namespace, &name).await {
@@ -782,8 +784,8 @@ pub async fn handle_start(name: String, namespace: &str) -> Result<()> {
                 println!(
                     "{}",
                     color::warning(&format!(
-                        "VM '{}' start initiated but not yet running (may take longer)",
-                        name
+                        "VM '{}' was asked to start and is still coming up; check with `veyron status {}`",
+                        name, name
                     ))
                 );
                 return Ok(());
@@ -794,8 +796,8 @@ pub async fn handle_start(name: String, namespace: &str) -> Result<()> {
                 println!(
                     "{}",
                     color::warning(&format!(
-                        "VM '{}' start initiated (could not confirm status)",
-                        name
+                        "VM '{}' was asked to start but its state could not be read; check with `veyron status {}`",
+                        name, name
                     ))
                 );
                 return Ok(());
@@ -814,8 +816,8 @@ pub async fn handle_stop(name: String, namespace: &str) -> Result<()> {
     client.stop_vm(namespace, &name).await?;
     sp.set_message(format!("Waiting for VM '{}' to stop...", name));
 
-    // Poll until actually stopped (up to 30s)
-    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(30);
+    // Poll until actually stopped (up to 2 minutes; a guest may take that long to shut down)
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(120);
     loop {
         tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
         match client.is_running(namespace, &name).await {
@@ -832,8 +834,8 @@ pub async fn handle_stop(name: String, namespace: &str) -> Result<()> {
                 println!(
                     "{}",
                     color::warning(&format!(
-                        "VM '{}' stop initiated but not yet stopped (may take longer)",
-                        name
+                        "VM '{}' was asked to stop and is still shutting down; check with `veyron status {}`",
+                        name, name
                     ))
                 );
                 return Ok(());
@@ -844,8 +846,8 @@ pub async fn handle_stop(name: String, namespace: &str) -> Result<()> {
                 println!(
                     "{}",
                     color::warning(&format!(
-                        "VM '{}' stop initiated (could not confirm status)",
-                        name
+                        "VM '{}' was asked to stop but its state could not be read; check with `veyron status {}`",
+                        name, name
                     ))
                 );
                 return Ok(());
@@ -859,9 +861,28 @@ pub async fn handle_restart(name: String, namespace: &str) -> Result<()> {
     use crate::kube;
     use crate::output::spinner::spinner;
 
-    let sp = spinner(&format!("Restarting VM '{}'...", name));
+    let sp = spinner(&format!(
+        "Restarting VM '{}' (waits for the guest to shut down, up to 5 minutes; keep this running)...",
+        name
+    ));
     let client = kube::KubeClient::new().await?;
-    client.restart_vm(namespace, &name).await?;
+    // The power-off/on sequence runs inside this process. If it is interrupted the machine can be
+    // left off, so say so and how to recover rather than exiting silently.
+    let outcome = tokio::select! {
+        r = client.restart_vm(namespace, &name) => r,
+        _ = tokio::signal::ctrl_c() => {
+            sp.finish_and_clear();
+            println!(
+                "{}",
+                color::warning(&format!(
+                    "Interrupted: VM '{name}' may be powered off. The Veyron API finishes an interrupted \
+                     restart within a few minutes; if it stays off, run `veyron start {name}`."
+                ))
+            );
+            return Ok(());
+        }
+    };
+    outcome?;
     sp.finish_and_clear();
     println!(
         "{}",
@@ -870,13 +891,28 @@ pub async fn handle_restart(name: String, namespace: &str) -> Result<()> {
     Ok(())
 }
 
+/// A pause/unpause refused because of the machine's power state: say what to run instead.
+fn with_power_hint(err: anyhow::Error, name: &str, needs: &str) -> anyhow::Error {
+    let msg = err.to_string();
+    if !msg.contains("(conflict)") {
+        return err;
+    }
+    match needs {
+        "start" => anyhow!("{msg}. Start it first: `veyron start {name}`"),
+        _ => anyhow!("{msg}. Nothing to unpause; check with `veyron status {name}`"),
+    }
+}
+
 pub async fn handle_pause(name: String, namespace: &str) -> Result<()> {
     use crate::kube;
     use crate::output::spinner::spinner;
 
     let sp = spinner(&format!("Pausing VM '{}'...", name));
     let client = kube::KubeClient::new().await?;
-    client.pause_vm(namespace, &name).await?;
+    client
+        .pause_vm(namespace, &name)
+        .await
+        .map_err(|e| with_power_hint(e, &name, "start"))?;
     sp.finish_and_clear();
     println!("{}", color::success(&format!("VM '{}' paused", name)));
     Ok(())
@@ -888,7 +924,10 @@ pub async fn handle_unpause(name: String, namespace: &str) -> Result<()> {
 
     let sp = spinner(&format!("Unpausing VM '{}'...", name));
     let client = kube::KubeClient::new().await?;
-    client.unpause_vm(namespace, &name).await?;
+    client
+        .unpause_vm(namespace, &name)
+        .await
+        .map_err(|e| with_power_hint(e, &name, "pause"))?;
     sp.finish_and_clear();
     println!("{}", color::success(&format!("VM '{}' unpaused", name)));
     Ok(())
@@ -1057,9 +1096,26 @@ pub async fn handle_ssh(name: String, user: String, namespace: &str) -> Result<(
                     Err(e) => Err(anyhow::anyhow!("Failed to launch ssh: {}", e)),
                 }
             }
-            None => Err(anyhow::anyhow!(
-                "No IP found for VM '{name}'. Ensure the Machine is running and has a guest IP."
-            )),
+            None => {
+                let phase = client
+                    .get_vm(namespace, &name)
+                    .await
+                    .ok()
+                    .and_then(|vm| vm.status.and_then(|s| s.printable_status))
+                    .unwrap_or_else(|| "unknown".to_string());
+                if phase == "Running" {
+                    Err(anyhow::anyhow!(
+                        "VM '{name}' is Running but has no address this machine can reach \
+                         (its network is user-mode NAT). Open it from the console's Terminal, \
+                         or publish port 22 with `kaironctl expose {name}`."
+                    ))
+                } else {
+                    Err(anyhow::anyhow!(
+                        "VM '{name}' is {phase}, so it has no guest IP yet. \
+                         Start it with `veyron start {name}` and retry once it is Running."
+                    ))
+                }
+            }
         },
         Err(e) => Err(anyhow::anyhow!(
             "Failed to connect to Kubernetes cluster: {}",
@@ -1427,6 +1483,21 @@ pub async fn handle_resources(
     Ok(())
 }
 
+/// The boot disk of a Machine as a `VMConfig` disk: the inverse of `converter::apply_disks`, so
+/// an exported file validates and recreates the same VM. `None` for images with no OCI source.
+fn root_disk_of(m: &crate::kairon::Machine) -> Option<crate::config::DiskConfig> {
+    let image = m.spec.image.source.as_ref()?.oci.clone()?;
+    let mut disk = VMConfigBuilder::new("x")
+        .add_container_disk("root", image, 1)
+        .build()
+        .disks
+        .pop()?;
+    if let Some(size) = m.spec.image.disk_size.clone() {
+        disk.size = size;
+    }
+    Some(disk)
+}
+
 pub async fn handle_export(
     name: String,
     output: Option<String>,
@@ -1452,7 +1523,21 @@ pub async fn handle_export(
     } else {
         // Convert the Machine projection to VMConfig format
         let vm = client.get_vm(namespace, &name).await?;
-        let config = vm_to_config(&vm, namespace);
+        let mut config = vm_to_config(&vm, namespace);
+        if config.interfaces.is_empty() {
+            // Every Machine has the primary pod-network NIC; the converter treats it as implicit.
+            config.interfaces = VMConfigBuilder::new("x")
+                .add_pod_network("default")
+                .build()
+                .interfaces;
+        }
+        if config.disks.is_empty() {
+            let api: ::kube::Api<crate::kairon::Machine> =
+                ::kube::Api::namespaced(client.client(), namespace);
+            if let Some(disk) = root_disk_of(&api.get(&name).await?) {
+                config.disks.push(disk);
+            }
+        }
         output::to_yaml(&config)?
     };
 
@@ -2705,6 +2790,50 @@ pub async fn handle_list_json(namespace: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn export_carries_the_boot_disk_so_it_validates() {
+        let m: crate::kairon::Machine = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "web", "namespace": "default"},
+            "spec": {"image": {"source": {"oci": "quay.io/containerdisks/ubuntu:24.04"}, "diskSize": "10Gi"},
+                     "resources": {"cpu": "1", "memory": "1Gi"}}
+        })).unwrap();
+        let disk = root_disk_of(&m).expect("an OCI image gives a boot disk");
+        assert_eq!(disk.size, "10Gi");
+        let mut cfg = VMConfigBuilder::new("web")
+            .namespace("default")
+            .cpu(1, 1, 1)
+            .memory("1Gi")
+            .build();
+        cfg.disks.push(disk);
+        cfg.interfaces = VMConfigBuilder::new("x")
+            .add_pod_network("default")
+            .build()
+            .interfaces;
+        validate_vm_config(&cfg).expect("an exported VM must pass `veyron validate`");
+    }
+
+    #[test]
+    fn export_has_no_boot_disk_for_a_machine_without_an_image_source() {
+        let m: crate::kairon::Machine = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "web"}, "spec": {"image": {}, "resources": {"cpu": "1", "memory": "1Gi"}}
+        })).unwrap();
+        assert!(root_disk_of(&m).is_none());
+    }
+
+    #[test]
+    fn pause_on_a_stopped_vm_says_how_to_start_it() {
+        let e = with_power_hint(
+            anyhow!("Machine 'a' is not running (powerState Halted) (conflict)"),
+            "a",
+            "start",
+        );
+        assert!(e.to_string().contains("veyron start a"), "{e}");
+        let other = with_power_hint(anyhow!("boom"), "a", "start");
+        assert_eq!(other.to_string(), "boom");
+    }
+
     use super::*;
     use crate::config::{DiskSource, NetworkType};
     use crate::kube::types::*;
