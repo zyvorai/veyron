@@ -541,7 +541,7 @@ async fn finish(
 }
 
 /// Logs how an operation ended and adds it to the audit log, with the reason.
-async fn report(
+pub(crate) async fn report(
     c: &KubeClient,
     ns: &str,
     name: &str,

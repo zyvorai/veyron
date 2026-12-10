@@ -75,6 +75,7 @@ import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupActionBlock, backupChoices } from './backups.js';
 import { BackupSchedules } from './BackupSchedules.jsx';
+import { PowerSchedules } from './PowerSchedules.jsx';
 import { diagnose } from './remedies.js';
 import { runRemedy } from './remedyRun.js';
 import { AtlasSnapshotsPanel, ImportsPanel, InstanceTypesPanel, NotificationTest } from './ApiOnlyPanels.jsx';
@@ -1404,6 +1405,9 @@ export default function App() {
               )}
               {page === 'backups' && (
                 <BackupSchedules role={role} machines={(data.vms?.rows || []).map((v) => `${v.ns}/${v.name}`)} onToast={showToast} />
+              )}
+              {page === 'schedules' && (
+                <PowerSchedules role={role} machines={(data.vms?.rows || []).map((v) => `${v.ns}/${v.name}`)} onToast={showToast} />
               )}
               {page === 'schedules' && (
                 <div className="page-snap-banner">
