@@ -161,8 +161,12 @@ impl VMHealthReport {
             });
         }
 
-        // Disk check
+        // Disk check. A boot disk cloned from an image has no size of its own ("0"/empty):
+        // that is unknown, not a 0 GB disk, so it is not scored.
         let disk_gb = parse_disk_size(disk);
+        if disk_gb <= 0.0 {
+            return checks;
+        }
         if disk_gb < 10.0 {
             checks.push(HealthCheck {
                 name: "Disk Space".to_string(),
@@ -288,6 +292,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_unknown_boot_disk_size_is_not_scored_as_zero_gb() {
+        let checks = VMHealthReport::check_resources(2, "4Gi", "0");
+        assert!(checks.iter().all(|c| c.name != "Disk Space"), "{checks:?}");
+        let mut report = VMHealthReport::new("vm".to_string());
+        for c in checks {
+            report.add_check(c);
+        }
+        assert_eq!(report.overall_status, HealthStatus::Healthy);
+    }
+
+    #[test]
     fn test_health_report() {
         let mut report = VMHealthReport::new("test-vm".to_string());
 
@@ -306,11 +321,9 @@ mod tests {
     fn test_resource_checks() {
         let checks = VMHealthReport::check_resources(2, "4Gi", "20Gi");
         assert_eq!(checks.len(), 3);
-        assert!(
-            checks
-                .iter()
-                .all(|c| c.status == HealthStatus::Healthy || c.status == HealthStatus::Warning)
-        );
+        assert!(checks
+            .iter()
+            .all(|c| c.status == HealthStatus::Healthy || c.status == HealthStatus::Warning));
     }
 
     #[test]
