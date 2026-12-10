@@ -969,21 +969,99 @@ pub fn handle_webhook_delete(webhook: String, yes: bool) -> Result<()> {
     Ok(())
 }
 
-/// Veyron keeps no event store for the CLI, so there is nothing to list.
-const NO_CLI_EVENTS: &str = "the CLI has no event source; use `kubectl get events -n <namespace>` \
-                             or the console's Events page";
-
-pub fn handle_event_list(
-    _namespace: String,
-    _vm_filter: Option<String>,
-    _limit: usize,
-    _output: String,
-) -> Result<()> {
-    anyhow::bail!(NO_CLI_EVENTS)
+/// One Kubernetes Event as `event-list` / `event-recent` show it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct EventRow {
+    pub time: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub reason: String,
+    pub object: String,
+    pub message: String,
 }
 
-pub fn handle_event_recent(_namespace: String, _limit: usize, _output: String) -> Result<()> {
-    anyhow::bail!(NO_CLI_EVENTS)
+/// Newest-first rows for `events`, optionally only those about the VM named `vm`, cut to `limit`.
+/// Machine events are core/v1 Events whose involvedObject is the Machine, so the name is the filter.
+pub fn event_rows(
+    events: Vec<k8s_openapi::api::core::v1::Event>,
+    vm: Option<&str>,
+    limit: usize,
+) -> Vec<EventRow> {
+    let mut rows: Vec<(chrono::DateTime<chrono::Utc>, EventRow)> = events
+        .into_iter()
+        .filter(|e| vm.is_none_or(|v| e.involved_object.name.as_deref() == Some(v)))
+        .map(|e| {
+            let at = e
+                .last_timestamp
+                .as_ref()
+                .map(|t| t.0)
+                .or_else(|| e.event_time.as_ref().map(|t| t.0))
+                .or_else(|| e.first_timestamp.as_ref().map(|t| t.0))
+                .unwrap_or_default();
+            let object = format!(
+                "{}/{}",
+                e.involved_object.kind.as_deref().unwrap_or("?"),
+                e.involved_object.name.as_deref().unwrap_or("?")
+            );
+            (
+                at,
+                EventRow {
+                    time: at.format("%Y-%m-%d %H:%M:%S").to_string(),
+                    kind: e.type_.unwrap_or_default(),
+                    reason: e.reason.unwrap_or_default(),
+                    object,
+                    message: e.message.unwrap_or_default().replace('\n', " "),
+                },
+            )
+        })
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+    rows.into_iter().take(limit).map(|(_, r)| r).collect()
+}
+
+async fn print_events(
+    namespace: String,
+    vm: Option<String>,
+    limit: usize,
+    output: String,
+) -> Result<()> {
+    let client = crate::kube::KubeClient::new().await?;
+    let rows = event_rows(
+        client.list_events_for_scope(&namespace).await,
+        vm.as_deref(),
+        limit,
+    );
+    match output.as_str() {
+        "json" => println!("{}", crate::output::to_json(&rows)?),
+        "yaml" => print!("{}", crate::output::to_yaml(&rows)?),
+        _ if rows.is_empty() => println!(
+            "No events in namespace '{namespace}'. Events are kept for about an hour; \
+             use `-n <namespace>` for another namespace."
+        ),
+        _ => {
+            let mut table = crate::output::table::CliTable::new(vec![
+                "TIME", "TYPE", "REASON", "OBJECT", "MESSAGE",
+            ]);
+            for r in rows {
+                table.add_row(vec![r.time, r.kind, r.reason, r.object, r.message]);
+            }
+            table.print();
+        }
+    }
+    Ok(())
+}
+
+pub async fn handle_event_list(
+    namespace: String,
+    vm_filter: Option<String>,
+    limit: usize,
+    output: String,
+) -> Result<()> {
+    print_events(namespace, vm_filter, limit, output).await
+}
+
+pub async fn handle_event_recent(namespace: String, limit: usize, output: String) -> Result<()> {
+    print_events(namespace, None, limit, output).await
 }
 
 pub async fn handle_tui(
@@ -1506,5 +1584,60 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    fn ev(name: &str, reason: &str, at: &str, msg: &str) -> k8s_openapi::api::core::v1::Event {
+        serde_json::from_value(serde_json::json!({
+            "metadata": {"name": format!("{name}.{reason}")},
+            "involvedObject": {"kind": "Machine", "name": name},
+            "reason": reason, "message": msg, "type": "Normal", "lastTimestamp": at
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn events_are_newest_first_and_cut_to_the_limit() {
+        let rows = event_rows(
+            vec![
+                ev("a", "Old", "2026-12-10T10:00:00Z", "first"),
+                ev("a", "New", "2026-12-10T12:00:00Z", "third"),
+                ev("a", "Mid", "2026-12-10T11:00:00Z", "second"),
+            ],
+            None,
+            2,
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].reason, "New");
+        assert_eq!(rows[1].reason, "Mid");
+        assert_eq!(rows[0].object, "Machine/a");
+    }
+
+    #[test]
+    fn the_vm_filter_keeps_only_that_machines_events() {
+        let rows = event_rows(
+            vec![
+                ev("a", "X", "2026-12-10T10:00:00Z", "m"),
+                ev("b", "Y", "2026-12-10T11:00:00Z", "m"),
+            ],
+            Some("b"),
+            10,
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].reason, "Y");
+    }
+
+    #[test]
+    fn a_multiline_message_stays_on_one_table_row() {
+        let rows = event_rows(
+            vec![ev("a", "X", "2026-12-10T10:00:00Z", "one\ntwo")],
+            None,
+            5,
+        );
+        assert_eq!(rows[0].message, "one two");
     }
 }
