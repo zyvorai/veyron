@@ -257,6 +257,35 @@ pub fn scopes_allow_path(scopes: &[String], path: &str) -> bool {
     path_namespace(path).is_some_and(|ns| scopes.iter().any(|s| s == ns))
 }
 
+/// The one namespace a scoped key may list VMs of: `GET /api/v1/vms?namespace={ns}` where `{ns}`
+/// is among the key's scopes. Anything else (no namespace, two of them, `ns=`, `all`, `*`, an
+/// unscoped namespace, any other route) is `None` and stays denied. The caller must then replace
+/// the query with exactly `namespace={ns}`, so the handler cannot read a different namespace.
+pub fn scoped_vm_list_namespace<'a>(
+    scopes: &[String],
+    path: &str,
+    query: Option<&'a str>,
+) -> Option<&'a str> {
+    let rest = path
+        .strip_prefix("/api/v1/veyron/")
+        .or_else(|| path.strip_prefix("/api/v1/"))?;
+    if rest != "vms" {
+        return None;
+    }
+    let mut found = None;
+    for pair in query?.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        match k {
+            "namespace" if found.is_none() => found = Some(v),
+            // A second `namespace`, or the legacy `ns` alias, could be read instead.
+            "namespace" | "ns" => return None,
+            _ => {}
+        }
+    }
+    let ns = found.filter(|n| valid_scope(n) && *n != "*" && *n != "all")?;
+    scopes.iter().any(|s| s == ns).then_some(ns)
+}
+
 /// Constant-time equality for equal-length and unequal-length inputs alike (length is public).
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -778,6 +807,45 @@ mod tests {
         assert!(!scopes_allow_path(&s, "/api/v1/auth/api-keys"));
         assert!(!scopes_allow_path(&s, "/api/v1/vms/*/web"));
         assert!(!scopes_allow_path(&s, "/vms/team-a/web"));
+    }
+
+    #[test]
+    fn a_scoped_key_may_list_only_its_own_namespace() {
+        let s = vec!["team-a".to_string(), "team-c".to_string()];
+        let f = |path, q| scoped_vm_list_namespace(&s, path, q);
+        assert_eq!(f("/api/v1/vms", Some("namespace=team-a")), Some("team-a"));
+        assert_eq!(
+            f("/api/v1/veyron/vms", Some("namespace=team-c")),
+            Some("team-c")
+        );
+        assert_eq!(
+            f("/api/v1/vms", Some("x=1&namespace=team-a")),
+            Some("team-a")
+        );
+        // Not in scope, or not a namespace at all.
+        assert_eq!(f("/api/v1/vms", Some("namespace=team-b")), None);
+        assert_eq!(f("/api/v1/vms", Some("namespace=all")), None);
+        assert_eq!(f("/api/v1/vms", Some("namespace=*")), None);
+        assert_eq!(f("/api/v1/vms", Some("namespace=")), None);
+        assert_eq!(f("/api/v1/vms", Some("namespace=team-a%2Cteam-b")), None);
+        assert_eq!(f("/api/v1/vms", None), None);
+        assert_eq!(f("/api/v1/vms", Some("")), None);
+        // Another namespace could win in the handler: refuse the request outright.
+        assert_eq!(
+            f("/api/v1/vms", Some("namespace=team-a&namespace=team-b")),
+            None
+        );
+        assert_eq!(f("/api/v1/vms", Some("namespace=team-a&ns=team-b")), None);
+        assert_eq!(f("/api/v1/vms", Some("ns=team-a")), None);
+        // Only the VM list route.
+        assert_eq!(f("/api/v1/snapshots", Some("namespace=team-a")), None);
+        assert_eq!(f("/api/v1/vms/team-a/web", Some("namespace=team-a")), None);
+        assert_eq!(f("/api/v1/vmsx", Some("namespace=team-a")), None);
+        // Unrestricted keys never reach this check.
+        assert_eq!(
+            scoped_vm_list_namespace(&[], "/api/v1/vms", Some("namespace=team-a")),
+            None
+        );
     }
 
     #[tokio::test]
