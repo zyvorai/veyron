@@ -983,7 +983,20 @@ pub mod web {
         match provided_key {
             Some(_) if store_auth.is_some() => match store_auth.flatten() {
                 Some((role, subject, scopes)) => {
-                    if !crate::api::key_store::scopes_allow_path(&scopes, path) {
+                    // A scoped key may list the VMs of one of its own namespaces. The query
+                    // is rewritten to just that namespace, so nothing else can be read.
+                    let list_ns = (method == axum::http::Method::GET)
+                        .then(|| {
+                            crate::api::key_store::scoped_vm_list_namespace(
+                                &scopes,
+                                path,
+                                request.uri().query(),
+                            )
+                            .map(|ns| format!("{path}?namespace={ns}"))
+                        })
+                        .flatten();
+                    if list_ns.is_none() && !crate::api::key_store::scopes_allow_path(&scopes, path)
+                    {
                         let (status, json) = err_json(
                             403,
                             "FORBIDDEN",
@@ -994,6 +1007,22 @@ pub mod web {
                     match authorize_request(role, subject, &method, path) {
                         Ok(ctx) => {
                             let mut request = request;
+                            if let Some(rewritten) = list_ns {
+                                let mut parts = request.uri().clone().into_parts();
+                                parts.path_and_query = rewritten.parse().ok();
+                                match axum::http::Uri::from_parts(parts) {
+                                    Ok(uri) => *request.uri_mut() = uri,
+                                    // Never let the handler see the original query.
+                                    Err(_) => {
+                                        let (status, json) = err_json(
+                                            403,
+                                            "FORBIDDEN",
+                                            "API key is not scoped to this namespace or route",
+                                        );
+                                        return (status, json).into_response();
+                                    }
+                                }
+                            }
                             request.extensions_mut().insert(ctx);
                             next.run(request).await.into_response()
                         }
