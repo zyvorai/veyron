@@ -1019,6 +1019,19 @@ pub fn event_rows(
     rows.into_iter().take(limit).map(|(_, r)| r).collect()
 }
 
+/// What `event-list` prints when nothing matched. The CLI has no `-n` flag; the namespace comes
+/// from `VEYRON_NAMESPACE` (`all` for every namespace).
+fn no_events_message(namespace: &str, vm: Option<&str>) -> String {
+    let what = match vm {
+        Some(v) => format!("No events for VM '{v}' in namespace '{namespace}'"),
+        None => format!("No events in namespace '{namespace}'"),
+    };
+    format!(
+        "{what}. Events are kept for about an hour; set VEYRON_NAMESPACE=<namespace> (or `all`) \
+         to look elsewhere."
+    )
+}
+
 async fn print_events(
     namespace: String,
     vm: Option<String>,
@@ -1034,10 +1047,7 @@ async fn print_events(
     match output.as_str() {
         "json" => println!("{}", crate::output::to_json(&rows)?),
         "yaml" => print!("{}", crate::output::to_yaml(&rows)?),
-        _ if rows.is_empty() => println!(
-            "No events in namespace '{namespace}'. Events are kept for about an hour; \
-             use `-n <namespace>` for another namespace."
-        ),
+        _ if rows.is_empty() => println!("{}", no_events_message(&namespace, vm.as_deref())),
         _ => {
             let mut table = crate::output::table::CliTable::new(vec![
                 "TIME", "TYPE", "REASON", "OBJECT", "MESSAGE",
@@ -1629,6 +1639,14 @@ mod event_tests {
         );
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].reason, "Y");
+    }
+
+    #[test]
+    fn the_empty_message_names_the_vm_and_the_real_way_to_change_namespace() {
+        let m = no_events_message("default", Some("web-1"));
+        assert!(m.contains("VM 'web-1'") && m.contains("'default'"), "{m}");
+        assert!(m.contains("VEYRON_NAMESPACE") && !m.contains("-n <"), "{m}");
+        assert!(no_events_message("default", None).starts_with("No events in namespace 'default'"));
     }
 
     #[test]
