@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 use crate::tui::colors::cli as color;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 pub fn handle_profiles(details: bool) -> Result<()> {
     use crate::profiles::PROFILES;
@@ -100,7 +100,7 @@ pub fn handle_profile_create(
     recommended_os: Option<String>,
     from_file: Option<String>,
 ) -> Result<()> {
-    use crate::profiles::{Profile, PROFILES};
+    use crate::profiles::{PROFILES, Profile};
     use anyhow::Context;
 
     let profile = if let Some(file_path) = from_file {
@@ -496,7 +496,7 @@ pub fn handle_blueprint_create(
     from_file: String,
     description: Option<String>,
 ) -> Result<()> {
-    use crate::blueprints::{Blueprint, BLUEPRINTS};
+    use crate::blueprints::{BLUEPRINTS, Blueprint};
     use anyhow::Context;
 
     // Load blueprint from file
@@ -617,7 +617,7 @@ pub fn handle_blueprint_delete(name: String, yes: bool) -> Result<()> {
 }
 
 pub fn handle_blueprint_validate(file: String, detailed: bool) -> Result<()> {
-    use crate::blueprints::{validator, Blueprint};
+    use crate::blueprints::{Blueprint, validator};
     use anyhow::Context;
 
     // Load blueprint from file
@@ -777,7 +777,9 @@ pub async fn handle_health(target: String, detailed: bool, namespace: String) ->
     println!("Health Score:   {}/100", report.score);
     println!(
         "{}",
-        color::muted("(sizing only: CPU, memory and disk allocated; for the running state use `veyron status`)")
+        color::muted(
+            "(sizing only: CPU, memory and disk allocated; for the running state use `veyron status`)"
+        )
     );
     println!();
 
