@@ -16,7 +16,7 @@
 //!   (only meaningful with an `https://` template).
 
 use super::Machine;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use k8s_openapi::api::core::v1::Node;
 use kube::{Api, Client};
 use serde::{Deserialize, Serialize};
@@ -729,9 +729,11 @@ mod tests {
             super::parse_checkpoints(r#"[{"tag":"c"}]"#).unwrap().len(),
             1
         );
-        assert!(super::parse_checkpoints(r#"{"snapshots":null}"#)
-            .unwrap()
-            .is_empty());
+        assert!(
+            super::parse_checkpoints(r#"{"snapshots":null}"#)
+                .unwrap()
+                .is_empty()
+        );
         assert!(super::parse_checkpoints("nope").is_err());
     }
 

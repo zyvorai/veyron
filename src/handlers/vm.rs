@@ -1,12 +1,12 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-use crate::config::{validate_vm_config, InterfaceConfig, NetworkType, VMConfig, VMConfigBuilder};
+use crate::config::{InterfaceConfig, NetworkType, VMConfig, VMConfigBuilder, validate_vm_config};
 use crate::kube::types::VirtualMachine;
-use crate::output::{format_output, OutputFormat};
+use crate::output::{OutputFormat, format_output};
 use crate::templates::TEMPLATES;
 use crate::tui::colors::cli as color;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 /// Convert a KubeVirt `VirtualMachine` into a [`VMConfig`].
 ///
