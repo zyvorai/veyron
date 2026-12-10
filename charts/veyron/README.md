@@ -3,7 +3,7 @@
 > **Image caveat.** The `ghcr.io/zyvorai/veyron` package is not public:
 > create a docker-registry Secret and pass it with `--set 'imagePullSecrets[0].name=<secret>'`, or use your own registry
 > (`--set image.repository=...`); see [docs/deploy.md](../../docs/deploy.md#container-image). `image.tag` defaults to
-> `latest`, which moves with each release; pin it (`--set image.tag=0.6.1`, the chart's version) for reproducible installs.
+> `latest`, which moves with each release; pin it (`--set image.tag=0.7.0`, the chart's version) for reproducible installs.
 > There is no default password: a first install generates a random console password and API key unless you set
 > `auth.adminPassword` / `auth.apiKey`. Read the password of the `admin` user with
 > `kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.admin-password}' | base64 -d; echo`.
@@ -13,7 +13,7 @@ Installs the Veyron API and console (HTTPS, `/console`, `/api/v1` and the `/api/
 ```bash
 helm install veyron ./charts/veyron \
   -n veyron-system --create-namespace \
-  --set image.repository=registry.example.com/veyron --set image.tag=0.6.1 \
+  --set image.repository=registry.example.com/veyron --set image.tag=0.7.0 \
   --set auth.apiKey='your-key-here' --set auth.adminPassword='your-console-password'
 ```
 
