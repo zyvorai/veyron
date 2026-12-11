@@ -1656,7 +1656,10 @@ pub mod web {
         if let Some(tls) = tls_config {
             log::info!("Starting HTTPS server on {}", addr);
 
-            // Install the ring crypto provider (already used by kube-client)
+            // Install the ring crypto provider (already used by kube-client).
+            // rustls 0.23.4x deprecates it for lacking post-quantum key exchange; moving to the
+            // aws-lc-rs backend changes the crypto stack and the build needs, so it is its own change.
+            #[allow(deprecated)]
             let _ = rustls::crypto::ring::default_provider().install_default();
 
             let rustls_config =
