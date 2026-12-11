@@ -166,6 +166,7 @@ pub async fn get_client() -> Result<Client> {
         };
         anyhow::anyhow!("Failed to connect to Kubernetes: {}\n  Hint: {}", e, hint)
     })?;
+    crate::install_crypto_provider();
     Ok(Client::try_from(config)?)
 }
 
@@ -198,7 +199,10 @@ impl KubeClient {
     /// Settings Veyron keeps about itself (such as the active context) live there.
     pub async fn home() -> Result<Self> {
         Ok(Self {
-            client: Client::try_from(resolve_home_config().await?)?,
+            client: {
+                crate::install_crypto_provider();
+                Client::try_from(resolve_home_config().await?)?
+            },
         })
     }
 
@@ -212,7 +216,10 @@ impl KubeClient {
     pub async fn for_context(context: &str) -> Result<Self> {
         let config = resolve_config_for_context(context).await?;
         Ok(Self {
-            client: Client::try_from(config)?,
+            client: {
+                crate::install_crypto_provider();
+                Client::try_from(config)?
+            },
         })
     }
 
@@ -222,6 +229,7 @@ impl KubeClient {
         let config =
             Config::from_custom_kubeconfig(kubeconfig, &kube::config::KubeConfigOptions::default())
                 .await?;
+        crate::install_crypto_provider();
         let client = Client::try_from(config)?;
         Ok(Self { client })
     }

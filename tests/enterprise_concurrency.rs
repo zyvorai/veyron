@@ -102,6 +102,7 @@ async fn concurrent_creates_cannot_exceed_one_vm_quota() {
         .into_future(),
     );
     let cfg = kube::Config::new(url.parse().unwrap());
+    veyron::install_crypto_provider();
     let client = KubeClient::from_client(kube::Client::try_from(cfg).unwrap());
     let a = VMConfigBuilder::new("a")
         .namespace("tenant-test")

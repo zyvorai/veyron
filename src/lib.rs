@@ -126,6 +126,17 @@ use cli::{Cli, Commands};
 use config::AppConfig;
 
 /// Main entry point for the library
+/// Select the process-wide rustls crypto provider (aws-lc-rs). Both aws-lc-rs and ring are
+/// compiled in (kube-client and jsonwebtoken bring ring), so rustls cannot pick one by
+/// itself and any `ClientConfig::builder()` panics until a default is installed. Safe to call
+/// any number of times; a default installed earlier wins.
+pub fn install_crypto_provider() {
+    #[cfg(feature = "web")]
+    {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    }
+}
+
 pub async fn run(mut cli: Cli) -> Result<()> {
     // No-op unless built with --features trial (the standalone client tarball's
     // evaluation build) — see src/trial.rs. Runs before anything else so an expired
