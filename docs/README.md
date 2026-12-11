@@ -10,6 +10,7 @@ Kubernetes API.
 |---|---|
 | Install on one bare server with one command | [install.md](install.md) |
 | Install and create a first VM | [getting-started.md](getting-started.md) |
+| Learn the `veyron` command line: start, test, manage, troubleshoot | [tutorials/cli-first-hour.md](tutorials/cli-first-hour.md) |
 | Day-to-day operations | [operations.md](operations.md) |
 | When something fails | [troubleshooting.md](troubleshooting.md) |
 | Reference | [reference.md](reference.md) |
