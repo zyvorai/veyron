@@ -64,6 +64,7 @@ pub(super) fn ws_connector(
     roots: Option<&[Vec<u8>]>,
     insecure: bool,
 ) -> Option<tokio_tungstenite::Connector> {
+    crate::install_crypto_provider();
     if insecure {
         log::warn!(
             "VEYRON_KAIRON_NODE_TLS_INSECURE is set: the console proxy does not verify the kairon-node relay certificate"
@@ -89,6 +90,7 @@ pub(super) fn ws_connector(
 /// Supports client certificate auth (k3s/kubeadm) and falls back to no client auth.
 #[allow(dead_code)]
 pub(super) fn build_k8s_tls_config() -> rustls::ClientConfig {
+    crate::install_crypto_provider();
     // Try reading client cert/key from kubeconfig
     if let Ok(kubeconfig_path) = std::env::var("KUBECONFIG") {
         if let Ok(contents) = std::fs::read_to_string(&kubeconfig_path) {

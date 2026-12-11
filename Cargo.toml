@@ -72,7 +72,7 @@ dirs = "5.0"
 # Web dashboard dependencies
 axum = { version = "0.7", features = ["ws"], optional = true }
 axum-server = { version = "0.7", features = ["tls-rustls-no-provider"], optional = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"], optional = true }
 tower-http = { version = "0.6", features = ["cors", "timeout"], optional = true }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots", "rustls-tls-native-roots"], optional = true }
 futures-util = { version = "0.3", optional = true }
