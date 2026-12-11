@@ -292,6 +292,7 @@ impl MultiClusterManager {
             ..Default::default()
         };
         let config = kube::Config::from_custom_kubeconfig(kubeconfig, &opts).await?;
+        crate::install_crypto_provider();
         let client = kube::Client::try_from(config)?;
 
         // Count nodes and sum allocatable cpu/memory

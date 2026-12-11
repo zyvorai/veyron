@@ -340,6 +340,7 @@ pub mod web {
         #[cfg(test)]
         pub(crate) fn for_router_test() -> Self {
             let cfg = kube::Config::new("http://127.0.0.1:1".parse().expect("static uri"));
+            crate::install_crypto_provider();
             let client = kube::Client::try_from(cfg).expect("offline kube client");
             Self {
                 namespace: "default".into(),
@@ -1656,11 +1657,11 @@ pub mod web {
         if let Some(tls) = tls_config {
             log::info!("Starting HTTPS server on {}", addr);
 
-            // Install the ring crypto provider (already used by kube-client).
-            // rustls 0.23.4x deprecates it for lacking post-quantum key exchange; moving to the
-            // aws-lc-rs backend changes the crypto stack and the build needs, so it is its own change.
-            #[allow(deprecated)]
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            // Install the aws-lc-rs crypto provider as the process default. rustls deprecated the
+            // ring provider for lacking post-quantum key exchange. kube-client and reqwest still
+            // bring ring in for their own use; both providers are compiled in, and this makes
+            // the server's TLS use the aws-lc-rs one.
+            crate::install_crypto_provider();
 
             let rustls_config =
                 axum_server::tls_rustls::RustlsConfig::from_pem_file(&tls.cert_path, &tls.key_path)

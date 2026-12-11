@@ -6,6 +6,7 @@ use veyron::cli::Cli;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    veyron::install_crypto_provider();
     let cli = Cli::parse();
     veyron::run(cli).await
 }
