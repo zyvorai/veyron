@@ -83,7 +83,9 @@ fn is_openrouter_key(key: &str) -> bool {
     key.starts_with("sk-or-")
 }
 
-fn normalize_openai_base_url(url: &str) -> String {
+/// Returns `None` when the URL fails the SSRF screen. Callers must not substitute another
+/// endpoint: the API key would then be sent to a host the operator never chose.
+fn normalize_openai_base_url(url: &str) -> Option<String> {
     let trimmed = url.trim().trim_end_matches('/');
     // Block non-http(s) schemes and private/metadata hosts to prevent SSRF via env vars.
     let lower = trimmed.to_lowercase();
@@ -93,14 +95,16 @@ fn normalize_openai_base_url(url: &str) -> String {
         && !lower.contains("localhost")
         && !lower.starts_with("http://127.");
     if !safe {
-        log::warn!("LLM base URL blocked (unsafe scheme or host): {trimmed}");
-        return "https://api.openai.com/v1".to_string();
+        log::error!(
+            "LLM base URL blocked (unsafe scheme or host): {trimmed}; Veyron AI stays off until it is changed"
+        );
+        return None;
     }
     let mut base = trimmed.to_string();
     if base.contains("openrouter.ai/api") && !base.ends_with("/v1") {
         base.push_str("/v1");
     }
-    base
+    Some(base)
 }
 
 /// Strip CR/LF characters that would allow HTTP header injection.
@@ -121,12 +125,14 @@ fn resolve_api_key() -> Option<String> {
         .or_else(|| env_nonempty("ANTHROPIC_AUTH_TOKEN").filter(|k| is_openrouter_key(k)))
 }
 
-fn resolve_base_url(key: &str) -> String {
+/// `None` means a custom URL was set but is blocked: the caller turns AI off rather than
+/// sending the key to a default host.
+fn resolve_base_url(key: &str) -> Option<String> {
     if provider_env_is_anthropic() || key.starts_with("sk-ant-") {
-        // Same SSRF screen as the OpenAI path; a blocked URL falls back to Anthropic, not OpenAI.
-        return match env_nonempty("VEYRON_AI_URL").map(|u| normalize_openai_base_url(&u)) {
-            Some(u) if u != "https://api.openai.com/v1" => u,
-            _ => ANTHROPIC_DEFAULT_BASE.to_string(),
+        // Same SSRF screen as the OpenAI path.
+        return match env_nonempty("VEYRON_AI_URL") {
+            Some(u) => normalize_openai_base_url(&u),
+            None => Some(ANTHROPIC_DEFAULT_BASE.to_string()),
         };
     }
     if let Some(url) = env_nonempty("VEYRON_AI_URL")
@@ -137,9 +143,9 @@ fn resolve_base_url(key: &str) -> String {
         return normalize_openai_base_url(&url);
     }
     if is_openrouter_key(key) {
-        return "https://openrouter.ai/api/v1".to_string();
+        return Some("https://openrouter.ai/api/v1".to_string());
     }
-    "https://api.openai.com/v1".to_string()
+    Some("https://api.openai.com/v1".to_string())
 }
 
 fn resolve_model(key: &str) -> String {
@@ -180,7 +186,7 @@ pub fn llm_config() -> Option<LlmConfig> {
 pub fn env_llm_config() -> Option<LlmConfig> {
     // Self-hosted OpenAI-compatible servers (vLLM, llama.cpp, Ollama) usually need no key.
     let key = resolve_api_key().or_else(|| env_nonempty("VEYRON_AI_URL").map(|_| String::new()))?;
-    let base_url = resolve_base_url(&key);
+    let base_url = resolve_base_url(&key)?;
     let model = resolve_model(&key);
     Some(LlmConfig {
         base_url,
@@ -771,12 +777,29 @@ mod tests {
     #[test]
     fn normalize_openrouter_base_appends_v1() {
         assert_eq!(
-            normalize_openai_base_url("https://openrouter.ai/api"),
-            "https://openrouter.ai/api/v1"
+            normalize_openai_base_url("https://openrouter.ai/api").as_deref(),
+            Some("https://openrouter.ai/api/v1")
         );
         assert_eq!(
-            normalize_openai_base_url("https://openrouter.ai/api/v1/"),
-            "https://openrouter.ai/api/v1"
+            normalize_openai_base_url("https://openrouter.ai/api/v1/").as_deref(),
+            Some("https://openrouter.ai/api/v1")
+        );
+    }
+
+    #[test]
+    fn blocked_base_url_is_refused_not_replaced() {
+        for u in [
+            "http://localhost:8000/v1",
+            "http://127.0.0.1:8000/v1",
+            "http://169.254.169.254/latest",
+            "https://metadata.google.internal/v1",
+            "ftp://example.com/v1",
+        ] {
+            assert_eq!(normalize_openai_base_url(u), None, "{u}");
+        }
+        assert_eq!(
+            normalize_openai_base_url("http://nim.ai.svc:8000/v1/").as_deref(),
+            Some("http://nim.ai.svc:8000/v1")
         );
     }
 

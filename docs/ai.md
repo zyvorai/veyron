@@ -48,6 +48,11 @@ Veyron works with any OpenAI-compatible chat endpoint. The active model is chose
 | `VEYRON_AI_PREDICTIVE=0` | Turn off the forecast tick |
 | `VEYRON_AI_INVESTIGATOR=0` | Turn off automatic investigations |
 
+`VEYRON_AI_URL` must be an `http://` or `https://` URL, and Veyron refuses hosts containing `localhost`, `169.254.`
+or `metadata.` and any `http://127.` address (SSRF screen). A refused URL turns Veyron AI off and logs an error that
+names the URL; it no longer falls back to another provider. Use a cluster address such as
+`http://nim.ai.svc:8000/v1` for a model served in the cluster.
+
 The model needs tool calling. Every replica re-reads the setting once a minute, so a change in the
 console takes effect cluster-wide without a restart.
 
