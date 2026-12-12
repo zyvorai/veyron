@@ -736,11 +736,7 @@ pub async fn handle_delete(name: String, yes: bool, namespace: &str) -> Result<(
     let client = kube::KubeClient::new().await?;
 
     if !yes {
-        let confirmed = dialoguer::Confirm::new()
-            .with_prompt(format!("Delete VM '{}'?", name))
-            .default(false)
-            .interact()
-            .unwrap_or(false);
+        let confirmed = super::confirm(&format!("Delete VM '{}'?", name))?;
         if !confirmed {
             println!("{}", color::muted("Cancelled"));
             return Ok(());

@@ -156,14 +156,10 @@ pub fn handle_tenants_delete(tenant: String, yes: bool) -> Result<()> {
     println!();
 
     if !yes {
-        let confirmed = dialoguer::Confirm::new()
-            .with_prompt(format!(
-                "Delete tenant '{}'? This will remove all associated resources.",
-                tenant
-            ))
-            .default(false)
-            .interact()
-            .unwrap_or(false);
+        let confirmed = super::confirm(&format!(
+            "Delete tenant '{}'? This will remove all associated resources.",
+            tenant
+        ))?;
         if !confirmed {
             println!("{}", color::muted("Cancelled"));
             return Ok(());

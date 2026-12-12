@@ -175,11 +175,7 @@ pub async fn handle_backup_delete(name: String, yes: bool, namespace: &str) -> R
     log::debug!("Using namespace: {}", namespace);
 
     if !yes {
-        let confirmed = dialoguer::Confirm::new()
-            .with_prompt(format!("Delete backup '{}'?", name))
-            .default(false)
-            .interact()
-            .unwrap_or(false);
+        let confirmed = super::confirm(&format!("Delete backup '{}'?", name))?;
         if !confirmed {
             println!("{}", color::muted("Cancelled"));
             return Ok(());

@@ -276,11 +276,8 @@ pub fn handle_config_delete(name: String, yes: bool) -> Result<()> {
     println!();
 
     if !yes {
-        let confirmed = dialoguer::Confirm::new()
-            .with_prompt("This will permanently delete the saved configuration. Continue?")
-            .default(false)
-            .interact()
-            .unwrap_or(false);
+        let confirmed =
+            super::confirm("This will permanently delete the saved configuration. Continue?")?;
         if !confirmed {
             println!("{}", color::muted("Cancelled"));
             return Ok(());
