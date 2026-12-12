@@ -924,11 +924,7 @@ pub fn handle_webhook_delete(webhook: String, yes: bool) -> Result<()> {
     println!();
 
     if !yes {
-        let confirmed = dialoguer::Confirm::new()
-            .with_prompt("This will permanently remove the webhook. Continue?")
-            .default(false)
-            .interact()
-            .unwrap_or(false);
+        let confirmed = super::confirm("This will permanently remove the webhook. Continue?")?;
         if !confirmed {
             println!("{}", color::muted("Cancelled"));
             return Ok(());

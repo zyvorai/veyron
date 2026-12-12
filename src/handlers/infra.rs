@@ -224,11 +224,7 @@ pub async fn handle_snapshot_delete(name: String, yes: bool, namespace: &str) ->
     use crate::snapshots::SnapshotManager;
 
     if !yes {
-        let confirmed = dialoguer::Confirm::new()
-            .with_prompt(format!("Delete snapshot '{}'?", name))
-            .default(false)
-            .interact()
-            .unwrap_or(false);
+        let confirmed = super::confirm(&format!("Delete snapshot '{}'?", name))?;
         if !confirmed {
             println!("{}", color::muted("Cancelled"));
             return Ok(());
