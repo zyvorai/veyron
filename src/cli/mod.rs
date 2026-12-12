@@ -9,10 +9,10 @@ use clap::{Parser, Subcommand};
 #[command(long_about = "\
 Veyron — Kubernetes-native VM command center.
 
-Forge, operate, secure, and observe KubeVirt virtual machines from one CLI.
+Forge, operate, secure, and observe Kairon virtual machines (Machines) on Kubernetes from one CLI.
 
 Quick start:
-  veyron doctor                     Check cluster connectivity and KubeVirt
+  veyron doctor                     Check cluster connectivity and the Kairon Machine CRD
   veyron create my-vm -t ubuntu     Create a VM from a template
   veyron ls                         List all VMs
   veyron status my-vm               Show VM status and resources
@@ -27,8 +27,9 @@ Configuration:
 
 Environment variables:
   KUBECONFIG                         Path to kubeconfig file
-  VEYRON_NAMESPACE                   Default namespace (VEYRON_NAMESPACE alias)
-  VEYRON_NAMESPACE                  Default namespace (legacy alias)
+  VEYRON_NAMESPACE                   Default namespace (same as --namespace)
+  VEYRON_CONFIG                      Path to config file (same as --config)
+  KAIRON_NODE_CONSOLE_TOKEN          Token for logs, snapshots and backups (`veyron doctor` checks it)
   NO_COLOR                           Disable colored output")]
 #[command(version)]
 pub struct Cli {
@@ -286,7 +287,7 @@ pub enum Commands {
         /// VM name
         name: String,
 
-        /// Use a template (ubuntu, centos, fedora, debian, rhel, windows)
+        /// Use a template, for example ubuntu-24.04 (`veyron templates` lists them)
         #[arg(short, long)]
         template: Option<String>,
 
@@ -310,7 +311,7 @@ pub enum Commands {
         #[arg(long)]
         storage_class: Option<String>,
 
-        /// Container disk image
+        /// OCI image to boot from, for example quay.io/containerdisks/ubuntu:24.04
         #[arg(long)]
         container_disk: Option<String>,
 
@@ -3297,5 +3298,31 @@ mod tests {
     fn test_list_json_command() {
         let cli = parse(&["veyron", "list-json"]).unwrap();
         assert!(matches!(*cli.command, Commands::ListJson));
+    }
+
+    #[test]
+    fn the_help_text_describes_what_veyron_manages_and_lists_each_variable_once() {
+        use clap::CommandFactory;
+        let mut cmd = Cli::command();
+        let long = cmd.render_long_help().to_string();
+        assert!(
+            !long.contains("KubeVirt"),
+            "veyron manages Kairon Machines: {long}"
+        );
+        assert!(!long.contains("legacy alias"), "{long}");
+        // the env block of the long description names each variable on one line
+        let env_lines = long
+            .lines()
+            .filter(|l| l.trim_start().starts_with("VEYRON_NAMESPACE "))
+            .count();
+        assert_eq!(env_lines, 1, "{long}");
+        assert!(long.contains("KAIRON_NODE_CONSOLE_TOKEN"), "{long}");
+        let create = cmd
+            .find_subcommand_mut("create")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(!create.contains("rhel"), "rhel is not a template: {create}");
+        assert!(create.contains("veyron templates"), "{create}");
     }
 }
