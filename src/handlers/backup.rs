@@ -75,12 +75,12 @@ pub async fn handle_backup_create(
         .await
         .map_err(|e| anyhow::anyhow!("Failed to create backup snapshot: {}", e))?;
 
-    println!("{}", color::success("✓ Backup created successfully"));
+    println!("{}", color::success("Backup created successfully"));
     println!();
     println!(
         "{}",
         color::info(&format!(
-            "ℹ Use 'veyron backup-get {}' to view details",
+            "Use 'veyron backup-get {}' to view details",
             backup_name
         ))
     );
@@ -112,7 +112,7 @@ pub async fn handle_backup_list(vm: Option<String>, output: String, namespace: &
         println!();
         println!(
             "{}",
-            color::info("ℹ Create a backup with 'veyron snapshot-create <vm>'")
+            color::info("Create a backup with 'veyron snapshot-create <vm>'")
         );
         return Ok(());
     }
@@ -195,7 +195,7 @@ pub async fn handle_backup_delete(name: String, yes: bool, namespace: &str) -> R
         .await
         .map_err(|e| anyhow::anyhow!("Failed to delete backup: {}", e))?;
 
-    println!("{}", color::success("✓ Backup deleted successfully"));
+    println!("{}", color::success("Backup deleted successfully"));
     Ok(())
 }
 
@@ -230,11 +230,11 @@ pub async fn handle_backup_restore(
     println!("  Target VM:    {}", target_vm);
     println!("  Start After:  {}", if start { "Yes" } else { "No" });
     println!();
-    println!("{}", color::success("✓ Restore initiated successfully"));
+    println!("{}", color::success("Restore initiated successfully"));
     println!();
     println!(
         "{}",
-        color::info("ℹ Restore in progress. This may take several minutes.")
+        color::info("Restore in progress. This may take several minutes.")
     );
     Ok(())
 }
@@ -263,9 +263,9 @@ pub async fn handle_backup_verify(
     println!(
         "  Status:             {}",
         match report.status {
-            VerificationStatus::Passed => color::success("✓ Passed"),
-            VerificationStatus::Failed => color::error("✗ Failed"),
-            VerificationStatus::Warning => color::warning("⚠ Warning"),
+            VerificationStatus::Passed => color::success("Passed"),
+            VerificationStatus::Failed => color::error("Failed"),
+            VerificationStatus::Warning => color::warning("Warning"),
             _ => report.status.to_string(),
         }
     );
@@ -346,7 +346,7 @@ pub fn handle_backup_schedules(output: String, namespace: &str) -> Result<()> {
         println!(
             "{}",
             color::info(&format!(
-                "ℹ Create schedule files in: {}",
+                "Create schedule files in: {}",
                 schedules_dir.display()
             ))
         );
@@ -417,7 +417,7 @@ pub fn handle_backup_schedule_create(
     println!("  Schedule:  {}", color::value(&schedule));
     println!("  VM:        {}", vm.as_deref().unwrap_or("All"));
     println!();
-    println!("{}", color::success("✓ Schedule created successfully"));
+    println!("{}", color::success("Schedule created successfully"));
     Ok(())
 }
 
@@ -481,7 +481,7 @@ pub async fn handle_recovery_execute(plan: String, dry_run: bool, namespace: &st
         }
 
         println!();
-        println!("{}", color::info("ℹ Run without --dry-run to execute"));
+        println!("{}", color::info("Run without --dry-run to execute"));
     } else {
         // Find the latest snapshot for each VM and trigger restores
         let manager = crate::snapshots::SnapshotManager::new(namespace)
@@ -520,7 +520,7 @@ pub async fn handle_recovery_execute(plan: String, dry_run: bool, namespace: &st
             if !snap.ready_to_use {
                 println!(
                     "  {} Skipping '{}': snapshot '{}' not ready",
-                    color::warning("⚠"),
+                    color::warn_mark(),
                     snap.vm_name,
                     snap.name
                 );
@@ -538,7 +538,7 @@ pub async fn handle_recovery_execute(plan: String, dry_run: bool, namespace: &st
                 Ok(info) => {
                     println!(
                         "  {} Restore '{}' initiated for VM '{}'",
-                        color::success("✓"),
+                        color::ok_mark(),
                         info.name,
                         snap.vm_name
                     );
@@ -547,7 +547,7 @@ pub async fn handle_recovery_execute(plan: String, dry_run: bool, namespace: &st
                 Err(e) => {
                     println!(
                         "  {} Failed to restore VM '{}': {}",
-                        color::error("✗"),
+                        color::err_mark(),
                         snap.vm_name,
                         e
                     );
@@ -560,9 +560,9 @@ pub async fn handle_recovery_execute(plan: String, dry_run: bool, namespace: &st
         println!("  Restored: {}  Failed: {}", restored, failed);
         println!();
         if failed == 0 {
-            println!("{}", color::success("✓ Recovery completed successfully"));
+            println!("{}", color::success("Recovery completed successfully"));
         } else {
-            println!("{}", color::warning("⚠ Recovery completed with errors"));
+            println!("{}", color::warning("Recovery completed with errors"));
         }
     }
     Ok(())
@@ -623,7 +623,7 @@ pub async fn handle_migrate(
         println!();
         println!(
             "{}",
-            color::info("ℹ Use 'veyron migrate' without --plan to execute")
+            color::info("Use 'veyron migrate' without --plan to execute")
         );
     } else {
         // Create a Kairon MachineMigration through the backend.
@@ -654,11 +654,11 @@ pub async fn handle_migrate(
         );
         println!("  Type:         {}", request.migration_type.as_str());
         println!();
-        println!("{}", color::success("✓ Migration initiated successfully"));
+        println!("{}", color::success("Migration initiated successfully"));
         println!();
         println!(
             "{}",
-            color::info("ℹ Use 'veyron migration-status' to monitor progress")
+            color::info("Use 'veyron migration-status' to monitor progress")
         );
     }
     Ok(())
@@ -781,7 +781,7 @@ pub async fn handle_migration_status(
         // Stop watching once migration is terminal
         if status.state == MigrationState::Succeeded || status.state == MigrationState::Failed {
             println!();
-            println!("{}", color::info("ℹ Migration reached terminal state"));
+            println!("{}", color::info("Migration reached terminal state"));
             break;
         }
 
@@ -1017,7 +1017,7 @@ pub async fn handle_evacuate_node(
         } else {
             println!(
                 "{}",
-                color::warning("⚠ Could not connect to Kubernetes, showing empty plan")
+                color::warning("Could not connect to Kubernetes, showing empty plan")
             );
             Vec::new()
         };
@@ -1039,7 +1039,7 @@ pub async fn handle_evacuate_node(
         println!();
         println!(
             "{}",
-            color::info("ℹ Use 'veyron evacuate-node' without --plan to execute")
+            color::info("Use 'veyron evacuate-node' without --plan to execute")
         );
     } else {
         // Cordon the node (mark as unschedulable)
@@ -1061,7 +1061,7 @@ pub async fn handle_evacuate_node(
 
         println!(
             "  {} Node '{}' cordoned (marked unschedulable)",
-            color::success("✓"),
+            color::ok_mark(),
             node
         );
 
@@ -1085,16 +1085,12 @@ pub async fn handle_evacuate_node(
                         .await
                     {
                         Ok(_) => {
-                            println!(
-                                "  {} Initiated migration for {}",
-                                color::success("✓"),
-                                vm_name
-                            );
+                            println!("  {} Initiated migration for {}", color::ok_mark(), vm_name);
                             migrated_count += 1;
                         }
                         Err(e) => println!(
                             "  {} Failed to migrate {}: {}",
-                            color::error("✗"),
+                            color::err_mark(),
                             vm_name,
                             e
                         ),
@@ -1112,11 +1108,11 @@ pub async fn handle_evacuate_node(
         println!("  Strategy:     Live Migration");
         println!("  Max Parallel: {}", max_parallel);
         println!();
-        println!("{}", color::success("✓ Evacuation initiated successfully"));
+        println!("{}", color::success("Evacuation initiated successfully"));
         println!();
         println!(
             "{}",
-            color::info("ℹ Use 'veyron evacuation-status' to monitor progress")
+            color::info("Use 'veyron evacuation-status' to monitor progress")
         );
     }
     Ok(())
@@ -1227,7 +1223,7 @@ pub async fn handle_evacuation_status(node: String, watch: bool, namespace: &str
         // Stop watching once evacuation is terminal
         if status.state == EvacuationState::Completed || status.state == EvacuationState::Failed {
             println!();
-            println!("{}", color::info("ℹ Evacuation reached terminal state"));
+            println!("{}", color::info("Evacuation reached terminal state"));
             break;
         }
 

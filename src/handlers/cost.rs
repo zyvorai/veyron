@@ -530,7 +530,7 @@ pub fn handle_budget_create(
         println!("  Alerts:     {} configured", budget.alerts.len());
     }
     println!();
-    println!("{}", color::success("✓ Budget created successfully"));
+    println!("{}", color::success("Budget created successfully"));
     Ok(())
 }
 
@@ -728,7 +728,7 @@ pub fn handle_cost_forecast(budget: Option<f64>, period: String, output: String)
             println!(
                 "{}",
                 color::error(&format!(
-                    "⚠ Forecast exceeds budget by ${:.2}",
+                    "Forecast exceeds budget by ${:.2}",
                     forecast.projected_spend - budget_amount
                 ))
             );
@@ -736,7 +736,7 @@ pub fn handle_cost_forecast(budget: Option<f64>, period: String, output: String)
             println!(
                 "{}",
                 color::success(&format!(
-                    "✓ Forecast within budget (${:.2} remaining)",
+                    "Forecast within budget (${:.2} remaining)",
                     budget_amount - forecast.projected_spend
                 ))
             );

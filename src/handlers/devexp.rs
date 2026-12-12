@@ -59,7 +59,7 @@ pub fn handle_completions(shell: String, output: Option<String>, install: bool) 
         std::fs::write(&output_file, &completions)?;
         println!(
             "{}",
-            color::success(&format!("✓ Shell completions written to {}", output_file))
+            color::success(&format!("Shell completions written to {}", output_file))
         );
         println!();
         println!("Install instructions:");
@@ -106,7 +106,7 @@ pub fn handle_config_save(
     println!("  Source:     {}", file);
     println!("  ID:         {}", color::muted(&id));
     println!();
-    println!("{}", color::success("✓ Configuration saved as template"));
+    println!("{}", color::success("Configuration saved as template"));
     Ok(())
 }
 
@@ -184,7 +184,7 @@ pub fn handle_config_load(name: String, output: Option<String>, format: String) 
             println!();
             println!(
                 "{}",
-                color::info("ℹ Save a template first with 'veyron config-save'")
+                color::info("Save a template first with 'veyron config-save'")
             );
             println!(
                 "  {}",
@@ -220,12 +220,12 @@ pub fn handle_config_load(name: String, output: Option<String>, format: String) 
             .map_err(|e| anyhow!("Failed to write output file '{}': {}", out_file, e))?;
         println!(
             "{}",
-            color::success(&format!("✓ Configuration written to {}", out_file))
+            color::success(&format!("Configuration written to {}", out_file))
         );
     } else {
         println!("{}", output_content);
         println!();
-        println!("{}", color::success("✓ Configuration loaded"));
+        println!("{}", color::success("Configuration loaded"));
     }
     Ok(())
 }
@@ -264,7 +264,7 @@ pub fn handle_config_list(
     }
 
     println!();
-    println!("{}", color::success("✓ Configurations listed"));
+    println!("{}", color::success("Configurations listed"));
     Ok(())
 }
 
@@ -287,7 +287,7 @@ pub fn handle_config_delete(name: String, yes: bool) -> Result<()> {
     println!();
     println!(
         "{}",
-        color::success(&format!("✓ Configuration '{}' deleted", name))
+        color::success(&format!("Configuration '{}' deleted", name))
     );
     Ok(())
 }
@@ -398,7 +398,7 @@ pub fn handle_init(
     println!(
         "{}",
         color::success(&format!(
-            "✓ Project '{}' initialized ({} files)",
+            "Project '{}' initialized ({} files)",
             name,
             init.file_count()
         ))
@@ -460,7 +460,7 @@ pub fn handle_info(
             if detailed {
                 println!("{}", color::label("Features:"));
                 for feature in &info.features {
-                    println!("  {} {}", color::success("✓"), feature);
+                    println!("  {} {}", color::ok_mark(), feature);
                 }
                 println!();
             } else {

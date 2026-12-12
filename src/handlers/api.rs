@@ -344,7 +344,7 @@ pub async fn handle_api_serve(
     }
 
     println!();
-    println!("{}", color::success("✓ API server started"));
+    println!("{}", color::success("API server started"));
     println!("  {}", color::muted("Press Ctrl+C to stop"));
 
     #[cfg(feature = "web")]
@@ -483,10 +483,7 @@ pub fn handle_api_spec(format: String, output: Option<String>) -> Result<()> {
         std::fs::write(&output_file, &content)?;
         println!(
             "{}",
-            color::success(&format!(
-                "✓ OpenAPI specification written to {}",
-                output_file
-            ))
+            color::success(&format!("OpenAPI specification written to {}", output_file))
         );
         println!("  Paths:   {}", spec.path_count());
         println!("  Schemas: {}", spec.schema_count());
@@ -731,7 +728,7 @@ pub async fn handle_api_key_create(
         summary.id,
         summary.name
     );
-    println!("{}", color::success("✓ API key created"));
+    println!("{}", color::success("API key created"));
     println!("  Name:    {}", summary.name);
     println!("  ID:      {}", summary.id);
     println!("  Role:    {}", summary.role);
@@ -786,7 +783,7 @@ revoked here: remove them from the environment (Helm: auth.apiKey) and restart t
     println!(
         "{}",
         color::success(&format!(
-            "✓ Revoked API key {} ({})",
+            "Revoked API key {} ({})",
             summary.name, summary.id
         ))
     );
@@ -856,7 +853,7 @@ pub fn handle_webhook_list(active_only: bool, output: String) -> Result<()> {
     }
 
     println!();
-    println!("{}", color::success("✓ Webhooks listed"));
+    println!("{}", color::success("Webhooks listed"));
     Ok(())
 }
 
@@ -911,7 +908,7 @@ pub fn handle_webhook_create(
     println!();
     println!(
         "{}",
-        color::success("✓ Webhook registered and persisted successfully")
+        color::success("Webhook registered and persisted successfully")
     );
     Ok(())
 }
@@ -952,14 +949,14 @@ pub fn handle_webhook_delete(webhook: String, yes: bool) -> Result<()> {
         println!(
             "{}",
             color::success(&format!(
-                "✓ Webhook '{}' deleted and removed from store",
+                "Webhook '{}' deleted and removed from store",
                 webhook
             ))
         );
     } else {
         println!(
             "{}",
-            color::success(&format!("✓ Webhook '{}' deleted", webhook))
+            color::success(&format!("Webhook '{}' deleted", webhook))
         );
     }
     Ok(())

@@ -138,7 +138,7 @@ pub fn handle_profile_create(
 
     println!(
         "{}",
-        color::success(&format!("✓ Custom profile '{}' created successfully", name))
+        color::success(&format!("Custom profile '{}' created successfully", name))
     );
     println!(
         "{}",
@@ -219,7 +219,7 @@ pub fn handle_profile_edit(
 
     println!(
         "{}",
-        color::success(&format!("✓ Profile '{}' updated successfully", name))
+        color::success(&format!("Profile '{}' updated successfully", name))
     );
     Ok(())
 }
@@ -259,10 +259,7 @@ pub fn handle_profile_delete(name: String, yes: bool) -> Result<()> {
     // Delete the profile
     manager.delete_custom(&name)?;
 
-    println!(
-        "{}",
-        color::success(&format!("✓ Profile '{}' deleted", name))
-    );
+    println!("{}", color::success(&format!("Profile '{}' deleted", name)));
     Ok(())
 }
 
@@ -520,10 +517,7 @@ pub fn handle_blueprint_create(
 
     println!(
         "{}",
-        color::success(&format!(
-            "✓ Custom blueprint '{}' created successfully",
-            name
-        ))
+        color::success(&format!("Custom blueprint '{}' created successfully", name))
     );
     println!(
         "{}",
@@ -569,7 +563,7 @@ pub fn handle_blueprint_edit(name: String, description: Option<String>) -> Resul
 
     println!(
         "{}",
-        color::success(&format!("✓ Blueprint '{}' updated successfully", name))
+        color::success(&format!("Blueprint '{}' updated successfully", name))
     );
     Ok(())
 }
@@ -611,7 +605,7 @@ pub fn handle_blueprint_delete(name: String, yes: bool) -> Result<()> {
 
     println!(
         "{}",
-        color::success(&format!("✓ Blueprint '{}' deleted", name))
+        color::success(&format!("Blueprint '{}' deleted", name))
     );
     Ok(())
 }
@@ -634,7 +628,7 @@ pub fn handle_blueprint_validate(file: String, detailed: bool) -> Result<()> {
     // Validate the blueprint
     match validator::validate_blueprint(&blueprint) {
         Ok(_) => {
-            println!("{}", color::success("✓ Blueprint validation passed"));
+            println!("{}", color::success("Blueprint validation passed"));
             println!();
             println!("  Name: {}", color::value(&blueprint.name));
             println!("  Description: {}", blueprint.description);
@@ -767,9 +761,9 @@ pub async fn handle_health(target: String, detailed: bool, namespace: String) ->
 
     // Display report
     let status_color = match report.overall_status {
-        crate::health::HealthStatus::Healthy => cli::success("✓ HEALTHY"),
-        crate::health::HealthStatus::Warning => color::warning("⚠ WARNING"),
-        crate::health::HealthStatus::Critical => cli::error("✗ CRITICAL"),
+        crate::health::HealthStatus::Healthy => cli::success("HEALTHY"),
+        crate::health::HealthStatus::Warning => color::warning("WARNING"),
+        crate::health::HealthStatus::Critical => cli::error("CRITICAL"),
         _ => color::muted("? UNKNOWN"),
     };
 
@@ -787,9 +781,9 @@ pub async fn handle_health(target: String, detailed: bool, namespace: String) ->
         println!("{}", color::header("Checks:"));
         for check in &report.checks {
             let status_icon = match check.status {
-                crate::health::HealthStatus::Healthy => color::success("✓"),
-                crate::health::HealthStatus::Warning => color::warning("⚠"),
-                crate::health::HealthStatus::Critical => color::error("✗"),
+                crate::health::HealthStatus::Healthy => color::ok_mark(),
+                crate::health::HealthStatus::Warning => color::warn_mark(),
+                crate::health::HealthStatus::Critical => color::err_mark(),
                 _ => color::muted("?"),
             };
             println!(

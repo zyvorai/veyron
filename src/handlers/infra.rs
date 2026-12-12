@@ -74,7 +74,7 @@ pub async fn handle_snapshot_create(
 
     match manager.create_snapshot(&config).await {
         Ok(_snapshot) => {
-            println!("{} Snapshot creation started", color::success("✓"));
+            println!("{} Snapshot creation started", color::ok_mark());
             println!("  Status:    {}", color::vm_status("InProgress"));
             println!();
             println!("{}", color::info("Check snapshot status with:"));
@@ -84,7 +84,7 @@ pub async fn handle_snapshot_create(
             );
         }
         Err(e) => {
-            println!("{} Failed to create snapshot: {}", color::error("✗"), e);
+            println!("{} Failed to create snapshot: {}", color::err_mark(), e);
             return Err(e);
         }
     }
@@ -185,9 +185,9 @@ pub async fn handle_snapshot_get(name: String, output: String, namespace: &str) 
         println!("  Namespace:   {}", color::namespace(&snapshot.namespace));
 
         let status_str = match snapshot.status {
-            snapshots::SnapshotStatus::Succeeded => color::success("✓ READY"),
+            snapshots::SnapshotStatus::Succeeded => color::success("READY"),
             snapshots::SnapshotStatus::InProgress => color::warning("◐ IN PROGRESS"),
-            snapshots::SnapshotStatus::Failed => color::error("✗ FAILED"),
+            snapshots::SnapshotStatus::Failed => color::error("FAILED"),
             snapshots::SnapshotStatus::Unknown => color::muted("? UNKNOWN"),
         };
         println!("  Status:      {}", status_str);
@@ -236,10 +236,10 @@ pub async fn handle_snapshot_delete(name: String, yes: bool, namespace: &str) ->
     println!("{}", color::header(&format!("Deleting snapshot: {}", name)));
     match manager.delete_snapshot(&name).await {
         Ok(_) => {
-            println!("{} Snapshot deleted successfully", color::success("✓"));
+            println!("{} Snapshot deleted successfully", color::ok_mark());
         }
         Err(e) => {
-            println!("{} Failed to delete snapshot: {}", color::error("✗"), e);
+            println!("{} Failed to delete snapshot: {}", color::err_mark(), e);
             return Err(e);
         }
     }
@@ -268,18 +268,18 @@ pub async fn handle_snapshot_restore(
         );
         println!(
             "{}",
-            color::warning("⚠ This will overwrite the current VM state")
+            color::warning("This will overwrite the current VM state")
         );
         println!();
 
         match manager.restore_in_place(vm_name, &snapshot, start).await {
             Ok(restore) => {
-                println!("{} Restore started", color::success("✓"));
+                println!("{} Restore started", color::ok_mark());
                 println!("  Restore name: {}", restore.name);
                 println!("  Status:       {}", color::vm_status("InProgress"));
             }
             Err(e) => {
-                println!("{} Failed to restore: {}", color::error("✗"), e);
+                println!("{} Failed to restore: {}", color::err_mark(), e);
                 return Err(e);
             }
         }
@@ -301,7 +301,7 @@ pub async fn handle_snapshot_restore(
 
         match manager.restore_to_new_vm(&snapshot, target_vm, start).await {
             Ok(restore) => {
-                println!("{} Restore started", color::success("✓"));
+                println!("{} Restore started", color::ok_mark());
                 println!("  Restore name: {}", restore.name);
                 println!("  Status:       {}", color::vm_status("InProgress"));
                 println!();
@@ -313,7 +313,7 @@ pub async fn handle_snapshot_restore(
                 }
             }
             Err(e) => {
-                println!("{} Failed to restore: {}", color::error("✗"), e);
+                println!("{} Failed to restore: {}", color::err_mark(), e);
                 return Err(e);
             }
         }
@@ -352,7 +352,7 @@ pub async fn handle_monitor_live(vm: String, interval: u64, namespace: &str) -> 
                 println!("{}", reporter.format_live_metrics(&vm, &metrics));
             }
             Err(e) => {
-                println!("{} Failed to collect metrics: {}", color::error("✗"), e);
+                println!("{} Failed to collect metrics: {}", color::err_mark(), e);
                 break;
             }
         }
@@ -367,7 +367,7 @@ pub async fn handle_monitor_live(vm: String, interval: u64, namespace: &str) -> 
     }
 
     println!();
-    println!("{}", color::info("ℹ Live monitoring stopped"));
+    println!("{}", color::info("Live monitoring stopped"));
     Ok(())
 }
 
@@ -406,13 +406,13 @@ pub async fn handle_monitor_stats(
             match reporter.format_performance_report(&report, &format) {
                 Ok(formatted) => println!("{}", formatted),
                 Err(e) => {
-                    println!("{} Failed to format report: {}", color::error("✗"), e);
+                    println!("{} Failed to format report: {}", color::err_mark(), e);
                     return Err(e);
                 }
             }
         }
         Err(e) => {
-            println!("{} Failed to collect metrics: {}", color::error("✗"), e);
+            println!("{} Failed to collect metrics: {}", color::err_mark(), e);
             return Err(e);
         }
     }
@@ -429,7 +429,7 @@ pub async fn handle_monitor_compare(
     if vms.len() < 2 {
         println!(
             "{} At least 2 VMs are required for comparison",
-            color::error("✗")
+            color::err_mark()
         );
         return Err(anyhow!("Need at least 2 VMs"));
     }
@@ -452,7 +452,7 @@ pub async fn handle_monitor_compare(
             Err(e) => {
                 println!(
                     "{} Failed to collect metrics for {}: {}",
-                    color::error("✗"),
+                    color::err_mark(),
                     vm_name,
                     e
                 );
@@ -461,7 +461,7 @@ pub async fn handle_monitor_compare(
     }
 
     if reports.is_empty() {
-        println!("{} No metrics collected", color::error("✗"));
+        println!("{} No metrics collected", color::err_mark());
         return Ok(());
     }
 
@@ -509,7 +509,7 @@ pub async fn handle_monitor_top(
         Err(_) => {
             println!(
                 "{}",
-                color::warning("⚠ Could not connect to Kubernetes cluster")
+                color::warning("Could not connect to Kubernetes cluster")
             );
             println!(
                 "{}",
@@ -582,7 +582,7 @@ pub async fn handle_monitor_top(
     println!("{}", reporter.format_comparison(&reports));
 
     println!();
-    println!("{}", color::info(&format!("ℹ Sorted by: {}", sort_by)));
+    println!("{}", color::info(&format!("Sorted by: {}", sort_by)));
     Ok(())
 }
 
@@ -615,7 +615,7 @@ pub async fn handle_disk_expand(
         println!("{}", color::header("Expansion Steps:"));
         for step in &expansion_plan.steps {
             let status = if step.completed {
-                color::success("✓")
+                color::ok_mark()
             } else {
                 color::muted("○")
             };
@@ -631,7 +631,7 @@ pub async fn handle_disk_expand(
         println!(
             "{}",
             color::info(&format!(
-                "ℹ Estimated time: {}",
+                "Estimated time: {}",
                 expansion.estimate_duration(increase_gi)
             ))
         );
@@ -645,9 +645,9 @@ pub async fn handle_disk_expand(
         println!("{}", color::info("Starting PVC resize..."));
         match expansion.resize_pvc(pvc_name, &size).await {
             Ok(_) => {
-                println!("{} PVC resize initiated", color::success("✓"));
+                println!("{} PVC resize initiated", color::ok_mark());
                 println!();
-                println!("{}", color::warning("⚠ Next steps (run inside VM):"));
+                println!("{}", color::warning("Next steps (run inside VM):"));
                 println!("  1. Rescan disk:");
                 println!(
                     "     {}",
@@ -656,7 +656,7 @@ pub async fn handle_disk_expand(
                 println!("  2. Expand filesystem (see: veyron disk-script)");
             }
             Err(e) => {
-                println!("{} Failed to resize PVC: {}", color::error("✗"), e);
+                println!("{} Failed to resize PVC: {}", color::err_mark(), e);
                 return Err(e);
             }
         }
@@ -761,10 +761,10 @@ pub async fn handle_disk_health(vm: String, detailed: bool, namespace: &str) -> 
     let health = checker.check_vm(&vm, disks.clone());
 
     let status_str = match health.overall_status {
-        DiskHealthStatus::Healthy => color::success("✓ HEALTHY"),
-        DiskHealthStatus::Warning => color::warning("⚠ WARNING"),
-        DiskHealthStatus::Critical => color::error("✗ CRITICAL"),
-        DiskHealthStatus::Full => color::error("✗ FULL"),
+        DiskHealthStatus::Healthy => color::success("HEALTHY"),
+        DiskHealthStatus::Warning => color::warning("WARNING"),
+        DiskHealthStatus::Critical => color::error("CRITICAL"),
+        DiskHealthStatus::Full => color::error("FULL"),
     };
 
     println!("Overall Status: {}", status_str);
@@ -775,10 +775,10 @@ pub async fn handle_disk_health(vm: String, detailed: bool, namespace: &str) -> 
         for disk in &disks {
             let status = checker.check_disk(disk);
             let status_icon = match status {
-                DiskHealthStatus::Healthy => color::success("✓"),
-                DiskHealthStatus::Warning => color::warning("⚠"),
-                DiskHealthStatus::Critical => color::error("✗"),
-                DiskHealthStatus::Full => color::error("✗"),
+                DiskHealthStatus::Healthy => color::ok_mark(),
+                DiskHealthStatus::Warning => color::warn_mark(),
+                DiskHealthStatus::Critical => color::err_mark(),
+                DiskHealthStatus::Full => color::err_mark(),
             };
 
             println!();
@@ -803,7 +803,7 @@ pub async fn handle_disk_health(vm: String, detailed: bool, namespace: &str) -> 
         println!();
         println!("{}", color::header("Alerts:"));
         for alert in &health.alerts {
-            println!("  {} {}", color::warning("⚠"), alert.message);
+            println!("  {} {}", color::warn_mark(), alert.message);
             println!("    {}", color::muted(&alert.recommendation));
         }
     }
@@ -812,7 +812,7 @@ pub async fn handle_disk_health(vm: String, detailed: bool, namespace: &str) -> 
         println!();
         println!(
             "{}",
-            color::info("ℹ Use 'veyron disk-expand' to expand disks")
+            color::info("Use 'veyron disk-expand' to expand disks")
         );
     }
     Ok(())
@@ -839,7 +839,7 @@ pub fn handle_disk_script(
         std::fs::write(&output_file, &script)?;
         println!(
             "{} Script written to: {}",
-            color::success("✓"),
+            color::ok_mark(),
             color::path(&output_file)
         );
         println!();
@@ -1000,7 +1000,7 @@ pub async fn handle_disk_usage(
     }
 
     println!();
-    println!("{}", color::info(&format!("ℹ Sorted by: {}", sort_by)));
+    println!("{}", color::info(&format!("Sorted by: {}", sort_by)));
     Ok(())
 }
 
