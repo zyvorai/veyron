@@ -51,7 +51,7 @@ thing to send in a bug report. If it cannot reach the cluster, stop here and fix
 Look at what you can create from:
 
 ```console
-$ veyron templates          # ubuntu, centos, fedora, debian, rhel, windows
+$ veyron templates          # almalinux, centos, debian, fedora, opensuse, rocky, ubuntu, windows (and their versions)
 $ veyron profiles           # CPU/memory/disk sizes; sizing only, see the note it prints
 ```
 
