@@ -1908,6 +1908,23 @@ pub async fn handle_doctor(namespace: &str) -> Result<()> {
         }
     }
 
+    // 5b. The kairon-node relay token: veyron logs, snapshot-* and backup-* go through the relay and fail
+    // without it, so a doctor that reports green here sends a newcomer straight into that error.
+    print!("  Node relay token ...... ");
+    let mut notes = 0u32;
+    if crate::kairon::relay::relay_configured() {
+        println!("{}", color::success("set"));
+    } else {
+        println!("{}", color::warning("not set"));
+        println!(
+            "    {}",
+            color::muted(
+                "veyron logs, snapshot-* and backup-* need it. Export KAIRON_NODE_CONSOLE_TOKEN=$(kubectl -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d)"
+            )
+        );
+        notes += 1;
+    }
+
     // 6. Config file
     print!("  Config file ........... ");
     match crate::config::AppConfig::user_path() {
@@ -1933,16 +1950,32 @@ pub async fn handle_doctor(namespace: &str) -> Result<()> {
 
     // Summary
     println!();
-    if issues == 0 {
-        println!("{}", color::success("✓ All checks passed"));
+    if issues == 0 && notes == 0 {
+        println!("{}", color::success("All checks passed"));
+    } else if issues == 0 {
+        println!("{}", color::warning(&doctor_notes_summary(notes)));
     } else {
-        println!(
-            "{}",
-            color::warning(&format!("✗ {} issue(s) found", issues))
-        );
+        println!("{}", color::error(&format!("{} issue(s) found", issues)));
     }
 
     Ok(())
+}
+
+/// The doctor summary when nothing is broken but an optional setting is missing.
+fn doctor_notes_summary(notes: u32) -> String {
+    format!("Core checks passed; {notes} optional setting(s) not set (see above)")
+}
+
+#[cfg(test)]
+mod doctor_summary_tests {
+    use super::doctor_notes_summary;
+
+    #[test]
+    fn a_missing_optional_setting_is_not_reported_as_all_checks_passed() {
+        let s = doctor_notes_summary(1);
+        assert!(!s.contains("All checks passed"), "{s}");
+        assert!(s.contains("1 optional"), "{s}");
+    }
 }
 
 // ========== SEARCH & TROUBLESHOOT ==========
