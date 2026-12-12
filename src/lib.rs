@@ -35,6 +35,7 @@
 pub mod cli;
 pub mod config;
 pub mod copilot;
+pub mod error_render;
 pub mod kube;
 pub mod network;
 pub mod output;

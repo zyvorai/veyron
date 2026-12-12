@@ -631,7 +631,7 @@ pub async fn handle_create(
                 }
                 Err(e) => {
                     sp.finish_and_clear();
-                    return Err(anyhow!("Failed to create VM: {}", e));
+                    return Err(e.context("Failed to create VM"));
                 }
             },
             Err(e) => {
