@@ -495,7 +495,7 @@ pub fn handle_audit_list(
         println!(
             "{}",
             color::info(&format!(
-                "ℹ Audit events can be stored in: {}",
+                "Audit events can be stored in: {}",
                 audit_dir.display()
             ))
         );

@@ -132,7 +132,7 @@ pub fn handle_logs_query(
     println!("  Source: {}", source.as_deref().unwrap_or("all"));
     println!("  Limit:  {}", limit);
     println!();
-    println!("{}", color::success("✓ Log query executed"));
+    println!("{}", color::success("Log query executed"));
     Ok(())
 }
 
@@ -142,7 +142,7 @@ pub fn handle_logs_stats(group_by: String) -> Result<()> {
 
     println!("  Grouped by: {}", color::value(&group_by));
     println!();
-    println!("{}", color::success("✓ Statistics generated"));
+    println!("{}", color::success("Statistics generated"));
     Ok(())
 }
 
@@ -152,7 +152,7 @@ pub fn handle_logs_patterns(min_count: usize) -> Result<()> {
 
     println!("  Minimum count: {}", min_count);
     println!();
-    println!("{}", color::success("✓ Patterns detected"));
+    println!("{}", color::success("Patterns detected"));
     Ok(())
 }
 
@@ -190,7 +190,7 @@ pub fn handle_metrics_query(
     }
     println!("  Aggregation: {}", aggregation);
     println!();
-    println!("{}", color::success("✓ Query executed"));
+    println!("{}", color::success("Query executed"));
     Ok(())
 }
 
@@ -218,7 +218,7 @@ pub fn handle_metrics_snapshot(
     println!("  CPU Threshold:      {}%", cpu_threshold);
     println!("  Memory Threshold:   {}%", memory_threshold);
     println!();
-    println!("{}", color::success("✓ Snapshot captured"));
+    println!("{}", color::success("Snapshot captured"));
     Ok(())
 }
 
@@ -311,7 +311,7 @@ pub fn handle_alerts_list(
         }
     }
     println!();
-    println!("{}", color::success("✓ Rules listed"));
+    println!("{}", color::success("Rules listed"));
     Ok(())
 }
 
@@ -358,7 +358,7 @@ pub fn handle_alerts_create(
     println!();
     println!(
         "{}",
-        color::success("✓ Alert rule created and persisted successfully")
+        color::success("Alert rule created and persisted successfully")
     );
     Ok(())
 }
@@ -372,7 +372,7 @@ pub fn handle_alerts_active(severity: Option<String>, output: String) -> Result<
     }
     println!("  Format: {}", output);
     println!();
-    println!("{}", color::success("✓ Active alerts retrieved"));
+    println!("{}", color::success("Active alerts retrieved"));
     Ok(())
 }
 
@@ -385,7 +385,7 @@ pub fn handle_alerts_resolve(alert_id: String) -> Result<()> {
 
     println!("  Alert ID: {}", color::value(&alert_id));
     println!();
-    println!("{}", color::success("✓ Alert resolved"));
+    println!("{}", color::success("Alert resolved"));
     Ok(())
 }
 
@@ -414,7 +414,7 @@ pub fn handle_insights_generate(
     }
     println!("  Min Severity: {}", min_severity);
     println!();
-    println!("{}", color::success("✓ Insights generated"));
+    println!("{}", color::success("Insights generated"));
     Ok(())
 }
 
@@ -434,7 +434,7 @@ pub fn handle_recommendations(
     println!("  Show Savings: {}", with_savings);
     println!("  Format: {}", output);
     println!();
-    println!("{}", color::success("✓ Recommendations generated"));
+    println!("{}", color::success("Recommendations generated"));
     Ok(())
 }
 
@@ -446,7 +446,7 @@ pub fn handle_trends_analyze(metric: String, window: i64, threshold: f64) -> Res
     println!("  Window:    {} hours", window);
     println!("  Threshold: {}%", threshold);
     println!();
-    println!("{}", color::success("✓ Trend analysis complete"));
+    println!("{}", color::success("Trend analysis complete"));
     Ok(())
 }
 
@@ -553,7 +553,7 @@ pub async fn handle_health_check(component: Option<String>, output: String) -> R
         println!("{}", yaml);
     }
     println!();
-    println!("{}", color::success("✓ Health check complete"));
+    println!("{}", color::success("Health check complete"));
     Ok(())
 }
 

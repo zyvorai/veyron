@@ -97,7 +97,7 @@ pub fn handle_tenants_list(active_only: bool, output: String) -> Result<()> {
     println!("  Total tenants: {}", tenants.len());
     println!("  Format: {}", output);
     println!();
-    println!("{}", color::success("✓ Tenants listed"));
+    println!("{}", color::success("Tenants listed"));
     Ok(())
 }
 
@@ -136,7 +136,7 @@ pub fn handle_tenants_create(
     println!();
     println!(
         "{}",
-        color::success("✓ Tenant created and persisted successfully")
+        color::success("Tenant created and persisted successfully")
     );
     Ok(())
 }
@@ -147,7 +147,7 @@ pub fn handle_tenants_show(tenant: String, output: String) -> Result<()> {
 
     println!("  Format: {}", output);
     println!();
-    println!("{}", color::success("✓ Tenant details retrieved"));
+    println!("{}", color::success("Tenant details retrieved"));
     Ok(())
 }
 
@@ -168,7 +168,7 @@ pub fn handle_tenants_delete(tenant: String, yes: bool) -> Result<()> {
 
     println!("  Tenant ID: {}", color::value(&tenant));
     println!();
-    println!("{}", color::success("✓ Tenant deleted"));
+    println!("{}", color::success("Tenant deleted"));
     Ok(())
 }
 
@@ -190,7 +190,7 @@ pub fn handle_users_list(active_only: bool, group: Option<String>, output: Strin
     }
     println!("  Format: {}", output);
     println!();
-    println!("{}", color::success("✓ Users listed"));
+    println!("{}", color::success("Users listed"));
     Ok(())
 }
 
@@ -229,7 +229,7 @@ pub fn handle_users_create(
     println!();
     println!(
         "{}",
-        color::success("✓ User created and persisted successfully")
+        color::success("User created and persisted successfully")
     );
     Ok(())
 }
@@ -251,7 +251,7 @@ pub fn handle_users_assign_role(user: String, role: String, scope: String) -> Re
     println!("  Role:  {}", color::value(&role));
     println!("  Scope: {}", scope);
     println!();
-    println!("{}", color::success("✓ Role assigned"));
+    println!("{}", color::success("Role assigned"));
     Ok(())
 }
 
@@ -273,7 +273,7 @@ pub fn handle_roles_list(builtin: bool, custom: bool, output: String) -> Result<
     println!("  Total roles: {}", roles.len());
     println!("  Format: {}", output);
     println!();
-    println!("{}", color::success("✓ Roles listed"));
+    println!("{}", color::success("Roles listed"));
     Ok(())
 }
 
@@ -283,7 +283,7 @@ pub fn handle_roles_show(role: String, output: String) -> Result<()> {
 
     println!("  Format: {}", output);
     println!();
-    println!("{}", color::success("✓ Role details retrieved"));
+    println!("{}", color::success("Role details retrieved"));
     Ok(())
 }
 
@@ -315,7 +315,7 @@ pub fn handle_roles_create(
     println!();
     println!(
         "{}",
-        color::success("✓ Role created and persisted successfully")
+        color::success("Role created and persisted successfully")
     );
     Ok(())
 }
@@ -339,7 +339,7 @@ pub fn handle_quotas_list(namespace: Option<String>, exceeded: bool, output: Str
     }
     println!("  Format: {}", output);
     println!();
-    println!("{}", color::success("✓ Quotas listed"));
+    println!("{}", color::success("Quotas listed"));
     Ok(())
 }
 
@@ -399,7 +399,7 @@ pub async fn handle_quotas_create(name: String, namespace: String, preset: Strin
         .await
         .map_err(|e| anyhow::anyhow!("Failed to create ResourceQuota: {}", e))?;
 
-    println!("{}", color::success("✓ Quota created in Kubernetes"));
+    println!("{}", color::success("Quota created in Kubernetes"));
     Ok(())
 }
 
@@ -410,7 +410,7 @@ pub fn handle_quotas_show(quota: String, utilization: bool, output: String) -> R
     println!("  Show utilization: {}", utilization);
     println!("  Format: {}", output);
     println!();
-    println!("{}", color::success("✓ Quota details retrieved"));
+    println!("{}", color::success("Quota details retrieved"));
     Ok(())
 }
 
@@ -426,7 +426,7 @@ pub fn handle_groups_list(output: String) -> Result<()> {
     println!("  Total groups: {}", groups.len());
     println!("  Format: {}", output);
     println!();
-    println!("{}", color::success("✓ Groups listed"));
+    println!("{}", color::success("Groups listed"));
     Ok(())
 }
 
@@ -462,7 +462,7 @@ pub fn handle_groups_create(
     println!();
     println!(
         "{}",
-        color::success("✓ Group created and persisted successfully")
+        color::success("Group created and persisted successfully")
     );
     Ok(())
 }
@@ -474,7 +474,7 @@ pub fn handle_groups_add_user(group: String, user: String) -> Result<()> {
     println!("  Group: {}", color::value(&group));
     println!("  User:  {}", color::value(&user));
     println!();
-    println!("{}", color::success("✓ User added to group"));
+    println!("{}", color::success("User added to group"));
     Ok(())
 }
 

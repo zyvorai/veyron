@@ -1330,7 +1330,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             AppConfig::default().save()?;
             println!(
                 "{}",
-                color::success(&format!("✓ Config file created: {}", config_path.display()))
+                color::success(&format!("Config file created: {}", config_path.display()))
             );
             println!();
             println!("Edit it to customize defaults:");

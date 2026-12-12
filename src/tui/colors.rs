@@ -375,6 +375,27 @@ pub mod cli {
         format!("{} {}", "⚠".bright_yellow().bold(), msg.bright_yellow())
     }
 
+    /// Just the success mark, for a line that supplies its own text.
+    /// (`ok_mark()` printed the mark twice because `success` adds one itself.)
+    pub fn ok_mark() -> String {
+        "✓".bright_green().bold().to_string()
+    }
+
+    /// Just the failure mark.
+    pub fn err_mark() -> String {
+        "✗".bright_red().bold().to_string()
+    }
+
+    /// Just the warning mark.
+    pub fn warn_mark() -> String {
+        "⚠".bright_yellow().bold().to_string()
+    }
+
+    /// Just the info mark.
+    pub fn info_mark() -> String {
+        "ℹ".bright_blue().bold().to_string()
+    }
+
     /// Format info message
     pub fn info(msg: &str) -> String {
         format!("{} {}", "ℹ".bright_blue().bold(), msg.bright_blue())
@@ -481,5 +502,59 @@ mod tests {
 
         let bar = resource_bar(100.0, 10);
         assert!(!bar.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod doubled_glyph_tests {
+    use super::cli;
+
+    fn strip_ansi(s: &str) -> String {
+        regex::Regex::new("\x1b\\[[0-9;]*m")
+            .unwrap()
+            .replace_all(s, "")
+            .into_owned()
+    }
+
+    #[test]
+    fn the_helpers_print_one_mark() {
+        colored::control::set_override(false);
+        assert_eq!(strip_ansi(&cli::success("done")), "\u{2713} done");
+        assert_eq!(strip_ansi(&cli::warning("careful")), "\u{26a0} careful");
+        assert_eq!(strip_ansi(&cli::error("broke")), "\u{2717} broke");
+        assert_eq!(strip_ansi(&cli::ok_mark()), "\u{2713}");
+        assert_eq!(strip_ansi(&cli::err_mark()), "\u{2717}");
+        assert_eq!(strip_ansi(&cli::warn_mark()), "\u{26a0}");
+    }
+
+    /// A message that starts with a mark printed it twice, because the helpers add the mark themselves. No call
+    /// site may start its message with one (use `ok_mark()` and friends when only the mark is wanted).
+    #[test]
+    fn no_call_site_starts_its_message_with_a_mark() {
+        let re = regex::Regex::new(
+            "(?:success|warning|error|info)\\(\\s*(?:&?format!\\(\\s*)?\"[\u{2713}\u{2717}\u{26a0}\u{2139}\u{2714}\u{2718}]",
+        )
+        .unwrap();
+        let mut hits = Vec::new();
+        let mut stack = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let s = std::fs::read_to_string(&p).unwrap_or_default();
+                    for m in re.find_iter(&s) {
+                        let line = s[..m.start()].matches('\n').count() + 1;
+                        hits.push(format!("{}:{}", p.display(), line));
+                    }
+                }
+            }
+        }
+        // this file's own pattern string is written with escapes, so it never matches itself
+        assert!(hits.is_empty(), "doubled mark at: {hits:#?}");
     }
 }

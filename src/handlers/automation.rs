@@ -212,7 +212,7 @@ pub fn handle_automation_create(
     println!();
     println!(
         "{}",
-        color::success("✓ Automation rule created and persisted successfully")
+        color::success("Automation rule created and persisted successfully")
     );
     Ok(())
 }
@@ -342,7 +342,7 @@ pub fn handle_workflow_create(
     println!("  Description: {}", workflow.description);
     println!("  Steps:       {}", workflow.step_count());
     println!();
-    println!("{}", color::success("✓ Workflow created successfully"));
+    println!("{}", color::success("Workflow created successfully"));
     Ok(())
 }
 
@@ -531,10 +531,7 @@ pub fn handle_schedule_create(
         }
     );
     println!();
-    println!(
-        "{}",
-        color::success("✓ Scheduled task created successfully")
-    );
+    println!("{}", color::success("Scheduled task created successfully"));
     Ok(())
 }
 
