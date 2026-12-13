@@ -511,7 +511,15 @@ fn load_or_create_config(
         })?;
         config.name = name.to_string();
         config.namespace = namespace.to_string();
-        crate::profiles::ProfileManager::apply_suggested_profile(&mut config, &template_name);
+        if let Some((profile, sizing)) =
+            crate::profiles::ProfileManager::apply_suggested_profile(&mut config, &template_name)
+        {
+            // stderr, so `-o json|yaml` and `--dry-run` output stay clean to pipe.
+            eprintln!(
+                "Sized by the '{profile}' profile suggested for '{template_name}': {sizing}. \
+Override with --cpus, --memory or --disk-size."
+            );
+        }
         Ok(config)
     } else {
         // Create a basic default VM
@@ -1259,6 +1267,18 @@ pub fn handle_template(name: String, output: String) -> Result<()> {
 
     let manifest = format_output(&config, format)?;
     println!("{}", manifest);
+
+    // `create -t NAME` re-sizes the VM from a suggested profile, so the numbers above are not what
+    // it will get. Say so (stderr, so the manifest above stays clean to pipe).
+    let mut sized = config.clone();
+    if let Some((profile, sizing)) =
+        crate::profiles::ProfileManager::apply_suggested_profile(&mut sized, &name)
+    {
+        eprintln!(
+            "Note: `veyron create -t {name}` sizes the VM from the '{profile}' profile ({sizing}), not the sizing above. \
+Override with --cpus, --memory or --disk-size."
+        );
+    }
     Ok(())
 }
 
