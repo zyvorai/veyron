@@ -16,9 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # GuestKit in-guest agent, served to guests at /api/v1/platform/guestkit/binary. Without it that endpoint answers 503 and every
 # guest has to fetch the agent from GitHub, which an egress allow-list (user-mode guests) would have to permit. Keep the tag in
-# step with GUESTKIT_RELEASE_TAG in src/templates/mod.rs. GuestKit has to publish that release; until the download works the
-# image is built without the agent and the build says so.
-ARG GUESTKIT_URL=https://github.com/zyvorai/guestkit/releases/download/guestkit-agent-v0.3.14/guestkitd
+# step with GUESTKIT_RELEASE_TAG in src/templates/mod.rs. GuestKit has to publish that release (v1.3.3 is the first with a
+# guestkitd asset); until the download works the image is built without the agent and the build says so. The previous
+# default pointed at a tag that was never published, so images were built without the agent and nobody noticed.
+ARG GUESTKIT_URL=https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.3.3/guestkitd
 RUN if curl -fsSL "${GUESTKIT_URL}" -o /tmp/guestkit; then install -m 0755 /tmp/guestkit /usr/local/bin/guestkit; \
     else echo "WARNING: could not download ${GUESTKIT_URL}; building without the GuestKit agent" >&2; fi; \
     rm -f /tmp/guestkit

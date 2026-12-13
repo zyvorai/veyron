@@ -453,7 +453,7 @@ pub fn guestkit_binary_urls() -> Vec<String> {
     urls.push(
         "https://veyron-api.veyron-system.svc.cluster.local/api/v1/platform/guestkit/binary".into(),
     );
-    // Public GuestKit release (github.com/zyvorai/guestkit) — authoritative
+    // Public GuestKit release (github.com/zyvorai/zyvor-guestkit) — authoritative
     // last-resort source of the static `guestkitd` agent when the in-cluster
     // endpoint is unavailable. Also the default for `veyron agent deploy`.
     urls.push(GUESTKIT_RELEASE_LINUX_BINARY_URL.into());
@@ -461,13 +461,16 @@ pub fn guestkit_binary_urls() -> Vec<String> {
     urls
 }
 
-/// Published GuestKit release tag (github.com/zyvorai/guestkit/releases).
-pub const GUESTKIT_RELEASE_TAG: &str = "guestkit-agent-v0.3.14";
+/// Published GuestKit release tag (github.com/zyvorai/zyvor-guestkit/releases). The old
+/// `guestkit-agent-v0.3.14` tag was never published, so every download from it was a 404.
+/// Release v1.3.3 is the first to carry the `guestkitd` asset. Keep `Dockerfile.deploy` in step.
+pub const GUESTKIT_RELEASE_TAG: &str = "v1.3.3";
 /// Static Linux agent binary (`guestkitd`) in the published GuestKit release.
 pub const GUESTKIT_RELEASE_LINUX_BINARY_URL: &str =
-    "https://github.com/zyvorai/guestkit/releases/download/guestkit-agent-v0.3.14/guestkitd";
-/// Windows agent bundle ISO in the published GuestKit release.
-pub const GUESTKIT_RELEASE_WINDOWS_ISO_URL: &str = "https://github.com/zyvorai/guestkit/releases/download/guestkit-agent-v0.3.14/guestkit-agent-0.3.14.iso";
+    "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.3.3/guestkitd";
+/// Windows VM tools ISO in the published GuestKit release.
+pub const GUESTKIT_RELEASE_WINDOWS_ISO_URL: &str =
+    "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.3.3/zyvor-vm-tools.iso";
 
 fn guestkit_resolv_conf_yaml() -> String {
     let dns = std::env::var("VEYRON_CLUSTER_DNS").unwrap_or_else(|_| "10.43.0.10".into());
@@ -671,6 +674,42 @@ pub fn merge_cloud_init(base: &str, custom: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn guestkit_release_urls_name_the_pinned_tag_and_the_real_repo() {
+        // The previous default pointed at a tag and repo path that were never published.
+        for url in [
+            GUESTKIT_RELEASE_LINUX_BINARY_URL,
+            GUESTKIT_RELEASE_WINDOWS_ISO_URL,
+        ] {
+            assert!(
+                url.starts_with("https://github.com/zyvorai/zyvor-guestkit/releases/download/"),
+                "{url}"
+            );
+            assert!(
+                url.contains(&format!("/{GUESTKIT_RELEASE_TAG}/")),
+                "{url} does not use {GUESTKIT_RELEASE_TAG}"
+            );
+            assert!(!url.contains("guestkit-agent-v"), "{url}");
+        }
+        assert!(GUESTKIT_RELEASE_LINUX_BINARY_URL.ends_with("/guestkitd"));
+        assert!(
+            guestkit_binary_urls()
+                .iter()
+                .any(|u| u == GUESTKIT_RELEASE_LINUX_BINARY_URL)
+        );
+    }
+
+    #[test]
+    fn dockerfile_default_matches_the_release_constant() {
+        let d = include_str!("../../Dockerfile.deploy");
+        assert!(
+            d.contains(&format!(
+                "ARG GUESTKIT_URL={GUESTKIT_RELEASE_LINUX_BINARY_URL}"
+            )),
+            "Dockerfile.deploy GUESTKIT_URL must equal GUESTKIT_RELEASE_LINUX_BINARY_URL"
+        );
+    }
+
     use super::*;
 
     #[test]
