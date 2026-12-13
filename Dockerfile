@@ -10,7 +10,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM docker.io/library/rust:1.94-slim-bookworm AS builder
+FROM docker.io/library/rust:1.95-slim-bookworm AS builder
 
 # Additive cargo features on top of the default set (e.g. "trial" for the time-limited
 # client tarball — see package-binary-remote.sh --trial). Empty for every normal build,
