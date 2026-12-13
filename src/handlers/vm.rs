@@ -6,7 +6,7 @@ use crate::kube::types::VirtualMachine;
 use crate::output::{OutputFormat, format_output};
 use crate::templates::TEMPLATES;
 use crate::tui::colors::cli as color;
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 
 /// Convert a KubeVirt `VirtualMachine` into a [`VMConfig`].
 ///
@@ -473,7 +473,8 @@ fn load_or_create_config(
     use std::fs;
 
     if let Some(file) = from_file {
-        let content = fs::read_to_string(&file)?;
+        let content = fs::read_to_string(&file)
+            .with_context(|| format!("cannot read the VM config file '{file}'"))?;
         let mut config: VMConfig = if file.ends_with(".json") {
             serde_json::from_str(&content)?
         } else {
@@ -605,7 +606,7 @@ pub async fn handle_create(
         let output = format_output(&machine, format)?;
         println!("{}", output);
     } else {
-        log::info!("Creating VM: {}", name);
+        log::debug!("Creating VM: {}", name);
 
         // Create the VM via Kubernetes API
         let sp = crate::output::spinner::spinner(&format!("Creating VM '{}'...", name));
@@ -1265,7 +1266,8 @@ pub fn handle_template(name: String, output: String) -> Result<()> {
 pub fn handle_validate(file: String) -> Result<()> {
     use std::fs;
 
-    let content = fs::read_to_string(&file)?;
+    let content = fs::read_to_string(&file)
+        .with_context(|| format!("cannot read the VM config file '{file}'"))?;
     let config: VMConfig = if file.ends_with(".json") {
         serde_json::from_str(&content)?
     } else {
@@ -2819,6 +2821,14 @@ pub async fn handle_list_json(namespace: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn validate_names_the_file_it_could_not_read() {
+        let err = handle_validate("/definitely/not/here.yaml".to_string()).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("/definitely/not/here.yaml"), "{text}");
+        assert!(text.contains("No such file"), "{text}");
+    }
+
     #[test]
     fn export_carries_the_boot_disk_so_it_validates() {
         let m: crate::kairon::Machine = serde_json::from_value(serde_json::json!({

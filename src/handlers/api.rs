@@ -390,12 +390,14 @@ pub fn handle_api_status(output: String) -> Result<()> {
             println!();
             println!(
                 "  {}",
-                color::muted("No running server instance detected from CLI.")
+                color::muted(
+                    "This command does not look inside the cluster, so it cannot see the Veyron API running there."
+                )
             );
             println!(
                 "  {}",
                 color::muted(
-                    "Query the /api/v1/health endpoint on the running server for live status."
+                    "In-cluster API: kubectl -n veyron-system get pods. Live status: query /api/v1/health on the server."
                 )
             );
             println!();
