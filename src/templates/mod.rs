@@ -429,21 +429,45 @@ pub fn default_guestkit_binary_url() -> String {
         })
 }
 
+static API_ENDPOINT_HINT: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+/// Tell the template code where a guest can reach the Veyron API (node address and NodePort).
+///
+/// The API pod gets this from `VEYRON_API_NODE_HOST`; the CLI does not, so `veyron create` looks it
+/// up in the cluster and records it here. Without it a CLI-made guest only learns the in-cluster
+/// service name (a user-mode guest cannot resolve it) and GitHub (blocked by the egress allowlist),
+/// so the agent never installs. The environment variable still wins.
+pub fn set_api_endpoint_hint(host: &str, port: u16) {
+    let _ = API_ENDPOINT_HINT.set((host.to_string(), port.to_string()));
+}
+
+/// Node address and port guests use to reach the API: the environment, else the recorded hint.
+fn api_node_endpoint() -> Option<(String, String)> {
+    if let Ok(host) = std::env::var("VEYRON_API_NODE_HOST") {
+        if !host.is_empty() {
+            let port = std::env::var("VEYRON_API_NODE_PORT").unwrap_or_else(|_| "30151".into());
+            return Some((host, port));
+        }
+    }
+    API_ENDPOINT_HINT.get().cloned()
+}
+
 /// Ordered GuestKit binary download URLs (tried in sequence during cloud-init).
 pub fn guestkit_binary_urls() -> Vec<String> {
+    guestkit_binary_urls_with(api_node_endpoint())
+}
+
+fn guestkit_binary_urls_with(node: Option<(String, String)>) -> Vec<String> {
     let mut urls = Vec::new();
     if let Ok(u) = std::env::var("VEYRON_GUESTKIT_BINARY_URL") {
         if !u.is_empty() {
             urls.push(u);
         }
     }
-    if let Ok(host) = std::env::var("VEYRON_API_NODE_HOST") {
-        if !host.is_empty() {
-            let port = std::env::var("VEYRON_API_NODE_PORT").unwrap_or_else(|_| "30151".into());
-            urls.push(format!(
-                "https://{host}:{port}/api/v1/platform/guestkit/binary"
-            ));
-        }
+    if let Some((host, port)) = node {
+        urls.push(format!(
+            "https://{host}:{port}/api/v1/platform/guestkit/binary"
+        ));
     }
     if let Ok(ip) = std::env::var("VEYRON_API_CLUSTER_IP") {
         if !ip.is_empty() {
@@ -859,6 +883,27 @@ mod tests {
             urls.iter()
                 .any(|u| u.contains("veyron-api.veyron-system.svc"))
         );
+    }
+
+    #[test]
+    fn test_guestkit_urls_put_the_node_port_before_names_a_guest_cannot_reach() {
+        let urls = guestkit_binary_urls_with(Some(("192.0.2.9".into(), "30151".into())));
+        let node = urls
+            .iter()
+            .position(|u| u == "https://192.0.2.9:30151/api/v1/platform/guestkit/binary")
+            .expect("node port url present");
+        let svc = urls
+            .iter()
+            .position(|u| u.contains("veyron-api.veyron-system.svc"))
+            .expect("service url present");
+        assert!(node < svc, "node port first: {urls:?}");
+        assert!(urls.last().is_some_and(|u| u.contains("github.com")));
+    }
+
+    #[test]
+    fn test_guestkit_urls_without_a_node_endpoint_have_no_node_port_entry() {
+        let urls = guestkit_binary_urls_with(None);
+        assert!(!urls.iter().any(|u| u.contains(":30151")), "{urls:?}");
     }
 
     #[test]

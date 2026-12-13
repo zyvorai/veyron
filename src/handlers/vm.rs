@@ -559,6 +559,26 @@ pub(crate) fn parse_gpu_spec(spec: &str) -> Result<(String, u32)> {
     Ok((spec.to_string(), 1))
 }
 
+/// Guests download the agent from the Veyron API. Inside the API pod the node address comes from the
+/// environment; from the CLI, ask the cluster so the guest's URL list includes the NodePort it can
+/// reach. Best effort: any failure leaves the list as it was.
+async fn learn_api_endpoint() {
+    if std::env::var("VEYRON_API_NODE_HOST").is_ok_and(|v| !v.is_empty()) {
+        return;
+    }
+    let Ok(client) = crate::kube::KubeClient::new().await else {
+        return;
+    };
+    let found = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        client.discover_api_node_endpoint(),
+    )
+    .await;
+    if let Ok(Some((host, port))) = found {
+        crate::templates::set_api_endpoint_hint(&host, port);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_create(
     name: String,
@@ -578,6 +598,7 @@ pub async fn handle_create(
 ) -> Result<()> {
     use crate::kube;
 
+    learn_api_endpoint().await;
     let mut config = load_or_create_config(&name, namespace, template, from_file)?;
     apply_cli_overrides(
         &mut config,
