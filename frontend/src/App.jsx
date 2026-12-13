@@ -85,7 +85,7 @@ import { emptyFindingsTitle, scanNotice, scoreLabel } from './securityScan.js';
 const DELETING_TTL_MS = 2 * 60 * 1000;
 
 function pageFromHash() {
-  // A VM's own page is part of Virtual machines: same data, same actions.
+  // A VM's own page is part of Machines: same data, same actions.
   if (parseVmRoute(window.location.hash)) return 'vms';
   const id = window.location.hash.replace(/^#\/?/, '');
   return PAGE_ORDER.includes(id) ? id : 'mission';

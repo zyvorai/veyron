@@ -31,7 +31,7 @@ succeeds (a request rejected with `401` or `403` by the role check is not record
 the path, success or failure (any non-2xx answer), and the actor: the API key's name, the local username, or the
 JWT/OIDC `sub` or email. Copilot plan steps are recorded separately with the plan id and prompt
 ([COPILOT_AGENT.md](COPILOT_AGENT.md#audit)). For create, clone and bulk calls the machine names are recorded too;
-request bodies are not. The `GET /audit/trail` route and the console's Audit trail page show these request records,
+request bodies are not. The `GET /audit/trail` route and the console's Audit log page show these request records,
 newest first. Changes made with `kubectl` or another client of the Kubernetes API are not recorded. The records survive
 a restart of Veyron; they share the bounded log below with other security events, so old ones are dropped.
 

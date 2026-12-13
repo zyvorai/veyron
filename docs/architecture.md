@@ -37,11 +37,11 @@ The top nav groups every page; ⌘K finds any of them.
 | Group | Pages |
 |---|---|
 | **Overview** | Mission Control, Consoles, Monitoring, Topology |
-| **Compute** | Virtual machines, Hosts, GPUs, Gryvia, Template Foundry, Images & ISOs, Pods, Workloads, Migrations, Maintenance |
-| **Storage & Network** | Storage, Snapshots, Snapshot schedules, Backups, Storage health, Orphan volumes, Atlas, DR & Velero, Networks, Cilium, Policies & ingress, Netra, Paqtra, Network access |
-| **Security** | Alerts, Security (SOC), Threat hunting, Security findings, Compliance, Audit trail, Users & roles |
+| **Compute** | Machines, Nodes, GPUs, Gryvia, Template Foundry, Images and ISOs, Pods, Workloads, Migrations, Maintenance |
+| **Storage and network** | Volumes, Snapshots, Snapshot schedules, Backups, Storage health, Orphan volumes, Atlas, DR and Velero, Networks, Cilium, Policies & ingress, Netra, Paqtra, Network access |
+| **Security** | Alerts, Security (SOC), Threat hunting, Security findings, Compliance, Audit log, Users and roles |
 | **Operations** | Workflow center, Health, Costs, Recommendations, SLOs, Incidents, Events |
-| **Platform** | Operators, Helm releases, Namespaces & quotas, GitOps & catalog, Custom resources, Clusters |
+| **Platform** | Operators, Helm releases, Namespaces and quotas, GitOps and catalog, Custom resources, Clusters |
 | **AI** | Veyron AI, Proposals, Investigations, Sandboxes, Models |
 | **Settings** | Accounts, policy and integrations |
 

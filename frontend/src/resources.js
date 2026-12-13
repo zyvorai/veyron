@@ -10,7 +10,7 @@ import {
 /** Schema only — rows come from the API. */
 export const RES_META = {
   vms: {
-    l: 'Virtual machines',
+    l: 'Machines',
     empty: 'No machines yet.',
     I: Monitor,
     kind: 'VirtualMachine',
@@ -37,7 +37,7 @@ export const RES_META = {
     canCreate: true,
   },
   hosts: {
-    l: 'Hosts',
+    l: 'Nodes',
     empty: 'No hosts reported.',
     I: Server,
     kind: 'Host',
@@ -83,7 +83,7 @@ export const RES_META = {
     acts: [],
   },
   images: {
-    l: 'Images & ISOs',
+    l: 'Images and ISOs',
     empty: 'No images yet.',
     I: Disc3,
     kind: 'Image',
@@ -187,7 +187,7 @@ export const RES_META = {
     acts: ['delete'],
   },
   pvcs: {
-    l: 'Storage',
+    l: 'Volumes',
     empty: 'No volumes yet.',
     I: HardDrive,
     kind: 'PersistentVolumeClaim',
@@ -443,7 +443,7 @@ export const RES_META = {
     acts: [],
   },
   audit: {
-    l: 'Audit trail',
+    l: 'Audit log',
     chrono: true,
     empty: 'No changes recorded yet.',
     I: ScrollText,
@@ -509,7 +509,7 @@ export const RES_META = {
     acts: [],
   },
   quotas: {
-    l: 'Namespaces & quotas',
+    l: 'Namespaces and quotas',
     empty: 'No resource quotas set.',
     I: Gauge,
     kind: 'Quota',
@@ -628,7 +628,7 @@ export const RES_META = {
     canCreate: true,
   },
   netpols: {
-    l: 'Policies & ingress',
+    l: 'Network policies',
     empty: 'No Kubernetes NetworkPolicies.',
     I: Route,
     kind: 'NetworkPolicy',
@@ -704,7 +704,7 @@ export const NAV = [
     ],
   },
   {
-    g: 'Storage & Network',
+    g: 'Storage and network',
     tone: 'amber',
     items: [
       ['pvcs', null, 'Volumes, classes and resize.'],
@@ -714,7 +714,7 @@ export const NAV = [
       ['storagehealth', 'Storage health', 'Usage per volume and per pool.'],
       ['orphans', null, 'Bound claims that no machine or pod uses, and reclaim.'],
       ['atlas', null, 'Ceph snapshots and S3 backups via Atlas.'],
-      ['dr', 'DR & Velero', 'Velero backups and restores of cluster objects.'],
+      ['dr', 'DR and Velero', 'Velero backups and restores of cluster objects.'],
       ['networks', null, 'Secondary networks and CIDRs.'],
       ['cilium', 'Cilium', 'Agents, policies and recent flows.'],
       ['netpols', null, 'NetworkPolicies and Ingress routes.'],
@@ -733,7 +733,7 @@ export const NAV = [
       ['findings', null, 'Configuration risks in VM specs, plus scanner CVEs when a scan ran.'],
       ['compliance', 'Compliance', 'CIS and framework scores with reports.'],
       ['audit', null, 'Changes made through Veyron and who made them. kubectl changes are not recorded here.'],
-      ['users', 'Users & roles', 'Console accounts and Kubernetes RBAC.'],
+      ['users', 'Users and roles', 'Console accounts and Kubernetes RBAC.'],
     ],
   },
   {
@@ -756,7 +756,7 @@ export const NAV = [
       ['operators', null, 'Controllers and what they manage.'],
       ['helm', null, 'Installed charts and revisions.'],
       ['quotas', null, 'Namespaces and their resource limits.'],
-      ['gitops', 'GitOps & catalog', 'Repository sync and the template catalog.'],
+      ['gitops', 'GitOps and catalog', 'Repository sync and the template catalog.'],
       ['crds', null, 'Every CRD and how many objects it has.'],
       ['clusters', 'Clusters', 'Kubeconfig contexts this API can switch to.'],
     ],
@@ -768,7 +768,7 @@ export const NAV = [
       ['ai', 'Veyron AI', 'Assistant, MCP, model and guardrails.'],
       ['proposals', 'Proposals', 'Changes the AI drafted, waiting for a human.'],
       ['investigations', 'Investigations', 'Root-cause reports for failures, written automatically.'],
-      ['sandboxes', 'Sandboxes', 'Disposable VMs where agents run code.'],
+      ['sandboxes', 'Agent sandboxes', 'Disposable VMs where agents run code.'],
       ['models', 'Models', 'Serve an open model inside your cluster.'],
     ],
   },

@@ -78,7 +78,7 @@ them back.
 | migrate, migration status/list, evacuate-node, evacuate-status | has UI | Migrations and Maintenance |
 | health, monitor, metrics, alerts, insights, recommendations, trends, capacity, placement, troubleshoot, doctor | has UI (read) | creating alert rules: safe to add, not built |
 | cost, budget, security, compliance, audit, quotas, users, auth-user, roles | has UI | |
-| api key list/create/delete | has UI | added here, on Users & roles |
+| api key list/create/delete | has UI | added here, on Users and roles |
 | tenants, groups, webhooks, automation, workflow, schedule | safe to add, not built | some are read-only in the console |
 | run-strategy, recovery-plan, recovery-execute, blueprint, profile | safe to add, not built | |
 | ai, mcp | has UI | assistant, proposals and MCP servers |

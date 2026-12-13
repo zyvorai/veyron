@@ -791,7 +791,7 @@ export function UsersPage({ user, showToast }) {
   return (
     <Shell
       kicker="Security"
-      title="Users & roles"
+      title="Users and roles"
       lede="Who can sign in to this console, and the Kubernetes roles behind the cluster."
       busy={s.busy}
       onRefresh={s.reload}
@@ -898,7 +898,7 @@ export function GitopsPage({ user, showToast }) {
   return (
     <Shell
       kicker="Platform"
-      title="GitOps & catalog"
+      title="GitOps and catalog"
       lede="Keep the cluster in step with your repository, and the template catalog in step with this release."
       busy={s.busy}
       onRefresh={s.reload}

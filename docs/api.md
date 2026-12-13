@@ -128,7 +128,7 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
   them from `VEYRON_API_KEY` / `VEYRON_API_KEYS` (Helm: `auth.apiKey`) and restart.
 - `veyron api-key-list` shows an environment key's fingerprint (the first 8 hex characters of its SHA-256), which lets
   you check which key a client holds without printing it. Stored keys show their id instead.
-- Local console accounts are managed under **Security → Users & roles** (admin only), or through
+- Local console accounts are managed under **Security → Users and roles** (admin only), or through
   `/api/v1/auth/users`.
 
 ## Route families
