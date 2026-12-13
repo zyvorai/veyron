@@ -33,8 +33,13 @@ Environment variables:
   NO_COLOR                           Disable colored output")]
 #[command(version)]
 pub struct Cli {
-    /// Kubernetes namespace
-    #[arg(long, default_value = "default", env = "VEYRON_NAMESPACE")]
+    /// Kubernetes namespace (works before or after the command: `veyron ls --namespace dev`)
+    #[arg(
+        long,
+        global = true,
+        default_value = "default",
+        env = "VEYRON_NAMESPACE"
+    )]
     pub namespace: String,
 
     /// Path to kubeconfig file
@@ -283,6 +288,9 @@ pub enum AiCommands {
 #[derive(Subcommand, Debug)]
 pub enum Commands {
     /// Create a new VM
+    #[command(
+        after_help = "Examples:\n  veyron create demo --template ubuntu-24.04\n  veyron create db-1 -t debian-12 --cpus 4 --memory 8Gi --disk-size 50Gi\n  veyron create demo -t ubuntu-24.04 --dry-run     # show the manifest, create nothing"
+    )]
     Create {
         /// VM name
         name: String,
@@ -339,6 +347,9 @@ pub enum Commands {
     },
 
     /// List VMs in the namespace
+    #[command(
+        after_help = "Examples:\n  veyron list\n  veyron ls --namespace dev\n  veyron ls --all-namespaces -o json"
+    )]
     #[command(visible_alias = "ls")]
     List {
         /// Show all namespaces
@@ -351,6 +362,7 @@ pub enum Commands {
     },
 
     /// Get details of a VM
+    #[command(after_help = "Examples:\n  veyron get demo\n  veyron get demo -o json")]
     #[command(visible_alias = "describe")]
     Get {
         /// VM name
@@ -362,6 +374,9 @@ pub enum Commands {
     },
 
     /// Delete a VM
+    #[command(
+        after_help = "Examples:\n  veyron delete demo            # asks first\n  veyron delete demo --yes      # no prompt (scripts)"
+    )]
     #[command(visible_alias = "rm")]
     Delete {
         /// VM name
@@ -373,18 +388,21 @@ pub enum Commands {
     },
 
     /// Start a VM
+    #[command(after_help = "Example:\n  veyron start demo")]
     Start {
         /// VM name
         name: String,
     },
 
     /// Stop a VM
+    #[command(after_help = "Example:\n  veyron stop demo")]
     Stop {
         /// VM name
         name: String,
     },
 
     /// Restart a VM
+    #[command(after_help = "Example:\n  veyron restart demo")]
     Restart {
         /// VM name
         name: String,
@@ -422,6 +440,9 @@ pub enum Commands {
     },
 
     /// Resize VM CPU and/or memory (requires restart to take effect)
+    #[command(
+        after_help = "Examples:\n  veyron resize demo --cpus 4\n  veyron resize demo --cpus 4 --memory 8Gi && veyron restart demo"
+    )]
     Resize {
         /// VM name
         name: String,
@@ -468,6 +489,9 @@ pub enum Commands {
     },
 
     /// SSH into a running VM
+    #[command(
+        after_help = "Examples:\n  veyron ssh demo --user ubuntu\n  Needs an address your machine can reach; a VM on user-mode NAT has none (use the console terminal)."
+    )]
     Ssh {
         /// VM name
         name: String,
@@ -477,6 +501,9 @@ pub enum Commands {
     },
 
     /// Stream logs from a VM's virt-launcher pod
+    #[command(
+        after_help = "Examples:\n  veyron logs demo\n  veyron logs demo --follow --tail 50\n  Needs KAIRON_NODE_CONSOLE_TOKEN, VEYRON_KAIRON_NODE_URL and VEYRON_KAIRON_NODE_TLS_INSECURE (see `veyron doctor`)."
+    )]
     #[command(visible_alias = "log")]
     Logs {
         /// VM name
@@ -489,7 +516,13 @@ pub enum Commands {
         tail: u32,
     },
 
-    /// Generate a VM manifest without creating it
+    /// Generate a VM config (YAML) without creating it
+    ///
+    /// Prints a Veyron VM config you can edit and pass to `veyron create -f`. Add --machine to print the
+    /// Kairon Machine manifest instead.
+    #[command(
+        after_help = "Examples:\n  veyron generate demo -t ubuntu-24.04 -o demo.yaml      # then: veyron create demo -f demo.yaml\n  veyron generate demo -t ubuntu-24.04 --machine          # the Kairon Machine manifest"
+    )]
     #[command(visible_alias = "gen")]
     Generate {
         /// VM name
@@ -556,12 +589,14 @@ pub enum Commands {
     },
 
     /// Validate a VM configuration file
+    #[command(after_help = "Example:\n  veyron validate vm.yaml")]
     Validate {
         /// Path to configuration file
         file: String,
     },
 
     /// Show detailed VM status with resource information
+    #[command(after_help = "Examples:\n  veyron status demo\n  veyron status demo --watch")]
     #[command(visible_alias = "stat")]
     Status {
         /// VM name
@@ -577,6 +612,9 @@ pub enum Commands {
     },
 
     /// Clone an existing VM
+    #[command(
+        after_help = "Examples:\n  veyron clone demo demo-copy\n  veyron clone demo demo-copy --start"
+    )]
     Clone {
         /// Source VM name
         source: String,
@@ -3116,6 +3154,48 @@ mod tests {
             Commands::Tui { basic, .. } => assert!(basic),
             _ => panic!("Expected Tui command"),
         }
+    }
+
+    #[test]
+    fn namespace_works_after_the_command_as_well_as_before() {
+        let after = Cli::try_parse_from(["veyron", "ls", "--namespace", "dev"]).unwrap();
+        let before = Cli::try_parse_from(["veyron", "--namespace", "dev", "ls"]).unwrap();
+        assert_eq!(
+            (after.namespace.as_str(), before.namespace.as_str()),
+            ("dev", "dev")
+        );
+    }
+
+    #[test]
+    fn the_core_lifecycle_commands_show_an_example() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        for name in [
+            "create", "list", "get", "delete", "start", "stop", "restart", "resize", "clone",
+            "status", "logs", "generate",
+        ] {
+            let help = cmd
+                .find_subcommand(name)
+                .unwrap()
+                .clone()
+                .render_long_help()
+                .to_string();
+            assert!(help.contains("veyron "), "{name} has no example in --help");
+            assert!(help.contains("Example"), "{name} has no Examples section");
+        }
+    }
+
+    #[test]
+    fn generate_help_says_it_prints_a_config_not_a_manifest() {
+        use clap::CommandFactory;
+        let help = Cli::command()
+            .find_subcommand("generate")
+            .unwrap()
+            .clone()
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("VM config"), "{help}");
+        assert!(help.contains("--machine"), "{help}");
     }
 
     #[test]

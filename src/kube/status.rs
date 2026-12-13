@@ -136,10 +136,7 @@ impl VMStatus {
 
     pub fn display(&self) {
         println!("╔═══════════════════════════════════════════════════════════════╗");
-        println!(
-            "║              VM Status: {}                    ",
-            self.name
-        );
+        println!("║{:^63}║", format!("VM Status: {}", self.name));
         println!("╚═══════════════════════════════════════════════════════════════╝");
         println!();
         println!("Basic Information:");
