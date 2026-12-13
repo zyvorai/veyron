@@ -192,6 +192,13 @@ impl ProfileManager {
         Ok(())
     }
 
+    /// Profiles built for one kind of workload. They list OS names they suit, but they must not be
+    /// picked just because a template name matches: the generic match below takes the first profile
+    /// in alphabetical order, which used to give a plain `debian-12`, `ubuntu-22.04`, `almalinux`
+    /// or `rocky` VM the `database` size (6 CPU, 16Gi, 200Gi disk). They are chosen by name
+    /// (`--profile`, a `postgres` or `database` template) or by a blueprint, never by the generic match.
+    const SPECIALIST_PROFILES: &[&str] = &["database", "high-perf"];
+
     /// Suggest a resource profile name for a VM template (rule-based, not ML).
     pub fn suggest_profile_for_template(template_name: &str) -> Option<String> {
         let t = template_name.to_lowercase();
@@ -206,6 +213,9 @@ impl ProfileManager {
         }
         if let Ok(profiles) = PROFILES.read() {
             for p in profiles.list() {
+                if Self::SPECIALIST_PROFILES.contains(&p.name.as_str()) {
+                    continue;
+                }
                 if p.recommended_os.iter().any(|os| {
                     let os_l = os.to_lowercase();
                     t == os_l || t.starts_with(&format!("{os_l}-"))
@@ -217,17 +227,16 @@ impl ProfileManager {
         Some("dev".to_string())
     }
 
-    /// Apply suggested profile CPU/memory/disk to a VMConfig when fields are at template defaults.
-    pub fn apply_suggested_profile(config: &mut VMConfig, template_name: &str) {
-        let Some(profile_name) = Self::suggest_profile_for_template(template_name) else {
-            return;
-        };
-        let Ok(profiles) = PROFILES.read() else {
-            return;
-        };
-        let Some(profile) = profiles.get(&profile_name) else {
-            return;
-        };
+    /// Apply the suggested profile's CPU, memory and root disk size to a VMConfig, replacing the
+    /// template's own sizing. Returns the profile name and a one-line summary of the sizing it set,
+    /// so the caller can tell the user: the template alone shows different numbers.
+    pub fn apply_suggested_profile(
+        config: &mut VMConfig,
+        template_name: &str,
+    ) -> Option<(String, String)> {
+        let profile_name = Self::suggest_profile_for_template(template_name)?;
+        let profiles = PROFILES.read().ok()?;
+        let profile = profiles.get(&profile_name)?;
         config.cpu.cores = profile.cpu_cores;
         config.cpu.sockets = profile.cpu_sockets;
         config.cpu.threads = profile.cpu_threads;
@@ -235,6 +244,13 @@ impl ProfileManager {
         if let Some(disk) = config.disks.first_mut() {
             disk.size = profile.disk_size.clone();
         }
+        let summary = format!(
+            "{} CPU, {} memory, {} disk",
+            profile.cpu_cores * profile.cpu_sockets.max(1) * profile.cpu_threads.max(1),
+            profile.memory,
+            profile.disk_size
+        );
+        Some((profile_name, summary))
     }
 }
 
@@ -252,6 +268,40 @@ impl Default for ProfileManager {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn generic_template_match_never_picks_a_specialist_profile() {
+        for t in [
+            "debian-12",
+            "ubuntu-22.04",
+            "ubuntu-24.04",
+            "almalinux-9",
+            "rocky-9",
+            "fedora-44",
+        ] {
+            let p = ProfileManager::suggest_profile_for_template(t).unwrap();
+            assert!(
+                !ProfileManager::SPECIALIST_PROFILES.contains(&p.as_str()),
+                "{t} was given the specialist profile {p}"
+            );
+        }
+    }
+
+    #[test]
+    fn named_workloads_still_get_their_profile() {
+        assert_eq!(
+            ProfileManager::suggest_profile_for_template("postgres-16").as_deref(),
+            Some("database")
+        );
+        assert_eq!(
+            ProfileManager::suggest_profile_for_template("windows-2022").as_deref(),
+            Some("prod")
+        );
+        assert_eq!(
+            ProfileManager::suggest_profile_for_template("alpine").as_deref(),
+            Some("minimal")
+        );
+    }
+
     use super::*;
 
     #[test]
