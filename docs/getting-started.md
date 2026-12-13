@@ -146,7 +146,7 @@ you are on the right cluster before signing in.
 
 Production setups add
 role-scoped keys and SSO ([api.md](api.md), [sso.md](sso.md)). Local accounts and their roles are managed under
-**Security → Users & roles** (admin only); deleting an account or resetting its password also ends its signed-in sessions.
+**Security → Users and roles** (admin only); deleting an account or resetting its password also ends its signed-in sessions.
 
 ## 4. Create a VM
 

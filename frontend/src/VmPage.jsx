@@ -33,7 +33,7 @@ export function VmPage({ route, res, row, role, loaded, loadError, onRetry, onTa
   const tab = names.includes(route.tab) ? route.tab : 'Info';
   return (
     <div className="vm-page">
-      <a className="vm-back" href="#/vms"><ChevronLeft size={14} /> Virtual machines</a>
+      <a className="vm-back" href="#/vms"><ChevronLeft size={14} /> Machines</a>
       <header className="vm-head">
         <div className="vm-title">
           <h1>{row.name}</h1>

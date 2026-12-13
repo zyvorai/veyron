@@ -236,7 +236,7 @@ export function DrPage({ showToast }) {
   return (
     <ChapterShell
       kicker="Disaster recovery"
-      title="DR & Velero"
+      title="DR and Velero"
       lede="Velero backups of Kubernetes objects. Velero does not copy disks that live on a node: use machine backups or snapshots for those."
       onRefresh={load}
       busy={busy === 'load'}

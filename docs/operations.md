@@ -14,7 +14,7 @@ the GitOps preview. Everything else here is described from the code and its auto
 
 ## Open a machine and its console
 
-**Compute → Virtual machines → Open** goes to the machine's own page, with the tabs **Info**, **Events**, **Guest**,
+**Compute → Machines → Open** goes to the machine's own page, with the tabs **Info**, **Events**, **Guest**,
 **Network**, **Protection**, **YAML** and **Ops**. A machine that is failed or pending opens on **Events**.
 
 **Overview → Consoles** (or the console action on a machine) opens VNC in the browser. VNC and serial need a `write` or
@@ -89,7 +89,7 @@ while the machine is meant to be off. Checkpoint restore has not been tested liv
 
 ## Network access
 
-**Storage & Network → Network access** shows what each machine may reach and applies presets, learn mode and timed
+**Storage and network → Network access** shows what each machine may reach and applies presets, learn mode and timed
 changes. It governs guests on user-mode networking. Changing a policy needs `admin`
 ([routes and rules](kairon-ops.md#network-access-per-vm-egress)).
 
@@ -102,7 +102,7 @@ changes. It governs guests on user-mode networking. Changing a policy needs `adm
   error rather than a clean score. Routes: `GET /security/findings`, `GET /security/posture`, `GET /compliance/status`.
   CVEs appear only when a [vulnerability scanner](integrations.md#vulnerability-scanning) is configured and answers;
   the page says when it did not.
-- **Security → Audit trail** (`GET /audit/trail`) lists changes made through Veyron and who made them. Changes made with
+- **Security → Audit log** (`GET /audit/trail`) lists changes made through Veyron and who made them. Changes made with
   `kubectl` are not recorded. The log is a bounded buffer; ship it to a SIEM to keep it ([soc.md](soc.md)).
 
 ## Health
@@ -114,7 +114,7 @@ Some checks offer a fix (`admin`); host problems show the command for you to run
 
 ## GitOps preview
 
-**Platform → GitOps & catalog → Machines as manifests** previews or downloads a namespace's Machines as a Kustomize tree
+**Platform → GitOps and catalog → Machines as manifests** previews or downloads a namespace's Machines as a Kustomize tree
 (`GET /gitops/export?namespace=`, `write`, because cloud-init can hold credentials). Status, UIDs, resource versions and
 node placement are removed; **Keep node pinning** keeps the placement.
 
