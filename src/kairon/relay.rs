@@ -74,7 +74,27 @@ pub const CHECKPOINT_CALL_LIMIT: Duration = Duration::from_secs(35 * 60);
 /// What the CLI tells someone whose shell has no relay token. Keep the leading words: the API
 /// classifies this error by the phrase "relay is not configured".
 pub const RELAY_NOT_CONFIGURED: &str = "kairon-node relay is not configured: logs, snapshots and backups go through it. \
-Export the token first: export KAIRON_NODE_CONSOLE_TOKEN=$(kubectl -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d)";
+Export the token first: export KAIRON_NODE_CONSOLE_TOKEN=$(kubectl -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d). \
+Kairon's relay serves HTTPS with its own certificate, so also: export VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' VEYRON_KAIRON_NODE_TLS_INSECURE=1";
+
+/// Added to a relay error when Veyron spoke plain `http://` to the HTTPS relay (the default URL
+/// template is `http://`, and the relay's own wording does not say what to change).
+const HTTPS_HINT: &str = "\nKairon's relay serves HTTPS but Veyron called it over plain http. Set \
+VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' (and VEYRON_KAIRON_NODE_TLS_INSECURE=1 for the relay's self-signed certificate).";
+
+/// A non-2xx answer from the relay, with the fix appended when the failure is the http/https mix-up.
+fn relay_error(
+    what: impl std::fmt::Display,
+    status: impl std::fmt::Display,
+    body: &str,
+) -> anyhow::Error {
+    let body = body.trim();
+    let mut msg = format!("kairon-node relay {what} returned {status}: {body}");
+    if body.contains("HTTP request to an HTTPS server") {
+        msg.push_str(HTTPS_HINT);
+    }
+    anyhow!(msg)
+}
 
 pub fn relay_token() -> Option<String> {
     std::env::var("KAIRON_NODE_CONSOLE_TOKEN")
@@ -226,10 +246,7 @@ impl RelayTarget {
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
-            bail!(
-                "kairon-node relay /backup-root returned {status}: {}",
-                text.trim()
-            );
+            return Err(relay_error("/backup-root", status, &text));
         }
         Ok(resp)
     }
@@ -280,10 +297,7 @@ impl RelayTarget {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
-            bail!(
-                "kairon-node relay /{path} returned {status}: {}",
-                text.trim()
-            );
+            return Err(relay_error(format!("/{path}"), status, &text));
         }
         serde_json::from_str(&text).with_context(|| format!("decode relay /{path} response"))
     }
@@ -448,10 +462,7 @@ impl RelayTarget {
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
-            bail!(
-                "kairon-node relay /{path} returned {status}: {}",
-                text.trim()
-            );
+            return Err(relay_error(format!("/{path}"), status, &text));
         }
         Ok(resp)
     }
@@ -583,10 +594,7 @@ impl RelayTarget {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
-            bail!(
-                "kairon-node relay /vm-snapshots returned {status}: {}",
-                text.trim()
-            );
+            return Err(relay_error("/vm-snapshots", status, &text));
         }
         parse_checkpoints(&text)
     }
@@ -603,10 +611,7 @@ impl RelayTarget {
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
-            bail!(
-                "kairon-node relay /vm-snapshots/{tag} returned {status}: {}",
-                text.trim()
-            );
+            return Err(relay_error(format!("/vm-snapshots/{tag}"), status, &text));
         }
         Ok(())
     }
@@ -643,7 +648,7 @@ impl RelayTarget {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
-            bail!("kairon-node relay /logs returned {status}: {}", text.trim());
+            return Err(relay_error("/logs", status, &text));
         }
         Ok(text)
     }
@@ -715,6 +720,39 @@ fn shell_quote(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn relay_error_hints_at_https_when_http_hits_the_tls_port() {
+        let e = relay_error(
+            "/logs",
+            400,
+            "Client sent an HTTP request to an HTTPS server.\n",
+        )
+        .to_string();
+        assert!(e.starts_with(
+            "kairon-node relay /logs returned 400: Client sent an HTTP request to an HTTPS server."
+        ));
+        assert!(e.contains("VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090'"));
+        assert!(e.contains("VEYRON_KAIRON_NODE_TLS_INSECURE=1"));
+    }
+
+    #[test]
+    fn relay_error_leaves_other_failures_untouched() {
+        let e = relay_error("/vm-snapshots", 404, "VM not found").to_string();
+        assert_eq!(
+            e,
+            "kairon-node relay /vm-snapshots returned 404: VM not found"
+        );
+    }
+
+    #[test]
+    fn not_configured_message_names_token_and_https_settings() {
+        // The API classifies on this leading phrase; the CLI text adds the URL and TLS settings.
+        assert!(RELAY_NOT_CONFIGURED.starts_with("kairon-node relay is not configured"));
+        assert!(RELAY_NOT_CONFIGURED.contains("KAIRON_NODE_CONSOLE_TOKEN"));
+        assert!(RELAY_NOT_CONFIGURED.contains("VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090'"));
+        assert!(RELAY_NOT_CONFIGURED.contains("VEYRON_KAIRON_NODE_TLS_INSECURE=1"));
+    }
+
     #[test]
     fn checkpoint_list_accepts_every_wire_shape() {
         let one = r#"{"snapshots":[{"tag":"a","size_bytes":5,"has_memory":true,"created_at":"2026-12-07T10:00:00Z"}]}"#;
