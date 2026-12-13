@@ -461,13 +461,15 @@ pub fn guestkit_binary_urls() -> Vec<String> {
     urls
 }
 
-/// Published GuestKit release tag (github.com/zyvorai/guestkit/releases).
-pub const GUESTKIT_RELEASE_TAG: &str = "guestkit-agent-v0.3.14";
-/// Static Linux agent binary (`guestkitd`) in the published GuestKit release.
+/// Where GuestKit publishes its agent: the newest release of github.com/zyvorai/guestkit. `releases/latest/download/<asset>` is a
+/// stable URL, so no tag is pinned here to go stale (a pinned `guestkit-agent-v0.3.14` tag never existed, so those URLs were 404s).
+pub const GUESTKIT_RELEASE_BASE_URL: &str = "https://github.com/zyvorai/guestkit/releases/latest/download";
+/// Static Linux agent binary (`guestkitd`, the musl build) in the latest GuestKit release.
 pub const GUESTKIT_RELEASE_LINUX_BINARY_URL: &str =
-    "https://github.com/zyvorai/guestkit/releases/download/guestkit-agent-v0.3.14/guestkitd";
-/// Windows agent bundle ISO in the published GuestKit release.
-pub const GUESTKIT_RELEASE_WINDOWS_ISO_URL: &str = "https://github.com/zyvorai/guestkit/releases/download/guestkit-agent-v0.3.14/guestkit-agent-0.3.14.iso";
+    "https://github.com/zyvorai/guestkit/releases/latest/download/guestkitd";
+/// Windows VM tools ISO in the latest GuestKit release.
+pub const GUESTKIT_RELEASE_WINDOWS_ISO_URL: &str =
+    "https://github.com/zyvorai/guestkit/releases/latest/download/zyvor-vm-tools.iso";
 
 fn guestkit_resolv_conf_yaml() -> String {
     let dns = std::env::var("VEYRON_CLUSTER_DNS").unwrap_or_else(|_| "10.43.0.10".into());

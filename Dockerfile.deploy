@@ -15,13 +15,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # GuestKit in-guest agent, served to guests at /api/v1/platform/guestkit/binary. Without it that endpoint answers 503 and every
-# guest has to fetch the agent from GitHub, which an egress allow-list (user-mode guests) would have to permit. Keep the tag in
-# step with GUESTKIT_RELEASE_TAG in src/templates/mod.rs. GuestKit has to publish that release; until the download works the
-# image is built without the agent and the build says so.
-ARG GUESTKIT_URL=https://github.com/zyvorai/guestkit/releases/download/guestkit-agent-v0.3.14/guestkitd
-RUN if curl -fsSL "${GUESTKIT_URL}" -o /tmp/guestkit; then install -m 0755 /tmp/guestkit /usr/local/bin/guestkit; \
-    else echo "WARNING: could not download ${GUESTKIT_URL}; building without the GuestKit agent" >&2; fi; \
-    rm -f /tmp/guestkit
+# guest has to fetch the agent from GitHub, which an egress allow-list (user-mode guests) would have to permit. The build FAILS if
+# the agent cannot be downloaded or does not run: an image without it is a broken image, not a smaller one. Override
+# GUESTKIT_URL for an air-gapped mirror; the file must be the static `guestkit` binary.
+ARG GUESTKIT_URL=https://github.com/zyvorai/guestkit/releases/latest/download/guestkitd
+RUN set -eu; \
+    curl -fsSL --retry 3 --retry-delay 2 "${GUESTKIT_URL}" -o /tmp/guestkit; \
+    install -m 0755 /tmp/guestkit /usr/local/bin/guestkit; \
+    rm -f /tmp/guestkit; \
+    /usr/local/bin/guestkit agent --help > /dev/null
 
 COPY veyron-binary /usr/local/bin/veyron
 RUN chmod +x /usr/local/bin/veyron && ln -sf /usr/local/bin/veyron /usr/local/bin/vmrogue
