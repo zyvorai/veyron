@@ -300,7 +300,7 @@ pub fn evaluate(s: &Snapshot) -> Vec<Check> {
     // 7. Backup destination
     out.push(match s.backup_destination.as_deref() {
         Some(d) if !d.is_empty() && d != "none" => check("backups", "Backups have a destination", "ok", "Backups are set up. The first backup is the real proof that the destination works.", None),
-        _ => check("backups", "Backups have a destination", "warn", "No backup destination is set up, so your machines are not protected if the server is lost. Choose one under Backups.", None),
+        _ => check("backups", "Backups have no destination yet", "warn", "No backup destination is set up, so your machines are not protected if the server is lost. Choose one under Backups.", None),
     });
 
     // 8. Certificates

@@ -19,7 +19,7 @@ export const RES_META = {
       ['status', 'Status', 'st'],
       ['cpu', 'vCPU', 'n'],
       ['ram', 'Memory', 'n', ' GiB'],
-      ['disk', 'Disk', 'n', ' GB'],
+      ['disk', 'Disk', 'n', ' GiB'],
       ['host', 'Host', 'm'],
       ['ip', 'Address', 'm'],
       ['age', 'Age', 'n'],
@@ -144,7 +144,7 @@ export const RES_META = {
       ['os', 'OS'],
       ['cpu', 'vCPU', 'n'],
       ['ram', 'Memory', 'n', ' GiB'],
-      ['disk', 'Disk', 'n', ' GB'],
+      ['disk', 'Disk', 'n', ' GiB'],
       ['uses', 'Used by', 'n'],
     ],
     insp: [
@@ -188,7 +188,8 @@ export const RES_META = {
   },
   machinesets: {
     l: 'Machine sets',
-    empty: 'No machine sets. Create one with kaironctl or kubectl; this page lists them and changes their size.',
+    empty: 'No machine sets yet.',
+    emptyHint: 'Create one with kubectl or kaironctl; this page lists them and changes their size.',
     I: Layers,
     kind: 'MachineSet',
     cols: [
@@ -724,7 +725,7 @@ export const NAV = [
       ['workloads', null, 'Deployments, StatefulSets and DaemonSets.'],
       ['machinesets', null, 'Fleets of identical machines, scaled up and down.'],
       ['migrations', null, 'Live migrations in flight.'],
-      ['maintenance', null, 'Evacuate a host, then rebalance.'],
+      ['maintenance', 'Maintenance', 'Evacuate a host, then rebalance.'],
     ],
   },
   {

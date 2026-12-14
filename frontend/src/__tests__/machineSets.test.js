@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mapMachineSet } from '../api.js';
-import { RES_META } from '../resources.js';
+import { RES_META, pageLabel } from '../resources.js';
 
 describe('machine sets', () => {
   it('shows desired and ready replicas and whether the set has caught up', () => {
@@ -21,5 +21,12 @@ describe('machine sets', () => {
   it('is a page with only the scale actions', () => {
     expect(RES_META.machinesets.acts).toEqual(['scaleup', 'scaledown']);
     expect(RES_META.machinesets.kind).toBe('MachineSet');
+  });
+  it('keeps the empty-state headline short and puts the how-to in the hint', () => {
+    expect(RES_META.machinesets.empty.length).toBeLessThan(40);
+    expect(RES_META.machinesets.emptyHint).toMatch(/kubectl/);
+  });
+  it('capitalises every Compute nav label', () => {
+    expect(pageLabel('maintenance')).toBe('Maintenance');
   });
 });
