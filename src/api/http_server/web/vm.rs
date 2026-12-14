@@ -757,12 +757,14 @@ pub(super) async fn guest_filesystem_handler(
     };
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/guest-filesystem");
     // Kairon has no KubeVirt VMI to ask; the KubeVirt lookup would only answer "Resource not found".
+    // This is a gap in what Veyron can read from a Kairon machine, not a missing agent: the agent
+    // may be connected, so do not tell the user to install one.
     ok_json(&ApiResponse::success(
         &serde_json::json!({
             "available": false,
             "filesystems": [],
-            "needs_agent": true,
-            "reason": "Needs the guest agent",
+            "needs_agent": false,
+            "reason": "Filesystem listing is not available for Kairon machines yet. Use Run command, for example df -h.",
         }),
         &ctx.request_id,
     ))
