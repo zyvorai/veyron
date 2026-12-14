@@ -262,6 +262,18 @@ pub fn default_endpoints() -> Vec<Endpoint> {
         )
         .with_auth(),
         Endpoint::new(
+            "GET",
+            "/api/v1/machinesets",
+            "List Kairon MachineSets with desired and ready replicas",
+        )
+        .with_auth(),
+        Endpoint::new(
+            "POST",
+            "/api/v1/machinesets/:ns/:name/scale",
+            "Set a MachineSet's replica count (0 to 200)",
+        )
+        .with_auth(),
+        Endpoint::new(
             "POST",
             "/api/v1/vms/:ns/:name/guest-agent/disable-rdp",
             "Disable Windows Remote Desktop in the guest via QEMU guest-agent (guest-exec)",

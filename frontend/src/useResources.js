@@ -4,7 +4,7 @@ import {
   api, getToken,
   mapVm, mapNode, mapPod, mapPvc, mapClass,
   mapSnapshot, mapBackup, mapNetwork, mapTemplate,
-  mapGpu, mapAlert, mapSoc, mapAtlasVol, mapAtlasSnap, mapMigration,
+  mapGpu, mapAlert, mapSoc, mapAtlasVol, mapAtlasSnap, mapMigration, mapMachineSet,
   mapCatalogTemplate, mapMachineImage, mapStoredImage, mapCapture,
   mapRecommendation, mapClusterEvent, mapIncident, mapAudit, mapFinding,
   mapOperator, mapHelmRelease, mapQuota, mapCustomResource, mapWorkload,
@@ -107,6 +107,14 @@ const LOADERS = {
       throw e;
     });
     return { rows: (raw || []).map(mapMigration) };
+  },
+  // Kairon MachineSets across all namespaces; a cluster without the CRD just has none.
+  machinesets: async () => {
+    const raw = await api.listMachineSets().catch((e) => {
+      if (e?.status === 501) return [];
+      throw e;
+    });
+    return { rows: (raw || []).map(mapMachineSet) };
   },
   alerts: async () => ({ rows: ((await api.listAlerts()) || []).map(mapAlert) }),
   soc: async () => ({ rows: ((await api.listSocDetections()) || []).map(mapSoc) }),
