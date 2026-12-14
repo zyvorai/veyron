@@ -495,12 +495,12 @@ pub enum Commands {
     Ssh {
         /// VM name
         name: String,
-        /// SSH user (default: root)
+        /// SSH user. Cloud images reject root, so pass the image user (for example `--user ubuntu`)
         #[arg(long, default_value = "root")]
         user: String,
     },
 
-    /// Stream logs from a VM's virt-launcher pod
+    /// Show a VM's runtime log (the FluxVM/QEMU log, read through the node relay)
     #[command(
         after_help = "Examples:\n  veyron logs demo\n  veyron logs demo --follow --tail 50\n  Needs KAIRON_NODE_CONSOLE_TOKEN, VEYRON_KAIRON_NODE_URL and VEYRON_KAIRON_NODE_TLS_INSECURE (see `veyron doctor`)."
     )]
@@ -508,7 +508,7 @@ pub enum Commands {
     Logs {
         /// VM name
         name: String,
-        /// Follow log output
+        /// Follow log output (not supported yet: the current log is printed)
         #[arg(short, long)]
         follow: bool,
         /// Number of lines to show
@@ -3390,6 +3390,7 @@ mod tests {
             "veyron manages Kairon Machines: {long}"
         );
         assert!(!long.contains("legacy alias"), "{long}");
+        assert!(!long.contains("virt-launcher"), "{long}");
         // the env block of the long description names each variable on one line
         let env_lines = long
             .lines()
@@ -3404,5 +3405,25 @@ mod tests {
             .to_string();
         assert!(!create.contains("rhel"), "rhel is not a template: {create}");
         assert!(create.contains("veyron templates"), "{create}");
+    }
+
+    #[test]
+    fn ssh_and_logs_help_are_accurate() {
+        use clap::CommandFactory;
+        let mut cmd = Cli::command();
+        let ssh = cmd
+            .find_subcommand_mut("ssh")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert_eq!(ssh.matches("default: root").count(), 1, "{ssh}");
+        assert!(ssh.contains("--user ubuntu"), "{ssh}");
+        let logs = cmd
+            .find_subcommand_mut("logs")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(!logs.contains("virt-launcher"), "{logs}");
+        assert!(logs.contains("FluxVM"), "{logs}");
     }
 }

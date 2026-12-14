@@ -36,7 +36,19 @@ pub fn render(err: &anyhow::Error) -> String {
     out
 }
 
+/// The name in `machinesnapshots.kairon.zyvor.dev "x" not found`, when that is what the server said.
+fn missing_snapshot(resp: &ErrorResponse) -> Option<&str> {
+    if resp.code != 404 || !resp.message.starts_with("machinesnapshots") {
+        return None;
+    }
+    let rest = resp.message.split_once('"')?.1;
+    Some(rest.split_once('"')?.0)
+}
+
 fn api_message(resp: &ErrorResponse) -> String {
+    if let Some(name) = missing_snapshot(resp) {
+        return format!("snapshot '{name}' was not found");
+    }
     if resp.message.is_empty() {
         format!(
             "the Kubernetes API server answered {} {}",
@@ -48,6 +60,11 @@ fn api_message(resp: &ErrorResponse) -> String {
 }
 
 fn api_hint(resp: &ErrorResponse) -> Option<&'static str> {
+    if missing_snapshot(resp).is_some() {
+        return Some(
+            "Run `veyron snapshot-list` to see the snapshots that exist (for another namespace: `veyron --namespace NS snapshot-list`).",
+        );
+    }
     match resp.code {
         401 => Some(
             "The cluster rejected your credentials. Check your kubeconfig (KUBECONFIG, or --kubeconfig).",
@@ -116,6 +133,24 @@ mod tests {
         let out = render(&e);
         assert!(out.starts_with("Failed to create VM: creating Machine default/fresh-1: machines.kairon.zyvor.dev \"fresh-1\" already exists"), "{out}");
         assert!(out.contains("Pick another name"), "{out}");
+    }
+
+    #[test]
+    fn a_missing_snapshot_says_so_and_points_to_snapshot_list() {
+        let e = api(
+            404,
+            "NotFound",
+            "machinesnapshots.kairon.zyvor.dev \"x\" not found",
+        )
+        .context("Failed to restore");
+        let out = render(&e);
+        assert!(
+            out.starts_with("Failed to restore: snapshot 'x' was not found"),
+            "{out}"
+        );
+        assert!(out.contains("veyron snapshot-list"), "{out}");
+        assert!(!out.contains("veyron ls"), "{out}");
+        assert!(!out.contains("ApiError"), "{out}");
     }
 
     #[test]

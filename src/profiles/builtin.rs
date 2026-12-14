@@ -21,7 +21,8 @@ pub fn builtin_profiles() -> HashMap<String, Profile> {
             cpu_sockets: 1,
             cpu_threads: 1,
             memory: "2Gi".to_string(),
-            disk_size: "10Gi".to_string(),
+            // Same default root disk as the console and API (crate::kairon::converter).
+            disk_size: "20Gi".to_string(),
             use_cases: vec![
                 "Local development".to_string(),
                 "Testing".to_string(),

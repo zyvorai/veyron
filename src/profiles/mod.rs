@@ -269,6 +269,20 @@ impl Default for ProfileManager {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_dev_profile_uses_the_console_and_api_default_root_disk() {
+        let pm = ProfileManager::new().unwrap();
+        assert_eq!(
+            pm.get("dev").unwrap().disk_size,
+            crate::kairon::converter::DEFAULT_ROOT_DISK_SIZE
+        );
+        let mut cfg = crate::config::VMConfigBuilder::new("n")
+            .add_blank_disk("rootdisk", "1Gi", 1)
+            .build();
+        ProfileManager::apply_suggested_profile(&mut cfg, "ubuntu-24.04").unwrap();
+        assert_eq!(cfg.disks[0].size, "20Gi");
+    }
+
+    #[test]
     fn generic_template_match_never_picks_a_specialist_profile() {
         for t in [
             "debian-12",

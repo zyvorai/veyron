@@ -83,10 +83,8 @@ pub async fn handle_snapshot_create(
                 color::command(&format!("veyron snapshot-get {}", snapshot_name))
             );
         }
-        Err(e) => {
-            println!("{} Failed to create snapshot: {}", color::err_mark(), e);
-            return Err(e);
-        }
+        // main prints the error once; printing it here as well showed it twice
+        Err(e) => return Err(e.context("Failed to create snapshot")),
     }
     Ok(())
 }
@@ -278,10 +276,7 @@ pub async fn handle_snapshot_restore(
                 println!("  Restore name: {}", restore.name);
                 println!("  Status:       {}", color::vm_status("InProgress"));
             }
-            Err(e) => {
-                println!("{} Failed to restore: {}", color::err_mark(), e);
-                return Err(e);
-            }
+            Err(e) => return Err(e.context("Failed to restore")),
         }
     } else {
         // Restore to new VM
@@ -312,10 +307,7 @@ pub async fn handle_snapshot_restore(
                     );
                 }
             }
-            Err(e) => {
-                println!("{} Failed to restore: {}", color::err_mark(), e);
-                return Err(e);
-            }
+            Err(e) => return Err(e.context("Failed to restore")),
         }
     }
     Ok(())
