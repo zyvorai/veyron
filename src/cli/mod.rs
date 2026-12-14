@@ -1834,14 +1834,14 @@ pub enum Commands {
         dry_run: bool,
     },
 
-    /// List workflows
+    /// List the built-in workflow templates (fixed, not user-defined)
     WorkflowList {
         /// Output format (table, yaml, json)
         #[arg(short, long, default_value = "table")]
         output: String,
     },
 
-    /// Create workflow
+    /// Create workflow (not supported: fails, Veyron has no workflow store)
     WorkflowCreate {
         /// Workflow name
         name: String,
@@ -1855,7 +1855,7 @@ pub enum Commands {
         template: Option<String>,
     },
 
-    /// Show workflow details
+    /// Show a built-in workflow template
     WorkflowGet {
         /// Workflow ID or name
         workflow: String,
@@ -1865,7 +1865,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Execute workflow
+    /// Execute workflow (not supported: prints the steps and fails)
     WorkflowRun {
         /// Workflow ID or name
         workflow: String,
@@ -1875,7 +1875,7 @@ pub enum Commands {
         watch: bool,
     },
 
-    /// List workflow executions
+    /// List workflow executions (not supported: fails, none are recorded)
     WorkflowExecutions {
         /// Workflow ID or name (optional, shows all if not provided)
         workflow: Option<String>,
@@ -1889,7 +1889,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// List scheduled tasks
+    /// List scheduled tasks (not supported: fails, points at real schedules)
     ScheduleList {
         /// Show only enabled tasks
         #[arg(long)]
@@ -1900,7 +1900,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Create scheduled task
+    /// Create scheduled task (not supported: fails, nothing would run it)
     ScheduleCreate {
         /// Task name
         name: String,
@@ -2040,7 +2040,7 @@ pub enum Commands {
         duration: i64,
     },
 
-    /// Show active alerts
+    /// Show active alerts (not supported: fails, points at the console/API)
     AlertsActive {
         /// Filter by severity
         #[arg(long)]
@@ -2115,7 +2115,7 @@ pub enum Commands {
     },
 
     // ========== MULTI-TENANCY & RBAC ==========
-    /// List tenants
+    /// List tenants (local file only, does not touch the cluster)
     TenantsList {
         /// Show only active tenants
         #[arg(long)]
@@ -2126,7 +2126,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Create tenant
+    /// Create tenant (local file only, does not touch the cluster)
     TenantsCreate {
         /// Tenant name
         name: String,
@@ -2168,7 +2168,7 @@ pub enum Commands {
         yes: bool,
     },
 
-    /// List users
+    /// List users (local file only, does not touch the cluster)
     UsersList {
         /// Show only active users
         #[arg(long)]
@@ -2183,7 +2183,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Create user
+    /// Create user (local file only, does not touch the cluster)
     UsersCreate {
         /// Username
         username: String,
@@ -2201,7 +2201,7 @@ pub enum Commands {
         group: Option<String>,
     },
 
-    /// Assign role to user
+    /// Assign role to user (local file only, does not touch the cluster)
     UsersAssignRole {
         /// User ID or username
         user: String,
@@ -2214,7 +2214,7 @@ pub enum Commands {
         scope: String,
     },
 
-    /// List roles
+    /// List built-in roles and custom roles (custom roles from a local file only, does not touch the cluster)
     RolesList {
         /// Show only built-in roles
         #[arg(long)]
@@ -2239,7 +2239,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Create custom role
+    /// Create custom role (local file only, does not touch the cluster)
     RolesCreate {
         /// Role name
         name: String,
@@ -2253,7 +2253,7 @@ pub enum Commands {
         permissions: String,
     },
 
-    /// List resource quotas
+    /// List Kubernetes ResourceQuotas (all namespaces unless -n is given)
     QuotasList {
         /// Filter by namespace
         #[arg(short, long)]
@@ -2296,14 +2296,14 @@ pub enum Commands {
         output: String,
     },
 
-    /// List groups
+    /// List groups (local file only, does not touch the cluster)
     GroupsList {
         /// Output format (table, yaml, json)
         #[arg(short, long, default_value = "table")]
         output: String,
     },
 
-    /// Create group
+    /// Create group (local file only, does not touch the cluster)
     GroupsCreate {
         /// Group name
         name: String,
@@ -2317,7 +2317,7 @@ pub enum Commands {
         role: Option<String>,
     },
 
-    /// Add user to group
+    /// Add user to group (local file only, does not touch the cluster)
     GroupsAddUser {
         /// Group ID or name
         group: String,

@@ -364,16 +364,12 @@ pub fn handle_alerts_create(
 }
 
 pub fn handle_alerts_active(severity: Option<String>, output: String) -> Result<()> {
-    println!("{}", color::header("Active Alerts"));
-    println!();
-
-    if let Some(sev) = &severity {
-        println!("  Severity filter: {}", color::value(sev));
-    }
-    println!("  Format: {}", output);
-    println!();
-    println!("{}", color::success("Active alerts retrieved"));
-    Ok(())
+    let _ = (severity, output);
+    anyhow::bail!(
+        "cannot list active alerts: the CLI has no alert state (alert rules saved by `alerts-create` are \
+         stored locally and never evaluated). Open the console Alerts page or ask the API (GET /api/v1/alerts); \
+         the raw source is `kubectl get events -A --field-selector type=Warning`."
+    )
 }
 
 pub fn handle_alerts_resolve(alert_id: String) -> Result<()> {
@@ -554,6 +550,14 @@ pub async fn handle_health_check(component: Option<String>, output: String) -> R
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn alerts_active_fails_instead_of_printing_retrieved() {
+        let err = handle_alerts_active(None, "table".to_string()).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("cannot list active alerts"), "{msg}");
+        assert!(msg.contains("/api/v1/alerts"), "{msg}");
+    }
+
     #[test]
     fn alerts_resolve_does_not_claim_success() {
         let err = handle_alerts_resolve("alert-1".to_string()).unwrap_err();
