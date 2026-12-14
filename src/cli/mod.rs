@@ -387,6 +387,75 @@ pub enum Commands {
         yes: bool,
     },
 
+    /// Show a VM's egress policy (mode and rules)
+    #[command(after_help = "Example:\n  veyron egress-show demo -o json")]
+    EgressShow {
+        /// VM name
+        vm: String,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
+
+    /// List egress presets
+    #[command(after_help = "Example:\n  veyron egress-presets -o json")]
+    EgressPresets {
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
+
+    /// Replace a VM's egress policy with a preset
+    #[command(after_help = crate::handlers::egress_cli::APPLY_AFTER_HELP)]
+    EgressApply {
+        /// VM name
+        vm: String,
+
+        /// Preset id (see `veyron egress-presets`)
+        #[arg(long)]
+        preset: String,
+
+        /// Show what would change and stop
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Skip confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
+
+    /// Add one allow rule to a VM's egress policy
+    #[command(after_help = crate::handlers::egress_cli::ADD_AFTER_HELP)]
+    EgressAdd {
+        /// VM name
+        vm: String,
+
+        /// Destination network, e.g. 203.0.113.0/24 or 10.1.0.5/32
+        #[arg(long)]
+        cidr: String,
+
+        /// Destination port
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
+
+        /// Protocol (tcp or udp)
+        #[arg(long, default_value = "tcp", value_parser = ["tcp", "udp"])]
+        proto: String,
+
+        /// Note shown next to the rule
+        #[arg(long)]
+        note: Option<String>,
+
+        /// Show what would change and stop
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Skip confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
+
     /// Start a VM
     #[command(after_help = "Example:\n  veyron start demo")]
     Start {

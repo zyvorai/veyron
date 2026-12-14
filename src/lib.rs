@@ -276,6 +276,46 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::vm::handle_delete(name, yes, &cli.namespace).await?;
         }
 
+        Commands::EgressShow { vm, output } => {
+            handlers::egress_cli::handle_egress_show(vm, output, &cli.namespace).await?;
+        }
+
+        Commands::EgressPresets { output } => {
+            handlers::egress_cli::handle_egress_presets(output)?;
+        }
+
+        Commands::EgressApply {
+            vm,
+            preset,
+            dry_run,
+            yes,
+        } => {
+            handlers::egress_cli::handle_egress_apply(vm, preset, dry_run, yes, &cli.namespace)
+                .await?;
+        }
+
+        Commands::EgressAdd {
+            vm,
+            cidr,
+            port,
+            proto,
+            note,
+            dry_run,
+            yes,
+        } => {
+            handlers::egress_cli::handle_egress_add(
+                vm,
+                cidr,
+                port,
+                proto,
+                note,
+                dry_run,
+                yes,
+                &cli.namespace,
+            )
+            .await?;
+        }
+
         Commands::Start { name } => {
             handlers::vm::handle_start(name, &cli.namespace).await?;
         }
