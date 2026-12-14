@@ -65,6 +65,7 @@ pub mod kryton;
 pub mod logs;
 #[cfg(feature = "web")]
 pub mod machine_images;
+pub mod machine_sets;
 pub mod machine_yaml;
 #[cfg(feature = "web")]
 pub mod maintenance;
@@ -257,4 +258,5 @@ pub fn all_routes(
         .merge(vm_media::router(state.clone()))
         .merge(vm_fork::router(state.clone()))
         .merge(agent_sessions::router(state.clone()))
+        .merge(machine_sets::router(state.clone()))
 }

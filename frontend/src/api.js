@@ -798,6 +798,9 @@ export const api = {
       body: JSON.stringify({}),
     }),
   listMigrations: () => request('/api/v1/migrations').then(asArray),
+  listMachineSets: () => request('/api/v1/machinesets').then(asArray),
+  scaleMachineSet: (ns, name, replicas) =>
+    request(`/api/v1/machinesets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/scale`, { method: 'POST', body: JSON.stringify({ replicas }) }),
   capacityHeadroom: async () => unwrap(await request('/api/v1/capacity/headroom')) || {},
   topologyMap: async () => unwrap(await request('/api/v1/topology/map')) || {},
   veleroStatus: async () => unwrap(await request('/api/v1/velero/status')) || {},
@@ -1559,6 +1562,26 @@ export function mapAtlasSnap(raw, i) {
     volume: raw.volume_id || raw.volume || '—',
     size: raw.size || (raw.size_bytes != null ? fmtBytes(raw.size_bytes) : '—'),
     age: raw.created_at || raw.age || '—',
+  };
+}
+
+/** A Kairon MachineSet row: desired, ready and updated replicas, and whether it has caught up. */
+export function mapMachineSet(raw, i) {
+  const ns = raw.namespace || 'default';
+  const name = raw.name || `set-${i}`;
+  const want = Number(raw.replicas) || 0;
+  const ready = Number(raw.ready) || 0;
+  return {
+    id: `${ns}/${name}`,
+    name,
+    ns,
+    status: raw.paused ? 'Paused' : ready >= want ? 'Ready' : 'Pending',
+    replicas: want,
+    ready: `${ready}/${want}`,
+    updated: raw.updated != null ? String(raw.updated) : '—',
+    strategy: raw.strategy || '—',
+    age: raw.created || '—',
+    reason: raw.message || '',
   };
 }
 

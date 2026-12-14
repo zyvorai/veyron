@@ -974,6 +974,18 @@ export default function App() {
             return;
           }
         }
+      } else if (page === 'machinesets') {
+        for (const t of targets) {
+          if (a !== 'scaleup' && a !== 'scaledown') {
+            showToast(`Unsupported machine set action: ${a}`, true);
+            return;
+          }
+          const next = Math.max(0, t.replicas + (a === 'scaleup' ? 1 : -1));
+          if (a === 'scaledown' && t.replicas > 0 && !(await askConfirm({ title: `Scale ${t.name} down to ${next}?`, message: 'The set deletes one of its machines to match, and that machine’s disk goes with it.', confirmLabel: 'Scale down', danger: true }))) return;
+          await api.scaleMachineSet(t.ns, t.name, next);
+          showToast(`${t.name}: ${next} replica${next === 1 ? '' : 's'} requested`);
+          reported = true;
+        }
       } else if (page === 'alerts') {
         for (const t of targets) {
           if (a === 'resolve') await api.resolveAlert(t.id);

@@ -1,0 +1,20 @@
+import { describe, expect, it } from 'vitest';
+import { mapMachineSet } from '../api.js';
+import { RES_META } from '../resources.js';
+
+describe('machine sets', () => {
+  it('shows desired and ready replicas and whether the set has caught up', () => {
+    const row = mapMachineSet({ name: 'web', namespace: 'prod', replicas: 3, ready: 2, updated: 3, strategy: 'RollingUpdate' }, 0);
+    expect(row).toMatchObject({ id: 'prod/web', name: 'web', ns: 'prod', replicas: 3, ready: '2/3', status: 'Pending', strategy: 'RollingUpdate' });
+    expect(mapMachineSet({ name: 'web', replicas: 2, ready: 2 }, 0).status).toBe('Ready');
+  });
+  it('treats a paused set as paused, and a set with no status yet as not ready', () => {
+    expect(mapMachineSet({ name: 'a', replicas: 1, ready: 1, paused: true }, 0).status).toBe('Paused');
+    expect(mapMachineSet({ name: 'a', replicas: 1 }, 0).status).toBe('Pending');
+    expect(mapMachineSet({ name: 'a', replicas: 0 }, 0).status).toBe('Ready');
+  });
+  it('is a page with only the scale actions', () => {
+    expect(RES_META.machinesets.acts).toEqual(['scaleup', 'scaledown']);
+    expect(RES_META.machinesets.kind).toBe('MachineSet');
+  });
+});
