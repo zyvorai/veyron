@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { OPS_GROUPS, OPS_LABELS, opsGroup, opsHint, opsLabel } from '../opsGroups.js';
+import { OPS_GROUPS, OPS_LABELS, opsGroup, opsHint, opsLabel } from '../opsgroups.js';
 import { OpsGroup } from '../OpsGroup.jsx';
 import { cellTitle } from '../Table.jsx';
 import { mapVm } from '../api.js';
