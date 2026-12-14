@@ -714,6 +714,36 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 .await?;
         }
 
+        Commands::MachinesetList {
+            all_namespaces,
+            output,
+        } => {
+            handlers::machine_sets::handle_machineset_list(all_namespaces, output, &cli.namespace)
+                .await?;
+        }
+
+        Commands::MachinesetGet { name, output } => {
+            handlers::machine_sets::handle_machineset_get(name, output, &cli.namespace).await?;
+        }
+
+        Commands::MachinesetScale {
+            name,
+            replicas,
+            yes,
+            dry_run,
+            output,
+        } => {
+            handlers::machine_sets::handle_machineset_scale(
+                name,
+                replicas,
+                yes,
+                dry_run,
+                output,
+                &cli.namespace,
+            )
+            .await?;
+        }
+
         Commands::EvacuateNode {
             node,
             reason,
@@ -1451,6 +1481,9 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                         "migrate",
                         "migration-status",
                         "migration-list",
+                        "machineset-list",
+                        "machineset-get",
+                        "machineset-scale",
                         "evacuate-node",
                         "evacuation-status",
                     ],

@@ -19,8 +19,7 @@ use serde_json::{Value, json};
 use super::machine_images::{Reply, fail, ok, require_kairon};
 use crate::api::http_server::web::SharedState;
 
-/// Largest replica count the API accepts in one call; a typo should not ask for a thousand VMs.
-const MAX_REPLICAS: u64 = 200;
+use crate::handlers::machine_sets::check_replicas;
 
 fn resource() -> ApiResource {
     ApiResource::from_gvk_with_plural(
@@ -43,16 +42,6 @@ pub(crate) fn view(o: &DynamicObject) -> Value {
         "message": st.and_then(|s| s.get("message")),
         "created": o.metadata.creation_timestamp.as_ref().map(|t| t.0.to_rfc3339()),
     })
-}
-
-/// A replica count worth sending: whole, and no larger than [`MAX_REPLICAS`].
-pub(crate) fn check_replicas(n: u64) -> Result<u64, String> {
-    if n > MAX_REPLICAS {
-        return Err(format!(
-            "replicas must be between 0 and {MAX_REPLICAS} (asked for {n})"
-        ));
-    }
-    Ok(n)
 }
 
 async fn list_all(State(state): State<SharedState>) -> Reply {
@@ -154,16 +143,5 @@ mod tests {
         assert_eq!(v["replicas"], 1);
         assert!(v["ready"].is_null());
         assert_eq!(v["paused"], true);
-    }
-
-    #[test]
-    fn replicas_are_bounded() {
-        assert_eq!(check_replicas(0), Ok(0));
-        assert_eq!(check_replicas(200), Ok(200));
-        assert!(
-            check_replicas(201)
-                .unwrap_err()
-                .contains("between 0 and 200")
-        );
     }
 }
