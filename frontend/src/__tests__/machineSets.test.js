@@ -13,6 +13,11 @@ describe('machine sets', () => {
     expect(mapMachineSet({ name: 'a', replicas: 1 }, 0).status).toBe('Pending');
     expect(mapMachineSet({ name: 'a', replicas: 0 }, 0).status).toBe('Ready');
   });
+  it('shows how long ago the set was created, not a raw timestamp', () => {
+    const made = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+    expect(mapMachineSet({ name: 'a', replicas: 1, created: made }, 0).age).toBe('3h ago');
+    expect(mapMachineSet({ name: 'a', replicas: 1 }, 0).age).toBe('—');
+  });
   it('is a page with only the scale actions', () => {
     expect(RES_META.machinesets.acts).toEqual(['scaleup', 'scaledown']);
     expect(RES_META.machinesets.kind).toBe('MachineSet');
