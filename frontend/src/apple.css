@@ -404,6 +404,7 @@
 }
 .create-disk input:focus { border-color: var(--apple-blue); box-shadow: var(--focus-ring); }
 .create-disk input[aria-invalid='true'] { border-color: var(--apple-red, #ff453a); }
+.create-disk small[role='alert'] { color: var(--apple-red, #ff453a); }
 .create-summary {
   display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 32px 24px 24px;
   background: var(--bg-elevated-2); border-left: 1px solid var(--hairline-1);
