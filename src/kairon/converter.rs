@@ -199,7 +199,10 @@ fn apply_disks(config: &VMConfig, spec: &mut MachineSpec) -> Result<()> {
                     oci: Some(image),
                     ..Default::default()
                 });
-                spec.image.disk_size = disk_size(&disk.size);
+                // A container disk is as small as the image (about 2.5 GB for Ubuntu),
+                // which fills up within a day. Size it unless the caller or template did.
+                spec.image.disk_size =
+                    Some(disk_size(&disk.size).unwrap_or_else(default_root_disk_size));
                 boot_set = true;
             }
             DiskSource::GoldenImage { name, .. } if !boot_set => {
@@ -301,6 +304,17 @@ pub const ROOT_VOLUME_ANNOTATION: &str = "veyron.io/root-volume";
 
 /// Root disk for an ISO install when the template's blank disk has no size.
 const DEFAULT_INSTALL_DISK_SIZE: &str = "60Gi";
+
+/// Root disk for a container-disk VM whose size was not set.
+const DEFAULT_ROOT_DISK_SIZE: &str = "20Gi";
+
+/// `VEYRON_VM_DEFAULT_DISK_SIZE` (for example `40Gi`) when set to a real size, else 20Gi.
+fn default_root_disk_size() -> String {
+    std::env::var("VEYRON_VM_DEFAULT_DISK_SIZE")
+        .ok()
+        .and_then(|v| disk_size(&v))
+        .unwrap_or_else(|| DEFAULT_ROOT_DISK_SIZE.to_string())
+}
 
 /// A disk size worth sending to Kairon: templates use `"0"` (or nothing) for
 /// "whatever the image is", which must not shrink the root disk.
@@ -692,6 +706,25 @@ mod tests {
             let err = machine_from_config(&cfg).expect_err("sysprep must not be dropped");
             assert!(err.to_string().contains("sysprep"), "{err}");
         }
+    }
+
+    #[test]
+    fn container_disk_root_gets_a_usable_default_size() {
+        let cfg = VMConfigBuilder::new("c")
+            .add_container_disk("root", "quay.io/containerdisks/ubuntu:24.04", 1)
+            .build();
+        let m = machine_from_config(&cfg).unwrap();
+        assert_eq!(m.spec.image.disk_size.as_deref(), Some("20Gi"));
+    }
+
+    #[test]
+    fn explicit_container_disk_size_wins_over_the_default() {
+        let mut cfg = VMConfigBuilder::new("c")
+            .add_container_disk("root", "quay.io/containerdisks/ubuntu:24.04", 1)
+            .build();
+        cfg.disks[0].size = "50Gi".into();
+        let m = machine_from_config(&cfg).unwrap();
+        assert_eq!(m.spec.image.disk_size.as_deref(), Some("50Gi"));
     }
 
     #[test]
