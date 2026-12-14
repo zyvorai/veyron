@@ -2,6 +2,7 @@ import { controlFlag } from './attention.js';
 import { useMemo, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Status, Meter } from './status.jsx';
+import { absTime } from './api.js';
 
 /** Hover text for a cell whose value may be cut off by the column width; none for meters and actions. */
 export function cellTitle(col, row) {
@@ -20,6 +21,7 @@ function Cell({ col, row }) {
   if (t === 'meter') return <Meter v={v} />;
   if (t === 'act') return <span className="vt-acts">{v}</span>;
   if (k === 'name') return <span className="name">{v}</span>;
+  if (k === 'age' && row.at) return <span title={absTime(row.at) || undefined}>{v ?? '—'}</span>;
   return <span className={t === 'm' ? 'mono dim' : t === 'n' ? '' : ''}>{v ?? '—'}{unit && v != null && v !== '—' ? unit : ''}</span>;
 }
 
@@ -30,8 +32,10 @@ export function Table({ cols, rows, selected, focus, onRow, onMenu, rowAction, i
     const arr = [...rows];
     if (!sort) return arr;
     arr.sort((a, b) => {
-      const av = a[sort.k];
-      const bv = b[sort.k];
+      // Relative ages ("5m ago") do not order as text; sort on the underlying time.
+      const key = sort.k === 'age' && a.at !== undefined ? 'at' : sort.k;
+      const av = a[key];
+      const bv = b[key];
       if (av == null && bv == null) return 0;
       if (av == null) return 1;
       if (bv == null) return -1;

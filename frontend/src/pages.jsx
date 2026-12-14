@@ -23,7 +23,7 @@ import { LogsPanel } from './LogsPanel.jsx';
 const VncConsole = lazy(() => import('./VncConsole.jsx').then((m) => ({ default: m.VncConsole })));
 import { PageHero } from './PageHero.jsx';
 import { FleetHero } from './FleetHero.jsx';
-import { groupSeries, sizeNote } from './instanceTypes.js';
+import { groupSeries, sizeLabel, sizeNote, summaryName } from './instanceTypes.js';
 import { Reveal, useSeries, PulseFigure, OsBadge, osInfo, EmptyArt } from './story.jsx';
 import { askConfirm, notice } from './Dialogs.jsx';
 import { machineNameError, suggestMachineName } from './machineName.js';
@@ -599,6 +599,13 @@ export function ConsoleSheet({ vm, mode = 'console', onClose }) {
   }, [mode, vm.name, vm.ns]);
   const sheetRef = useRef(null);
   useFocusTrap(sheetRef);
+  // Always open at step 1, whatever the browser scrolled to.
+  useEffect(() => {
+    const r = sheetRef.current;
+    if (!r) return;
+    r.scrollTop = 0;
+    r.querySelector('.create-main')?.scrollTo?.(0, 0);
+  }, []);
 
   return (
     <div className="scrim" onClick={onClose}>
@@ -750,6 +757,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const suggested = `${o.family}-${suffix}`;
   const finalName = name || (isVm ? suggested : '');
   const nameError = isVm ? machineNameError(name) : '';
+  const nameLine = summaryName({ name: isVm ? name : finalName, suggested: isVm ? suggested : '', error: nameError });
   const nameFix = nameError ? suggestMachineName(name) : '';
 
   const isImage = res.kind === 'Image';
@@ -774,6 +782,13 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   };
   const sheetRef = useRef(null);
   useFocusTrap(sheetRef);
+  // Always open at step 1, whatever the browser scrolled to.
+  useEffect(() => {
+    const r = sheetRef.current;
+    if (!r) return;
+    r.scrollTop = 0;
+    r.querySelector('.create-main')?.scrollTo?.(0, 0);
+  }, []);
   const submit = async () => {
     if (isUpload) setProgress(0);
     try {
@@ -912,6 +927,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
               <h3 className="create-step">
                 <span>2</span> Pick a size
               </h3>
+              <small className="ops-hint size-heading">Quick sizes</small>
               <div className="size-pick">
                 {SIZES.map((s) => {
                   const f = sizeFit(room, s.cpus, s.memory);
@@ -938,7 +954,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
               </div>
               {typeSeries.map((g) => (
                 <div key={g.id} className="size-series">
-                  <small className="ops-hint">{g.label}</small>
+                  <small className="ops-hint size-heading">{g.label}</small>
                   <div className="size-pick">
                     {g.items.map((t) => {
                       const f = sizeFit(room, t.cpus, t.memory);
@@ -949,10 +965,11 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                           className="size-opt"
                           aria-pressed={instanceType === t.name}
                           disabled={f.level === 'never'}
+                          aria-label={`${g.label} ${sizeLabel(t.name)}, ${sizeNote(t.cpus, t.memory)}`}
                           title={f.why || (t.installed ? t.name : `${t.name} (installed on first use)`)}
                           onClick={() => setInstanceType(instanceType === t.name ? '' : t.name)}
                         >
-                          <b>{t.name.includes('.') ? t.name.split('.')[1] : t.name}</b>
+                          <b>{sizeLabel(t.name)}</b>
                           <small>{sizeNote(t.cpus, t.memory)}</small>
                           <FitTag level={f.level} />
                         </button>
@@ -994,7 +1011,6 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
               <input
                 className="create-name"
                 value={name}
-                autoFocus
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && canCreate && submit()}
                 placeholder={suggested}
@@ -1037,7 +1053,10 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
             </div>
             <aside className="create-summary">
               <OsBadge name={template} size={64} />
-              <h4>{nameError ? '—' : finalName}</h4>
+              <h4>{nameLine.text}</h4>
+              {nameLine.note && (
+                <small className={`ops-hint${nameError ? ' create-key-err' : ''}`}>{nameLine.note}</small>
+              )}
               <p>
                 {o.label} {o.version}
               </p>

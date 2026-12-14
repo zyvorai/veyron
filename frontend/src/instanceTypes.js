@@ -63,3 +63,15 @@ export function sizeFields({ instanceType, cpus, memory }) {
   if (memory) out.memory = memory;
   return out;
 }
+
+/** Tile title for a catalog size: "u1.small" -> "Small"; custom names get a capital too. */
+export function sizeLabel(name) {
+  const part = String(name ?? '').split('.').pop();
+  return part ? part.charAt(0).toUpperCase() + part.slice(1) : '';
+}
+
+/** Name line of the create summary: what was typed (even when invalid), else the suggestion. */
+export function summaryName({ name, suggested, error }) {
+  if (name) return { text: name, note: error ? 'Not a valid name yet' : '' };
+  return { text: suggested || 'Choose a name', note: suggested ? 'Suggested name' : '' };
+}

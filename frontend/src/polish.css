@@ -35,7 +35,7 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
 .gn-brand { gap: 10px; font-weight: 500; letter-spacing: -0.015em; border-radius: var(--radius-sm); }
 .gn-brand .veyron-mark { filter: drop-shadow(0 1px 6px color-mix(in srgb, var(--apple-blue) 35%, transparent)); transition: transform 0.4s var(--ease-apple); }
 .gn-brand:hover .veyron-mark { transform: scale(1.06); }
-.gn-links button.active { font-weight: 500; }
+/* Active nav item keeps the same weight so later items do not shift between pages. */
 .gn-icon { transition: background 0.2s var(--ease-apple), color 0.2s var(--ease-apple), transform 0.16s var(--ease-apple); }
 .gn-icon:active { transform: scale(0.92); }
 .gn-theme svg { transition: transform 0.4s var(--ease-apple); }

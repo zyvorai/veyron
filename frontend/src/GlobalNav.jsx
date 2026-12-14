@@ -40,6 +40,14 @@ export function GlobalNav({
   };
   useEffect(() => () => clearTimers(), []);
 
+  // A route change (palette, link, back button) always closes any open menu.
+  useEffect(() => {
+    clearTimers();
+    setOpenGroup(null);
+    setMobile(false);
+    setAccount(false);
+  }, [page]);
+
   useEffect(() => {
     if (!openGroup && !mobile && !account) return undefined;
     const onKey = (e) => {
@@ -107,7 +115,7 @@ export function GlobalNav({
                   ref={(el) => {
                     triggerRefs.current[g.g] = el;
                   }}
-                  className={g.items.some(([id]) => id === page) ? 'active' : ''}
+                  className={`${g.items.some(([id]) => id === page) ? 'active' : ''}${openGroup === g.g ? ' open' : ''}`}
                   aria-haspopup="true"
                   aria-expanded={openGroup === g.g}
                   onClick={() => setOpenGroup((cur) => (cur === g.g ? null : g.g))}

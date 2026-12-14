@@ -20,14 +20,21 @@
 .gn--open .gn-inner { background: var(--bg-elevated); border-bottom-color: transparent; }
 .gn-brand { display: inline-flex; align-items: center; gap: 9px; height: 48px; font-weight: 600; font-size: 15px; letter-spacing: -0.02em; margin-right: 10px; }
 .gn-mark { flex: none; display: block; }
-.gn-links { display: flex; align-items: center; gap: 2px; flex: 1; justify-content: center; }
+.gn-links { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; justify-content: flex-start; }
+.gn-links button { white-space: nowrap; flex: none; }
 .gn-group { display: flex; }
 .gn-links button {
   position: relative; height: 48px; padding: 0 12px; font-size: 13px; color: var(--text-secondary);
   letter-spacing: -0.01em; transition: color 0.2s var(--ease-apple);
 }
 .gn-links button:hover, .gn-links button[aria-expanded="true"] { color: var(--text-primary); }
-.gn-links button.active { color: var(--text-primary); font-weight: 500; }
+.gn-links button.active { color: var(--text-primary); }
+.gn--open .gn-links button.active:not(.open) { color: var(--text-secondary); }
+.gn--open .gn-links button.active:not(.open)::after { opacity: 0.25; }
+.gn-links button.open::after {
+  content: ""; position: absolute; left: 12px; right: 12px; bottom: 8px; height: 2px; border-radius: 2px;
+  background: var(--apple-blue);
+}
 .gn-links button.active::after {
   content: ""; position: absolute; left: 12px; right: 12px; bottom: 8px; height: 2px; border-radius: 2px;
   background: var(--apple-blue);
@@ -386,6 +393,7 @@
 .vy .os-opt[aria-pressed="true"], .vy .size-opt[aria-pressed="true"] { border-color: var(--apple-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--apple-blue) 25%, transparent); }
 .os-opt b { display: block; font-size: 14px; font-weight: 600; }
 .os-opt small { font-size: 12px; color: var(--text-tertiary); }
+.size-heading { display: block; margin: 12px 0 6px; font-weight: 600; color: var(--text-tertiary); }
 .size-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .vy .size-opt { flex-direction: column; align-items: flex-start; gap: 2px; padding: 14px 16px; }
 .size-opt b { font-family: var(--font-display); font-size: 26px; font-weight: 600; letter-spacing: -0.03em; }

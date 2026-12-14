@@ -6,20 +6,9 @@ import { applyFilter, looksLikeQuestion, newRemoteHits } from './aisearch.js';
 import { NAV, RES_META, CHAPTER_ICONS, pageLabel, pageBlurb } from './resources.js';
 import { Status } from './status.jsx';
 import { useFocusTrap } from './a11y.js';
+import { PAGE_KEYWORDS, rankItems } from './searchRank.js';
 
 const RECENT_KEY = 'veyron_palette_recent';
-
-function score(hay, q) {
-  if (!q) return 1;
-  const h = hay.toLowerCase();
-  const n = q.toLowerCase();
-  const at = h.indexOf(n);
-  if (at === 0) return 100;
-  if (at > 0) return 60 - Math.min(at, 40);
-  let i = 0;
-  for (const c of h) if (c === n[i]) i += 1;
-  return i === n.length ? 10 : 0;
-}
 
 function loadRecent() {
   try {
@@ -68,6 +57,7 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
           group: 'Pages',
           label: pageLabel(id),
           hint: pageBlurb(id) || g.g,
+          keywords: [g.g, ...(PAGE_KEYWORDS[id] || [])],
           I: RES_META[id]?.I || CHAPTER_ICONS[id] || ArrowRight,
           run: () => go(id),
         });
@@ -145,12 +135,7 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
       const base = items.filter((it) => it.group === 'Actions' || it.group === 'Pages').slice(0, 14);
       return [...rec, ...base.filter((b) => !recent.includes(b.key))];
     }
-    const ranked = items
-      .map((it) => ({ it, s: Math.max(score(it.label, q), score(it.hint || '', q) * 0.5) }))
-      .filter((x) => x.s > 0)
-      .sort((a, b) => b.s - a.s)
-      .slice(0, 40)
-      .map((x) => x.it);
+    const ranked = rankItems(items, q);
     const order = [...new Set(ranked.map((it) => it.group))];
     const grouped = order.flatMap((g) => ranked.filter((it) => it.group === g));
     const cluster = remote.map((h) => ({
