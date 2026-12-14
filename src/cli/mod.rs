@@ -2393,8 +2393,8 @@ pub enum Commands {
     // ========== DEVELOPER EXPERIENCE & TOOLING ==========
     /// Check this machine's configuration for api-serve (offline; complements `doctor`, which checks the cluster)
     Preflight {
-        /// Output format (text, json)
-        #[arg(short, long, default_value = "text")]
+        /// Output format
+        #[arg(short, long, default_value = "text", value_parser = ["text", "json"])]
         output: String,
 
         /// Exit non-zero on warnings too (for CI / pre-deploy gates)
@@ -2420,10 +2420,10 @@ pub enum Commands {
         shell: String,
 
         /// Output file (defaults to stdout)
-        #[arg(short, long)]
+        #[arg(short, long, conflicts_with = "install")]
         output: Option<String>,
 
-        /// Show install instructions
+        /// Print install instructions instead of the script
         #[arg(long)]
         install: bool,
     },
@@ -2441,7 +2441,7 @@ pub enum Commands {
         #[arg(short, long)]
         description: Option<String>,
 
-        /// Category (dev, test, staging, prod, db, web, cicd, ml)
+        /// Category (dev, test, staging, prod, db, web, cicd, ml; other values are rejected)
         #[arg(short, long, default_value = "dev")]
         category: String,
 
@@ -2459,8 +2459,8 @@ pub enum Commands {
         #[arg(short, long)]
         output: Option<String>,
 
-        /// Output format (yaml, json)
-        #[arg(short, long, default_value = "yaml")]
+        /// Output format
+        #[arg(short, long, default_value = "yaml", value_parser = ["yaml", "json"])]
         format: String,
     },
 
@@ -2474,12 +2474,12 @@ pub enum Commands {
         #[arg(short, long)]
         tag: Option<String>,
 
-        /// Sort by (name, usage, created)
-        #[arg(long, default_value = "name")]
+        /// Sort by
+        #[arg(long, default_value = "name", value_parser = ["name", "usage", "created"])]
         sort_by: String,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
+        /// Output format
+        #[arg(short, long, default_value = "table", value_parser = ["table", "yaml", "json"])]
         output: String,
     },
 
@@ -2505,9 +2505,13 @@ pub enum Commands {
         #[arg(long)]
         show_unchanged: bool,
 
-        /// Output format (text, yaml, json)
-        #[arg(short, long, default_value = "text")]
+        /// Output format
+        #[arg(short, long, default_value = "text", value_parser = ["text", "yaml", "json"])]
         output: String,
+
+        /// Exit with status 1 when the files differ
+        #[arg(long)]
+        exit_code: bool,
     },
 
     /// Initialize a new veyron project
@@ -2515,7 +2519,7 @@ pub enum Commands {
         /// Project name
         name: String,
 
-        /// Project type (basic, dev, prod, microservices, data-pipeline)
+        /// Project type (basic, development|dev, production|prod, microservices|micro, data-pipeline)
         #[arg(short, long, default_value = "basic")]
         project_type: String,
 
@@ -2531,13 +2535,17 @@ pub enum Commands {
         #[arg(long)]
         no_examples: bool,
 
-        /// Include CI/CD configuration
+        /// Include CI/CD configuration (not implemented yet; fails)
         #[arg(long)]
         ci: bool,
 
         /// Skip git initialization
         #[arg(long)]
         no_git: bool,
+
+        /// Overwrite existing files
+        #[arg(long)]
+        force: bool,
     },
 
     /// Print the veyron version

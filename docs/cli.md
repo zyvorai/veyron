@@ -71,6 +71,21 @@ unless you pass `--force`. The one-command installer's `--uninstall` needs `--ye
 
 `veyron logs-query`, `logs-stats` and `logs-patterns` are separate commands; see their `--help`.
 
+## Configuration templates (`config-*`, `diff`, `init`)
+
+Templates are plain YAML files in `<config dir>/veyron/templates/` (`~/.config/veyron/templates/` on Linux), each with a `<name>.meta.json` sidecar holding category, tags and usage.
+
+```
+veyron config-save web --file vm.yaml --category web --tags a,b   # writes templates/web.yaml
+veyron config-list [--category web] [--tag a] [--sort-by name|usage|created] [-o table|yaml|json]
+veyron config-load web [--format yaml|json] [--output out.yaml]   # content only on stdout
+veyron config-delete web --yes                                    # fails if the template does not exist
+veyron diff a.yaml b.yaml [-o text|yaml|json] [--exit-code]       # nested keys as dotted paths; --exit-code returns 1 when different
+veyron init my-app [--project-type dev] [--directory d] [--no-git] [--no-examples] [--force]
+```
+
+`config-save` rejects unknown categories and files that are not valid YAML/JSON. `init` writes `veyron.yaml`, `.gitignore`, `examples/basic-vm.yaml` and runs `git init`; it refuses to overwrite existing files without `--force`. `init --ci` is not implemented and fails.
+
 ## See also
 
 [reference.md](reference.md) · [operations.md](operations.md) · [troubleshooting.md](troubleshooting.md)

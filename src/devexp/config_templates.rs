@@ -66,6 +66,14 @@ impl ConfigCategory {
             other => ConfigCategory::Custom(other.to_string()),
         }
     }
+
+    /// Parse a category, rejecting anything that is not a known name or alias.
+    pub fn parse_strict(s: &str) -> Option<Self> {
+        match Self::parse(s) {
+            ConfigCategory::Custom(_) => None,
+            known => Some(known),
+        }
+    }
 }
 
 /// Config format
@@ -245,6 +253,205 @@ impl Default for ConfigTemplateManager {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Metadata stored next to a saved template as `<name>.meta.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplateMeta {
+    pub name: String,
+    pub description: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub version: u32,
+    pub usage_count: u64,
+    pub created_at: DateTime<Utc>,
+    pub last_used: Option<DateTime<Utc>>,
+    /// Template file path (filled in when listing; not stored).
+    #[serde(default, skip_deserializing)]
+    pub path: String,
+}
+
+/// File-backed template store: `<dir>/<name>.yaml` plus `<name>.meta.json`.
+pub struct TemplateStore {
+    dir: std::path::PathBuf,
+}
+
+impl TemplateStore {
+    pub fn new(dir: impl Into<std::path::PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    pub fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+
+    fn meta_path(&self, stem: &str) -> std::path::PathBuf {
+        self.dir.join(format!("{}.meta.json", stem))
+    }
+
+    /// Save a template; returns the template file path and whether an existing one was replaced.
+    pub fn save(
+        &self,
+        name: &str,
+        content: &str,
+        description: &str,
+        category: &ConfigCategory,
+        tags: &[String],
+    ) -> anyhow::Result<(std::path::PathBuf, bool)> {
+        validate_save_name(name)?;
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|e| anyhow::anyhow!("Failed to create '{}': {}", self.dir.display(), e))?;
+        let path = self.dir.join(format!("{}.yaml", name));
+        let replaced = path.exists();
+        let mut meta = TemplateMeta {
+            name: name.to_string(),
+            description: description.to_string(),
+            category: category.to_string(),
+            tags: tags.to_vec(),
+            version: 1,
+            usage_count: 0,
+            created_at: Utc::now(),
+            last_used: None,
+            path: String::new(),
+        };
+        if let Some(old) = self.read_meta(name) {
+            meta.version = old.version + 1;
+            meta.created_at = old.created_at;
+            meta.usage_count = old.usage_count;
+            meta.last_used = old.last_used;
+        }
+        std::fs::write(&path, content)
+            .map_err(|e| anyhow::anyhow!("Failed to write '{}': {}", path.display(), e))?;
+        let json = serde_json::to_string_pretty(&meta)?;
+        let mp = self.meta_path(name);
+        std::fs::write(&mp, json)
+            .map_err(|e| anyhow::anyhow!("Failed to write '{}': {}", mp.display(), e))?;
+        Ok((path, replaced))
+    }
+
+    fn read_meta(&self, stem: &str) -> Option<TemplateMeta> {
+        let data = std::fs::read_to_string(self.meta_path(stem)).ok()?;
+        serde_json::from_str(&data).ok()
+    }
+
+    /// Find a template file by name (exact, then .yaml/.yml/.json/.toml), staying inside the dir.
+    pub fn find(&self, name: &str) -> Option<std::path::PathBuf> {
+        let canonical_dir = self.dir.canonicalize().ok()?;
+        for path in crate::handlers::devexp::build_template_candidates(&self.dir, name) {
+            if !path.is_file() || name.ends_with(".meta.json") {
+                continue;
+            }
+            match path.canonicalize() {
+                Ok(c) if c.starts_with(&canonical_dir) => return Some(path),
+                _ => continue,
+            }
+        }
+        None
+    }
+
+    fn stem_of(path: &std::path::Path) -> String {
+        path.file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default()
+    }
+
+    /// List every template in the directory, newest metadata first-class; files without
+    /// metadata are listed as "uncategorized".
+    pub fn list(&self) -> anyhow::Result<Vec<TemplateMeta>> {
+        let mut out = Vec::new();
+        let rd = match std::fs::read_dir(&self.dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) => {
+                return Err(anyhow::anyhow!(
+                    "Failed to read '{}': {}",
+                    self.dir.display(),
+                    e
+                ));
+            }
+        };
+        for entry in rd {
+            let path = entry?.path();
+            let fname = path
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !path.is_file()
+                || fname.ends_with(".meta.json")
+                || !matches!(ext, "yaml" | "yml" | "json" | "toml")
+            {
+                continue;
+            }
+            let stem = Self::stem_of(&path);
+            let mut meta = self.read_meta(&stem).unwrap_or_else(|| TemplateMeta {
+                name: stem.clone(),
+                description: String::new(),
+                category: "uncategorized".to_string(),
+                tags: Vec::new(),
+                version: 1,
+                usage_count: 0,
+                created_at: std::fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .map(DateTime::<Utc>::from)
+                    .unwrap_or_else(|_| Utc::now()),
+                last_used: None,
+                path: String::new(),
+            });
+            meta.path = path.display().to_string();
+            out.push(meta);
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(out)
+    }
+
+    /// Delete a template file and its metadata; returns the removed paths (empty if not found).
+    pub fn delete(&self, name: &str) -> anyhow::Result<Vec<std::path::PathBuf>> {
+        let mut removed = Vec::new();
+        if let Some(path) = self.find(name) {
+            let stem = Self::stem_of(&path);
+            std::fs::remove_file(&path)
+                .map_err(|e| anyhow::anyhow!("Failed to delete '{}': {}", path.display(), e))?;
+            removed.push(path);
+            let mp = self.meta_path(&stem);
+            if mp.exists() {
+                std::fs::remove_file(&mp)
+                    .map_err(|e| anyhow::anyhow!("Failed to delete '{}': {}", mp.display(), e))?;
+                removed.push(mp);
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Bump usage_count/last_used for a template that has metadata.
+    pub fn record_usage(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        let stem = Self::stem_of(path);
+        if let Some(mut meta) = self.read_meta(&stem) {
+            meta.usage_count += 1;
+            meta.last_used = Some(Utc::now());
+            std::fs::write(self.meta_path(&stem), serde_json::to_string_pretty(&meta)?)?;
+        }
+        Ok(())
+    }
+}
+
+/// Template names for `config-save`: letters, digits, `-`, `_`, `.`; no leading dot.
+fn validate_save_name(name: &str) -> anyhow::Result<()> {
+    let ok = !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !ok {
+        anyhow::bail!(
+            "Invalid template name '{}': use letters, digits, '-', '_' and '.' (no leading '.')",
+            name
+        );
+    }
+    if name.ends_with(".meta") {
+        anyhow::bail!("Invalid template name '{}': reserved suffix '.meta'", name);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -470,5 +677,100 @@ mod tests {
 
         let list = manager.list_templates();
         assert_eq!(list.len(), 2);
+    }
+
+    fn store_in(dir: &std::path::Path) -> TemplateStore {
+        TemplateStore::new(dir.join("templates"))
+    }
+
+    #[test]
+    fn test_parse_strict_rejects_unknown() {
+        assert_eq!(
+            ConfigCategory::parse_strict("prod"),
+            Some(ConfigCategory::Production)
+        );
+        assert!(ConfigCategory::parse_strict("bogus").is_none());
+    }
+
+    #[test]
+    fn test_store_save_then_load_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_in(tmp.path());
+        let (path, replaced) = store
+            .save(
+                "web",
+                "cpu: 2\n",
+                "desc",
+                &ConfigCategory::WebServer,
+                &["a".to_string()],
+            )
+            .unwrap();
+        assert!(!replaced);
+        assert!(path.ends_with("web.yaml"));
+        let found = store.find("web").unwrap();
+        assert_eq!(std::fs::read_to_string(found).unwrap(), "cpu: 2\n");
+        let list = store.list().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].category, "web-server");
+        assert_eq!(list[0].tags, vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn test_store_resave_bumps_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_in(tmp.path());
+        store
+            .save("x", "a: 1\n", "", &ConfigCategory::Testing, &[])
+            .unwrap();
+        let (_, replaced) = store
+            .save("x", "a: 2\n", "", &ConfigCategory::Testing, &[])
+            .unwrap();
+        assert!(replaced);
+        assert_eq!(store.list().unwrap()[0].version, 2);
+    }
+
+    #[test]
+    fn test_store_delete_removes_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_in(tmp.path());
+        store
+            .save("gone", "a: 1\n", "", &ConfigCategory::Testing, &[])
+            .unwrap();
+        let removed = store.delete("gone").unwrap();
+        assert_eq!(removed.len(), 2);
+        assert!(store.find("gone").is_none());
+        assert!(store.list().unwrap().is_empty());
+        assert!(store.delete("gone").unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_store_list_missing_dir_is_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(store_in(tmp.path()).list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_store_rejects_bad_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_in(tmp.path());
+        for bad in ["", "../x", "a/b", ".hidden", "x.meta"] {
+            assert!(
+                store
+                    .save(bad, "a: 1", "", &ConfigCategory::Testing, &[])
+                    .is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_store_record_usage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_in(tmp.path());
+        let (p, _) = store
+            .save("u", "a: 1\n", "", &ConfigCategory::Testing, &[])
+            .unwrap();
+        store.record_usage(&p).unwrap();
+        assert_eq!(store.list().unwrap()[0].usage_count, 1);
     }
 }

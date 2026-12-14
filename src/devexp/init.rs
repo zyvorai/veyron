@@ -307,29 +307,105 @@ Thumbs.db
         .to_string()
     }
 
-    /// Get the list of files that would be created
-    pub fn file_list(&self) -> Vec<String> {
-        let mut files = vec![format!("{}/veyron.yaml", self.directory)];
+    /// Files this project writes, as (path relative to the directory, content).
+    pub fn generated_files(&self) -> Vec<(String, String)> {
+        let mut files = vec![("veyron.yaml".to_string(), self.generate_default_config())];
 
         if self.git_init {
-            files.push(format!("{}/.gitignore", self.directory));
+            files.push((".gitignore".to_string(), self.generate_gitignore()));
         }
 
         if self.include_examples {
-            files.push(format!("{}/examples/basic-vm.yaml", self.directory));
-            files.push(format!("{}/examples/multi-vm.yaml", self.directory));
-        }
-
-        if self.include_ci {
-            files.push(format!("{}/.github/workflows/veyron.yaml", self.directory));
+            let basic = ProjectInit::new(&self.project_name, ProjectType::Basic)
+                .with_namespace(&self.namespace);
+            files.push((
+                "examples/basic-vm.yaml".to_string(),
+                basic.generate_default_config(),
+            ));
         }
 
         files
     }
 
-    pub fn file_count(&self) -> usize {
-        self.file_list().len()
+    /// Get the list of files that will be created
+    pub fn file_list(&self) -> Vec<String> {
+        self.generated_files()
+            .into_iter()
+            .map(|(rel, _)| format!("{}/{}", self.directory, rel))
+            .collect()
     }
+
+    pub fn file_count(&self) -> usize {
+        self.generated_files().len()
+    }
+
+    /// Write the project files (and run `git init` when enabled). Refuses to overwrite
+    /// existing files unless `force`. Returns the paths written.
+    pub fn write_files(&self, force: bool) -> anyhow::Result<Vec<std::path::PathBuf>> {
+        let root = std::path::Path::new(&self.directory);
+        let files = self.generated_files();
+        if !force {
+            let existing: Vec<String> = files
+                .iter()
+                .map(|(rel, _)| root.join(rel))
+                .filter(|p| p.exists())
+                .map(|p| p.display().to_string())
+                .collect();
+            if !existing.is_empty() {
+                anyhow::bail!(
+                    "refusing to overwrite existing files (use --force): {}",
+                    existing.join(", ")
+                );
+            }
+        }
+        let mut written = Vec::new();
+        for (rel, content) in &files {
+            let path = root.join(rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    anyhow::anyhow!("Failed to create '{}': {}", parent.display(), e)
+                })?;
+            }
+            std::fs::write(&path, content)
+                .map_err(|e| anyhow::anyhow!("Failed to write '{}': {}", path.display(), e))?;
+            written.push(path);
+        }
+        if self.git_init && !root.join(".git").exists() {
+            let out = std::process::Command::new("git")
+                .arg("init")
+                .arg("--quiet")
+                .arg(root)
+                .output()
+                .map_err(|e| {
+                    anyhow::anyhow!("files written but `git init` failed to run: {}", e)
+                })?;
+            if !out.status.success() {
+                anyhow::bail!(
+                    "files written but `git init` failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+        }
+        Ok(written)
+    }
+}
+
+/// Project names become VM names, so they must be DNS-label-like.
+pub fn validate_project_name(name: &str) -> anyhow::Result<()> {
+    let ok = !name.is_empty()
+        && name.len() <= 40
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !ok {
+        anyhow::bail!(
+            "Invalid project name '{}': use lowercase letters, digits and '-' (max 40 chars)",
+            name
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -496,10 +572,72 @@ mod tests {
     }
 
     #[test]
-    fn test_file_list_with_ci() {
+    fn test_ci_adds_no_files() {
+        // CI templates are not implemented; the handler rejects --ci rather than listing one.
         let init = ProjectInit::new("test", ProjectType::Basic).with_ci(true);
-        let files = init.file_list();
-        assert!(files.iter().any(|f| f.contains(".github")));
+        assert!(!init.file_list().iter().any(|f| f.contains(".github")));
+    }
+
+    #[test]
+    fn test_write_files_writes_content_and_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("proj");
+        let init = ProjectInit::new("proj", ProjectType::Development)
+            .with_directory(dir.display().to_string())
+            .with_namespace("ns1");
+        let written = init.write_files(false).unwrap();
+        assert_eq!(written.len(), init.file_count());
+        let cfg = std::fs::read_to_string(dir.join("veyron.yaml")).unwrap();
+        assert!(cfg.contains("name: proj-dev"));
+        assert!(cfg.contains("namespace: ns1"));
+        assert!(dir.join("examples/basic-vm.yaml").is_file());
+        assert!(dir.join(".gitignore").is_file());
+        assert!(dir.join(".git").exists());
+    }
+
+    #[test]
+    fn test_write_files_no_git_no_examples() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        let init = ProjectInit::new("p", ProjectType::Basic)
+            .with_directory(dir.display().to_string())
+            .with_git(false)
+            .with_examples(false);
+        init.write_files(false).unwrap();
+        assert!(dir.join("veyron.yaml").is_file());
+        assert!(!dir.join(".git").exists());
+        assert!(!dir.join(".gitignore").exists());
+        assert!(!dir.join("examples").exists());
+    }
+
+    #[test]
+    fn test_write_files_refuses_overwrite_without_force() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        let init = ProjectInit::new("p", ProjectType::Basic)
+            .with_directory(dir.display().to_string())
+            .with_git(false);
+        init.write_files(false).unwrap();
+        std::fs::write(dir.join("veyron.yaml"), "mine").unwrap();
+        let err = init.write_files(false).unwrap_err().to_string();
+        assert!(err.contains("--force"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("veyron.yaml")).unwrap(),
+            "mine"
+        );
+        init.write_files(true).unwrap();
+        assert_ne!(
+            std::fs::read_to_string(dir.join("veyron.yaml")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[test]
+    fn test_validate_project_name() {
+        assert!(validate_project_name("my-app1").is_ok());
+        for bad in ["", "My", "-a", "a-", "a/b", "a b", "../x"] {
+            assert!(validate_project_name(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
