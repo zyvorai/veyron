@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filesystemNote, guestProblem, guestViewModel, networkViewModel } from '../vmTabs.js';
+import { diskWarning, filesystemNote, guestProblem, guestViewModel, networkViewModel } from '../vmTabs.js';
 
 describe('guestViewModel', () => {
   it('settles with an explanation when the agent is not enabled', () => {
@@ -92,5 +92,23 @@ describe('filesystemNote', () => {
   it('hides raw not-found errors even when the agent is connected', () => {
     expect(filesystemNote({ available: false, reason: 'Resource not found' }, true)).not.toMatch(/Resource not found/);
     expect(filesystemNote({ available: false, reason: 'agent timed out' }, true)).toBe('agent timed out');
+  });
+});
+
+describe('diskWarning', () => {
+  const row = (mountpoint, used_percent) => ({ mountpoint, used_percent });
+  it('names the fullest disk at 90 percent or more', () => {
+    const fs = { available: true, filesystems: [row('/', 99.3), row('/boot/efi', 6), row('/data', 93)] };
+    expect(diskWarning(fs)).toMatch(/^\/ is 99% full\./);
+  });
+  it('stays quiet below the threshold, without data, and when listing is unavailable', () => {
+    expect(diskWarning({ available: true, filesystems: [row('/', 89.9)] })).toBe('');
+    expect(diskWarning({ available: true, filesystems: [] })).toBe('');
+    expect(diskWarning(null)).toBe('');
+    expect(diskWarning({ available: false, filesystems: [row('/', 99)] })).toBe('');
+  });
+  it('works from byte counts when no percentage is given', () => {
+    const fs = { available: true, filesystems: [{ mountpoint: 'C:\\', used_bytes: 95, total_bytes: 100 }] };
+    expect(diskWarning(fs)).toContain('95% full');
   });
 });
