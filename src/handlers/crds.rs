@@ -545,7 +545,21 @@ pub async fn handle_vrbp_get(namespace: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_vrbp_delete(namespace: &str, name: &str) -> Result<()> {
+pub async fn handle_vrbp_delete(
+    namespace: &str,
+    name: &str,
+    yes: bool,
+    dry_run: bool,
+) -> Result<()> {
+    if super::dry_run_notice(
+        dry_run,
+        &format!("would delete VeyronBlueprint '{name}' in namespace '{namespace}'"),
+    ) {
+        return Ok(());
+    }
+    if !super::proceed(yes, &format!("Delete VeyronBlueprint '{name}'?"))? {
+        return Ok(());
+    }
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronBlueprint> = Api::namespaced(client, namespace);
     api.delete(name, &DeleteParams::default()).await?;
@@ -615,7 +629,21 @@ pub async fn handle_vrpol_get(namespace: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_vrpol_delete(namespace: &str, name: &str) -> Result<()> {
+pub async fn handle_vrpol_delete(
+    namespace: &str,
+    name: &str,
+    yes: bool,
+    dry_run: bool,
+) -> Result<()> {
+    if super::dry_run_notice(
+        dry_run,
+        &format!("would delete VeyronPolicy '{name}' in namespace '{namespace}'"),
+    ) {
+        return Ok(());
+    }
+    if !super::proceed(yes, &format!("Delete VeyronPolicy '{name}'?"))? {
+        return Ok(());
+    }
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronPolicy> = Api::namespaced(client, namespace);
     api.delete(name, &DeleteParams::default()).await?;

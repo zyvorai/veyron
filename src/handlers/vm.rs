@@ -1030,8 +1030,15 @@ pub async fn handle_volume_add(
     name: String,
     volume_name: String,
     pvc: String,
+    dry_run: bool,
     namespace: &str,
 ) -> Result<()> {
+    if super::dry_run_notice(
+        dry_run,
+        &format!("would attach PVC '{pvc}' to VM '{name}' as volume '{volume_name}'"),
+    ) {
+        return Ok(());
+    }
     let client = crate::kube::KubeClient::new().await?;
     crate::api::vm_backend::VmBackend::for_client(&client)
         .attach_disk(namespace, &name, &volume_name, &pvc)
@@ -1049,8 +1056,22 @@ pub async fn handle_volume_add(
 pub async fn handle_volume_remove(
     name: String,
     volume_name: String,
+    yes: bool,
+    dry_run: bool,
     namespace: &str,
 ) -> Result<()> {
+    if super::dry_run_notice(
+        dry_run,
+        &format!("would detach volume '{volume_name}' from VM '{name}'"),
+    ) {
+        return Ok(());
+    }
+    if !super::proceed(
+        yes,
+        &format!("Remove volume '{volume_name}' from VM '{name}'?"),
+    )? {
+        return Ok(());
+    }
     let client = crate::kube::KubeClient::new().await?;
     crate::api::vm_backend::VmBackend::for_client(&client)
         .detach_disk(namespace, &name, &volume_name)
@@ -1081,15 +1102,37 @@ pub async fn handle_cordon(node: String, schedulable: bool) -> Result<()> {
     Ok(())
 }
 
+/// "sockets=4, memory=8Gi" for the dry-run preview.
+fn describe_change(cpu_label: &str, cpus: Option<u32>, memory: Option<&str>) -> String {
+    let mut parts = Vec::new();
+    if let Some(c) = cpus {
+        parts.push(format!("{cpu_label}={c}"));
+    }
+    if let Some(m) = memory {
+        parts.push(format!("memory={m}"));
+    }
+    parts.join(", ")
+}
+
 /// Live-hotplug CPU sockets / memory on a VM.
 pub async fn handle_hotplug(
     name: String,
     sockets: Option<u32>,
     memory: Option<String>,
+    dry_run: bool,
     namespace: &str,
 ) -> Result<()> {
     if sockets.is_none() && memory.is_none() {
         anyhow::bail!("At least one of --sockets or --memory must be specified");
+    }
+    if super::dry_run_notice(
+        dry_run,
+        &format!(
+            "would hotplug VM '{name}': {}",
+            describe_change("sockets", sockets, memory.as_deref())
+        ),
+    ) {
+        return Ok(());
     }
     let client = crate::kube::KubeClient::new().await?;
     client
@@ -1100,10 +1143,21 @@ pub async fn handle_hotplug(
 }
 
 /// Set a VM's run strategy (Always | Manual | Halted | RerunOnFailure).
-pub async fn handle_run_strategy(name: String, strategy: String, namespace: &str) -> Result<()> {
+pub async fn handle_run_strategy(
+    name: String,
+    strategy: String,
+    dry_run: bool,
+    namespace: &str,
+) -> Result<()> {
     const VALID: [&str; 4] = ["Always", "Manual", "Halted", "RerunOnFailure"];
     if !VALID.contains(&strategy.as_str()) {
         anyhow::bail!("Invalid run strategy '{strategy}' — must be one of {VALID:?}");
+    }
+    if super::dry_run_notice(
+        dry_run,
+        &format!("would set run strategy of VM '{name}' to {strategy}"),
+    ) {
+        return Ok(());
     }
     let client = crate::kube::KubeClient::new().await?;
     client.set_run_strategy(namespace, &name, &strategy).await?;
@@ -1115,6 +1169,7 @@ pub async fn handle_resize(
     name: String,
     cpus: Option<u32>,
     memory: Option<String>,
+    dry_run: bool,
     namespace: &str,
 ) -> Result<()> {
     use crate::kube;
@@ -1142,6 +1197,16 @@ pub async fn handle_resize(
         if c == 0 || c > 256 {
             anyhow::bail!("CPU cores must be between 1 and 256, got {}", c);
         }
+    }
+
+    if super::dry_run_notice(
+        dry_run,
+        &format!(
+            "would resize VM '{name}': {} (takes effect after restart)",
+            describe_change("cpus", cpus, memory.as_deref())
+        ),
+    ) {
+        return Ok(());
     }
 
     let sp = spinner(&format!("Resizing VM '{}'...", name));

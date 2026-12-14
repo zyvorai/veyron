@@ -249,9 +249,41 @@ pub async fn handle_snapshot_restore(
     target: Option<String>,
     in_place: bool,
     start: bool,
+    yes: bool,
+    dry_run: bool,
     namespace: &str,
 ) -> Result<()> {
     use crate::snapshots::RestoreManager;
+
+    if in_place {
+        let default_vm = derive_vm_name_from_snapshot(&snapshot);
+        let vm_name = target.as_deref().unwrap_or(&default_vm);
+        if super::dry_run_notice(
+            dry_run,
+            &format!(
+                "would restore snapshot '{snapshot}' over VM '{vm_name}' in place, overwriting its current state"
+            ),
+        ) {
+            return Ok(());
+        }
+        if !super::proceed(
+            yes,
+            &format!(
+                "Overwrite VM '{vm_name}' with snapshot '{snapshot}'? Its current state is lost"
+            ),
+        )? {
+            return Ok(());
+        }
+    } else {
+        let default_target = default_restore_target_name(&snapshot);
+        let target_vm = target.as_deref().unwrap_or(&default_target);
+        if super::dry_run_notice(
+            dry_run,
+            &format!("would restore snapshot '{snapshot}' into new VM '{target_vm}'"),
+        ) {
+            return Ok(());
+        }
+    }
 
     let manager = RestoreManager::new(namespace).await?;
 

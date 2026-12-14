@@ -421,6 +421,9 @@ pub enum Commands {
     },
 
     /// Hotplug a PVC onto a running VM (`spec.disks`)
+    #[command(
+        after_help = "Examples:\n  veyron volume-add demo --volume-name data --pvc data-pvc\n  veyron volume-add demo --volume-name data --pvc data-pvc --dry-run   # preview only"
+    )]
     VolumeAdd {
         /// VM name
         name: String,
@@ -430,18 +433,30 @@ pub enum Commands {
         /// Existing PVC name
         #[arg(long)]
         pvc: String,
+        /// Print what would change and apply nothing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Remove a hotplug volume (`spec.disks`)
+    #[command(
+        after_help = "Asks first. When stdin is not a terminal, --yes is required.\n\nExamples:\n  veyron volume-remove demo --volume-name data\n  veyron volume-remove demo --volume-name data --yes       # no prompt (scripts)\n  veyron volume-remove demo --volume-name data --dry-run   # preview only"
+    )]
     VolumeRemove {
         /// VM name
         name: String,
         #[arg(long)]
         volume_name: String,
+        /// Skip the confirmation prompt (required when stdin is not a terminal)
+        #[arg(short, long)]
+        yes: bool,
+        /// Print what would change and apply nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// Resize VM CPU and/or memory (requires restart to take effect)
     #[command(
-        after_help = "Examples:\n  veyron resize demo --cpus 4\n  veyron resize demo --cpus 4 --memory 8Gi && veyron restart demo"
+        after_help = "Examples:\n  veyron resize demo --cpus 4\n  veyron resize demo --cpus 4 --memory 8Gi && veyron restart demo\n  veyron resize demo --cpus 4 --dry-run   # preview only"
     )]
     Resize {
         /// VM name
@@ -454,9 +469,15 @@ pub enum Commands {
         /// Memory size (e.g., 4Gi, 8Gi)
         #[arg(long)]
         memory: Option<String>,
+        /// Print what would change and apply nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// Live-hotplug CPU sockets and/or memory on a running VM (Day-2)
+    #[command(
+        after_help = "Examples:\n  veyron hotplug demo --sockets 4\n  veyron hotplug demo --memory 8Gi --dry-run   # preview only"
+    )]
     Hotplug {
         /// VM name
         name: String,
@@ -466,14 +487,23 @@ pub enum Commands {
         /// New guest memory (e.g., 4Gi)
         #[arg(long)]
         memory: Option<String>,
+        /// Print what would change and apply nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// Set a VM's run strategy (Always | Manual | Halted | RerunOnFailure)
+    #[command(
+        after_help = "Examples:\n  veyron run-strategy demo Manual\n  veyron run-strategy demo Halted --dry-run   # preview only"
+    )]
     RunStrategy {
         /// VM name
         name: String,
         /// Run strategy
         strategy: String,
+        /// Print what would change and apply nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// Cordon a node — mark unschedulable (Day-2 maintenance)
@@ -939,6 +969,9 @@ pub enum Commands {
     },
 
     /// Restore VM from snapshot
+    #[command(
+        after_help = "--in-place overwrites the existing VM: it asks first, and when stdin is not a terminal --yes is required. Restoring to a new VM does not ask.\n\nExamples:\n  veyron snapshot-restore snap1 --target demo-copy\n  veyron snapshot-restore snap1 --in-place --yes      # no prompt (scripts)\n  veyron snapshot-restore snap1 --in-place --dry-run  # preview only"
+    )]
     SnapshotRestore {
         /// Snapshot name
         snapshot: String,
@@ -954,6 +987,13 @@ pub enum Commands {
         /// Start VM after restore
         #[arg(long)]
         start: bool,
+
+        /// Skip the --in-place confirmation prompt (required when stdin is not a terminal)
+        #[arg(short, long)]
+        yes: bool,
+        /// Print what would change and apply nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 
     // ========== PERFORMANCE MONITORING ==========
@@ -1339,6 +1379,9 @@ pub enum Commands {
     },
 
     /// Restore VM from backup
+    #[command(
+        after_help = "Asks first. When stdin is not a terminal, --yes is required.\n\nExamples:\n  veyron backup-restore b1 --target demo-copy\n  veyron backup-restore b1 --target demo-copy --yes       # no prompt (scripts)\n  veyron backup-restore b1 --target demo-copy --dry-run   # preview only"
+    )]
     BackupRestore {
         /// Backup name
         backup: String,
@@ -1350,6 +1393,12 @@ pub enum Commands {
         /// Start VM after restore
         #[arg(long)]
         start: bool,
+        /// Skip the confirmation prompt (required when stdin is not a terminal)
+        #[arg(short, long)]
+        yes: bool,
+        /// Print what would change and apply nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// Verify backup integrity
@@ -2760,10 +2809,19 @@ pub enum Commands {
     },
 
     /// Delete a VeyronBlueprint custom resource
-    #[command(name = "vrbp-delete")]
+    #[command(
+        name = "vrbp-delete",
+        after_help = "Asks first. When stdin is not a terminal, --yes is required.\n\nExamples:\n  veyron vrbp-delete NAME\n  veyron vrbp-delete NAME --yes       # no prompt (scripts)\n  veyron vrbp-delete NAME --dry-run   # preview only"
+    )]
     VrbpDelete {
         /// Blueprint name
         name: String,
+        /// Skip the confirmation prompt (required when stdin is not a terminal)
+        #[arg(short, long)]
+        yes: bool,
+        /// Print what would change and apply nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// List VeyronPolicy custom resources
@@ -2778,10 +2836,19 @@ pub enum Commands {
     },
 
     /// Delete a VeyronPolicy custom resource
-    #[command(name = "vrpol-delete")]
+    #[command(
+        name = "vrpol-delete",
+        after_help = "Asks first. When stdin is not a terminal, --yes is required.\n\nExamples:\n  veyron vrpol-delete NAME\n  veyron vrpol-delete NAME --yes       # no prompt (scripts)\n  veyron vrpol-delete NAME --dry-run   # preview only"
+    )]
     VrpolDelete {
         /// Policy name
         name: String,
+        /// Skip the confirmation prompt (required when stdin is not a terminal)
+        #[arg(short, long)]
+        yes: bool,
+        /// Print what would change and apply nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// List VeyronInsight custom resources
@@ -2917,6 +2984,41 @@ mod tests {
     }
 
     #[test]
+    fn yes_and_dry_run_flags_parse() {
+        for args in [
+            &["veyron", "backup-restore", "b", "--yes", "--dry-run"][..],
+            &["veyron", "snapshot-restore", "s", "--in-place", "-y"][..],
+            &[
+                "veyron",
+                "volume-remove",
+                "vm",
+                "--volume-name",
+                "v",
+                "--yes",
+            ][..],
+            &["veyron", "vrbp-delete", "x", "--yes"][..],
+            &["veyron", "vrpol-delete", "x", "--dry-run"][..],
+            &["veyron", "resize", "vm", "--cpus", "2", "--dry-run"][..],
+            &["veyron", "hotplug", "vm", "--sockets", "2", "--dry-run"][..],
+            &["veyron", "run-strategy", "vm", "Manual", "--dry-run"][..],
+            &[
+                "veyron",
+                "volume-add",
+                "vm",
+                "--volume-name",
+                "v",
+                "--pvc",
+                "p",
+                "--dry-run",
+            ][..],
+        ] {
+            parse(args).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+        }
+        // routine commands stay prompt-free
+        assert!(parse(&["veyron", "stop", "vm", "--yes"]).is_err());
+    }
+
+    #[test]
     fn test_create_command() {
         let cli = parse(&["veyron", "create", "my-vm", "--template", "ubuntu"]).unwrap();
         match *cli.command {
@@ -3048,7 +3150,9 @@ mod tests {
     fn test_resize_command() {
         let cli = parse(&["veyron", "resize", "vm1", "--cpus", "4", "--memory", "8Gi"]).unwrap();
         match *cli.command {
-            Commands::Resize { name, cpus, memory } => {
+            Commands::Resize {
+                name, cpus, memory, ..
+            } => {
                 assert_eq!(name, "vm1");
                 assert_eq!(cpus, Some(4));
                 assert_eq!(memory, Some("8Gi".to_string()));
@@ -3059,7 +3163,9 @@ mod tests {
         // Test with only cpus
         let cli = parse(&["veyron", "resize", "vm1", "--cpus", "2"]).unwrap();
         match *cli.command {
-            Commands::Resize { name, cpus, memory } => {
+            Commands::Resize {
+                name, cpus, memory, ..
+            } => {
                 assert_eq!(name, "vm1");
                 assert_eq!(cpus, Some(2));
                 assert!(memory.is_none());
