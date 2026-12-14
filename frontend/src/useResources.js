@@ -6,7 +6,7 @@ import {
   mapSnapshot, mapBackup, mapNetwork, mapTemplate,
   mapGpu, mapAlert, mapSoc, mapAtlasVol, mapAtlasSnap, mapMigration, mapMachineSet,
   mapCatalogTemplate, mapMachineImage, mapStoredImage, mapCapture,
-  mapRecommendation, mapClusterEvent, mapIncident, mapAudit, mapFinding,
+  mapRecommendation, mapClusterEvent, newestFirst, mapIncident, mapAudit, mapFinding,
   mapOperator, mapHelmRelease, mapQuota, mapCustomResource, mapWorkload,
   mapOrphan, mapSchedule, mapNetworkPolicy, mapIngress,
 } from './api.js';
@@ -130,7 +130,7 @@ const LOADERS = {
     return { rows: (rows || []).map(mapAtlasVol), extra, meta: { configured: true } };
   },
   recommendations: async () => ({ rows: (await api.listRecommendations()).map(mapRecommendation) }),
-  events: async () => ({ rows: (await api.recentEvents()).map(mapClusterEvent) }),
+  events: async () => ({ rows: newestFirst((await api.recentEvents()).map(mapClusterEvent)) }),
   incidents: async () => {
     const d = await api.incidents();
     return {

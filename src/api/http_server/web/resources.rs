@@ -243,22 +243,7 @@ pub(super) async fn list_events_handler(
 
     match list_result {
         Ok(event_list) => {
-            let items: Vec<EventItem> = event_list
-                .items
-                .into_iter()
-                .map(|e| EventItem {
-                    type_: e.type_.unwrap_or_default(),
-                    reason: e.reason.unwrap_or_default(),
-                    message: e.message.unwrap_or_default(),
-                    namespace: e.metadata.namespace.unwrap_or_default(),
-                    involved_object: e.involved_object.name.unwrap_or_default(),
-                    timestamp: e
-                        .last_timestamp
-                        .map(|t| t.0.to_rfc3339())
-                        .or_else(|| e.metadata.creation_timestamp.map(|t| t.0.to_rfc3339()))
-                        .unwrap_or_default(),
-                })
-                .collect();
+            let items: Vec<EventItem> = event_list.items.into_iter().map(event_item).collect();
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/events");
             ok_json(&ApiResponse::success(&items, &ctx.request_id))
         }
@@ -299,28 +284,12 @@ pub(super) async fn recent_events_handler(
                 .into_iter()
                 .filter(|e| {
                     // Keep events from the last hour based on timestamp
-                    let ts = e
-                        .last_timestamp
-                        .as_ref()
-                        .map(|t| t.0)
-                        .or_else(|| e.metadata.creation_timestamp.as_ref().map(|t| t.0));
-                    match ts {
+                    match event_time(e) {
                         Some(t) => t >= one_hour_ago,
                         None => false, // exclude events with no timestamp
                     }
                 })
-                .map(|e| EventItem {
-                    type_: e.type_.unwrap_or_default(),
-                    reason: e.reason.unwrap_or_default(),
-                    message: e.message.unwrap_or_default(),
-                    namespace: e.metadata.namespace.unwrap_or_default(),
-                    involved_object: e.involved_object.name.unwrap_or_default(),
-                    timestamp: e
-                        .last_timestamp
-                        .map(|t| t.0.to_rfc3339())
-                        .or_else(|| e.metadata.creation_timestamp.map(|t| t.0.to_rfc3339()))
-                        .unwrap_or_default(),
-                })
+                .map(event_item)
                 .collect();
             // Newest first. Every timestamp is UTC RFC 3339, so the text orders by time.
             items.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
@@ -1173,18 +1142,7 @@ pub(super) async fn activity_feed_handler(State(state): State<SharedState>) -> i
                         || kind == "VirtualMachineInstance"
                         || kind == "VirtualMachineSnapshot"
                 })
-                .map(|e| EventItem {
-                    type_: e.type_.unwrap_or_default(),
-                    reason: e.reason.unwrap_or_default(),
-                    message: e.message.unwrap_or_default(),
-                    namespace: e.metadata.namespace.unwrap_or_default(),
-                    involved_object: e.involved_object.name.unwrap_or_default(),
-                    timestamp: e
-                        .last_timestamp
-                        .map(|t| t.0.to_rfc3339())
-                        .or_else(|| e.metadata.creation_timestamp.map(|t| t.0.to_rfc3339()))
-                        .unwrap_or_default(),
-                })
+                .map(event_item)
                 .collect();
             items.truncate(20);
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/activity");
@@ -1381,6 +1339,41 @@ pub(super) async fn health_handler() -> impl IntoResponse {
     ok_json(&ApiResponse::success(&health, &ctx.request_id))
 }
 
+/// Best time of a core/v1 Event: lastTimestamp, then eventTime (events.k8s.io writers),
+/// then firstTimestamp, then creation time.
+pub(super) fn event_time(
+    e: &k8s_openapi::api::core::v1::Event,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    e.last_timestamp
+        .as_ref()
+        .map(|t| t.0)
+        .or_else(|| e.event_time.as_ref().map(|t| t.0))
+        .or_else(|| e.first_timestamp.as_ref().map(|t| t.0))
+        .or_else(|| e.metadata.creation_timestamp.as_ref().map(|t| t.0))
+}
+
+pub(super) fn event_item(e: k8s_openapi::api::core::v1::Event) -> EventItem {
+    let timestamp = event_time(&e).map(|t| t.to_rfc3339()).unwrap_or_default();
+    EventItem {
+        type_: e.type_.unwrap_or_default(),
+        reason: e.reason.unwrap_or_default(),
+        message: e.message.unwrap_or_default(),
+        namespace: e.metadata.namespace.unwrap_or_default(),
+        involved_object: e.involved_object.name.unwrap_or_default(),
+        timestamp,
+    }
+}
+
+/// True when an event's involved object is the machine itself or its runtime: the VM, its
+/// VMI, disks and the `virt-launcher-<name>-<hash>` pod.
+pub(super) fn event_concerns_vm(involved: &str, vm: &str) -> bool {
+    involved == vm
+        || involved
+            .strip_prefix("virt-launcher-")
+            .and_then(|r| r.strip_prefix(vm))
+            .is_some_and(|r| r.starts_with('-') && !r[1..].contains('-'))
+}
+
 // ── Types ──────────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -1570,5 +1563,37 @@ mod tests {
             s.failed_by_namespace,
             vec![("b".to_string(), 2), ("a".to_string(), 1)]
         );
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[test]
+    fn vm_events_include_runtime_pod_only() {
+        assert!(event_concerns_vm("fresh-1", "fresh-1"));
+        assert!(event_concerns_vm("virt-launcher-fresh-1-x7k2p", "fresh-1"));
+        assert!(!event_concerns_vm(
+            "virt-launcher-fresh-10-x7k2p",
+            "fresh-1"
+        ));
+        assert!(!event_concerns_vm("fresh-12", "fresh-1"));
+    }
+
+    #[test]
+    fn event_time_falls_back_through_fields() {
+        use k8s_openapi::api::core::v1::Event;
+        use k8s_openapi::apimachinery::pkg::apis::meta::v1::{MicroTime, Time};
+        let t = chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
+            .unwrap()
+            .to_utc();
+        let mut e = Event::default();
+        assert!(event_time(&e).is_none());
+        e.first_timestamp = Some(Time(t));
+        assert_eq!(event_time(&e), Some(t));
+        let t2 = t + chrono::TimeDelta::minutes(5);
+        e.event_time = Some(MicroTime(t2));
+        assert_eq!(event_time(&e), Some(t2));
     }
 }

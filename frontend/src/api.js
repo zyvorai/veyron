@@ -1282,16 +1282,41 @@ export function mapRecommendation(raw, i) {
   };
 }
 
+/** The best time on a raw event: timestamp, then Kubernetes' lastTimestamp, eventTime, firstTimestamp. */
+export function eventTimestamp(raw) {
+  for (const k of ['timestamp', 'lastTimestamp', 'last_timestamp', 'eventTime', 'event_time', 'firstTimestamp', 'first_timestamp']) {
+    const v = raw?.[k];
+    if (v && Number.isFinite(Date.parse(v))) return v;
+  }
+  return '';
+}
+
+/** "2026-01-02 03:04:05 UTC" for hover text; empty when v is not a time. */
+export function absTime(v) {
+  const t = Date.parse(v || '');
+  return Number.isFinite(t) ? `${new Date(t).toISOString().slice(0, 19).replace('T', ' ')} UTC` : '';
+}
+
+/** Newest first; rows without a time go last. */
+export function newestFirst(rows) {
+  const ms = (r) => {
+    const t = Date.parse(r.at);
+    return Number.isFinite(t) ? t : -Infinity;
+  };
+  return [...rows].sort((a, b) => ms(b) - ms(a));
+}
+
 export function mapClusterEvent(raw, i) {
+  const ts = eventTimestamp(raw);
   return {
-    id: `${raw.timestamp || ''}-${raw.involved_object || ''}-${i}`,
+    id: `${ts}-${raw.involved_object || ''}-${i}`,
     name: raw.involved_object || raw.reason || `event-${i}`,
     status: raw.type || 'Normal',
     reason: raw.reason || '—',
     ns: raw.namespace || '—',
     message: tidyEventMessage(raw.message) || '—',
-    age: relTime(raw.timestamp),
-    at: raw.timestamp || '—',
+    age: ts ? relTime(ts) : '—',
+    at: ts || '—',
   };
 }
 

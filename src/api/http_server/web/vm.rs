@@ -1517,26 +1517,25 @@ pub(super) async fn vm_events_handler(
     use k8s_openapi::api::core::v1::Event;
     use kube::Api;
     let events_api: Api<Event> = Api::namespaced(client.client(), &ns);
-    let lp = kube::api::ListParams::default().limit(100);
+    // Events of one namespace; the filter below runs after the list, so the limit has to
+    // cover a busy namespace or the machine's own events fall off the page.
+    let lp = kube::api::ListParams::default().limit(1000);
     match events_api.list(&lp).await {
         Ok(event_list) => {
-            let items: Vec<EventItem> = event_list
+            let mut items: Vec<EventItem> = event_list
                 .items
                 .into_iter()
-                .filter(|e| e.involved_object.name.as_deref() == Some(&name))
-                .map(|e| EventItem {
-                    type_: e.type_.unwrap_or_default(),
-                    reason: e.reason.unwrap_or_default(),
-                    message: e.message.unwrap_or_default(),
-                    namespace: e.metadata.namespace.unwrap_or_default(),
-                    involved_object: e.involved_object.name.unwrap_or_default(),
-                    timestamp: e
-                        .last_timestamp
-                        .map(|t| t.0.to_rfc3339())
-                        .or_else(|| e.metadata.creation_timestamp.map(|t| t.0.to_rfc3339()))
-                        .unwrap_or_default(),
+                .filter(|e| {
+                    e.involved_object
+                        .name
+                        .as_deref()
+                        .is_some_and(|n| event_concerns_vm(n, &name))
                 })
+                .map(event_item)
                 .collect();
+            // Newest first; timestamps are UTC RFC 3339 so the text orders by time.
+            items.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+            items.truncate(50);
             let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/events");
             ok_json(&ApiResponse::success(&items, &ctx.request_id))
         }
