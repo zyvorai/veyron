@@ -14,6 +14,13 @@ describe('inspector memory card', () => {
     expect(out).not.toContain('%');
   });
 
+  it('does not report a held figure for a stopped machine', () => {
+    const out = html({ ram: 4, metrics: { host_memory_bytes: 1664 * 1024 * 1024 }, stopped: true });
+    expect(out).toContain('Not running');
+    expect(out).not.toContain('held on host');
+    expect(out).not.toContain('Guest usage not reported');
+  });
+
   it('says so when there is no host reading', () => {
     expect(html({ ram: 1, metrics: null })).toContain('No host reading');
   });
