@@ -512,6 +512,12 @@ fn load_or_create_config(
         })?;
         config.name = name.to_string();
         config.namespace = namespace.to_string();
+        // The API backend picks the guest's default network policy from the template; without
+        // this a CLI-created guest reached nothing, so its agent could never install.
+        config.annotations.insert(
+            crate::kairon::egress::ANN_TEMPLATE.to_string(),
+            template_name.clone(),
+        );
         if let Some((profile, sizing)) =
             crate::profiles::ProfileManager::apply_suggested_profile(&mut config, &template_name)
         {
@@ -3372,5 +3378,32 @@ mod tests {
         );
         assert!(parse_gpu_spec("0").is_err());
         assert!(parse_gpu_spec("").is_err());
+    }
+}
+
+#[cfg(test)]
+mod cli_template_tests {
+    use super::load_or_create_config;
+    use crate::kairon::egress::ANN_TEMPLATE;
+
+    #[test]
+    fn a_template_create_records_the_template_for_the_default_network_policy() {
+        let cfg = load_or_create_config("n", "default", Some("ubuntu-24.04".into()), None).unwrap();
+        assert_eq!(
+            cfg.annotations.get(ANN_TEMPLATE).map(String::as_str),
+            Some("ubuntu-24.04")
+        );
+        let machine = crate::kairon::machine_from_config(&cfg).unwrap();
+        let ann = machine.metadata.annotations.unwrap_or_default();
+        assert_eq!(
+            ann.get(ANN_TEMPLATE).map(String::as_str),
+            Some("ubuntu-24.04")
+        );
+    }
+
+    #[test]
+    fn a_create_without_a_template_records_none() {
+        let cfg = load_or_create_config("n", "default", None, None).unwrap();
+        assert!(!cfg.annotations.contains_key(ANN_TEMPLATE));
     }
 }
