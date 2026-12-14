@@ -84,6 +84,11 @@ describe('filesystemNote', () => {
     const reason = 'Filesystem listing is not available for Kairon machines yet. Use Run command, for example df -h.';
     expect(filesystemNote({ available: false, needs_agent: false, reason }, true)).toBe(reason);
   });
+  it('says to start the machine, not that it needs an agent, when the guest is stopped', () => {
+    expect(filesystemNote({ available: false, needs_agent: true }, false, false)).toBe('Start the machine to read its filesystems.');
+    expect(filesystemNote(null, false, false)).toMatch(/Start the machine/);
+    expect(filesystemNote(null, false, true)).toBe('Needs the guest agent');
+  });
   it('hides raw not-found errors even when the agent is connected', () => {
     expect(filesystemNote({ available: false, reason: 'Resource not found' }, true)).not.toMatch(/Resource not found/);
     expect(filesystemNote({ available: false, reason: 'agent timed out' }, true)).toBe('agent timed out');
