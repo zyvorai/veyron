@@ -12,6 +12,7 @@ pub mod copilot;
 pub mod cost;
 pub mod crds;
 pub mod devexp;
+pub mod egress_cli;
 pub mod gitops;
 pub mod infra;
 pub mod machine_sets;
