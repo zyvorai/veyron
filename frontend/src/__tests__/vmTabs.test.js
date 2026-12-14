@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filesystemNote, guestProblem, guestViewModel, networkViewModel } from '../vmTabs.js';
+import { diskWarning, filesystemNote, guestProblem, guestViewModel, networkViewModel } from '../vmTabs.js';
 
 describe('guestViewModel', () => {
   it('settles with an explanation when the agent is not enabled', () => {
@@ -80,8 +80,35 @@ describe('filesystemNote', () => {
     expect(filesystemNote({ available: false, needs_agent: true, reason: 'Needs the guest agent' }, true)).toBe('Needs the guest agent');
     expect(filesystemNote(null, false)).toBe('Needs the guest agent');
   });
+  it('does not blame the agent when it is connected and the backend cannot list filesystems', () => {
+    const reason = 'Filesystem listing is not available for Kairon machines yet. Open the Console and run df -h.';
+    expect(filesystemNote({ available: false, needs_agent: false, reason }, true)).toBe(reason);
+  });
+  it('says to start the machine, not that it needs an agent, when the guest is stopped', () => {
+    expect(filesystemNote({ available: false, needs_agent: true }, false, false)).toBe('Start the machine to read its filesystems.');
+    expect(filesystemNote(null, false, false)).toMatch(/Start the machine/);
+    expect(filesystemNote(null, false, true)).toBe('Needs the guest agent');
+  });
   it('hides raw not-found errors even when the agent is connected', () => {
     expect(filesystemNote({ available: false, reason: 'Resource not found' }, true)).not.toMatch(/Resource not found/);
     expect(filesystemNote({ available: false, reason: 'agent timed out' }, true)).toBe('agent timed out');
+  });
+});
+
+describe('diskWarning', () => {
+  const row = (mountpoint, used_percent) => ({ mountpoint, used_percent });
+  it('names the fullest disk at 90 percent or more', () => {
+    const fs = { available: true, filesystems: [row('/', 99.3), row('/boot/efi', 6), row('/data', 93)] };
+    expect(diskWarning(fs)).toMatch(/^\/ is 99% full\./);
+  });
+  it('stays quiet below the threshold, without data, and when listing is unavailable', () => {
+    expect(diskWarning({ available: true, filesystems: [row('/', 89.9)] })).toBe('');
+    expect(diskWarning({ available: true, filesystems: [] })).toBe('');
+    expect(diskWarning(null)).toBe('');
+    expect(diskWarning({ available: false, filesystems: [row('/', 99)] })).toBe('');
+  });
+  it('works from byte counts when no percentage is given', () => {
+    const fs = { available: true, filesystems: [{ mountpoint: 'C:\\', used_bytes: 95, total_bytes: 100 }] };
+    expect(diskWarning(fs)).toContain('95% full');
   });
 });

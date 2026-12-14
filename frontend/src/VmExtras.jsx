@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { HardDrive, ArrowLeftRight, Stethoscope, Wrench, Upload, Download, Snowflake, Network } from 'lucide-react';
 import { api, relTime } from './api.js';
 import { Meter } from './status.jsx';
-import { filesystemNote, guestViewModel } from './vmTabs.js';
+import { diskWarning, filesystemNote, guestViewModel } from './vmTabs.js';
 import { confirmDestroy } from './destructive.js';
 import { useIsAdmin } from './roles.js';
 import { askConfirm } from './Dialogs.jsx';
@@ -148,12 +148,17 @@ export function VmGuest({ row }) {
             );
           })
         ) : (
-          <small className="ops-hint">{filesystemNote(fs, connected)}</small>
+          <small className="ops-hint">{filesystemNote(fs, connected, vm.running)}</small>
+        )}
+        {diskWarning(fs) && (
+          <small className="ops-hint" role="alert" style={{ color: 'var(--warn, #d9822b)' }}>
+            {diskWarning(fs)}
+          </small>
         )}
       </div>
 
       <div className="ops-block">
-        <small className="ops-hint">Guest doctor, evidence and metrics are not available on Kairon; use Run command to inspect the guest.</small>
+        <small className="ops-hint">Guest doctor, evidence and metrics are not available on Kairon; {vm.running ? 'open the Console to inspect the guest.' : 'start the machine, then open the Console to inspect it.'}</small>
       </div>
     </div>
   );

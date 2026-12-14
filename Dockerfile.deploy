@@ -15,10 +15,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # GuestKit in-guest agent, served to guests at /api/v1/platform/guestkit/binary. Without it that endpoint answers 503 and every
-# guest has to fetch the agent from GitHub, which an egress allow-list (user-mode guests) would have to permit. The build FAILS if
+# guest has to fetch the agent from GitHub, which an egress allow-list (user-mode guests) would have to permit. Keep the tag in
+# step with GUESTKIT_RELEASE_TAG in src/templates/mod.rs (v1.3.3 is the first release with a guestkitd asset). The build FAILS if
 # the agent cannot be downloaded or does not run: an image without it is a broken image, not a smaller one. Override
 # GUESTKIT_URL for an air-gapped mirror; the file must be the static `guestkit` binary.
-ARG GUESTKIT_URL=https://github.com/zyvorai/guestkit/releases/latest/download/guestkitd
+ARG GUESTKIT_URL=https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.3.3/guestkitd
 RUN set -eu; \
     curl -fsSL --retry 3 --retry-delay 2 "${GUESTKIT_URL}" -o /tmp/guestkit; \
     install -m 0755 /tmp/guestkit /usr/local/bin/guestkit; \

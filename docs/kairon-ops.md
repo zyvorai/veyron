@@ -14,6 +14,7 @@ Every route lives under `/api/v1`; roles follow `src/api/auth_context.rs`
 ## Through the kairon-node relay
 
 Needs `VEYRON_KAIRON_NODE_URL` and `KAIRON_NODE_CONSOLE_TOKEN` (the `veyron-kairon` Secret).
+From the `veyron` CLI on your own machine, export the same settings: `KAIRON_NODE_CONSOLE_TOKEN`, `VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090'` and, for the relay's self-signed certificate, `VEYRON_KAIRON_NODE_TLS_INSECURE=1`. Without the URL the CLI calls the relay over plain http and gets "Client sent an HTTP request to an HTTPS server".
 The relay URL must contain `{node_ip}`; pin the node's relay with `--console-port` or the
 port changes on the next deploy.
 

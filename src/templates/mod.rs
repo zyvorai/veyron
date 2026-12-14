@@ -429,21 +429,45 @@ pub fn default_guestkit_binary_url() -> String {
         })
 }
 
+static API_ENDPOINT_HINT: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+/// Tell the template code where a guest can reach the Veyron API (node address and NodePort).
+///
+/// The API pod gets this from `VEYRON_API_NODE_HOST`; the CLI does not, so `veyron create` looks it
+/// up in the cluster and records it here. Without it a CLI-made guest only learns the in-cluster
+/// service name (a user-mode guest cannot resolve it) and GitHub (blocked by the egress allowlist),
+/// so the agent never installs. The environment variable still wins.
+pub fn set_api_endpoint_hint(host: &str, port: u16) {
+    let _ = API_ENDPOINT_HINT.set((host.to_string(), port.to_string()));
+}
+
+/// Node address and port guests use to reach the API: the environment, else the recorded hint.
+fn api_node_endpoint() -> Option<(String, String)> {
+    if let Ok(host) = std::env::var("VEYRON_API_NODE_HOST") {
+        if !host.is_empty() {
+            let port = std::env::var("VEYRON_API_NODE_PORT").unwrap_or_else(|_| "30151".into());
+            return Some((host, port));
+        }
+    }
+    API_ENDPOINT_HINT.get().cloned()
+}
+
 /// Ordered GuestKit binary download URLs (tried in sequence during cloud-init).
 pub fn guestkit_binary_urls() -> Vec<String> {
+    guestkit_binary_urls_with(api_node_endpoint())
+}
+
+fn guestkit_binary_urls_with(node: Option<(String, String)>) -> Vec<String> {
     let mut urls = Vec::new();
     if let Ok(u) = std::env::var("VEYRON_GUESTKIT_BINARY_URL") {
         if !u.is_empty() {
             urls.push(u);
         }
     }
-    if let Ok(host) = std::env::var("VEYRON_API_NODE_HOST") {
-        if !host.is_empty() {
-            let port = std::env::var("VEYRON_API_NODE_PORT").unwrap_or_else(|_| "30151".into());
-            urls.push(format!(
-                "https://{host}:{port}/api/v1/platform/guestkit/binary"
-            ));
-        }
+    if let Some((host, port)) = node {
+        urls.push(format!(
+            "https://{host}:{port}/api/v1/platform/guestkit/binary"
+        ));
     }
     if let Ok(ip) = std::env::var("VEYRON_API_CLUSTER_IP") {
         if !ip.is_empty() {
@@ -453,7 +477,7 @@ pub fn guestkit_binary_urls() -> Vec<String> {
     urls.push(
         "https://veyron-api.veyron-system.svc.cluster.local/api/v1/platform/guestkit/binary".into(),
     );
-    // Public GuestKit release (github.com/zyvorai/guestkit) — authoritative
+    // Public GuestKit release (github.com/zyvorai/zyvor-guestkit) — authoritative
     // last-resort source of the static `guestkitd` agent when the in-cluster
     // endpoint is unavailable. Also the default for `veyron agent deploy`.
     urls.push(GUESTKIT_RELEASE_LINUX_BINARY_URL.into());
@@ -461,15 +485,16 @@ pub fn guestkit_binary_urls() -> Vec<String> {
     urls
 }
 
-/// Where GuestKit publishes its agent: the newest release of github.com/zyvorai/guestkit. `releases/latest/download/<asset>` is a
-/// stable URL, so no tag is pinned here to go stale (a pinned `guestkit-agent-v0.3.14` tag never existed, so those URLs were 404s).
-pub const GUESTKIT_RELEASE_BASE_URL: &str = "https://github.com/zyvorai/guestkit/releases/latest/download";
-/// Static Linux agent binary (`guestkitd`, the musl build) in the latest GuestKit release.
+/// Published GuestKit release tag (github.com/zyvorai/zyvor-guestkit/releases). The old
+/// `guestkit-agent-v0.3.14` tag was never published, so every download from it was a 404.
+/// Release v1.3.3 is the first to carry the `guestkitd` asset. Keep `Dockerfile.deploy` in step.
+pub const GUESTKIT_RELEASE_TAG: &str = "v1.3.3";
+/// Static Linux agent binary (`guestkitd`) in the published GuestKit release.
 pub const GUESTKIT_RELEASE_LINUX_BINARY_URL: &str =
-    "https://github.com/zyvorai/guestkit/releases/latest/download/guestkitd";
-/// Windows VM tools ISO in the latest GuestKit release.
+    "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.3.3/guestkitd";
+/// Windows VM tools ISO in the published GuestKit release.
 pub const GUESTKIT_RELEASE_WINDOWS_ISO_URL: &str =
-    "https://github.com/zyvorai/guestkit/releases/latest/download/zyvor-vm-tools.iso";
+    "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.3.3/zyvor-vm-tools.iso";
 
 fn guestkit_resolv_conf_yaml() -> String {
     let dns = std::env::var("VEYRON_CLUSTER_DNS").unwrap_or_else(|_| "10.43.0.10".into());
@@ -673,6 +698,42 @@ pub fn merge_cloud_init(base: &str, custom: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn guestkit_release_urls_name_the_pinned_tag_and_the_real_repo() {
+        // The previous default pointed at a tag and repo path that were never published.
+        for url in [
+            GUESTKIT_RELEASE_LINUX_BINARY_URL,
+            GUESTKIT_RELEASE_WINDOWS_ISO_URL,
+        ] {
+            assert!(
+                url.starts_with("https://github.com/zyvorai/zyvor-guestkit/releases/download/"),
+                "{url}"
+            );
+            assert!(
+                url.contains(&format!("/{GUESTKIT_RELEASE_TAG}/")),
+                "{url} does not use {GUESTKIT_RELEASE_TAG}"
+            );
+            assert!(!url.contains("guestkit-agent-v"), "{url}");
+        }
+        assert!(GUESTKIT_RELEASE_LINUX_BINARY_URL.ends_with("/guestkitd"));
+        assert!(
+            guestkit_binary_urls()
+                .iter()
+                .any(|u| u == GUESTKIT_RELEASE_LINUX_BINARY_URL)
+        );
+    }
+
+    #[test]
+    fn dockerfile_default_matches_the_release_constant() {
+        let d = include_str!("../../Dockerfile.deploy");
+        assert!(
+            d.contains(&format!(
+                "ARG GUESTKIT_URL={GUESTKIT_RELEASE_LINUX_BINARY_URL}"
+            )),
+            "Dockerfile.deploy GUESTKIT_URL must equal GUESTKIT_RELEASE_LINUX_BINARY_URL"
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -822,6 +883,27 @@ mod tests {
             urls.iter()
                 .any(|u| u.contains("veyron-api.veyron-system.svc"))
         );
+    }
+
+    #[test]
+    fn test_guestkit_urls_put_the_node_port_before_names_a_guest_cannot_reach() {
+        let urls = guestkit_binary_urls_with(Some(("192.0.2.9".into(), "30151".into())));
+        let node = urls
+            .iter()
+            .position(|u| u == "https://192.0.2.9:30151/api/v1/platform/guestkit/binary")
+            .expect("node port url present");
+        let svc = urls
+            .iter()
+            .position(|u| u.contains("veyron-api.veyron-system.svc"))
+            .expect("service url present");
+        assert!(node < svc, "node port first: {urls:?}");
+        assert!(urls.last().is_some_and(|u| u.contains("github.com")));
+    }
+
+    #[test]
+    fn test_guestkit_urls_without_a_node_endpoint_have_no_node_port_entry() {
+        let urls = guestkit_binary_urls_with(None);
+        assert!(!urls.iter().any(|u| u.contains(":30151")), "{urls:?}");
     }
 
     #[test]

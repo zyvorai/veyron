@@ -328,6 +328,22 @@ impl KubeClient {
             .await
     }
 
+    /// Where a guest can reach the Veyron API: the node the API pod runs on and the NodePort of the
+    /// `veyron-api` Service. `None` when either is missing (not a NodePort Service, no pod, no access).
+    pub async fn discover_api_node_endpoint(&self) -> Option<(String, u16)> {
+        use k8s_openapi::api::core::v1::Pod;
+        const NS: &str = "veyron-system";
+        let svc = Api::<Service>::namespaced(self.client.clone(), NS)
+            .get("veyron-api")
+            .await
+            .ok()?;
+        let pods = Api::<Pod>::namespaced(self.client.clone(), NS)
+            .list(&ListParams::default().labels("app.kubernetes.io/component=api"))
+            .await
+            .ok()?;
+        pick_api_node_endpoint(&svc, &pods.items)
+    }
+
     pub async fn start_vm(&self, namespace: &str, name: &str) -> Result<()> {
         crate::api::vm_backend::VmBackend::for_client(self)
             .start(namespace, name)
@@ -1004,8 +1020,105 @@ fn truncate_k8s_dns_subdomain(mut s: String, max: usize) -> String {
     s
 }
 
+/// The NodePort that fronts the API's HTTPS port (5151) and the node address of a pod serving it.
+fn pick_api_node_endpoint(
+    svc: &Service,
+    pods: &[k8s_openapi::api::core::v1::Pod],
+) -> Option<(String, u16)> {
+    let node_port = svc
+        .spec
+        .as_ref()?
+        .ports
+        .as_ref()?
+        .iter()
+        .find(|p| p.port == 5151 || p.name.as_deref() == Some("https"))?
+        .node_port?;
+    let host = pods
+        .iter()
+        .filter_map(|p| p.status.as_ref()?.host_ip.clone())
+        .find(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok())?;
+    Some((host, u16::try_from(node_port).ok()?))
+}
+
 #[cfg(test)]
 mod tests {
+    use super::pick_api_node_endpoint;
+    use k8s_openapi::api::core::v1::{Pod, PodStatus, Service, ServicePort, ServiceSpec};
+
+    fn api_service(ports: Vec<(i32, Option<i32>)>) -> Service {
+        Service {
+            spec: Some(ServiceSpec {
+                ports: Some(
+                    ports
+                        .into_iter()
+                        .map(|(port, node_port)| ServicePort {
+                            port,
+                            node_port,
+                            ..Default::default()
+                        })
+                        .collect(),
+                ),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn pod_on(host_ip: Option<&str>) -> Pod {
+        Pod {
+            status: Some(PodStatus {
+                host_ip: host_ip.map(str::to_string),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn api_endpoint_uses_the_node_port_of_the_https_port_and_the_pods_node() {
+        let svc = api_service(vec![(5150, Some(30150)), (5151, Some(30151))]);
+        let got = pick_api_node_endpoint(&svc, &[pod_on(None), pod_on(Some("192.0.2.7"))]);
+        assert_eq!(got, Some(("192.0.2.7".to_string(), 30151)));
+    }
+
+    #[test]
+    fn api_endpoint_matches_the_https_port_by_name_as_the_chart_exposes_it() {
+        // The deployed Service publishes https on port 443 and a redirect on 80, not 5151.
+        let named = |name: &str, port, node_port| ServicePort {
+            name: Some(name.to_string()),
+            port,
+            node_port: Some(node_port),
+            ..Default::default()
+        };
+        let svc = Service {
+            spec: Some(ServiceSpec {
+                ports: Some(vec![
+                    named("http-redirect", 80, 30150),
+                    named("https", 443, 30151),
+                ]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let got = pick_api_node_endpoint(&svc, &[pod_on(Some("203.0.113.5"))]);
+        assert_eq!(got, Some(("203.0.113.5".to_string(), 30151)));
+    }
+
+    #[test]
+    fn api_endpoint_is_none_without_a_node_port_or_a_usable_node_address() {
+        let cluster_ip_only = api_service(vec![(5151, None)]);
+        assert_eq!(
+            pick_api_node_endpoint(&cluster_ip_only, &[pod_on(Some("192.0.2.7"))]),
+            None
+        );
+        let svc = api_service(vec![(5151, Some(30151))]);
+        assert_eq!(pick_api_node_endpoint(&svc, &[]), None);
+        assert_eq!(
+            pick_api_node_endpoint(&svc, &[pod_on(Some("fe80::1"))]),
+            None
+        );
+    }
+
     use super::*;
 
     #[test]

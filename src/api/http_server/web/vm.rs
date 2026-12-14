@@ -751,18 +751,47 @@ pub(super) async fn guest_filesystem_handler(
     if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
         return resp;
     }
-    let _kube = {
+    let kube = {
         let s = state.read().await;
         s.kube_client.clone()
     };
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/guest-filesystem");
-    // Kairon has no KubeVirt VMI to ask; the KubeVirt lookup would only answer "Resource not found".
+    // A fixed, read-only `df -P` (no caller input) run through the guest agent. Kairon has no
+    // KubeVirt VMI to ask, so this is the only way to read the guest's disks.
+    use crate::kube::guest_filesystem as gfs;
+    let ran_ok = |r: &serde_json::Value| r["exit_code"].as_i64().unwrap_or(-1) == 0;
+    let linux = serde_json::json!({"command": gfs::LINUX_DF_CMD, "timeout_seconds": 10});
+    let mut mounts = Vec::new();
+    let mut reached_guest = false;
+    if let Ok(r) = crate::api::kairon_ops::guest_exec(&kube, &ns, &name, &linux).await {
+        reached_guest = true;
+        if ran_ok(&r) {
+            mounts = gfs::parse_linux_df_output(r["stdout"].as_str().unwrap_or(""));
+        }
+    }
+    // `sh` or `df` missing on a reachable guest usually means Windows.
+    if mounts.is_empty() && reached_guest {
+        let win = serde_json::json!({"powershell": gfs::WINDOWS_FS_PS1, "timeout_seconds": 10});
+        if let Ok(r) = crate::api::kairon_ops::guest_exec(&kube, &ns, &name, &win).await {
+            if ran_ok(&r) {
+                mounts = gfs::parse_windows_psdrive_output(r["stdout"].as_str().unwrap_or(""));
+            }
+        }
+    }
+    let rows = gfs::console_filesystems(&mounts);
+    if !rows.is_empty() {
+        return ok_json(&ApiResponse::success(
+            &serde_json::json!({"available": true, "filesystems": rows, "needs_agent": false}),
+            &ctx.request_id,
+        ));
+    }
+    // Not an agent problem the user can fix by installing one: say what to try instead.
     ok_json(&ApiResponse::success(
         &serde_json::json!({
             "available": false,
             "filesystems": [],
-            "needs_agent": true,
-            "reason": "Needs the guest agent",
+            "needs_agent": false,
+            "reason": "Could not read the filesystems from the guest. Open the Console and run df -h.",
         }),
         &ctx.request_id,
     ))

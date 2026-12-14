@@ -4,8 +4,8 @@
 #[cfg(feature = "web")]
 use axum::{
     Json, Router,
-    extract::{Query, State},
-    routing::get,
+    extract::{Path, Query, State},
+    routing::{delete, get},
 };
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +44,7 @@ pub struct WebhookQuery {
 pub fn router(state: SharedState) -> Router {
     Router::new()
         .route("/webhooks", get(list_webhooks).post(create_webhook))
+        .route("/webhooks/:id", delete(delete_webhook))
         .with_state(state)
 }
 
@@ -100,6 +101,86 @@ async fn list_webhooks(
         .collect();
 
     Json(results)
+}
+
+/// The HMAC Secret to remove along with a webhook ConfigMap. It is only ever the one
+/// `create_webhook` derives from the ConfigMap's own name, never a name read from the data, so a
+/// ConfigMap edited to point at another Secret cannot make a delete remove it.
+fn secret_to_delete(
+    cm_name: &str,
+    data: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let derived = format!("{cm_name}-hmac");
+    (data.get("secret_ref").map(String::as_str) == Some(derived.as_str())).then_some(derived)
+}
+
+/// Delete a webhook by the `id` that `GET /webhooks` returned, with its signing Secret.
+#[cfg(feature = "web")]
+async fn delete_webhook(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    Query(query): Query<WebhookQuery>,
+) -> (axum::http::StatusCode, Json<serde_json::Value>) {
+    use axum::http::StatusCode;
+    use k8s_openapi::api::core::v1::{ConfigMap, Secret};
+
+    let s = state.read().await;
+    let namespace = query.namespace.unwrap_or_else(|| s.namespace.clone());
+    let api: kube::api::Api<ConfigMap> =
+        kube::api::Api::namespaced(s.client().client(), &namespace);
+    let params = kube::api::ListParams::default().labels("veyron.io/type=webhook");
+    let list = match api.list(&params).await {
+        Ok(l) => l,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({
+                    "error": "WEBHOOK_LIST_FAILED",
+                    "message": format!("Could not list webhooks: {e}"),
+                })),
+            );
+        }
+    };
+    let Some(cm) = list
+        .items
+        .into_iter()
+        .find(|cm| cm.metadata.uid.as_deref() == Some(id.as_str()))
+    else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({
+                "error": "WEBHOOK_NOT_FOUND",
+                "message": format!("No webhook with id {id} in {namespace}."),
+            })),
+        );
+    };
+    let cm_name = cm.metadata.name.clone().unwrap_or_default();
+    let secret_name = cm.data.as_ref().and_then(|d| secret_to_delete(&cm_name, d));
+    if let Err(e) = api
+        .delete(&cm_name, &kube::api::DeleteParams::default())
+        .await
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({
+                "error": "WEBHOOK_DELETE_FAILED",
+                "message": format!("Could not delete webhook {cm_name}: {e}"),
+            })),
+        );
+    }
+    let mut secret_deleted = false;
+    if let Some(name) = secret_name {
+        let secret_api: kube::api::Api<Secret> =
+            kube::api::Api::namespaced(s.client().client(), &namespace);
+        secret_deleted = secret_api
+            .delete(&name, &kube::api::DeleteParams::default())
+            .await
+            .is_ok();
+    }
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({"deleted": cm_name, "secret_deleted": secret_deleted})),
+    )
 }
 
 #[cfg(feature = "web")]
@@ -211,5 +292,44 @@ async fn create_webhook(
                 "message": format!("Failed to create webhook: {}", e)
             })),
         ),
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::secret_to_delete;
+    use std::collections::BTreeMap;
+
+    fn data(secret_ref: Option<&str>) -> BTreeMap<String, String> {
+        let mut d = BTreeMap::new();
+        if let Some(r) = secret_ref {
+            d.insert("secret_ref".to_string(), r.to_string());
+        }
+        d
+    }
+
+    #[test]
+    fn removes_the_hmac_secret_created_with_the_webhook() {
+        assert_eq!(
+            secret_to_delete("webhook-ci", &data(Some("webhook-ci-hmac"))).as_deref(),
+            Some("webhook-ci-hmac")
+        );
+    }
+
+    #[test]
+    fn never_removes_a_secret_the_data_merely_names() {
+        assert_eq!(
+            secret_to_delete("webhook-ci", &data(Some("veyron-api-key"))),
+            None
+        );
+        assert_eq!(
+            secret_to_delete("webhook-ci", &data(Some("webhook-other-hmac"))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_webhook_without_a_secret_has_nothing_extra_to_remove() {
+        assert_eq!(secret_to_delete("webhook-ci", &data(None)), None);
     }
 }

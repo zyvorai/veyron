@@ -203,6 +203,23 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
     };
 
+    // A one-shot command prints its own result. The INFO lines (`[2026-.. INFO  veyron::handlers::vm]
+    // Creating VM`) are for servers, so cap ordinary commands at WARN unless the user asked for more
+    // with -v or RUST_LOG.
+    let long_running = matches!(
+        &*cli.command,
+        Commands::ApiServe { .. } | Commands::Mcp { .. } | Commands::Tui { .. }
+    );
+    let log_level = if !cli.verbose
+        && !long_running
+        && std::env::var_os("RUST_LOG").is_none()
+        && log_level == log::LevelFilter::Info
+    {
+        log::LevelFilter::Warn
+    } else {
+        log_level
+    };
+
     env_logger::Builder::from_default_env()
         .filter_level(log_level)
         .try_init()
@@ -330,6 +347,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             format,
             machine,
         } => {
+            // Same agent download list `create` builds: ask the cluster for its NodePort.
+            handlers::vm::learn_api_endpoint().await;
             handlers::vm::handle_generate(
                 name,
                 template,

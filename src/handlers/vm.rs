@@ -6,7 +6,7 @@ use crate::kube::types::VirtualMachine;
 use crate::output::{OutputFormat, format_output};
 use crate::templates::TEMPLATES;
 use crate::tui::colors::cli as color;
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 
 /// Convert a KubeVirt `VirtualMachine` into a [`VMConfig`].
 ///
@@ -473,7 +473,8 @@ fn load_or_create_config(
     use std::fs;
 
     if let Some(file) = from_file {
-        let content = fs::read_to_string(&file)?;
+        let content = fs::read_to_string(&file)
+            .with_context(|| format!("cannot read the VM config file '{file}'"))?;
         let mut config: VMConfig = if file.ends_with(".json") {
             serde_json::from_str(&content)?
         } else {
@@ -511,7 +512,21 @@ fn load_or_create_config(
         })?;
         config.name = name.to_string();
         config.namespace = namespace.to_string();
-        crate::profiles::ProfileManager::apply_suggested_profile(&mut config, &template_name);
+        // The API backend picks the guest's default network policy from the template; without
+        // this a CLI-created guest reached nothing, so its agent could never install.
+        config.annotations.insert(
+            crate::kairon::egress::ANN_TEMPLATE.to_string(),
+            template_name.clone(),
+        );
+        if let Some((profile, sizing)) =
+            crate::profiles::ProfileManager::apply_suggested_profile(&mut config, &template_name)
+        {
+            // stderr, so `-o json|yaml` and `--dry-run` output stay clean to pipe.
+            eprintln!(
+                "Sized by the '{profile}' profile suggested for '{template_name}': {sizing}. \
+Override with --cpus, --memory or --disk-size."
+            );
+        }
         Ok(config)
     } else {
         // Create a basic default VM
@@ -550,6 +565,26 @@ pub(crate) fn parse_gpu_spec(spec: &str) -> Result<(String, u32)> {
     Ok((spec.to_string(), 1))
 }
 
+/// Guests download the agent from the Veyron API. Inside the API pod the node address comes from the
+/// environment; from the CLI, ask the cluster so the guest's URL list includes the NodePort it can
+/// reach. Best effort: any failure leaves the list as it was.
+pub(crate) async fn learn_api_endpoint() {
+    if std::env::var("VEYRON_API_NODE_HOST").is_ok_and(|v| !v.is_empty()) {
+        return;
+    }
+    let Ok(client) = crate::kube::KubeClient::new().await else {
+        return;
+    };
+    let found = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        client.discover_api_node_endpoint(),
+    )
+    .await;
+    if let Ok(Some((host, port))) = found {
+        crate::templates::set_api_endpoint_hint(&host, port);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_create(
     name: String,
@@ -569,6 +604,7 @@ pub async fn handle_create(
 ) -> Result<()> {
     use crate::kube;
 
+    learn_api_endpoint().await;
     let mut config = load_or_create_config(&name, namespace, template, from_file)?;
     apply_cli_overrides(
         &mut config,
@@ -605,7 +641,7 @@ pub async fn handle_create(
         let output = format_output(&machine, format)?;
         println!("{}", output);
     } else {
-        log::info!("Creating VM: {}", name);
+        log::debug!("Creating VM: {}", name);
 
         // Create the VM via Kubernetes API
         let sp = crate::output::spinner::spinner(&format!("Creating VM '{}'...", name));
@@ -1259,13 +1295,26 @@ pub fn handle_template(name: String, output: String) -> Result<()> {
 
     let manifest = format_output(&config, format)?;
     println!("{}", manifest);
+
+    // `create -t NAME` re-sizes the VM from a suggested profile, so the numbers above are not what
+    // it will get. Say so (stderr, so the manifest above stays clean to pipe).
+    let mut sized = config.clone();
+    if let Some((profile, sizing)) =
+        crate::profiles::ProfileManager::apply_suggested_profile(&mut sized, &name)
+    {
+        eprintln!(
+            "Note: `veyron create -t {name}` sizes the VM from the '{profile}' profile ({sizing}), not the sizing above. \
+Override with --cpus, --memory or --disk-size."
+        );
+    }
     Ok(())
 }
 
 pub fn handle_validate(file: String) -> Result<()> {
     use std::fs;
 
-    let content = fs::read_to_string(&file)?;
+    let content = fs::read_to_string(&file)
+        .with_context(|| format!("cannot read the VM config file '{file}'"))?;
     let config: VMConfig = if file.ends_with(".json") {
         serde_json::from_str(&content)?
     } else {
@@ -2820,6 +2869,14 @@ pub async fn handle_list_json(namespace: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn validate_names_the_file_it_could_not_read() {
+        let err = handle_validate("/definitely/not/here.yaml".to_string()).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("/definitely/not/here.yaml"), "{text}");
+        assert!(text.contains("No such file"), "{text}");
+    }
+
+    #[test]
     fn export_carries_the_boot_disk_so_it_validates() {
         let m: crate::kairon::Machine = serde_json::from_value(serde_json::json!({
             "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
@@ -3321,5 +3378,32 @@ mod tests {
         );
         assert!(parse_gpu_spec("0").is_err());
         assert!(parse_gpu_spec("").is_err());
+    }
+}
+
+#[cfg(test)]
+mod cli_template_tests {
+    use super::load_or_create_config;
+    use crate::kairon::egress::ANN_TEMPLATE;
+
+    #[test]
+    fn a_template_create_records_the_template_for_the_default_network_policy() {
+        let cfg = load_or_create_config("n", "default", Some("ubuntu-24.04".into()), None).unwrap();
+        assert_eq!(
+            cfg.annotations.get(ANN_TEMPLATE).map(String::as_str),
+            Some("ubuntu-24.04")
+        );
+        let machine = crate::kairon::machine_from_config(&cfg).unwrap();
+        let ann = machine.metadata.annotations.unwrap_or_default();
+        assert_eq!(
+            ann.get(ANN_TEMPLATE).map(String::as_str),
+            Some("ubuntu-24.04")
+        );
+    }
+
+    #[test]
+    fn a_create_without_a_template_records_none() {
+        let cfg = load_or_create_config("n", "default", None, None).unwrap();
+        assert!(!cfg.annotations.contains_key(ANN_TEMPLATE));
     }
 }
