@@ -1044,7 +1044,7 @@ export default function App() {
 
   const create = async ({
     name, template, cls, size, url, sha256, format, cidr, cpus, memory, instanceType,
-    boot, catalogImage, iso, sshKey, mode, file, imgKind, os, onProgress,
+    boot, catalogImage, iso, diskSize, sshKey, mode, file, imgKind, os, onProgress,
   }) => {
     try {
       const kind = (res || data.vms).kind;
@@ -1059,6 +1059,7 @@ export default function App() {
         if (size && size !== '10 Gi' && size !== '10Gi') {
           body.disk_size = String(size).replace(/\s+/g, '');
         }
+        if (diskSize) body.disk_size = diskSize;
         if (boot === 'catalog' && catalogImage) body.image = { name: catalogImage };
         if (boot === 'iso' && iso) body.iso = iso;
         const ci = accessCloudInit(sshKey);
