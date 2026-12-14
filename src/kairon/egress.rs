@@ -998,7 +998,8 @@ pub fn detect_problems(
             code: "blocked_flows",
             severity: "info",
             message: format!(
-                "{} destination(s) were refused. Review the suggestions to allow the ones you expect.",
+                "{} outbound flow(s) were refused (each is one address and port the guest tried to reach). \
+                 Review the suggestions to allow the ones you expect.",
                 i.blocked_flows
             ),
             fix: None,
@@ -1521,7 +1522,17 @@ mod tests {
         );
         let blocked = probs.iter().find(|p| p.code == "agent_blocked").unwrap();
         assert_eq!(blocked.fix.as_ref().unwrap()["preset"], "platform-packages");
-        assert!(probs.iter().any(|p| p.code == "blocked_flows"));
+        let flows = probs.iter().find(|p| p.code == "blocked_flows").unwrap();
+        assert!(
+            flows.message.starts_with("3 outbound flow(s) were refused"),
+            "{}",
+            flows.message
+        );
+        assert!(
+            !flows.message.contains("destination(s)"),
+            "{}",
+            flows.message
+        );
         // A connected agent means no agent problem.
         let probs = detect_problems(
             &ProblemInput {
