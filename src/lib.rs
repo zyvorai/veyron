@@ -350,26 +350,44 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             name,
             volume_name,
             pvc,
+            dry_run,
         } => {
-            handlers::vm::handle_volume_add(name, volume_name, pvc, &cli.namespace).await?;
+            handlers::vm::handle_volume_add(name, volume_name, pvc, dry_run, &cli.namespace)
+                .await?;
         }
 
-        Commands::VolumeRemove { name, volume_name } => {
-            handlers::vm::handle_volume_remove(name, volume_name, &cli.namespace).await?;
+        Commands::VolumeRemove {
+            name,
+            volume_name,
+            yes,
+            dry_run,
+        } => {
+            handlers::vm::handle_volume_remove(name, volume_name, yes, dry_run, &cli.namespace)
+                .await?;
         }
 
-        Commands::Resize { name, cpus, memory } => {
-            handlers::vm::handle_resize(name, cpus, memory, &cli.namespace).await?;
+        Commands::Resize {
+            name,
+            cpus,
+            memory,
+            dry_run,
+        } => {
+            handlers::vm::handle_resize(name, cpus, memory, dry_run, &cli.namespace).await?;
         }
         Commands::Hotplug {
             name,
             sockets,
             memory,
+            dry_run,
         } => {
-            handlers::vm::handle_hotplug(name, sockets, memory, &cli.namespace).await?;
+            handlers::vm::handle_hotplug(name, sockets, memory, dry_run, &cli.namespace).await?;
         }
-        Commands::RunStrategy { name, strategy } => {
-            handlers::vm::handle_run_strategy(name, strategy, &cli.namespace).await?;
+        Commands::RunStrategy {
+            name,
+            strategy,
+            dry_run,
+        } => {
+            handlers::vm::handle_run_strategy(name, strategy, dry_run, &cli.namespace).await?;
         }
         Commands::Cordon { node } => {
             handlers::vm::handle_cordon(node, false).await?;
@@ -643,12 +661,16 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             target,
             in_place,
             start,
+            yes,
+            dry_run,
         } => {
             handlers::infra::handle_snapshot_restore(
                 snapshot,
                 target,
                 in_place,
                 start,
+                yes,
+                dry_run,
                 &cli.namespace,
             )
             .await?
@@ -863,8 +885,18 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             backup,
             target,
             start,
+            yes,
+            dry_run,
         } => {
-            handlers::backup::handle_backup_restore(backup, target, start, &cli.namespace).await?;
+            handlers::backup::handle_backup_restore(
+                backup,
+                target,
+                start,
+                yes,
+                dry_run,
+                &cli.namespace,
+            )
+            .await?;
         }
 
         Commands::BackupVerify {
@@ -1975,8 +2007,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::VrbpGet { name } => {
             handlers::crds::handle_vrbp_get(&cli.namespace, &name).await?;
         }
-        Commands::VrbpDelete { name } => {
-            handlers::crds::handle_vrbp_delete(&cli.namespace, &name).await?;
+        Commands::VrbpDelete { name, yes, dry_run } => {
+            handlers::crds::handle_vrbp_delete(&cli.namespace, &name, yes, dry_run).await?;
         }
         Commands::VrpolList => {
             handlers::crds::handle_vrpol_list(&cli.namespace).await?;
@@ -1984,8 +2016,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::VrpolGet { name } => {
             handlers::crds::handle_vrpol_get(&cli.namespace, &name).await?;
         }
-        Commands::VrpolDelete { name } => {
-            handlers::crds::handle_vrpol_delete(&cli.namespace, &name).await?;
+        Commands::VrpolDelete { name, yes, dry_run } => {
+            handlers::crds::handle_vrpol_delete(&cli.namespace, &name, yes, dry_run).await?;
         }
         Commands::VrinList => {
             handlers::crds::handle_vrin_list(&cli.namespace).await?;

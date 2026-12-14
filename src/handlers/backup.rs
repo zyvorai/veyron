@@ -207,11 +207,30 @@ pub async fn handle_backup_restore(
     backup: String,
     target: Option<String>,
     start: bool,
+    yes: bool,
+    dry_run: bool,
     namespace: &str,
 ) -> Result<()> {
     log::debug!("Using namespace: {}", namespace);
 
     let target_vm = target.unwrap_or_else(|| backup.replace("-backup-", "-restored-"));
+
+    if super::dry_run_notice(
+        dry_run,
+        &format!(
+            "would restore backup '{backup}' into VM '{target_vm}' (start after restore: {start})"
+        ),
+    ) {
+        return Ok(());
+    }
+    if !super::proceed(
+        yes,
+        &format!(
+            "Restore backup '{backup}' into VM '{target_vm}'? Existing data in the target may be overwritten"
+        ),
+    )? {
+        return Ok(());
+    }
 
     println!(
         "{}",

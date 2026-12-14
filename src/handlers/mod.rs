@@ -47,14 +47,140 @@ fn confirm_on(interactive: bool, prompt: &str) -> anyhow::Result<bool> {
         .unwrap_or(false))
 }
 
+/// `--dry-run` support: when set, prints `preview` (what would change) and returns true; the caller must then
+/// return without touching the cluster.
+pub fn dry_run_notice(dry_run: bool, preview: &str) -> bool {
+    if dry_run {
+        println!("Dry run: {preview}");
+        println!("Nothing was changed.");
+    }
+    dry_run
+}
+
+/// `--yes` gate: true when the action may proceed (`--yes` given, or the user said yes). Without `--yes` it asks,
+/// and refuses on a non-terminal stdin exactly like `veyron delete`.
+pub fn proceed(yes: bool, prompt: &str) -> anyhow::Result<bool> {
+    use std::io::IsTerminal;
+    proceed_on(std::io::stdin().is_terminal(), yes, prompt)
+}
+
+fn proceed_on(interactive: bool, yes: bool, prompt: &str) -> anyhow::Result<bool> {
+    if yes {
+        return Ok(true);
+    }
+    if confirm_on(interactive, prompt)? {
+        Ok(true)
+    } else {
+        println!("Cancelled");
+        Ok(false)
+    }
+}
+
 #[cfg(test)]
 mod confirm_tests {
-    use super::confirm_on;
+    use super::{confirm_on, proceed_on};
+
+    #[test]
+    fn proceed_refuses_without_yes_on_a_non_tty_and_passes_with_yes() {
+        let e = proceed_on(false, false, "Remove volume?")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("pass --yes"), "{e}");
+        assert!(proceed_on(false, true, "Remove volume?").unwrap());
+    }
 
     #[test]
     fn without_a_terminal_the_answer_is_an_error_that_names_the_flag() {
         let e = confirm_on(false, "Delete VM 'a'?").unwrap_err().to_string();
         assert!(e.contains("--yes"), "{e}");
         assert!(e.contains("Delete VM 'a'?"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod dry_run_tests {
+    //! A dry run must return Ok without connecting to a cluster: with no kubeconfig a real attempt would fail.
+    use super::{backup, crds, infra, vm};
+
+    #[tokio::test]
+    async fn dry_run_applies_nothing_and_needs_no_cluster() {
+        vm::handle_volume_add("a".into(), "v".into(), "p".into(), true, "ns")
+            .await
+            .unwrap();
+        vm::handle_volume_remove("a".into(), "v".into(), false, true, "ns")
+            .await
+            .unwrap();
+        vm::handle_resize("a".into(), Some(2), Some("4Gi".into()), true, "ns")
+            .await
+            .unwrap();
+        vm::handle_hotplug("a".into(), Some(2), None, true, "ns")
+            .await
+            .unwrap();
+        vm::handle_run_strategy("a".into(), "Manual".into(), true, "ns")
+            .await
+            .unwrap();
+        backup::handle_backup_restore("b".into(), None, false, false, true, "ns")
+            .await
+            .unwrap();
+        infra::handle_snapshot_restore("s".into(), None, true, false, false, true, "ns")
+            .await
+            .unwrap();
+        infra::handle_snapshot_restore("s".into(), None, false, false, false, true, "ns")
+            .await
+            .unwrap();
+        crds::handle_vrbp_delete("ns", "x", false, true)
+            .await
+            .unwrap();
+        crds::handle_vrpol_delete("ns", "x", false, true)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn dry_run_still_validates_input() {
+        assert!(
+            vm::handle_run_strategy("a".into(), "Bogus".into(), true, "ns")
+                .await
+                .is_err()
+        );
+        assert!(
+            vm::handle_resize("a".into(), None, None, true, "ns")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn destructive_commands_refuse_without_yes_when_stdin_is_not_a_terminal() {
+        // cargo test runs with stdin that is not a terminal
+        use std::io::IsTerminal;
+        if std::io::stdin().is_terminal() {
+            return;
+        }
+        let e = vm::handle_volume_remove("a".into(), "v".into(), false, false, "ns")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("pass --yes"), "{e}");
+        let e = backup::handle_backup_restore("b".into(), None, false, false, false, "ns")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("pass --yes"), "{e}");
+        let e = infra::handle_snapshot_restore("s".into(), None, true, false, false, false, "ns")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("pass --yes"), "{e}");
+        let e = crds::handle_vrbp_delete("ns", "x", false, false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("pass --yes"), "{e}");
+        let e = crds::handle_vrpol_delete("ns", "x", false, false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("pass --yes"), "{e}");
     }
 }
