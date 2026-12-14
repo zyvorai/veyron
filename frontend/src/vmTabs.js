@@ -64,6 +64,25 @@ export function filesystemNote(fs, connected, running = true) {
   return reason;
 }
 
+/** Used share at which the Guest tab warns that a disk is nearly full. */
+export const DISK_FULL_PERCENT = 90;
+
+/**
+ * A sentence for the fullest disk at or above DISK_FULL_PERCENT, or ''. A full root disk breaks
+ * logging, package installs and cloud-init, and nothing else on the page says so.
+ */
+export function diskWarning(fs) {
+  const rows = fs?.available && Array.isArray(fs.filesystems) ? fs.filesystems : [];
+  const pct = (f) => f.used_percent ?? f.usage_percent ?? (f.total_bytes ? (f.used_bytes / f.total_bytes) * 100 : null);
+  const full = rows
+    .map((f) => ({ mount: f.mountpoint || f.mount_point || f.name || '', pct: pct(f) }))
+    .filter((r) => r.pct != null && r.pct >= DISK_FULL_PERCENT)
+    .sort((a, b) => b.pct - a.pct)[0];
+  if (!full) return '';
+  const where = full.mount ? `${full.mount} is` : 'A disk is';
+  return `${where} ${Math.round(full.pct)}% full. Free space inside the guest, or create the machine again with a larger root disk.`;
+}
+
 const MODE_LABEL = {
   user: 'User-mode NAT',
   tap: 'Bridged (tap)',
