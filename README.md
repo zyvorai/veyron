@@ -238,6 +238,20 @@ curl -sk -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \
 This request sets no login. Veyron sets no password, so add your SSH key through `cloud_init` if you need to sign in.
 First success is the new `demo` VM reaching `Running` in the console. If it stops in `Error`, check the image cache and its ownership.
 
+### Which CLI do I use?
+
+Two command lines ship with the stack. They work on the same objects: a VM in `veyron` is a Machine in `kaironctl`.
+
+| | `veyron` | `kaironctl` |
+|---|---|---|
+| What it is | The day-to-day CLI for VMs, and for the console API | The CLI for Kairon itself |
+| Use it to | Create, list, start, stop, clone and delete VMs; templates, profiles, snapshots, backups, cost, audit, the API server (`api-serve`) | Install, upgrade, roll back and uninstall Kairon; `doctor`, `diagnose`, `sysdump`, `selftest`; migrations, evacuation, disaster recovery; Machine `ssh`, `scp`, `port-forward` |
+| Talks to | Your kubeconfig, plus each node's relay for `logs`, `snapshot-*` and `backup-*` | Your kubeconfig, plus kairon-ui for `ssh`, `scp` and `port-forward` |
+| Start with | `veyron doctor` | `kaironctl doctor` |
+
+Both can create, list and get VMs, ssh, snapshot and back up. If you run Veyron, use `veyron` for those and keep
+`kaironctl` for the control plane and for reaching a guest. Details: [docs/cli.md](docs/cli.md).
+
 ### Uninstall
 
 Delete the VMs you created through Veyron first; they are Kairon `Machine`s and are not removed with Veyron. For an install made by `deploy-remote.sh`:
@@ -310,6 +324,7 @@ certification.
 |---|---|
 | Getting started | [docs/getting-started.md](docs/getting-started.md) |
 | One-command install on a bare server | [docs/install.md](docs/install.md) |
+| CLI conventions: exit codes, `-o`, `--yes`, `--dry-run`, the three `logs` | [docs/cli.md](docs/cli.md) |
 | Operations · troubleshooting · reference | [docs/operations.md](docs/operations.md) · [docs/troubleshooting.md](docs/troubleshooting.md) · [docs/reference.md](docs/reference.md) |
 | Architecture | [docs/architecture.md](docs/architecture.md) |
 | Deploy and production checklist | [docs/deploy.md](docs/deploy.md) |

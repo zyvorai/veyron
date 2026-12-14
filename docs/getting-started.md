@@ -172,8 +172,87 @@ Windows need no tick: the account comes from the installer or the image.
 That check is only in the console form. The API, the CLI, AI plans and the Templates page can still create a machine
 with no way in.
 
-With a key, `ssh` as the image's default user (for example `ubuntu`). On user-mode networking the create response
-carries `ssh_port`, a port forwarded on the machine's node: `ssh -p <ssh_port> ubuntu@<node-ip>`.
+With a key, `ssh` as the image's default user (for example `ubuntu`). A machine created through the console or the API on
+user-mode networking gets a port forwarded on its node, and the create response carries it as `ssh_port`:
+`ssh -p <ssh_port> ubuntu@<node-ip>`. `veyron create` has no option for port forwards and prints no `ssh_port`; for a
+machine created from the CLI see [Reach the guest from a laptop](#reach-the-guest-from-a-laptop).
+
+### Which CLI do I use?
+
+Two command lines work on the same objects: a VM in `veyron` is a Machine in `kaironctl`.
+
+| | `veyron` | `kaironctl` |
+|---|---|---|
+| What it is | The day-to-day CLI for VMs, and for the console API | The CLI for Kairon itself |
+| Use it to | Create, list, start, stop, clone and delete VMs; templates, profiles, snapshots, backups, the API server (`api-serve`) | Install, upgrade, roll back and uninstall Kairon; `doctor`, `diagnose`, `sysdump`, `selftest`; migrations, evacuation, disaster recovery; Machine `ssh`, `scp`, `port-forward` |
+| Start with | `veyron doctor` | `kaironctl doctor` |
+
+They overlap on create, ls/get, ssh, snapshot and backup. If you run Veyron, use `veyron` for those, and `kaironctl` for
+the control plane and for reaching a guest on user-mode networking. See [cli.md](cli.md).
+
+### Create a VM from the CLI
+
+Set up your workstation first:
+
+- **A kubeconfig.** VM commands use it, not the API. Set `KUBECONFIG` or pass `--kubeconfig`.
+- **The node relay token**, only for `veyron logs`, `snapshot-*` and `backup-*`. `veyron doctor` prints the exact
+  `kubectl` command to read it from the `kairon-console-token` Secret in `kairon-system`; export the result as
+  `KAIRON_NODE_CONSOLE_TOKEN`. `veyron logs` also needs `VEYRON_KAIRON_NODE_URL` and `VEYRON_KAIRON_NODE_TLS_INSECURE`, the
+  same values as in the [`veyron-kairon` Secret](#2-deploy-veyron). Treat the token like a password.
+- **Optional:** `veyron config-init` writes a default config file, and `veyron completions bash` (or `zsh`) prints a shell
+  completion script. The subcommand is `completions`; `completion` is rejected.
+
+Then:
+
+```bash
+veyron doctor                                  # kubeconfig, cluster, the Kairon Machine CRD, node relay token
+veyron templates                               # names to use with -t
+veyron create demo -t ubuntu-24.04 --dry-run   # print the Machine manifest, create nothing
+veyron create demo -t ubuntu-24.04             # create it
+veyron ls                                      # list VMs in the namespace
+veyron status demo                             # state and resources; add --watch to refresh
+```
+
+`--dry-run` needs no cluster. The manifest it prints is a Kairon `Machine` (`kind: Machine`, `apiVersion:
+kairon.zyvor.dev/v1beta1`) with the image, size and `cloudInit` that `create` would apply. `veyron create` sizes the
+machine from the template unless you pass `--cpus`, `--memory` or `--disk-size`; other options are in `veyron create
+--help`. As in the console, a new machine can stay Pending while its node prepares the image.
+
+#### Give it a login
+
+Veyron sets no password, and `veyron create` has no SSH-key option. Pass a cloud-init user-data file with
+`--cloud-init FILE`. `--dry-run` shows the key in the manifest as `sshAuthorizedKeys`:
+
+```yaml
+#cloud-config
+users:
+  - name: ubuntu
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAA... you@host     # your public key
+```
+
+```bash
+veyron create demo -t ubuntu-24.04 --cloud-init ci.yaml
+```
+
+For the same thing with `kaironctl create`, use its `--ssh-key` (repeatable) and `--user` flags.
+
+#### Reach the guest from a laptop
+
+`veyron ssh NAME` defaults to `--user root`, which cloud images reject. Use the image's user:
+`veyron ssh demo --user ubuntu`. It needs an address your machine can reach. A guest on user-mode (NAT) networking has
+none, so `veyron ssh` cannot reach it from a laptop. Use one of these instead:
+
+- **`kaironctl ssh ubuntu@demo`**, or `kaironctl scp` and `kaironctl port-forward demo 8080:80`. They go through
+  kairon-ui and the node relay, so they need `KAIRON_UI_URL` and, when kairon-ui authenticates, `KAIRON_UI_TOKEN`; ask
+  your administrator for the token. For a user-mode guest, the guest port must be one of the machine's
+  `spec.network.forwards`, which Kairon applies only at creation (`kaironctl create --forward HOSTPORT:GUESTPORT`; the
+  an API create adds an SSH forward for you when it can).
+- **The console terminal** on the machine's page ([Open the console](#open-the-console)).
+- **A bridged network.** `kaironctl create --network tap` or `macvtap` gives the guest an address on your network, which
+  `veyron ssh --user ubuntu` can then use. `veyron create` has no network option.
 
 ### Open the console
 
