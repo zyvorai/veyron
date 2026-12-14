@@ -1580,7 +1580,7 @@ export function mapMachineSet(raw, i) {
     ready: `${ready}/${want}`,
     updated: raw.updated != null ? String(raw.updated) : '—',
     strategy: raw.strategy || '—',
-    age: raw.created || '—',
+    age: relTime(raw.created),
     reason: raw.message || '',
   };
 }
