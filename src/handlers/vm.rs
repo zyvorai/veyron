@@ -1281,9 +1281,26 @@ pub fn handle_generate(
     Ok(())
 }
 
-pub async fn handle_templates(by_family: bool, source: Option<&str>) -> Result<()> {
+pub async fn handle_templates(by_family: bool, source: Option<&str>, output: String) -> Result<()> {
+    use crate::output::format;
+    let fmt = format::parse(&output)?;
     if source == Some("cluster") {
         let list = crate::catalog::list_cluster_templates().await?;
+        if format::is_structured(fmt) {
+            let rows: Vec<_> = list
+                .into_iter()
+                .map(|t| format::TemplateRow {
+                    name: t.name,
+                    family: t.family,
+                    source: "cluster",
+                    description: t.description,
+                })
+                .collect();
+            if rows.is_empty() {
+                eprintln!("No VMTemplate CRDs in cluster (run: veyron catalog sync)");
+            }
+            return format::print(&rows, fmt);
+        }
         if list.is_empty() {
             println!(
                 "{}",
@@ -1320,6 +1337,22 @@ pub async fn handle_templates(by_family: bool, source: Option<&str>) -> Result<(
             }
         }
         return Ok(());
+    }
+    if format::is_structured(fmt) {
+        let mut rows =
+            format::builtin_template_rows(&TEMPLATES.list(), &TEMPLATES.list_by_family());
+        // Same as the human view: registry (custom) templates are listed with --by-family.
+        if by_family {
+            if let Ok(Some(reg)) = crate::templates::registry::TemplateRegistry::load() {
+                rows.extend(reg.templates.iter().map(|t| format::TemplateRow {
+                    name: t.name.clone(),
+                    family: None,
+                    source: "registry",
+                    description: None,
+                }));
+            }
+        }
+        return format::print(&rows, fmt);
     }
     if by_family {
         println!("{}", color::header("Templates by family:"));
@@ -1392,8 +1425,22 @@ pub async fn handle_status(
     watch: bool,
     interval: u64,
     namespace: &str,
+    output: String,
 ) -> Result<()> {
     use crate::kube;
+    use crate::output::format;
+
+    let fmt = format::parse(&output)?;
+    if format::is_structured(fmt) {
+        if watch {
+            anyhow::bail!(
+                "--watch redraws the screen and only works with the default table output"
+            );
+        }
+        let client = kube::KubeClient::new().await?;
+        let vm = client.get_vm(namespace, &name).await?;
+        return format::print(&kube::VMStatus::from_vm(&vm), fmt);
+    }
 
     let client = kube::KubeClient::new().await?;
 
@@ -1486,9 +1533,11 @@ pub async fn handle_resources(
     all_namespaces: bool,
     sort_by: String,
     namespace: &str,
+    output: String,
 ) -> Result<()> {
     use crate::kube;
 
+    let fmt = crate::output::format::parse(&output)?;
     let client = kube::KubeClient::new().await?;
 
     let vms = if all_namespaces {
@@ -1498,30 +1547,6 @@ pub async fn handle_resources(
     };
 
     let summary = kube::ResourceSummary::from_vms(&vms);
-    summary.display();
-
-    println!();
-    println!(
-        "{}",
-        color::header("╔═══════════════════════════════════════════════════════════════╗")
-    );
-    println!(
-        "{}",
-        color::header("║                   VM Resource Details                         ║")
-    );
-    println!(
-        "{}",
-        color::header("╚═══════════════════════════════════════════════════════════════╝")
-    );
-    println!();
-    println!(
-        "{:<30} {:<15} {:<10} {:<10}",
-        color::header("NAME"),
-        color::header("NAMESPACE"),
-        color::header("CPU"),
-        color::header("MEMORY")
-    );
-    println!("{}", color::muted(&"-".repeat(70)));
 
     let mut vm_infos: Vec<_> = vms
         .iter()
@@ -1576,6 +1601,49 @@ pub async fn handle_resources(
         }
         _ => vm_infos.sort_by_key(|&(name, _, _, _)| name),
     }
+
+    if crate::output::format::is_structured(fmt) {
+        let doc = crate::output::format::ResourcesDoc {
+            summary: &summary,
+            vms: vm_infos
+                .iter()
+                .map(
+                    |&(name, namespace, cpu, memory)| crate::output::format::ResourceRow {
+                        name: name.to_string(),
+                        namespace: namespace.to_string(),
+                        cpu,
+                        memory: memory.to_string(),
+                    },
+                )
+                .collect(),
+        };
+        return crate::output::format::print(&doc, fmt);
+    }
+
+    summary.display();
+
+    println!();
+    println!(
+        "{}",
+        color::header("╔═══════════════════════════════════════════════════════════════╗")
+    );
+    println!(
+        "{}",
+        color::header("║                   VM Resource Details                         ║")
+    );
+    println!(
+        "{}",
+        color::header("╚═══════════════════════════════════════════════════════════════╝")
+    );
+    println!();
+    println!(
+        "{:<30} {:<15} {:<10} {:<10}",
+        color::header("NAME"),
+        color::header("NAMESPACE"),
+        color::header("CPU"),
+        color::header("MEMORY")
+    );
+    println!("{}", color::muted(&"-".repeat(70)));
 
     for (name, namespace, cpu, memory) in vm_infos {
         println!(
@@ -1918,14 +1986,34 @@ pub async fn handle_batch(
 }
 
 /// Diagnose environment: kubeconfig, cluster connectivity, KubeVirt CRDs, namespace.
-pub async fn handle_doctor(namespace: &str) -> Result<()> {
-    println!("{}", color::header("Veyron Doctor"));
-    println!();
+pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
+    use crate::output::format::{self, DoctorCheck, DoctorReport};
+
+    let fmt = format::parse(&output)?;
+    // In json/yaml mode stdout carries only the document: the human lines are not printed at all.
+    let human = !format::is_structured(fmt);
+    macro_rules! hp {
+        ($($a:tt)*) => { if human { println!($($a)*); } };
+    }
+    macro_rules! hpn {
+        ($($a:tt)*) => { if human { print!($($a)*); } };
+    }
+    let mut checks: Vec<DoctorCheck> = Vec::new();
+    let mut check = |name: &str, status: &'static str, detail: String| {
+        checks.push(DoctorCheck {
+            name: name.to_string(),
+            status,
+            detail,
+        });
+    };
+
+    hp!("{}", color::header("Veyron Doctor"));
+    hp!();
 
     let mut issues = 0u32;
 
     // 1. Check kubeconfig
-    print!("  Kubeconfig ............ ");
+    hpn!("  Kubeconfig ............ ");
     let kubeconfig_display = if let Some(p) = crate::kube::KUBECONFIG_PATH.get() {
         format!("--kubeconfig {}", p)
     } else if let Ok(env) = std::env::var("KUBECONFIG") {
@@ -1933,25 +2021,28 @@ pub async fn handle_doctor(namespace: &str) -> Result<()> {
     } else {
         "~/.kube/config (default)".to_string()
     };
-    println!("{}", color::success(&kubeconfig_display));
+    hp!("{}", color::success(&kubeconfig_display));
+    check("Kubeconfig", "ok", kubeconfig_display.clone());
 
     // 2. Check cluster connectivity
-    print!("  Cluster connection .... ");
+    hpn!("  Cluster connection .... ");
     let client = match crate::kube::get_client().await {
         Ok(c) => {
-            println!("{}", color::success("ok"));
+            hp!("{}", color::success("ok"));
+            check("Cluster connection", "ok", String::new());
             Some(c)
         }
         Err(e) => {
-            println!("{}", color::error("FAILED"));
-            println!("    {}", color::muted(&format!("{}", e)));
+            hp!("{}", color::error("FAILED"));
+            hp!("    {}", color::muted(&format!("{}", e)));
+            check("Cluster connection", "fail", e.to_string());
             issues += 1;
             None
         }
     };
 
     // 3. Check Kairon CRDs
-    print!("  Kairon Machine CRD .... ");
+    hpn!("  Kairon Machine CRD .... ");
     if let Some(ref client) = client {
         let machines: kube::api::Api<crate::kairon::Machine> =
             kube::api::Api::namespaced(client.clone(), namespace);
@@ -1959,113 +2050,163 @@ pub async fn handle_doctor(namespace: &str) -> Result<()> {
             .list(&kube::api::ListParams::default().limit(1))
             .await
         {
-            Ok(_) => println!("{}", color::success("installed")),
+            Ok(_) => {
+                hp!("{}", color::success("installed"));
+                check("Kairon Machine CRD", "ok", "installed".into());
+            }
             Err(_) => {
-                println!("{}", color::error("NOT FOUND"));
-                println!(
+                hp!("{}", color::error("NOT FOUND"));
+                hp!(
                     "    {}",
                     color::muted(
                         "machines.kairon.zyvor.dev is not available. Install kairon-controller and kairon-node."
                     )
                 );
+                check(
+                    "Kairon Machine CRD",
+                    "fail",
+                    "machines.kairon.zyvor.dev is not available. Install kairon-controller and kairon-node."
+                        .into(),
+                );
                 issues += 1;
             }
         }
     } else {
-        println!("{}", color::muted("skipped (no cluster connection)"));
+        hp!("{}", color::muted("skipped (no cluster connection)"));
+        check(
+            "Kairon Machine CRD",
+            "skipped",
+            "no cluster connection".into(),
+        );
     }
 
     // 4. Check namespace
-    print!("  Namespace '{}' .. ", namespace);
+    hpn!("  Namespace '{}' .. ", namespace);
     if let Some(ref client) = client {
         let ns_api: kube::api::Api<k8s_openapi::api::core::v1::Namespace> =
             kube::api::Api::all(client.clone());
         match ns_api.get(namespace).await {
-            Ok(_) => println!("{}", color::success("exists")),
+            Ok(_) => {
+                hp!("{}", color::success("exists"));
+                check(&format!("Namespace '{}'", namespace), "ok", "exists".into());
+            }
             Err(_) => {
-                println!("{}", color::warning("NOT FOUND"));
-                println!(
+                hp!("{}", color::warning("NOT FOUND"));
+                hp!(
                     "    {}",
                     color::muted(&format!(
                         "Namespace '{}' does not exist. Create it or use --namespace.",
                         namespace
                     ))
                 );
+                check(
+                    &format!("Namespace '{}'", namespace),
+                    "fail",
+                    format!(
+                        "Namespace '{}' does not exist. Create it or use --namespace.",
+                        namespace
+                    ),
+                );
                 issues += 1;
             }
         }
     } else {
-        println!("{}", color::muted("skipped (no cluster connection)"));
+        hp!("{}", color::muted("skipped (no cluster connection)"));
+        check(
+            &format!("Namespace '{}'", namespace),
+            "skipped",
+            "no cluster connection".into(),
+        );
     }
 
     // 5. Check data directory
-    print!("  Data directory ........ ");
+    hpn!("  Data directory ........ ");
     match crate::utils::data_dir() {
         Ok(dir) => {
+            check("Data directory", "ok", dir.display().to_string());
             if dir.exists() {
-                println!("{}", color::success(&format!("ok ({})", dir.display())));
+                hp!("{}", color::success(&format!("ok ({})", dir.display())));
             } else {
-                println!(
+                hp!(
                     "{}",
                     color::success(&format!("will be created at {}", dir.display()))
                 );
             }
         }
         Err(e) => {
-            println!("{}", color::error("FAILED"));
-            println!("    {}", color::muted(&format!("{}", e)));
+            hp!("{}", color::error("FAILED"));
+            hp!("    {}", color::muted(&format!("{}", e)));
+            check("Data directory", "fail", e.to_string());
             issues += 1;
         }
     }
 
     // 5b. The kairon-node relay token: veyron logs, snapshot-* and backup-* go through the relay and fail
     // without it, so a doctor that reports green here sends a newcomer straight into that error.
-    print!("  Node relay token ...... ");
+    hpn!("  Node relay token ...... ");
     let mut notes = 0u32;
     if crate::kairon::relay::relay_configured() {
-        println!("{}", color::success("set"));
+        hp!("{}", color::success("set"));
+        check("Node relay token", "ok", "set".into());
     } else {
-        println!("{}", color::warning("not set"));
-        println!(
+        hp!("{}", color::warning("not set"));
+        hp!(
             "    {}",
             color::muted(
                 "veyron logs, snapshot-* and backup-* need it. Export KAIRON_NODE_CONSOLE_TOKEN=$(kubectl -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d)"
             )
         );
+        check(
+            "Node relay token",
+            "warn",
+            "not set: veyron logs, snapshot-* and backup-* need KAIRON_NODE_CONSOLE_TOKEN".into(),
+        );
         notes += 1;
     }
 
     // 6. Config file
-    print!("  Config file ........... ");
+    hpn!("  Config file ........... ");
     match crate::config::AppConfig::user_path() {
         Ok(path) => {
+            check(
+                "Config file",
+                if path.exists() { "ok" } else { "warn" },
+                path.display().to_string(),
+            );
             if path.exists() {
-                println!(
+                hp!(
                     "{}",
                     color::success(&format!("loaded ({})", path.display()))
                 );
             } else {
-                println!(
+                hp!(
                     "{}",
                     color::muted(&format!("not found ({})", path.display()))
                 );
-                println!(
+                hp!(
                     "    {}",
                     color::muted("Run 'veyron config-init' to create one.")
                 );
             }
         }
-        Err(_) => println!("{}", color::muted("could not determine path")),
+        Err(_) => {
+            hp!("{}", color::muted("could not determine path"));
+            check("Config file", "warn", "could not determine path".into());
+        }
+    }
+
+    if !human {
+        return format::print(&DoctorReport::new(checks, issues, notes), fmt);
     }
 
     // Summary
-    println!();
+    hp!();
     if issues == 0 && notes == 0 {
-        println!("{}", color::success("All checks passed"));
+        hp!("{}", color::success("All checks passed"));
     } else if issues == 0 {
-        println!("{}", color::warning(&doctor_notes_summary(notes)));
+        hp!("{}", color::warning(&doctor_notes_summary(notes)));
     } else {
-        println!("{}", color::error(&format!("{} issue(s) found", issues)));
+        hp!("{}", color::error(&format!("{} issue(s) found", issues)));
     }
 
     Ok(())

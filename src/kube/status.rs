@@ -4,7 +4,7 @@
 use super::types::VirtualMachine;
 
 /// Detailed VM status information
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct VMStatus {
     pub name: String,
     pub namespace: String,
@@ -21,7 +21,7 @@ pub struct VMStatus {
     pub conditions: Vec<StatusCondition>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct StatusCondition {
     pub condition_type: String,
     pub status: String,
@@ -206,7 +206,7 @@ impl VMStatus {
 }
 
 /// Resource summary across multiple VMs
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize)]
 pub struct ResourceSummary {
     pub total_vms: usize,
     pub running_vms: usize,
