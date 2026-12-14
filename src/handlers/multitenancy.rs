@@ -1,6 +1,7 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
+use crate::cli::{ListFormat, RecordFormat};
 use crate::tui::colors::cli as color;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -18,22 +19,25 @@ impl TenancyStore {
         Ok(crate::utils::data_dir()?.join("tenancy.json"))
     }
 
-    fn load() -> Self {
-        let path = match Self::path() {
-            Ok(p) => p,
-            Err(e) => {
-                log::error!("Failed to determine data directory: {}", e);
-                return Self::default();
-            }
-        };
-        if path.exists() {
-            std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|c| serde_json::from_str(&c).ok())
-                .unwrap_or_default()
-        } else {
-            Self::default()
+    fn load() -> Result<Self> {
+        Self::load_from(&Self::path()?)
+    }
+
+    /// A missing file is an empty store. An unreadable or corrupt one is an error, so a later
+    /// save can never overwrite it with an empty default.
+    fn load_from(path: &std::path::Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
         }
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| anyhow::anyhow!("cannot read {}: {}", path.display(), e))?;
+        serde_json::from_str(&text).map_err(|e| {
+            anyhow::anyhow!(
+                "{} is corrupt ({}); fix or remove it. Nothing was changed",
+                path.display(),
+                e
+            )
+        })
     }
 
     fn save(&self) -> Result<()> {
@@ -88,15 +92,15 @@ pub(crate) fn render_list(
     title: &str,
     none_text: &str,
     items: &[serde_json::Value],
-    output: &str,
+    output: ListFormat,
     headers: &[&str],
     row: impl Fn(&serde_json::Value) -> Vec<String>,
     footer: &str,
 ) -> Result<String> {
     match output {
-        "json" => return Ok(serde_json::to_string_pretty(items)?),
-        "yaml" => return Ok(serde_yml::to_string(items)?),
-        _ => {}
+        ListFormat::Json => return Ok(serde_json::to_string_pretty(items)?),
+        ListFormat::Yaml => return Ok(serde_yml::to_string(items)?),
+        ListFormat::Table => {}
     }
     let mut out = format!("{}\n\n", color::header(title));
     if items.is_empty() {
@@ -113,22 +117,42 @@ fn active(v: &serde_json::Value) -> bool {
     v.get("active").and_then(|a| a.as_bool()).unwrap_or(true)
 }
 
-/// Parse a quota preset string into ResourceLimits.
-/// Known presets: "small", "medium", "large", "unlimited".
-/// Unknown values default to medium.
-pub(crate) fn parse_quota_preset(preset: &str) -> crate::multitenancy::quotas::ResourceLimits {
+/// Parse a quota preset: small, medium, large or unlimited; anything else is an error.
+pub(crate) fn parse_quota_preset(
+    preset: &str,
+) -> Result<crate::multitenancy::quotas::ResourceLimits> {
     use crate::multitenancy::quotas::ResourceLimits;
 
     match preset {
-        "small" => ResourceLimits::small(),
-        "large" => ResourceLimits::large(),
-        "unlimited" => ResourceLimits::unlimited(),
-        _ => ResourceLimits::medium(),
+        "small" => Ok(ResourceLimits::small()),
+        "medium" => Ok(ResourceLimits::medium()),
+        "large" => Ok(ResourceLimits::large()),
+        "unlimited" => Ok(ResourceLimits::unlimited()),
+        other => anyhow::bail!("unknown preset '{}' (use small, medium or large)", other),
     }
 }
 
-pub fn handle_tenants_list(active_only: bool, output: String) -> Result<()> {
-    let store = TenancyStore::load();
+/// The ResourceQuota `hard` map for a preset: only limits Kubernetes enforces. `max_vms` becomes the
+/// Machine object count; snapshot and backup limits have no ResourceQuota equivalent and are not applied.
+pub(crate) fn quota_hard(
+    limits: &crate::multitenancy::quotas::ResourceLimits,
+) -> std::collections::BTreeMap<String, String> {
+    [
+        ("requests.cpu", limits.max_cpu_cores.to_string()),
+        ("requests.memory", format!("{}Gi", limits.max_memory_gi)),
+        ("requests.storage", format!("{}Gi", limits.max_storage_gi)),
+        (
+            "count/machines.kairon.zyvor.dev",
+            limits.max_vms.to_string(),
+        ),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect()
+}
+
+pub fn handle_tenants_list(active_only: bool, output: ListFormat) -> Result<()> {
+    let store = TenancyStore::load()?;
     let items: Vec<_> = store
         .tenants
         .iter()
@@ -139,7 +163,7 @@ pub fn handle_tenants_list(active_only: bool, output: String) -> Result<()> {
         "Tenants",
         "No tenants in the local tenancy file. Create one with `tenants-create`.",
         &items,
-        &output,
+        output,
         &["NAME", "ID", "OWNER", "NAMESPACES", "ACTIVE"],
         |t| {
             vec![
@@ -178,7 +202,7 @@ pub fn handle_tenants_create(
         tenant.add_namespace(ns);
     }
 
-    let mut store = TenancyStore::load();
+    let mut store = TenancyStore::load()?;
     let value = serde_json::to_value(&tenant)?;
     ensure_new(&store.tenants, "tenant", &value)?;
     store.tenants.push(value);
@@ -231,19 +255,18 @@ pub(crate) fn find_record<'a>(
         .ok_or_else(|| anyhow::anyhow!("{} '{}' not found", kind, key))
 }
 
-fn print_record(value: &serde_json::Value, output: &str) -> Result<()> {
-    if output == "json" {
-        println!("{}", serde_json::to_string_pretty(value)?);
-    } else {
-        println!("{}", serde_yml::to_string(value)?);
+fn print_record(value: &serde_json::Value, output: RecordFormat) -> Result<()> {
+    match output {
+        RecordFormat::Json => println!("{}", serde_json::to_string_pretty(value)?),
+        RecordFormat::Yaml => println!("{}", serde_yml::to_string(value)?),
     }
     Ok(())
 }
 
-pub fn handle_tenants_show(tenant: String, output: String) -> Result<()> {
-    let store = TenancyStore::load();
+pub fn handle_tenants_show(tenant: String, output: RecordFormat) -> Result<()> {
+    let store = TenancyStore::load()?;
     let found = find_record(&store.tenants, "tenant", &tenant)?;
-    print_record(found, &output)
+    print_record(found, output)
 }
 
 /// Removes the tenant called `key` (id or name) from `tenants`; false when there was none.
@@ -258,7 +281,7 @@ pub(crate) fn remove_record(items: &mut Vec<serde_json::Value>, key: &str) -> bo
 }
 
 pub fn handle_tenants_delete(tenant: String, yes: bool) -> Result<()> {
-    let mut store = TenancyStore::load();
+    let mut store = TenancyStore::load()?;
     find_record(&store.tenants, "tenant", &tenant)?;
 
     if !yes {
@@ -284,8 +307,12 @@ pub fn handle_tenants_delete(tenant: String, yes: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn handle_users_list(active_only: bool, group: Option<String>, output: String) -> Result<()> {
-    let store = TenancyStore::load();
+pub fn handle_users_list(
+    active_only: bool,
+    group: Option<String>,
+    output: ListFormat,
+) -> Result<()> {
+    let store = TenancyStore::load()?;
     let items = filter_users(&store, active_only, group.as_deref());
     let none = if store.users.is_empty() {
         "No users in the local tenancy file. Create one with `users-create`."
@@ -296,7 +323,7 @@ pub fn handle_users_list(active_only: bool, group: Option<String>, output: Strin
         "Users",
         none,
         &items,
-        &output,
+        output,
         &["USERNAME", "EMAIL", "ROLES", "GROUPS", "ACTIVE"],
         |u| {
             vec![
@@ -362,27 +389,28 @@ pub fn handle_users_create(
 ) -> Result<()> {
     use crate::multitenancy::User;
 
-    println!("{}", color::header(&format!("Creating User: {}", username)));
-    println!();
-
+    let mut store = TenancyStore::load()?;
     let mut user = User::new(&username, &email);
-
     if let Some(r) = &role {
-        user = user.add_role(r);
-        println!("  Role assigned: {}", color::value(r));
+        user = user.add_role(resolve_role_name(&store, r)?);
     }
-
     if let Some(g) = &group {
-        user = user.add_group(g);
-        println!("  Group added: {}", color::value(g));
+        find_record(&store.groups, "group", g)?;
     }
-
-    let mut store = TenancyStore::load();
     let value = serde_json::to_value(&user)?;
     ensure_new(&store.users, "user", &value)?;
     store.users.push(value);
+    if let Some(g) = &group {
+        add_user_to_group(&mut store, g, &user.id)?;
+    }
     store.save()?;
 
+    if let Some(r) = user.roles.first() {
+        println!("  Role:     {}", color::value(r));
+    }
+    if let Some(g) = &group {
+        println!("  Group:    {}", color::value(g));
+    }
     println!("  Username: {}", color::value(&user.username));
     println!("  Email:    {}", user.email);
     println!();
@@ -393,11 +421,23 @@ pub fn handle_users_create(
     Ok(())
 }
 
+/// The name of a built-in or stored role; an unknown role is an error, never free text.
+fn resolve_role_name(store: &TenancyStore, role: &str) -> Result<String> {
+    use crate::multitenancy::roles::RoleManager;
+
+    match RoleManager::new()
+        .list_roles()
+        .into_iter()
+        .find(|r| r.id == role || r.name == role)
+    {
+        Some(r) => Ok(r.name.clone()),
+        None => Ok(text(find_record(&store.roles, "role", role)?, "name").to_string()),
+    }
+}
+
 /// Records `role` on the stored user. Only cluster scope exists in the file, so any other scope is refused
 /// rather than silently widened. Returns false when the user already had the role.
 fn assign_role(store: &mut TenancyStore, user: &str, role: &str, scope: &str) -> Result<bool> {
-    use crate::multitenancy::roles::RoleManager;
-
     if scope != "cluster" {
         anyhow::bail!(
             "scope '{}' cannot be recorded: the local tenancy file keeps roles without a scope. \
@@ -405,14 +445,7 @@ fn assign_role(store: &mut TenancyStore, user: &str, role: &str, scope: &str) ->
             scope
         );
     }
-    let role_name = match RoleManager::new()
-        .list_roles()
-        .into_iter()
-        .find(|r| r.id == role || r.name == role)
-    {
-        Some(r) => r.name.clone(),
-        None => text(find_record(&store.roles, "role", role)?, "name").to_string(),
-    };
+    let role_name = resolve_role_name(store, role)?;
     let idx = store
         .users
         .iter()
@@ -438,7 +471,7 @@ fn assign_role(store: &mut TenancyStore, user: &str, role: &str, scope: &str) ->
 }
 
 pub fn handle_users_assign_role(user: String, role: String, scope: String) -> Result<()> {
-    let mut store = TenancyStore::load();
+    let mut store = TenancyStore::load()?;
     let changed = assign_role(&mut store, &user, &role, &scope)?;
     if changed {
         store.save()?;
@@ -460,10 +493,10 @@ pub fn handle_users_assign_role(user: String, role: String, scope: String) -> Re
     Ok(())
 }
 
-pub fn handle_roles_list(builtin: bool, custom: bool, output: String) -> Result<()> {
+pub fn handle_roles_list(builtin: bool, custom: bool, output: ListFormat) -> Result<()> {
     use crate::multitenancy::roles::RoleManager;
 
-    let store = TenancyStore::load();
+    let store = TenancyStore::load()?;
     let manager = RoleManager::new();
     let mut items: Vec<serde_json::Value> = Vec::new();
     if builtin || !custom {
@@ -478,7 +511,7 @@ pub fn handle_roles_list(builtin: bool, custom: bool, output: String) -> Result<
         "Roles",
         "No roles match.",
         &items,
-        &output,
+        output,
         &["NAME", "KIND", "PERMISSIONS", "DESCRIPTION"],
         |r| {
             vec![
@@ -499,7 +532,7 @@ pub fn handle_roles_list(builtin: bool, custom: bool, output: String) -> Result<
     Ok(())
 }
 
-pub fn handle_roles_show(role: String, output: String) -> Result<()> {
+pub fn handle_roles_show(role: String, output: RecordFormat) -> Result<()> {
     use crate::multitenancy::roles::RoleManager;
 
     let manager = RoleManager::new();
@@ -508,12 +541,12 @@ pub fn handle_roles_show(role: String, output: String) -> Result<()> {
         .into_iter()
         .find(|r| r.id == role || r.name == role)
         .and_then(|r| serde_json::to_value(r).ok());
-    let store = TenancyStore::load();
+    let store = TenancyStore::load()?;
     let value = match builtin {
         Some(v) => v,
         None => find_record(&store.roles, "role", &role)?.clone(),
     };
-    print_record(&value, &output)
+    print_record(&value, output)
 }
 
 /// Turns `vm:create`, `snapshot:view`, `all` or `*` into a Permission; an unknown name is an error.
@@ -570,7 +603,7 @@ pub fn handle_roles_create(
         role = role.with_description(desc);
     }
 
-    let mut store = TenancyStore::load();
+    let mut store = TenancyStore::load()?;
     if RoleManager::new()
         .list_roles()
         .iter()
@@ -617,7 +650,7 @@ pub(crate) fn quota_row(q: &serde_json::Value) -> Vec<String> {
 pub async fn handle_quotas_list(
     namespace: Option<String>,
     exceeded: bool,
-    output: String,
+    output: ListFormat,
 ) -> Result<()> {
     use k8s_openapi::api::core::v1::ResourceQuota;
 
@@ -651,7 +684,7 @@ pub async fn handle_quotas_list(
             "Resource Quotas",
             &none,
             &items,
-            &output,
+            output,
             &["NAMESPACE", "NAME", "HARD", "USED"],
             quota_row,
             "Kubernetes ResourceQuotas read from the cluster.",
@@ -661,43 +694,16 @@ pub async fn handle_quotas_list(
 }
 
 pub async fn handle_quotas_create(name: String, namespace: String, preset: String) -> Result<()> {
-    use crate::multitenancy::quotas::ResourceQuota as VeyronQuota;
-
-    println!("{}", color::header(&format!("Creating Quota: {}", name)));
-    println!();
-
-    let limits = parse_quota_preset(&preset);
-
-    let quota = VeyronQuota::new(&name, &namespace).with_limits(limits.clone());
-
-    println!("  Name:      {}", color::value(&quota.name));
-    println!("  Namespace: {}", quota.namespace);
-    println!("  Preset:    {}", preset);
-    println!("  Max VMs:   {}", limits.max_vms);
-    println!("  Max CPUs:  {}", limits.max_cpu_cores);
-    println!("  Max Memory: {} Gi", limits.max_memory_gi);
-    println!();
-
-    // Determine resource limits based on preset
-    let (cpu, memory, pods) = match preset.as_str() {
-        "small" => ("4", "8Gi", "10"),
-        "medium" => ("16", "32Gi", "50"),
-        "large" => ("64", "128Gi", "200"),
-        _ => ("8", "16Gi", "25"), // default
-    };
-
-    // Create real K8s ResourceQuota
-    let client = crate::kube::get_client().await?;
+    let limits = parse_quota_preset(&preset)?;
+    if preset == "unlimited" {
+        anyhow::bail!(
+            "preset 'unlimited' means no quota: nothing was created (use small, medium or large)"
+        );
+    }
+    let hard = quota_hard(&limits);
 
     use k8s_openapi::api::core::v1::ResourceQuota;
     use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
-    let quotas_api: kube::api::Api<ResourceQuota> = kube::api::Api::namespaced(client, &namespace);
-
-    let mut hard = std::collections::BTreeMap::new();
-    hard.insert("requests.cpu".to_string(), Quantity(cpu.to_string()));
-    hard.insert("requests.memory".to_string(), Quantity(memory.to_string()));
-    hard.insert("pods".to_string(), Quantity(pods.to_string()));
-
     let k8s_quota = ResourceQuota {
         metadata: k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta {
             name: Some(name.clone()),
@@ -705,18 +711,33 @@ pub async fn handle_quotas_create(name: String, namespace: String, preset: Strin
             ..Default::default()
         },
         spec: Some(k8s_openapi::api::core::v1::ResourceQuotaSpec {
-            hard: Some(hard),
+            hard: Some(
+                hard.iter()
+                    .map(|(k, v)| (k.clone(), Quantity(v.clone())))
+                    .collect(),
+            ),
             ..Default::default()
         }),
         status: None,
     };
 
+    let client = crate::kube::get_client().await?;
+    let quotas_api: kube::api::Api<ResourceQuota> = kube::api::Api::namespaced(client, &namespace);
     quotas_api
         .create(&kube::api::PostParams::default(), &k8s_quota)
         .await
         .map_err(|e| anyhow::anyhow!("Failed to create ResourceQuota: {}", e))?;
 
-    println!("{}", color::success("Quota created in Kubernetes"));
+    println!("  Name:      {}", color::value(&name));
+    println!("  Namespace: {}", namespace);
+    println!("  Preset:    {}", preset);
+    for (k, v) in &hard {
+        println!("  {:<32} {}", k, v);
+    }
+    println!(
+        "{}",
+        color::success("ResourceQuota created in Kubernetes with the limits above")
+    );
     Ok(())
 }
 
@@ -740,7 +761,7 @@ pub(crate) fn quota_view(
 pub async fn handle_quotas_show(
     quota: String,
     utilization: bool,
-    output: String,
+    output: RecordFormat,
     namespace: &str,
 ) -> Result<()> {
     use k8s_openapi::api::core::v1::ResourceQuota;
@@ -763,16 +784,16 @@ pub async fn handle_quotas_show(
     let q = found.ok_or_else(|| {
         anyhow::anyhow!("quota '{}' not found in namespace '{}'", quota, namespace)
     })?;
-    print_record(&quota_view(&q, utilization), &output)
+    print_record(&quota_view(&q, utilization), output)
 }
 
-pub fn handle_groups_list(output: String) -> Result<()> {
-    let store = TenancyStore::load();
+pub fn handle_groups_list(output: ListFormat) -> Result<()> {
+    let store = TenancyStore::load()?;
     let out = render_list(
         "Groups",
         "No groups in the local tenancy file. Create one with `groups-create`.",
         &store.groups,
-        &output,
+        output,
         &["NAME", "ID", "MEMBERS", "ROLES"],
         |g| {
             vec![
@@ -795,9 +816,7 @@ pub fn handle_groups_create(
 ) -> Result<()> {
     use crate::multitenancy::Group;
 
-    println!("{}", color::header(&format!("Creating Group: {}", name)));
-    println!();
-
+    let mut store = TenancyStore::load()?;
     let mut group = Group::new(&name);
 
     if let Some(desc) = description {
@@ -805,18 +824,18 @@ pub fn handle_groups_create(
     }
 
     if let Some(r) = &role {
-        group.add_role(r);
-        println!("  Role assigned: {}", color::value(r));
+        group.add_role(resolve_role_name(&store, r)?);
     }
 
-    let mut store = TenancyStore::load();
     let value = serde_json::to_value(&group)?;
     ensure_new(&store.groups, "group", &value)?;
     store.groups.push(value);
     store.save()?;
 
     println!("  Name: {}", color::value(&group.name));
-    println!();
+    if let Some(r) = group.roles.first() {
+        println!("  Role: {}", color::value(r));
+    }
     println!(
         "{}",
         color::success("Group saved to the local tenancy file (the cluster was not touched)")
@@ -868,7 +887,7 @@ fn add_user_to_group(store: &mut TenancyStore, group: &str, user: &str) -> Resul
 }
 
 pub fn handle_groups_add_user(group: String, user: String) -> Result<()> {
-    let mut store = TenancyStore::load();
+    let mut store = TenancyStore::load()?;
     let changed = add_user_to_group(&mut store, &group, &user)?;
     if changed {
         store.save()?;
@@ -910,7 +929,7 @@ mod tests {
             "Tenants",
             "No tenants here.",
             &[],
-            "table",
+            ListFormat::Table,
             &["NAME"],
             |_| vec![],
             "note",
@@ -919,7 +938,7 @@ mod tests {
         assert!(out.contains("No tenants here."), "{out}");
         assert!(!out.contains("Total"), "{out}");
         assert_eq!(
-            render_list("T", "n", &[], "json", &["A"], |_| vec![], "f").unwrap(),
+            render_list("T", "n", &[], ListFormat::Json, &["A"], |_| vec![], "f").unwrap(),
             "[]"
         );
     }
@@ -934,14 +953,23 @@ mod tests {
             "T",
             "n",
             &items,
-            "table",
+            ListFormat::Table,
             &["NAME"],
             |v| vec![text(v, "name").to_string()],
             "f",
         )
         .unwrap();
         assert!(t.contains("acme") && t.contains("globex"), "{t}");
-        let j = render_list("T", "n", &items, "json", &["NAME"], |_| vec![], "f").unwrap();
+        let j = render_list(
+            "T",
+            "n",
+            &items,
+            ListFormat::Json,
+            &["NAME"],
+            |_| vec![],
+            "f",
+        )
+        .unwrap();
         assert!(serde_json::from_str::<serde_json::Value>(&j).is_ok(), "{j}");
     }
 
@@ -1075,7 +1103,7 @@ mod tests {
 
     #[tokio::test]
     async fn quotas_list_exceeded_is_refused_not_ignored() {
-        let e = handle_quotas_list(None, true, "table".into())
+        let e = handle_quotas_list(None, true, ListFormat::Table)
             .await
             .unwrap_err()
             .to_string();
@@ -1104,9 +1132,9 @@ mod tests {
 
     #[test]
     fn roles_show_errors_for_unknown_role_and_finds_builtin() {
-        let err = handle_roles_show("nonexist-zzz".to_string(), "yaml".to_string());
+        let err = handle_roles_show("nonexist-zzz".to_string(), RecordFormat::Yaml);
         assert!(err.unwrap_err().to_string().contains("not found"));
-        assert!(handle_roles_show("viewer".to_string(), "json".to_string()).is_ok());
+        assert!(handle_roles_show("viewer".to_string(), RecordFormat::Json).is_ok());
     }
 
     #[test]
@@ -1118,53 +1146,90 @@ mod tests {
 
     use super::*;
 
-    // ===== parse_quota_preset tests =====
+    // ===== parse_quota_preset / quota_hard tests =====
 
     #[test]
-    fn test_parse_quota_preset_small() {
-        let limits = parse_quota_preset("small");
-        assert_eq!(limits.max_vms, 5);
+    fn preset_parses_known_names_and_rejects_unknown() {
+        assert_eq!(parse_quota_preset("small").unwrap().max_vms, 5);
+        assert_eq!(parse_quota_preset("large").unwrap().max_vms, 50);
+        assert_eq!(parse_quota_preset("unlimited").unwrap().max_vms, u32::MAX);
+        let e = parse_quota_preset("extra-large").unwrap_err().to_string();
+        assert!(e.contains("unknown preset 'extra-large'"), "{e}");
     }
 
     #[test]
-    fn test_parse_quota_preset_medium() {
-        let limits = parse_quota_preset("medium");
-        // medium is the default
-        let default = crate::multitenancy::quotas::ResourceLimits::medium();
-        assert_eq!(limits.max_vms, default.max_vms);
-        assert_eq!(limits.max_cpu_cores, default.max_cpu_cores);
+    fn quota_hard_is_derived_from_the_preset_that_is_printed() {
+        use crate::multitenancy::quotas::ResourceLimits;
+        let small = quota_hard(&ResourceLimits::small());
+        assert_eq!(small["requests.cpu"], "20");
+        assert_eq!(small["requests.memory"], "64Gi");
+        assert_eq!(small["requests.storage"], "500Gi");
+        assert_eq!(small["count/machines.kairon.zyvor.dev"], "5");
+        assert!(!small.contains_key("pods"));
+        let large = quota_hard(&ResourceLimits::large());
+        assert_eq!(large["requests.cpu"], "200");
+        assert_ne!(small, large);
+    }
+
+    #[tokio::test]
+    async fn quotas_create_refuses_unknown_and_unlimited_before_touching_the_cluster() {
+        let e = handle_quotas_create("q".into(), "ns".into(), "huge".into())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("unknown preset 'huge'"), "{e}");
+        let e = handle_quotas_create("q".into(), "ns".into(), "unlimited".into())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("'unlimited' means no quota"), "{e}");
+    }
+
+    // ===== store load / validation tests =====
+
+    #[test]
+    fn corrupt_store_is_an_error_and_is_left_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tenancy.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        let e = TenancyStore::load_from(&path).err().unwrap().to_string();
+        assert!(e.contains("is corrupt"), "{e}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
     }
 
     #[test]
-    fn test_parse_quota_preset_large() {
-        let limits = parse_quota_preset("large");
-        assert_eq!(limits.max_vms, 50);
+    fn missing_store_is_empty_and_valid_store_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tenancy.json");
+        assert!(TenancyStore::load_from(&path).unwrap().users.is_empty());
+        let mut st = TenancyStore::default();
+        st.groups
+            .push(serde_json::json!({"id": "g", "name": "ops"}));
+        std::fs::write(&path, serde_json::to_string(&st).unwrap()).unwrap();
+        assert_eq!(TenancyStore::load_from(&path).unwrap().groups.len(), 1);
     }
 
     #[test]
-    fn test_parse_quota_preset_unlimited() {
-        let limits = parse_quota_preset("unlimited");
-        assert_eq!(limits.max_vms, u32::MAX);
+    fn resolve_role_name_accepts_builtin_and_stored_roles_only() {
+        let mut st = TenancyStore::default();
+        assert_eq!(resolve_role_name(&st, "viewer").unwrap(), "viewer");
+        let e = resolve_role_name(&st, "made-up").unwrap_err().to_string();
+        assert_eq!(e, "role 'made-up' not found");
+        st.roles
+            .push(serde_json::json!({"id": "role-ops", "name": "ops"}));
+        assert_eq!(resolve_role_name(&st, "role-ops").unwrap(), "ops");
     }
 
     #[test]
-    fn test_parse_quota_preset_unknown_defaults_to_medium() {
-        let limits = parse_quota_preset("extra-large");
-        let medium = crate::multitenancy::quotas::ResourceLimits::medium();
-        assert_eq!(limits.max_vms, medium.max_vms);
-    }
-
-    #[test]
-    fn test_parse_quota_preset_small_cpu_cores() {
-        let limits = parse_quota_preset("small");
-        let small = crate::multitenancy::quotas::ResourceLimits::small();
-        assert_eq!(limits.max_cpu_cores, small.max_cpu_cores);
-    }
-
-    #[test]
-    fn test_parse_quota_preset_large_memory() {
-        let limits = parse_quota_preset("large");
-        let large = crate::multitenancy::quotas::ResourceLimits::large();
-        assert_eq!(limits.max_memory_gi, large.max_memory_gi);
+    fn output_formats_are_a_closed_set() {
+        use clap::ValueEnum;
+        let names: Vec<_> = ListFormat::value_variants()
+            .iter()
+            .filter_map(|v| v.to_possible_value())
+            .map(|v| v.get_name().to_string())
+            .collect();
+        assert_eq!(names, ["table", "json", "yaml"]);
+        assert!(ListFormat::from_str("xml", true).is_err());
+        assert!(RecordFormat::from_str("table", true).is_err());
     }
 }
