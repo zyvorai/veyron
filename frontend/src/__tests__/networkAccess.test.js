@@ -4,6 +4,7 @@ import {
   diagramNodes,
   easeCount,
   filterTiles,
+  flowCaption,
   flowLabel,
   formatRemaining,
   heatLevel,
@@ -162,5 +163,20 @@ describe('count-up', () => {
     expect(mid).toBeGreaterThan(30);
     expect(mid).toBeLessThan(100);
     expect(easeCount(10, 0, 1)).toBe(0);
+  });
+});
+
+describe('flowCaption', () => {
+  const policy = { rules: Array.from({ length: 11 }, (_, i) => r(`10.0.0.${i}/32`)) };
+  const flows = Array.from({ length: 10 }, (_, i) => ({ dst: `1.1.1.${i}`, port: 443, proto: 'tcp', packets: 1 }));
+  it('counts rules and refused flows, not the destinations drawn', () => {
+    const text = flowCaption(policy, flows, 6);
+    expect(text).toContain('11 allow rules');
+    expect(text).toContain('10 refused flows');
+    expect(text).toContain('0 learning');
+    expect(text).toContain('picture shows 6 of 21');
+  });
+  it('is singular and silent about the picture when everything is drawn', () => {
+    expect(flowCaption({ rules: [r('10.0.0.1/32')] }, [], 1)).toBe('1 allow rule · 0 refused flows · 0 learning');
   });
 });

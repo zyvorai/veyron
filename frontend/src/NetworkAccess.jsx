@@ -45,6 +45,7 @@ import {
   tallies,
   tileKey,
   toggleRule,
+  flowCaption,
 } from './networkAccess.js';
 import { statText } from './loadingState.js';
 import './network-access.css';
@@ -217,7 +218,7 @@ function FlowDiagram({ policy, flows, running, reduced }) {
         )}
       </svg>
       <figcaption>
-        {mode === 'inherit' ? 'What can leave this VM is not known.' : nodes.length === 0 ? (mode === 'loopback' ? 'Nothing can leave this VM.' : 'No destinations yet.') : `${nodes.filter((n) => n.kind === 'allowed').length} allowed · ${nodes.filter((n) => n.kind === 'blocked').length} refused · ${nodes.filter((n) => n.kind === 'learning').length} learning`}
+        {mode === 'inherit' ? 'What can leave this VM is not known.' : nodes.length === 0 ? (mode === 'loopback' ? 'Nothing can leave this VM.' : 'No destinations yet.') : flowCaption(policy, flows, nodes.length)}
       </figcaption>
     </figure>
   );
@@ -751,7 +752,7 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
         ))}
       </div>
 
-      <h3 className="na-h">Allowed destinations <small>{policy.rules.length}</small></h3>
+      <h3 className="na-h">Allowed destinations <small>{policy.rules.length} rule{policy.rules.length === 1 ? '' : 's'}</small></h3>
       <RuleChips rules={policy.rules} onRemove={admin ? removeRule : undefined} reduced={reduced} />
       <AddRule onAdd={addRule} disabled={off} />
 
@@ -761,6 +762,10 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
       {summarizeFlows(flows).blocked.length > 0 && (
         <div className="na-refused">
           <b><ShieldAlert size={14} /> Refused recently</b>
+          <small>
+            {summarizeFlows(flows).blocked.length > 5 ? `Showing 5 of ${summarizeFlows(flows).blocked.length} refused flows` : `${summarizeFlows(flows).blocked.length} refused flow(s)`}
+            , each one address and port, as last reported by the node.
+          </small>
           <ul>
             {summarizeFlows(flows).blocked.slice(0, 5).map((f) => (
               <li key={flowLabel(f)}>
