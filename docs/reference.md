@@ -18,7 +18,7 @@ Where to look up routes, settings and commands, and how far each part has been t
 | Access and security | [sso.md](sso.md) · [soc.md](soc.md) · [setura.md](setura.md) · [SECURITY.md](../SECURITY.md) |
 | AI | [ai.md](ai.md) · [COPILOT_AGENT.md](COPILOT_AGENT.md) |
 | Integrations and Mac | [integrations.md](integrations.md) · [macos-app.md](macos-app.md) · [macos-server.md](macos-server.md) |
-| Reference | [api.md](api.md) · [architecture.md](architecture.md) · [console-coverage.md](console-coverage.md) · [enterprise-workflows.md](enterprise-workflows.md) |
+| Reference | [cli.md](cli.md) · [api.md](api.md) · [architecture.md](architecture.md) · [console-coverage.md](console-coverage.md) · [enterprise-workflows.md](enterprise-workflows.md) |
 | Project | [CHANGELOG.md](../CHANGELOG.md) · [CONTRIBUTING.md](../CONTRIBUTING.md) |
 
 ## Settings
@@ -41,6 +41,7 @@ Where to look up routes, settings and commands, and how far each part has been t
 
 - Routes, authentication, roles, errors and limits: [api.md](api.md). The server also serves
   `GET /api/openapi.json`; `veyron api-routes` and `veyron api-spec` print the route table and OpenAPI document offline.
+- [cli.md](cli.md) covers CLI conventions: which CLI to use, exit codes, `-o`, `--yes`, `--dry-run` and the three `logs`.
 - `veyron --help` lists the CLI. Global flags `--namespace`, `--kubeconfig` and `--config` go before the subcommand.
   VM commands such as `create`, `list`, `start`, `stop`, `clone` and `delete` use your kubeconfig, not the API.
 

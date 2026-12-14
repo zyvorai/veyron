@@ -118,6 +118,31 @@ Some checks offer a fix (`admin`); host problems show the command for you to run
 (`GET /gitops/export?namespace=`, `write`, because cloud-init can hold credentials). Status, UIDs, resource versions and
 node placement are removed; **Keep node pinning** keeps the placement.
 
+## Upgrade
+
+Use the same route you installed with. This page adds no steps of its own.
+
+- **Veyron, remote script:** run `./scripts/deploy-remote.sh <host> <user>` again. A redeploy keeps the existing
+  credentials Secret ([getting-started.md](getting-started.md#default-credentials)).
+- **Veyron, Helm:** `helm upgrade --install veyron ./charts/veyron -n veyron-system ...`, as in
+  [deploy.md](deploy.md#2-helm) and the image example under [Container image](deploy.md#container-image).
+- **Veyron, binary:** install the new [release binary](deploy.md#release-binaries).
+- **Kairon:** `kaironctl upgrade --check` compares the installed chart with the latest release and changes nothing.
+  `kaironctl upgrade` upgrades the Helm release in `kairon-system`; add `--dry-run` first. `kaironctl history` lists
+  revisions and `kaironctl rollback [REVISION]` goes back to one. A rollback restores the chart and values of that
+  revision; it does not downgrade CRD versions already applied.
+- **Installed with the one-command installer:** it does not upgrade existing Helm releases when run again
+  ([install.md](install.md#safe-to-run-again)); upgrade Veyron and Kairon with the Helm and `kaironctl` routes above.
+
+## Uninstall
+
+- **One-command installer:** `--uninstall` removes Veyron and Kairon (and FluxVM and the cluster if the installer put them
+  there). It needs `--yes` or a typed confirmation, and keeps machine disks ([install.md](install.md#options)).
+- **Veyron, remote script install:** delete your VMs first, then follow [README: Uninstall](../README.md#uninstall).
+- **Veyron, Helm:** `helm uninstall veyron -n veyron-system`; the image-store PVC is kept ([deploy.md](deploy.md)).
+- **Kairon:** `kaironctl uninstall`. It refuses while Machine objects exist unless you pass `--force`; `--dry-run`
+  shows what it would do.
+
 ## See also
 
 [getting-started.md](getting-started.md) · [troubleshooting.md](troubleshooting.md) · [reference.md](reference.md)
