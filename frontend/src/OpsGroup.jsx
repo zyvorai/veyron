@@ -1,5 +1,5 @@
 import { ChevronRight } from 'lucide-react';
-import { opsGroup } from './opsGroups.js';
+import { opsGroup } from './opsgroups.js';
 
 /** One collapsible group of the Ops tab. `id` picks the title, hint, default state and danger styling. */
 export function OpsGroup({ id, children }) {
