@@ -153,7 +153,7 @@ export function VmGuest({ row }) {
       </div>
 
       <div className="ops-block">
-        <small className="ops-hint">Guest doctor, evidence and metrics are not available on Kairon; use Run command to inspect the guest.</small>
+        <small className="ops-hint">Guest doctor, evidence and metrics are not available on Kairon; open the Console to inspect the guest.</small>
       </div>
     </div>
   );
