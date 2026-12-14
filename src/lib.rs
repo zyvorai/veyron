@@ -761,7 +761,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         Commands::BackupGet { name, output } => {
-            handlers::backup::handle_backup_get(name, output, &cli.namespace)?;
+            handlers::backup::handle_backup_get(name, output, &cli.namespace).await?;
         }
 
         Commands::BackupDelete { name, yes } => {
@@ -1108,7 +1108,10 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             quota,
             utilization,
             output,
-        } => handlers::multitenancy::handle_quotas_show(quota, utilization, output)?,
+        } => {
+            handlers::multitenancy::handle_quotas_show(quota, utilization, output, &cli.namespace)
+                .await?
+        }
         Commands::GroupsList { output } => handlers::multitenancy::handle_groups_list(output)?,
         Commands::GroupsCreate {
             name,

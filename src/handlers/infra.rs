@@ -1360,27 +1360,22 @@ pub async fn handle_network_policies(
 }
 
 pub fn handle_network_policy(name: String, output: String) -> Result<()> {
-    use crate::network::policies::{NetworkPolicy, VMSelector};
-
-    let policy_name = name;
-    let selector = VMSelector::default().with_label("app".to_string(), "web".to_string());
-    let policy = NetworkPolicy::new(policy_name.clone()).with_vm_selector(selector);
-
-    println!("Note: Showing simulated data for policy '{}'", policy_name);
-    println!();
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&policy)?;
-        println!("{}", json);
-    } else {
-        let yaml = serde_yml::to_string(&policy)?;
-        println!("{}", yaml);
-    }
-    Ok(())
+    let _ = output;
+    anyhow::bail!(
+        "cannot show network policy '{}': policies are not read from the cluster by this command. Use 'kubectl get networkpolicy {}' or the console.",
+        name,
+        name
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn network_policy_does_not_show_simulated_data() {
+        let err = handle_network_policy("p".to_string(), "yaml".to_string()).unwrap_err();
+        assert!(err.to_string().contains("cannot show network policy"));
+    }
+
     use super::*;
 
     // ===== classify_disk_usage tests =====
