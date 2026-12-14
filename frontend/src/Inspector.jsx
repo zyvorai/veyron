@@ -334,6 +334,14 @@ function VmOps({ row, onDone }) {
           <button
             className="btn sm secondary"
             disabled={!!busy || off}
+            title={offWhy || 'Ask the guest OS to reboot itself; the machine stays running'}
+            onClick={() => remove('Guest reboot', `Reboot the guest OS on ${name}?`, `${name} keeps running; only its operating system restarts, so programs get a normal shutdown. Use Restart instead if the guest does not respond.`, async (d) => guestResult(await d.rebootGuest(ns, name)))}
+          >
+            Reboot guest OS
+          </button>
+          <button
+            className="btn sm secondary"
+            disabled={!!busy || off}
             title={offWhy}
             onClick={() => run('Reclaim', () => api.disksReclaim(ns, name))}
           >

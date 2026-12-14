@@ -1335,6 +1335,10 @@ pub mod web {
                     post(guest_agent_disable_rdp_handler),
                 )
                 .route(
+                    "/api/v1/vms/:ns/:name/guest-agent/reboot",
+                    post(guest_agent_reboot_handler),
+                )
+                .route(
                     "/api/v1/vms/:ns/:name/guest-filesystem",
                     get(guest_filesystem_handler),
                 )

@@ -268,6 +268,12 @@ pub fn default_endpoints() -> Vec<Endpoint> {
         )
         .with_auth(),
         Endpoint::new(
+            "POST",
+            "/api/v1/vms/:ns/:name/guest-agent/reboot",
+            "Ask the guest OS to reboot itself through the guest agent; the machine keeps running",
+        )
+        .with_auth(),
+        Endpoint::new(
             "GET",
             "/api/v1/vms/:ns/:name/guest-filesystem",
             "In-guest filesystem usage via QEMU guest-agent (df / Get-PSDrive)",
