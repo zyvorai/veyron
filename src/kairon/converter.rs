@@ -306,7 +306,7 @@ pub const ROOT_VOLUME_ANNOTATION: &str = "veyron.io/root-volume";
 const DEFAULT_INSTALL_DISK_SIZE: &str = "60Gi";
 
 /// Root disk for a container-disk VM whose size was not set.
-const DEFAULT_ROOT_DISK_SIZE: &str = "20Gi";
+pub const DEFAULT_ROOT_DISK_SIZE: &str = "20Gi";
 
 /// `VEYRON_VM_DEFAULT_DISK_SIZE` (for example `40Gi`) when set to a real size, else 20Gi.
 fn default_root_disk_size() -> String {

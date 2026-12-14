@@ -470,6 +470,17 @@ fn load_or_create_config(
     template: Option<String>,
     from_file: Option<String>,
 ) -> Result<VMConfig> {
+    load_or_create_config_with_sizing(name, namespace, template, from_file).map(|(c, _)| c)
+}
+
+/// [`load_or_create_config`], also returning the profile that sized a template-based config so the
+/// caller can say so once the CLI overrides are applied.
+fn load_or_create_config_with_sizing(
+    name: &str,
+    namespace: &str,
+    template: Option<String>,
+    from_file: Option<String>,
+) -> Result<(VMConfig, Option<String>)> {
     use std::fs;
 
     if let Some(file) = from_file {
@@ -482,7 +493,7 @@ fn load_or_create_config(
         };
         config.name = name.to_string();
         config.namespace = namespace.to_string();
-        Ok(config)
+        Ok((config, None))
     } else if let Some(template_name) = template {
         let mut config = TEMPLATES.get(&template_name).ok_or_else(|| {
             let available = TEMPLATES.list();
@@ -518,26 +529,65 @@ fn load_or_create_config(
             crate::kairon::egress::ANN_TEMPLATE.to_string(),
             template_name.clone(),
         );
-        if let Some((profile, sizing)) =
+        let profile =
             crate::profiles::ProfileManager::apply_suggested_profile(&mut config, &template_name)
-        {
-            // stderr, so `-o json|yaml` and `--dry-run` output stay clean to pipe.
-            eprintln!(
-                "Sized by the '{profile}' profile suggested for '{template_name}': {sizing}. \
-Override with --cpus, --memory or --disk-size."
-            );
-        }
-        Ok(config)
+                .map(|(profile, _)| profile);
+        Ok((config, profile))
     } else {
         // Create a basic default VM
-        Ok(VMConfigBuilder::new(name)
-            .namespace(namespace)
-            .cpu(2, 1, 1)
-            .memory("4Gi")
-            .add_blank_disk("rootdisk", "20Gi", 1)
-            .add_pod_network("default")
-            .build())
+        Ok((
+            VMConfigBuilder::new(name)
+                .namespace(namespace)
+                .cpu(2, 1, 1)
+                .memory("4Gi")
+                .add_blank_disk("rootdisk", "20Gi", 1)
+                .add_pod_network("default")
+                .build(),
+            None,
+        ))
     }
+}
+
+/// The one-line note about profile sizing, limited to what the user did not override (the final
+/// `config` is what will be used). `None` when every dimension was overridden.
+fn profile_sizing_notice(
+    profile: &str,
+    template: &str,
+    config: &VMConfig,
+    cpus: bool,
+    memory: bool,
+    disk: bool,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut flags = Vec::new();
+    if !cpus {
+        let n = config.cpu.cores * config.cpu.sockets.max(1) * config.cpu.threads.max(1);
+        parts.push(format!("{n} CPU"));
+        flags.push("--cpus");
+    }
+    if !memory {
+        parts.push(format!("{} memory", config.memory.size));
+        flags.push("--memory");
+    }
+    if !disk {
+        if let Some(d) = config.disks.first() {
+            parts.push(format!("{} disk", d.size));
+            flags.push("--disk-size");
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let flags = match flags.as_slice() {
+        [a] => (*a).to_string(),
+        [a, b] => format!("{a} or {b}"),
+        [a, b, c] => format!("{a}, {b} or {c}"),
+        _ => String::new(),
+    };
+    Some(format!(
+        "Sized by the '{profile}' profile suggested for '{template}': {}. Override with {flags}.",
+        parts.join(", ")
+    ))
 }
 
 /// Parse the CLI `--gpu` spec: `"2"` (count of nvidia.com/gpu),
@@ -605,7 +655,10 @@ pub async fn handle_create(
     use crate::kube;
 
     learn_api_endpoint().await;
-    let mut config = load_or_create_config(&name, namespace, template, from_file)?;
+    let template_name = template.clone();
+    let (mut config, profile) =
+        load_or_create_config_with_sizing(&name, namespace, template, from_file)?;
+    let (set_cpus, set_memory, set_disk) = (cpus.is_some(), memory.is_some(), disk_size.is_some());
     apply_cli_overrides(
         &mut config,
         CliOverrides {
@@ -617,6 +670,14 @@ pub async fn handle_create(
             cloud_init,
         },
     )?;
+    if let (Some(profile), Some(template)) = (profile, template_name) {
+        // stderr, so `-o json|yaml` and `--dry-run` output stay clean to pipe.
+        if let Some(note) =
+            profile_sizing_notice(&profile, &template, &config, set_cpus, set_memory, set_disk)
+        {
+            eprintln!("{note}");
+        }
+    }
     if no_internet {
         config.allow_internet = false;
     }
@@ -3378,6 +3439,45 @@ mod tests {
         );
         assert!(parse_gpu_spec("0").is_err());
         assert!(parse_gpu_spec("").is_err());
+    }
+}
+
+#[cfg(test)]
+mod sizing_notice_tests {
+    use super::{load_or_create_config_with_sizing, profile_sizing_notice};
+
+    fn cfg() -> crate::config::VMConfig {
+        let (mut c, _) =
+            load_or_create_config_with_sizing("n", "default", Some("ubuntu-24.04".into()), None)
+                .unwrap();
+        c.memory.size = "1Gi".into();
+        c
+    }
+
+    #[test]
+    fn the_notice_leaves_out_what_the_user_overrode() {
+        let c = cfg();
+        let n = profile_sizing_notice("dev", "ubuntu-24.04", &c, true, true, false).unwrap();
+        assert!(n.contains("disk"), "{n}");
+        assert!(!n.contains("memory") && !n.contains("CPU"), "{n}");
+        assert!(n.ends_with("Override with --disk-size."), "{n}");
+        let n = profile_sizing_notice("dev", "ubuntu-24.04", &c, true, false, false).unwrap();
+        assert!(n.contains("1Gi memory") && !n.contains("CPU"), "{n}");
+        assert!(n.contains("--memory or --disk-size"), "{n}");
+    }
+
+    #[test]
+    fn no_notice_when_everything_was_overridden() {
+        assert!(profile_sizing_notice("dev", "t", &cfg(), true, true, true).is_none());
+    }
+
+    #[test]
+    fn a_template_create_defaults_to_the_console_root_disk() {
+        let c = cfg();
+        assert_eq!(
+            c.disks[0].size,
+            crate::kairon::converter::DEFAULT_ROOT_DISK_SIZE
+        );
     }
 }
 
