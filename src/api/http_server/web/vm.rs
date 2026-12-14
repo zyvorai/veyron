@@ -764,7 +764,7 @@ pub(super) async fn guest_filesystem_handler(
             "available": false,
             "filesystems": [],
             "needs_agent": false,
-            "reason": "Filesystem listing is not available for Kairon machines yet. Use Run command, for example df -h.",
+            "reason": "Filesystem listing is not available for Kairon machines yet. Open the Console and run df -h.",
         }),
         &ctx.request_id,
     ))

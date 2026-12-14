@@ -81,7 +81,7 @@ describe('filesystemNote', () => {
     expect(filesystemNote(null, false)).toBe('Needs the guest agent');
   });
   it('does not blame the agent when it is connected and the backend cannot list filesystems', () => {
-    const reason = 'Filesystem listing is not available for Kairon machines yet. Use Run command, for example df -h.';
+    const reason = 'Filesystem listing is not available for Kairon machines yet. Open the Console and run df -h.';
     expect(filesystemNote({ available: false, needs_agent: false, reason }, true)).toBe(reason);
   });
   it('says to start the machine, not that it needs an agent, when the guest is stopped', () => {
