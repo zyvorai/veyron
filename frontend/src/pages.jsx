@@ -14,6 +14,7 @@ import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
 import { HOT_PCT, hotHosts, overviewProblems } from './overview.js';
 import { ProblemList } from './ProblemList.jsx';
 import { preferredTemplate, sshKeyError } from './access.js';
+import { diskChoice } from './diskChoice.js';
 import { hostRoom, sizeFit } from './capacity.js';
 import { loginChoice } from './loginChoice.js';
 import { PasswordHelp } from './PasswordHelp.jsx';
@@ -688,6 +689,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const [catalogImage, setCatalogImage] = useState('');
   const [iso, setIso] = useState('');
   const [installSize, setInstallSize] = useState('60Gi');
+  const [diskGb, setDiskGb] = useState('');
   const [sshKey, setSshKey] = useState('');
   // What the "no one can log in" box was ticked for; another image or boot source asks again.
   const [ackFor, setAckFor] = useState('');
@@ -736,6 +738,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const diskImages = (catalog || []).filter((m) => m.kind !== 'iso' && !m.deprecated);
   const isoImages = (catalog || []).filter((m) => m.kind === 'iso' && !m.deprecated);
   const preset = SIZES.find((s) => s.id === sizeId);
+  const disk = diskChoice({ boot, input: diskGb, templateGb: (pickable.find((t) => t.name === template) || {}).disk });
   const o = osInfo(template);
   const login = loginChoice({ family: o.family, boot, hasKey: Boolean(sshKey.trim()) });
   const keyError = login.method === 'key' ? sshKeyError(sshKey) : '';
@@ -761,7 +764,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
     (!isImport || (/^https?:\/\//.test(url.trim()) && /^(sha256:)?[0-9a-fA-F]{64}$/.test(sha256.trim()))) &&
     (!isUpload || !!file) &&
     (!isVm ||
-      (!!template && (boot !== 'catalog' || !!catalogImage) && (boot !== 'iso' || !!iso) && !keyError && acked && fit.level !== 'never'));
+      (!!template && (boot !== 'catalog' || !!catalogImage) && (boot !== 'iso' || !!iso) && !keyError && acked && fit.level !== 'never' && !disk.error));
   const pickFile = (f) => {
     setFile(f);
     if (!f) return;
@@ -783,7 +786,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
         sha256,
         format,
         cidr,
-        ...(isVm ? { ...(chosenType ? { instanceType } : { cpus: preset.cpus, memory: preset.memory }), boot, catalogImage, iso, sshKey: login.method === 'key' ? sshKey : '' } : {}),
+        ...(isVm ? { ...(chosenType ? { instanceType } : { cpus: preset.cpus, memory: preset.memory }), boot, catalogImage, iso, diskSize: disk.diskSize, sshKey: login.method === 'key' ? sshKey : '' } : {}),
         ...(isImage ? { mode: isUpload ? 'upload' : 'import', file, imgKind, os: imgOs, onProgress: setProgress } : {}),
       });
     } finally {
@@ -966,6 +969,24 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 </p>
               )}
               {room.length > 0 && <p className="ops-hint">Greyed sizes are larger than any host can give one machine.</p>}
+              {disk.show && (
+                <label className="create-disk">
+                  <span>Root disk (GiB)</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={diskGb}
+                    onChange={(e) => setDiskGb(e.target.value)}
+                    placeholder={disk.placeholder}
+                    aria-label="Root disk in GiB"
+                    aria-invalid={Boolean(disk.error)}
+                    spellCheck={false}
+                  />
+                  <small className="ops-hint" role={disk.error ? 'alert' : undefined}>
+                    {disk.error || `Leave empty for ${disk.fallback} GiB. A small root disk fills up quickly.`}
+                  </small>
+                </label>
+              )}
 
               <h3 className="create-step">
                 <span>3</span> Name it
