@@ -148,7 +148,7 @@ export function VmGuest({ row }) {
             );
           })
         ) : (
-          <small className="ops-hint">{filesystemNote(fs, connected)}</small>
+          <small className="ops-hint">{filesystemNote(fs, connected, vm.running)}</small>
         )}
       </div>
 

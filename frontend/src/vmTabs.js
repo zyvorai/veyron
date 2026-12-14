@@ -56,8 +56,9 @@ export function guestViewModel(status, row = {}, error = null) {
  * Text for the Guest tab's Filesystems section when there is nothing to list. A missing agent,
  * or a backend error such as "Resource not found", is an expected state, not a failure.
  */
-export function filesystemNote(fs, connected) {
+export function filesystemNote(fs, connected, running = true) {
   const reason = String(fs?.reason || '');
+  if (!running) return 'Start the machine to read its filesystems.';
   if (fs?.needs_agent || !connected) return 'Needs the guest agent';
   if (!reason || /not found|not implemented|not supported|404|501/i.test(reason)) return 'No filesystem data from the guest agent yet.';
   return reason;
