@@ -9,10 +9,23 @@ use kube::{
 
 use crate::operator_crds::*;
 
-pub async fn handle_vrvm_list(namespace: &str) -> Result<()> {
+pub async fn handle_vrvm_list(namespace: &str, output: &str) -> Result<()> {
+    use crate::output::format;
+    let fmt = format::parse(output)?;
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronVM> = Api::namespaced(client, namespace);
     let list = api.list(&ListParams::default()).await?;
+
+    if format::is_structured(fmt) {
+        let mut items = list.items;
+        for vm in &mut items {
+            vm.metadata.managed_fields = None;
+        }
+        if items.is_empty() {
+            eprintln!("No VeyronVM resources found in namespace '{}'", namespace);
+        }
+        return format::print(&items, fmt);
+    }
 
     if list.items.is_empty() {
         println!("No VeyronVM resources found in namespace '{}'", namespace);
@@ -54,10 +67,17 @@ pub async fn handle_vrvm_list(namespace: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_vrvm_get(namespace: &str, name: &str) -> Result<()> {
+pub async fn handle_vrvm_get(namespace: &str, name: &str, output: &str) -> Result<()> {
+    use crate::output::format;
+    let fmt = format::parse(output)?;
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronVM> = Api::namespaced(client, namespace);
-    let vm = api.get(name).await?;
+    let mut vm = api.get(name).await?;
+
+    if format::is_structured(fmt) {
+        vm.metadata.managed_fields = None;
+        return format::print(&vm, fmt);
+    }
 
     println!("Name:       {}", vm.metadata.name.as_deref().unwrap_or(""));
     println!(

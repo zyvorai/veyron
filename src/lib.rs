@@ -363,8 +363,12 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             )?;
         }
 
-        Commands::Templates { by_family, source } => {
-            handlers::vm::handle_templates(by_family, source.as_deref()).await?;
+        Commands::Templates {
+            by_family,
+            source,
+            output,
+        } => {
+            handlers::vm::handle_templates(by_family, source.as_deref(), output).await?;
         }
 
         Commands::Catalog { action } => match action {
@@ -394,8 +398,9 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             name,
             watch,
             interval,
+            output,
         } => {
-            handlers::vm::handle_status(name, watch, interval, &cli.namespace).await?;
+            handlers::vm::handle_status(name, watch, interval, &cli.namespace, output).await?;
         }
 
         Commands::Clone {
@@ -409,8 +414,9 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Resources {
             all_namespaces,
             sort_by,
+            output,
         } => {
-            handlers::vm::handle_resources(all_namespaces, sort_by, &cli.namespace).await?;
+            handlers::vm::handle_resources(all_namespaces, sort_by, &cli.namespace, output).await?;
         }
 
         Commands::Export {
@@ -436,8 +442,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         // ========== INNOVATIVE FEATURES ==========
-        Commands::Profiles { details } => {
-            handlers::profiles::handle_profiles(details)?;
+        Commands::Profiles { details, output } => {
+            handlers::profiles::handle_profiles(details, output)?;
         }
 
         Commands::Profile { name, output } => {
@@ -542,8 +548,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::profiles::handle_blueprint_validate(file, detailed)?;
         }
 
-        Commands::Health { target, detailed } => {
-            handlers::profiles::handle_health(target, detailed, cli.namespace.clone()).await?;
+        Commands::Health {
+            target,
+            detailed,
+            output,
+        } => {
+            handlers::profiles::handle_health(target, detailed, cli.namespace.clone(), output)
+                .await?;
         }
 
         Commands::Recommend {
@@ -1651,8 +1662,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             );
         }
 
-        Commands::Doctor => {
-            handlers::vm::handle_doctor(&cli.namespace).await?;
+        Commands::Doctor { output } => {
+            handlers::vm::handle_doctor(&cli.namespace, output).await?;
         }
 
         Commands::AuthUser { command } => {
@@ -1834,11 +1845,11 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         // ========== OPERATOR CRD MANAGEMENT ==========
-        Commands::VrvmList => {
-            handlers::crds::handle_vrvm_list(&cli.namespace).await?;
+        Commands::VrvmList { output } => {
+            handlers::crds::handle_vrvm_list(&cli.namespace, &output).await?;
         }
-        Commands::VrvmGet { name } => {
-            handlers::crds::handle_vrvm_get(&cli.namespace, &name).await?;
+        Commands::VrvmGet { name, output } => {
+            handlers::crds::handle_vrvm_get(&cli.namespace, &name, &output).await?;
         }
         Commands::VrvmCreate {
             name,

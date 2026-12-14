@@ -570,6 +570,10 @@ pub enum Commands {
         /// List templates from cluster VMTemplate CRDs (requires operator CRDs)
         #[arg(long)]
         source: Option<String>,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
     /// Template catalog export and cluster sync (VMTemplate / VMProfile CRDs)
@@ -609,6 +613,10 @@ pub enum Commands {
         /// Update interval in seconds (for watch mode)
         #[arg(long, default_value = "3")]
         interval: u64,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
     /// Clone an existing VM
@@ -637,6 +645,10 @@ pub enum Commands {
         /// Sort by (name, cpu, memory)
         #[arg(long, default_value = "name")]
         sort_by: String,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
     /// Export VM configuration
@@ -684,6 +696,10 @@ pub enum Commands {
         /// Show detailed information
         #[arg(short, long)]
         details: bool,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
     /// Show specific profile details
@@ -877,6 +893,10 @@ pub enum Commands {
         /// Show detailed checks
         #[arg(short, long)]
         detailed: bool,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
     /// Get resource recommendations for a workload
@@ -2590,7 +2610,11 @@ pub enum Commands {
 
     /// Diagnose environment and connectivity
     #[command(name = "doctor", visible_alias = "doc")]
-    Doctor,
+    Doctor {
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
 
     /// AI copilot — VM doctor, scheduling, YAML, error explain (v1)
     #[command(name = "ai", visible_alias = "copilot")]
@@ -2621,13 +2645,21 @@ pub enum Commands {
     // ========== OPERATOR CRD MANAGEMENT (veyron.io/v1alpha1) ==========
     /// List VeyronVM custom resources
     #[command(name = "vrvm-list")]
-    VrvmList,
+    VrvmList {
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
 
     /// Get a VeyronVM custom resource
     #[command(name = "vrvm-get")]
     VrvmGet {
         /// VM name
         name: String,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
     /// Create a VeyronVM custom resource with full hardware configuration
@@ -3121,6 +3153,7 @@ mod tests {
             Commands::Templates {
                 by_family: false,
                 source: None,
+                ..
             }
         ));
     }
@@ -3138,7 +3171,7 @@ mod tests {
     fn test_profiles_command() {
         let cli = parse(&["veyron", "profiles", "--details"]).unwrap();
         match *cli.command {
-            Commands::Profiles { details } => assert!(details),
+            Commands::Profiles { details, .. } => assert!(details),
             _ => panic!("Expected Profiles command"),
         }
     }
@@ -3147,7 +3180,9 @@ mod tests {
     fn test_health_command() {
         let cli = parse(&["veyron", "health", "my-vm", "--detailed"]).unwrap();
         match *cli.command {
-            Commands::Health { target, detailed } => {
+            Commands::Health {
+                target, detailed, ..
+            } => {
                 assert_eq!(target, "my-vm");
                 assert!(detailed);
             }

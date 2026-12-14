@@ -4,12 +4,27 @@
 use crate::tui::colors::cli as color;
 use anyhow::{Result, anyhow};
 
-pub fn handle_profiles(details: bool) -> Result<()> {
+pub fn handle_profiles(details: bool, output: String) -> Result<()> {
+    use crate::output::format;
     use crate::profiles::PROFILES;
 
+    let fmt = format::parse(&output)?;
     let manager = PROFILES
         .read()
         .map_err(|e| anyhow::anyhow!("Failed to lock profiles: {}", e))?;
+
+    if format::is_structured(fmt) {
+        // Always the full record: --details only trims the human view.
+        let profiles = manager.list();
+        let rows: Vec<_> = profiles
+            .iter()
+            .map(|p| format::ProfileRow {
+                profile: p,
+                builtin: manager.is_builtin(&p.name),
+            })
+            .collect();
+        return format::print(&rows, fmt);
+    }
 
     println!("{}", color::header("═══ VM Resource Profiles ═══"));
     println!();
@@ -669,18 +684,28 @@ pub fn handle_blueprint_validate(file: String, detailed: bool) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_health(target: String, detailed: bool, namespace: String) -> Result<()> {
+pub async fn handle_health(
+    target: String,
+    detailed: bool,
+    namespace: String,
+    output: String,
+) -> Result<()> {
     use crate::config::VMConfigBuilder;
     use crate::health::VMHealthReport;
     use crate::kube;
     use crate::tui::colors::cli;
     use std::fs;
 
-    println!(
-        "{}",
-        color::header(&format!("═══ Health Check: {} ═══", target))
-    );
-    println!();
+    let fmt = crate::output::format::parse(&output)?;
+    let structured = crate::output::format::is_structured(fmt);
+
+    if !structured {
+        println!(
+            "{}",
+            color::header(&format!("═══ Health Check: {} ═══", target))
+        );
+        println!();
+    }
 
     // Try to load as config file first
     let config = if std::path::Path::new(&target).exists() {
@@ -757,6 +782,14 @@ pub async fn handle_health(target: String, detailed: bool, namespace: String) ->
             .unwrap_or("20Gi"),
     ) {
         report.add_check(check);
+    }
+
+    if structured {
+        // The report is the document; the "sizing only" caveat is for people, so it goes to stderr.
+        eprintln!(
+            "(sizing only: CPU, memory and disk allocated; for the running state use `veyron status`)"
+        );
+        return crate::output::format::print(&report, fmt);
     }
 
     // Display report
