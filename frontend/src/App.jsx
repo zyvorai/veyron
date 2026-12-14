@@ -15,7 +15,7 @@ import {
 } from './powerOps.js';
 import { eligibleTargets, noTargetMessage, followMigration } from './migration.js';
 import { readThemePref, writeThemePref, nextTheme, resolveTheme, systemPrefersDark, applyTheme } from './theme.js';
-import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb } from './resources.js';
+import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb, cardMeta } from './resources.js';
 import { useResources } from './useResources.js';
 import { createBody, scheduleAction } from './snapshotSchedules.js';
 import { Table } from './Table.jsx';
@@ -1470,11 +1470,8 @@ export default function App() {
                         {controlFlag(r) && <span className="st-flag">{controlFlag(r)}</span>}
                       </div>
                       <b>{r.name}</b>
-                      <div className="m">
-                        {res.cols
-                          .slice(2, 5)
-                          .map((c) => `${r[c[0]] ?? '—'}${c[3] || ''}`)
-                          .join(' · ')}
+                      <div className="m" title={cardMeta(res.cols, r).full}>
+                        {cardMeta(res.cols, r).text}
                       </div>
                     </button>
                   ))}

@@ -869,3 +869,21 @@ export const CHAPTER_ICONS = {
   sandboxes: Container,
   models: BrainCircuit,
 };
+
+/**
+ * The one-line summary on a grid card: the next three columns after name and status.
+ * A bare number ("2", "19") says nothing on its own, so it gets its column label
+ * ("vCPU 2"); values that carry a unit or are words ("4 GiB", "Running") stand alone.
+ * `full` spells every value out with its label, for a hover title.
+ */
+export function cardMeta(cols, row) {
+  const cells = cols.slice(2, 5).map((c) => {
+    const raw = row[c[0]];
+    const v = raw == null || raw === '' || raw === '—' ? '—' : `${raw}${c[3] || ''}`;
+    return { label: c[1], v, bare: /^\d+(\.\d+)?$/.test(v) };
+  });
+  return {
+    text: cells.map((c) => (c.bare ? `${c.label} ${c.v}` : c.v)).join(' · '),
+    full: cells.map((c) => `${c.label}: ${c.v}`).join(' · '),
+  };
+}

@@ -158,7 +158,7 @@ export function VmGuest({ row }) {
       </div>
 
       <div className="ops-block">
-        <small className="ops-hint">Guest doctor, evidence and metrics are not available on Kairon; {vm.running ? 'open the Console to inspect the guest.' : 'start the machine, then open the Console to inspect it.'}</small>
+        <small className="ops-hint">Guest health checks and metrics are not available for this machine; {vm.running ? 'open the Console to inspect the guest.' : 'start the machine, then open the Console to inspect it.'}</small>
       </div>
     </div>
   );
@@ -669,7 +669,7 @@ export function VmRelay({ row }) {
 
       <div className="ops-row">
         <span>
-          Screen<small>display of a Mac (vz) VM; click the image to click in the guest</small>
+          Screen<small>display of a Mac VM; click the image to click in the guest</small>
         </span>
         <span className="ops-acts">
           <button
@@ -718,7 +718,7 @@ export function VmRelay({ row }) {
 
       <div className="ops-row">
         <span>
-          Runtime events<small>FluxVM lifecycle log for this VM</small>
+          Runtime events<small>Lifecycle log for this machine</small>
         </span>
         <button className="btn sm secondary" disabled={!!busy} onClick={() => run('events', async () => setEvents(await api.vmRuntimeEvents(ns, name)))}>
           Load
