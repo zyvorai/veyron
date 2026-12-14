@@ -12,8 +12,8 @@ use super::guest_os::{GuestOsFamily, detect_guest_os_family};
 use super::kubevirt_subresources::{vmi_guest_exec, wait_guest_exec};
 use super::windows_rdp::{is_windows_guest, parse_guest_exec_response, vmi_guest_agent_connected};
 
-const LINUX_DF_CMD: &str = "df -P";
-const WINDOWS_FS_PS1: &str = r"Get-PSDrive -PSProvider FileSystem | ForEach-Object { '{0}|{1}|{2}|{3}' -f $_.Name,$_.Used,$_.Free,$_.Root }";
+pub(crate) const LINUX_DF_CMD: &str = "df -P";
+pub(crate) const WINDOWS_FS_PS1: &str = r"Get-PSDrive -PSProvider FileSystem | ForEach-Object { '{0}|{1}|{2}|{3}' -f $_.Name,$_.Used,$_.Free,$_.Root }";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GuestFilesystemMount {
@@ -342,6 +342,34 @@ pub async fn collect_guest_filesystem(
     })
 }
 
+/// Mounts worth showing a person: real disks, not tmpfs, devtmpfs, snaps or `/run`.
+fn is_pseudo_mount(m: &GuestFilesystemMount) -> bool {
+    let dev = m.filesystem.as_deref().unwrap_or("");
+    matches!(
+        dev,
+        "tmpfs" | "devtmpfs" | "udev" | "overlay" | "none" | "shm" | "efivarfs" | "squashfs"
+    ) || ["/dev", "/proc", "/sys", "/run", "/snap"]
+        .iter()
+        .any(|p| m.mount == *p || m.mount.starts_with(&format!("{p}/")))
+}
+
+/// Rows for the console's Filesystems section (`mountpoint`, `device`, sizes and a percentage).
+pub fn console_filesystems(mounts: &[GuestFilesystemMount]) -> Vec<Value> {
+    mounts
+        .iter()
+        .filter(|m| m.size_bytes > 0 && !is_pseudo_mount(m))
+        .map(|m| {
+            json!({
+                "mountpoint": m.mount,
+                "device": m.filesystem,
+                "total_bytes": m.size_bytes,
+                "used_bytes": m.used_bytes,
+                "used_percent": m.use_percent,
+            })
+        })
+        .collect()
+}
+
 /// Format a mount row for copilot evidence lines.
 pub fn format_mount_evidence(m: &GuestFilesystemMount) -> String {
     format!(
@@ -393,5 +421,44 @@ tmpfs             1048576        0   1048576       0% /dev/shm\n";
         assert_eq!(mounts.len(), 1);
         assert_eq!(mounts[0].mount, "/");
         assert_eq!(mounts[0].used_bytes, 400);
+    }
+}
+
+#[cfg(test)]
+mod console_rows_tests {
+    use super::*;
+
+    const DF: &str = "Filesystem     1024-blocks    Used Available Capacity Mounted on\n\
+udev               2000000       0   2000000       0% /dev\n\
+tmpfs               400000     900    399100       1% /run\n\
+/dev/vda1         19000000 1900000  17100000      10% /\n\
+/dev/vda15          106858    6182    100676       6% /boot/efi\n\
+tmpfs              2000000       0   2000000       0% /dev/shm\n\
+/dev/loop0          64000   64000         0     100% /snap/core/1\n";
+
+    #[test]
+    fn keeps_real_disks_and_drops_pseudo_filesystems() {
+        let rows = console_filesystems(&parse_linux_df_output(DF));
+        let mounts: Vec<&str> = rows
+            .iter()
+            .map(|r| r["mountpoint"].as_str().unwrap())
+            .collect();
+        assert_eq!(mounts, ["/", "/boot/efi"]);
+        assert_eq!(rows[0]["device"], "/dev/vda1");
+        assert_eq!(rows[0]["used_percent"], 10.0);
+        assert_eq!(rows[0]["total_bytes"], 19000000u64 * 1024);
+    }
+
+    #[test]
+    fn a_full_root_disk_reports_its_percentage() {
+        let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda1 2466000 2450000 16000 100% /\n";
+        let rows = console_filesystems(&parse_linux_df_output(df));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["used_percent"], 100.0);
+    }
+
+    #[test]
+    fn empty_output_gives_no_rows() {
+        assert!(console_filesystems(&parse_linux_df_output("")).is_empty());
     }
 }
