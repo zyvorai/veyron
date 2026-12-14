@@ -1274,6 +1274,9 @@ impl InteractiveApp {
         self.notifications
             .info(format!("Creating VM '{}'...", name));
 
+        // The template's agent download list is built when it is looked up, so learn the
+        // cluster's NodePort first (best effort), as `veyron create` does.
+        crate::handlers::vm::learn_api_endpoint().await;
         // Look up template
         let mut config = match crate::templates::TEMPLATES.get(template_name) {
             Some(t) => t,
@@ -1285,6 +1288,11 @@ impl InteractiveApp {
         };
         config.name = name.to_string();
         config.namespace = self.state.namespace.clone();
+        // Lets the backend give the guest its default network policy (see `veyron create`).
+        config.annotations.insert(
+            crate::kairon::egress::ANN_TEMPLATE.to_string(),
+            template_name.to_string(),
+        );
 
         // Apply profile overrides (drop lock before await)
         {

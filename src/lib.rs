@@ -347,6 +347,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             format,
             machine,
         } => {
+            // Same agent download list `create` builds: ask the cluster for its NodePort.
+            handlers::vm::learn_api_endpoint().await;
             handlers::vm::handle_generate(
                 name,
                 template,

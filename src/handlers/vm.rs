@@ -562,7 +562,7 @@ pub(crate) fn parse_gpu_spec(spec: &str) -> Result<(String, u32)> {
 /// Guests download the agent from the Veyron API. Inside the API pod the node address comes from the
 /// environment; from the CLI, ask the cluster so the guest's URL list includes the NodePort it can
 /// reach. Best effort: any failure leaves the list as it was.
-async fn learn_api_endpoint() {
+pub(crate) async fn learn_api_endpoint() {
     if std::env::var("VEYRON_API_NODE_HOST").is_ok_and(|v| !v.is_empty()) {
         return;
     }
