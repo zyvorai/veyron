@@ -1168,7 +1168,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             namespace,
             exceeded,
             output,
-        } => handlers::multitenancy::handle_quotas_list(namespace, exceeded, output)?,
+        } => handlers::multitenancy::handle_quotas_list(namespace, exceeded, output).await?,
         Commands::QuotasCreate {
             name,
             namespace,

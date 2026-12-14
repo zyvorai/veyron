@@ -67,42 +67,6 @@ pub(crate) fn parse_trigger_type(trigger: &str) -> crate::automation::Trigger {
     }
 }
 
-/// Parse a schedule string ("hourly", "daily", "weekly", "interval:N") into a Schedule enum.
-pub(crate) fn parse_schedule_string(schedule: &str) -> crate::automation::schedules::Schedule {
-    use crate::automation::schedules::Schedule;
-
-    if schedule.starts_with("interval:") {
-        let seconds: u64 = schedule
-            .strip_prefix("interval:")
-            .unwrap_or("3600")
-            .parse()
-            .unwrap_or(3600);
-        Schedule::interval(seconds)
-    } else {
-        match schedule {
-            "hourly" => Schedule::hourly(0),
-            "daily" => Schedule::daily(2, 0),
-            "weekly" => Schedule::weekly(chrono::Weekday::Mon, 2, 0),
-            _ => Schedule::daily(2, 0),
-        }
-    }
-}
-
-/// Return a human-readable label for a Schedule variant.
-pub(crate) fn schedule_label(schedule: &crate::automation::schedules::Schedule) -> &'static str {
-    use crate::automation::schedules::Schedule;
-
-    match schedule {
-        Schedule::Once { .. } => "Once",
-        Schedule::Hourly { .. } => "Hourly",
-        Schedule::Daily { .. } => "Daily",
-        Schedule::Weekly { .. } => "Weekly",
-        Schedule::Monthly { .. } => "Monthly",
-        Schedule::Cron { .. } => "Cron",
-        Schedule::Interval { .. } => "Interval",
-    }
-}
-
 /// Format a rule's enabled/disabled state for display.
 #[cfg(test)]
 pub(crate) fn format_rule_state(enabled: bool) -> &'static str {
@@ -254,37 +218,62 @@ pub fn handle_automation_run(rule: String, dry_run: bool) -> Result<()> {
     )
 }
 
-pub fn handle_workflow_list(output: String) -> Result<()> {
+/// The workflows Veyron ships. They are fixed templates in the binary, not stored or user-defined.
+fn builtin_workflow(key: &str) -> Option<crate::automation::workflows::Workflow> {
     use crate::automation::workflows::WorkflowTemplates;
 
-    println!("{}", color::header("Workflows"));
-    println!();
+    match key {
+        "vm-provisioning" | "vm_provisioning" => Some(WorkflowTemplates::vm_provisioning()),
+        "disaster-recovery" | "disaster_recovery" => Some(WorkflowTemplates::disaster_recovery()),
+        "maintenance" => Some(WorkflowTemplates::maintenance()),
+        _ => None,
+    }
+}
 
-    let workflows = vec![
-        WorkflowTemplates::vm_provisioning(),
-        WorkflowTemplates::disaster_recovery(),
-        WorkflowTemplates::maintenance(),
-    ];
+const BUILTIN_WORKFLOW_KEYS: &str = "vm-provisioning, disaster-recovery, maintenance";
+
+/// Fails with the names that would have worked; a miss is never an empty "ok".
+fn require_builtin_workflow(key: &str) -> Result<crate::automation::workflows::Workflow> {
+    builtin_workflow(key).ok_or_else(|| {
+        anyhow::anyhow!(
+            "workflow '{}' not found. Built-in workflows: {}",
+            key,
+            BUILTIN_WORKFLOW_KEYS
+        )
+    })
+}
+
+pub fn handle_workflow_list(output: String) -> Result<()> {
+    let keys = BUILTIN_WORKFLOW_KEYS.split(", ");
+    let workflows: Vec<_> = keys
+        .filter_map(|k| builtin_workflow(k).map(|w| (k, w)))
+        .collect();
 
     if output == "json" {
-        let json = serde_json::to_string_pretty(&workflows)?;
-        println!("{}", json);
+        let only: Vec<_> = workflows.iter().map(|(_, w)| w).collect();
+        println!("{}", serde_json::to_string_pretty(&only)?);
     } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&workflows)?;
-        println!("{}", yaml);
+        let only: Vec<_> = workflows.iter().map(|(_, w)| w).collect();
+        println!("{}", serde_yml::to_string(&only)?);
     } else {
+        println!("{}", color::header("Built-in workflows"));
         println!(
-            "{:<30} {:<50} {}",
+            "{}",
+            color::muted("Fixed templates shipped in the binary. Veyron stores no user workflows.")
+        );
+        println!();
+        println!(
+            "{:<20} {:<50} {}",
             color::label("NAME"),
             color::label("DESCRIPTION"),
             color::label("STEPS")
         );
-        println!("{}", "-".repeat(90));
+        println!("{}", "-".repeat(80));
 
-        for workflow in workflows {
+        for (key, workflow) in workflows {
             println!(
-                "{:<30} {:<50} {}",
-                workflow.name,
+                "{:<20} {:<50} {}",
+                key,
                 workflow.description,
                 workflow.step_count()
             );
@@ -298,78 +287,31 @@ pub fn handle_workflow_create(
     description: Option<String>,
     template: Option<String>,
 ) -> Result<()> {
-    use crate::automation::workflows::{Workflow, WorkflowTemplates};
-
-    println!("{}", color::header(&format!("Creating Workflow: {}", name)));
-    println!();
-
-    let mut workflow = if let Some(tmpl) = template {
-        match tmpl.as_str() {
-            "provisioning" => WorkflowTemplates::vm_provisioning(),
-            "disaster-recovery" => WorkflowTemplates::disaster_recovery(),
-            "maintenance" => WorkflowTemplates::maintenance(),
-            _ => Workflow::new(&name),
-        }
-    } else {
-        Workflow::new(&name)
-    };
-
-    if let Some(desc) = description {
-        workflow = workflow.with_description(desc);
-    }
-
-    println!("  Name:        {}", color::value(&workflow.name));
-    println!("  Description: {}", workflow.description);
-    println!("  Steps:       {}", workflow.step_count());
-    println!();
-    println!("{}", color::success("Workflow created successfully"));
-    Ok(())
+    let _ = (description, template);
+    anyhow::bail!(
+        "cannot create workflow '{}': Veyron has no workflow store, so nothing would be saved. \
+         `workflow-list` shows the built-in templates; define recurring work as a rule with \
+         `automation-create` or use the console.",
+        name
+    )
 }
 
 pub fn handle_workflow_get(workflow: String, output: String) -> Result<()> {
-    use crate::automation::workflows::WorkflowTemplates;
-
-    let wf = match workflow.as_str() {
-        "vm-provisioning" | "vm_provisioning" => WorkflowTemplates::vm_provisioning(),
-        "disaster-recovery" | "disaster_recovery" => WorkflowTemplates::disaster_recovery(),
-        "maintenance" => WorkflowTemplates::maintenance(),
-        _ => {
-            println!("Workflow '{}' not found", workflow);
-            println!("Available workflows: vm-provisioning, disaster-recovery, maintenance");
-            return Ok(());
-        }
-    };
-
-    println!("{}", color::header(&format!("Workflow: {}", workflow)));
-    println!();
+    let wf = require_builtin_workflow(&workflow)?;
 
     if output == "json" {
-        let json = serde_json::to_string_pretty(&wf)?;
-        println!("{}", json);
+        println!("{}", serde_json::to_string_pretty(&wf)?);
     } else {
-        let yaml = serde_yml::to_string(&wf)?;
-        println!("{}", yaml);
+        println!("{}", serde_yml::to_string(&wf)?);
     }
     Ok(())
 }
 
 pub fn handle_workflow_run(workflow: String, _watch: bool) -> Result<()> {
-    use crate::automation::workflows::WorkflowTemplates;
+    let wf = require_builtin_workflow(&workflow)?;
 
     println!("{}", color::header(&format!("Workflow: {}", workflow)));
     println!();
-
-    let wf = match workflow.as_str() {
-        "vm-provisioning" | "vm_provisioning" => WorkflowTemplates::vm_provisioning(),
-        "disaster-recovery" | "disaster_recovery" => WorkflowTemplates::disaster_recovery(),
-        "maintenance" => WorkflowTemplates::maintenance(),
-        other => {
-            return Err(anyhow::anyhow!(
-                "Unknown workflow: '{}'. Available workflows: vm-provisioning, disaster-recovery, maintenance",
-                other
-            ));
-        }
-    };
     println!("Steps (to be carried out by hand):");
     for step in &wf.steps {
         println!("  {}. {}", step.step_number, step.name);
@@ -383,99 +325,20 @@ pub fn handle_workflow_executions(
     limit: usize,
     output: String,
 ) -> Result<()> {
-    use crate::automation::workflows::WorkflowExecution;
-
-    println!("{}", color::header("Workflow Executions"));
-    if let Some(ref wf_name) = workflow {
-        println!("  Workflow: {}", color::value(wf_name));
-    }
-    println!("  Limit: {}", limit);
-    println!();
-
-    // Example execution
-    let execution = WorkflowExecution::new("wf-123", "VM Provisioning");
-
-    let executions = vec![execution];
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&executions)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&executions)?;
-        println!("{}", yaml);
-    } else {
-        println!(
-            "{:<25} {:<30} {:<15} {}",
-            color::label("ID"),
-            color::label("WORKFLOW"),
-            color::label("STATUS"),
-            color::label("STARTED")
-        );
-        println!("{}", "-".repeat(85));
-
-        for exec in executions {
-            println!(
-                "{:<25} {:<30} {:<15} {}",
-                exec.execution_id,
-                exec.workflow_name,
-                exec.status.to_string(),
-                exec.started_at.format("%Y-%m-%d %H:%M:%S")
-            );
-        }
-    }
-    Ok(())
+    let _ = (workflow, limit, output);
+    anyhow::bail!(
+        "no workflow execution history exists: Veyron cannot run workflows and records no executions. \
+         For what actually ran, see the console Activity page or `kubectl get events`."
+    )
 }
 
 pub fn handle_schedule_list(enabled_only: bool, output: String) -> Result<()> {
-    use crate::automation::schedules::{Schedule, ScheduledTask};
-
-    println!("{}", color::header("Scheduled Tasks"));
-    println!();
-
-    let tasks = [
-        ScheduledTask::new("Daily Backup", Schedule::daily(2, 0), "rule-123"),
-        ScheduledTask::new("Hourly Health Check", Schedule::hourly(0), "rule-456"),
-    ];
-
-    let filtered: Vec<_> = if enabled_only {
-        tasks.iter().filter(|t| t.enabled).collect()
-    } else {
-        tasks.iter().collect()
-    };
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&filtered)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&filtered)?;
-        println!("{}", yaml);
-    } else {
-        println!(
-            "{:<30} {:<15} {:<10} {}",
-            color::label("NAME"),
-            color::label("SCHEDULE"),
-            color::label("STATUS"),
-            color::label("RUN COUNT")
-        );
-        println!("{}", "-".repeat(75));
-
-        for task in filtered {
-            let status = if task.enabled {
-                color::success("Enabled")
-            } else {
-                color::muted("Disabled")
-            };
-
-            println!(
-                "{:<30} {:<15} {:<10} {}",
-                task.name,
-                schedule_label(&task.schedule),
-                status,
-                task.run_count
-            );
-        }
-    }
-    Ok(())
+    let _ = (enabled_only, output);
+    anyhow::bail!(
+        "Veyron keeps no list of scheduled tasks. Real schedules are the Kubernetes ones: \
+         `snapshot-schedules` and `backup-schedules` in the console, or \
+         `kubectl get cronjobs,machinesnapshotschedules -A`."
+    )
 }
 
 pub fn handle_schedule_create(
@@ -484,35 +347,12 @@ pub fn handle_schedule_create(
     schedule: String,
     enable: bool,
 ) -> Result<()> {
-    use crate::automation::schedules::ScheduledTask;
-
-    println!(
-        "{}",
-        color::header(&format!("Creating Scheduled Task: {}", name))
-    );
-    println!();
-
-    let sched = parse_schedule_string(&schedule);
-
-    let mut task = ScheduledTask::new(&name, sched, &rule);
-    if !enable {
-        task = task.disable();
-    }
-
-    println!("  Name:     {}", color::value(&task.name));
-    println!("  Rule:     {}", task.rule_id);
-    println!("  Schedule: {}", schedule);
-    println!(
-        "  Status:   {}",
-        if task.enabled {
-            color::success("Enabled")
-        } else {
-            color::muted("Disabled")
-        }
-    );
-    println!();
-    println!("{}", color::success("Scheduled task created successfully"));
-    Ok(())
+    let _ = (rule, schedule, enable);
+    anyhow::bail!(
+        "cannot create scheduled task '{}': nothing in Veyron runs stored tasks on a schedule, so it would never fire. \
+         Use `backup-schedule-create`, the console snapshot/backup schedules, or a Kubernetes CronJob.",
+        name
+    )
 }
 
 #[cfg(test)]
@@ -532,6 +372,49 @@ mod tests {
     fn automation_run_does_not_claim_success() {
         let err = handle_automation_run("r".to_string(), false).unwrap_err();
         assert!(err.to_string().contains("cannot run automation rule"));
+    }
+
+    #[test]
+    fn workflow_lookup_misses_are_errors_that_list_valid_names() {
+        let e = handle_workflow_get("nonexist-zzz".to_string(), "yaml".to_string())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("'nonexist-zzz' not found"), "{e}");
+        assert!(e.contains("vm-provisioning"), "{e}");
+        assert!(handle_workflow_get("maintenance".to_string(), "json".to_string()).is_ok());
+        assert!(
+            handle_workflow_run("nope".to_string(), false)
+                .unwrap_err()
+                .to_string()
+                .contains("not found")
+        );
+    }
+
+    #[test]
+    fn every_listed_workflow_key_resolves() {
+        for k in BUILTIN_WORKFLOW_KEYS.split(", ") {
+            assert!(builtin_workflow(k).is_some(), "{k}");
+        }
+    }
+
+    #[test]
+    fn workflow_create_executions_and_schedules_fail_instead_of_pretending() {
+        let e = handle_workflow_create("w".into(), None, None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("cannot create workflow 'w'"), "{e}");
+        let e = handle_workflow_executions(None, 10, "table".into())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no workflow execution history"), "{e}");
+        let e = handle_schedule_list(false, "table".into())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no list of scheduled tasks"), "{e}");
+        let e = handle_schedule_create("n".into(), "r".into(), "daily".into(), true)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("cannot create scheduled task 'n'"), "{e}");
     }
 
     use super::*;
@@ -573,101 +456,6 @@ mod tests {
     fn test_parse_trigger_type_empty_string() {
         let trigger = parse_trigger_type("");
         assert!(matches!(trigger, crate::automation::Trigger::Manual));
-    }
-
-    // ===== parse_schedule_string tests =====
-
-    #[test]
-    fn test_parse_schedule_hourly() {
-        let sched = parse_schedule_string("hourly");
-        assert!(matches!(
-            sched,
-            crate::automation::schedules::Schedule::Hourly { minute: 0 }
-        ));
-    }
-
-    #[test]
-    fn test_parse_schedule_daily() {
-        let sched = parse_schedule_string("daily");
-        assert!(matches!(
-            sched,
-            crate::automation::schedules::Schedule::Daily { .. }
-        ));
-    }
-
-    #[test]
-    fn test_parse_schedule_weekly() {
-        let sched = parse_schedule_string("weekly");
-        assert!(matches!(
-            sched,
-            crate::automation::schedules::Schedule::Weekly { .. }
-        ));
-    }
-
-    #[test]
-    fn test_parse_schedule_interval() {
-        let sched = parse_schedule_string("interval:120");
-        assert!(matches!(
-            sched,
-            crate::automation::schedules::Schedule::Interval { seconds: 120 }
-        ));
-    }
-
-    #[test]
-    fn test_parse_schedule_interval_invalid_number() {
-        let sched = parse_schedule_string("interval:abc");
-        // Falls back to 3600
-        assert!(matches!(
-            sched,
-            crate::automation::schedules::Schedule::Interval { seconds: 3600 }
-        ));
-    }
-
-    #[test]
-    fn test_parse_schedule_unknown_defaults_to_daily() {
-        let sched = parse_schedule_string("biweekly");
-        assert!(matches!(
-            sched,
-            crate::automation::schedules::Schedule::Daily { .. }
-        ));
-    }
-
-    // ===== schedule_label tests =====
-
-    #[test]
-    fn test_schedule_label_once() {
-        let sched = crate::automation::schedules::Schedule::once(chrono::Utc::now());
-        assert_eq!(schedule_label(&sched), "Once");
-    }
-
-    #[test]
-    fn test_schedule_label_hourly() {
-        let sched = crate::automation::schedules::Schedule::hourly(30);
-        assert_eq!(schedule_label(&sched), "Hourly");
-    }
-
-    #[test]
-    fn test_schedule_label_daily() {
-        let sched = crate::automation::schedules::Schedule::daily(2, 0);
-        assert_eq!(schedule_label(&sched), "Daily");
-    }
-
-    #[test]
-    fn test_schedule_label_weekly() {
-        let sched = crate::automation::schedules::Schedule::weekly(chrono::Weekday::Mon, 9, 0);
-        assert_eq!(schedule_label(&sched), "Weekly");
-    }
-
-    #[test]
-    fn test_schedule_label_interval() {
-        let sched = crate::automation::schedules::Schedule::interval(3600);
-        assert_eq!(schedule_label(&sched), "Interval");
-    }
-
-    #[test]
-    fn test_schedule_label_monthly() {
-        let sched = crate::automation::schedules::Schedule::monthly(15, 10, 0);
-        assert_eq!(schedule_label(&sched), "Monthly");
     }
 
     // ===== format_rule_state tests =====
