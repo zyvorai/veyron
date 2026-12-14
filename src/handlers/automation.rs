@@ -217,11 +217,21 @@ pub fn handle_automation_create(
     Ok(())
 }
 
-pub fn handle_automation_get(rule: String, output: String) -> Result<()> {
-    use crate::automation::{AutomationRule, Trigger};
+/// Finds a stored rule by name or id. Unknown rules are an error, never an invented example.
+pub(crate) fn find_rule(
+    rules: &[serde_json::Value],
+    key: &str,
+) -> Result<crate::automation::AutomationRule> {
+    rules
+        .iter()
+        .filter_map(|v| serde_json::from_value::<crate::automation::AutomationRule>(v.clone()).ok())
+        .find(|r| r.name == key || r.id == key)
+        .ok_or_else(|| anyhow::anyhow!("automation rule '{}' not found", key))
+}
 
-    let automation_rule =
-        AutomationRule::new(&rule, Trigger::Manual).with_description("Example automation rule");
+pub fn handle_automation_get(rule: String, output: String) -> Result<()> {
+    let store = AutomationStore::load();
+    let automation_rule = find_rule(&store.rules, &rule)?;
 
     println!("{}", color::header(&format!("Automation Rule: {}", rule)));
     println!();
@@ -237,41 +247,11 @@ pub fn handle_automation_get(rule: String, output: String) -> Result<()> {
 }
 
 pub fn handle_automation_run(rule: String, dry_run: bool) -> Result<()> {
-    use crate::automation::{ActionResult, ExecutionResult, ExecutionStatus};
-
-    println!(
-        "{}",
-        color::header(&format!("Executing Automation Rule: {}", rule))
-    );
-    if dry_run {
-        println!("  Mode: {}", color::info("Dry Run"));
-    }
-    println!();
-
-    let mut result = ExecutionResult::new(&rule);
-    result.add_action_result(ActionResult::success("start-vm", "VM started successfully"));
-    result.add_action_result(ActionResult::success("create-snapshot", "Snapshot created"));
-    result.complete(ExecutionStatus::Completed);
-
-    println!("Execution Results:");
-    println!(
-        "  Status:      {}",
-        color::success(&result.status.to_string())
-    );
-    println!("  Duration:    {}s", result.duration_secs());
-    println!(
-        "  Successful:  {}",
-        color::success(&result.success_count().to_string())
-    );
-    println!(
-        "  Failed:      {}",
-        if result.failure_count() > 0 {
-            color::error(&result.failure_count().to_string())
-        } else {
-            color::success("0")
-        }
-    );
-    Ok(())
+    let _ = dry_run;
+    anyhow::bail!(
+        "cannot run automation rule '{}': this build has no executor for stored rules, so nothing was started or snapshotted",
+        rule
+    )
 }
 
 pub fn handle_workflow_list(output: String) -> Result<()> {
@@ -537,6 +517,23 @@ pub fn handle_schedule_create(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn find_rule_errors_for_unknown_and_finds_by_name() {
+        let r =
+            crate::automation::AutomationRule::new("nightly", crate::automation::Trigger::Manual);
+        let vals = vec![serde_json::to_value(&r).unwrap()];
+        assert_eq!(find_rule(&vals, "nightly").unwrap().name, "nightly");
+        let err = find_rule(&vals, "nonexist-zzz").unwrap_err().to_string();
+        assert!(err.contains("not found"), "{err}");
+        assert!(find_rule(&[], "x").is_err());
+    }
+
+    #[test]
+    fn automation_run_does_not_claim_success() {
+        let err = handle_automation_run("r".to_string(), false).unwrap_err();
+        assert!(err.to_string().contains("cannot run automation rule"));
+    }
+
     use super::*;
 
     // ===== parse_trigger_type tests =====

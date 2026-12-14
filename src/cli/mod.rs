@@ -1145,7 +1145,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Show network policy details
+    /// Show network policy details (not supported: fails with a kubectl pointer)
     NetworkPolicy {
         /// Policy name
         name: String,
@@ -1643,7 +1643,7 @@ pub enum Commands {
         enable: bool,
     },
 
-    /// Show automation rule details
+    /// Show a stored automation rule (local file only)
     AutomationGet {
         /// Rule ID or name
         rule: String,
@@ -1653,7 +1653,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Execute automation rule
+    /// Execute automation rule (not supported: fails, nothing is run)
     AutomationRun {
         /// Rule ID or name
         rule: String,
@@ -1880,7 +1880,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Resolve alert
+    /// Resolve alert (not supported: fails with a pointer to Alertmanager)
     AlertsResolve {
         /// Alert ID
         alert_id: String,
@@ -1977,7 +1977,7 @@ pub enum Commands {
         namespace: Option<String>,
     },
 
-    /// Show tenant details
+    /// Show tenant details (local file only; not the cluster)
     TenantsShow {
         /// Tenant ID or name
         tenant: String,
@@ -1987,7 +1987,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Delete tenant
+    /// Delete tenant (local file only; not the cluster)
     TenantsDelete {
         /// Tenant ID
         tenant: String,
@@ -2058,7 +2058,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Show role details
+    /// Show role details (built-in roles or the local file)
     RolesShow {
         /// Role name
         role: String,
@@ -2111,7 +2111,7 @@ pub enum Commands {
         preset: String,
     },
 
-    /// Show quota details
+    /// Show a Kubernetes ResourceQuota in the current namespace
     QuotasShow {
         /// Quota ID or name
         quota: String,

@@ -141,23 +141,55 @@ pub fn handle_tenants_create(
     Ok(())
 }
 
-pub fn handle_tenants_show(tenant: String, output: String) -> Result<()> {
-    println!("{}", color::header(&format!("Tenant: {}", tenant)));
-    println!();
+/// Finds a stored record by `id` or `name`; a miss is an error, not an empty "retrieved" page.
+pub(crate) fn find_record<'a>(
+    items: &'a [serde_json::Value],
+    kind: &str,
+    key: &str,
+) -> Result<&'a serde_json::Value> {
+    items
+        .iter()
+        .find(|v| {
+            ["id", "name"]
+                .iter()
+                .any(|f| v.get(f).and_then(|x| x.as_str()) == Some(key))
+        })
+        .ok_or_else(|| anyhow::anyhow!("{} '{}' not found", kind, key))
+}
 
-    println!("  Format: {}", output);
-    println!();
-    println!("{}", color::success("Tenant details retrieved"));
+fn print_record(value: &serde_json::Value, output: &str) -> Result<()> {
+    if output == "json" {
+        println!("{}", serde_json::to_string_pretty(value)?);
+    } else {
+        println!("{}", serde_yml::to_string(value)?);
+    }
     Ok(())
 }
 
+pub fn handle_tenants_show(tenant: String, output: String) -> Result<()> {
+    let store = TenancyStore::load();
+    let found = find_record(&store.tenants, "tenant", &tenant)?;
+    print_record(found, &output)
+}
+
+/// Removes the tenant called `key` (id or name) from `tenants`; false when there was none.
+pub(crate) fn remove_record(items: &mut Vec<serde_json::Value>, key: &str) -> bool {
+    let before = items.len();
+    items.retain(|v| {
+        !["id", "name"]
+            .iter()
+            .any(|f| v.get(f).and_then(|x| x.as_str()) == Some(key))
+    });
+    items.len() != before
+}
+
 pub fn handle_tenants_delete(tenant: String, yes: bool) -> Result<()> {
-    println!("{}", color::header(&format!("Deleting Tenant: {}", tenant)));
-    println!();
+    let mut store = TenancyStore::load();
+    find_record(&store.tenants, "tenant", &tenant)?;
 
     if !yes {
         let confirmed = super::confirm(&format!(
-            "Delete tenant '{}'? This will remove all associated resources.",
+            "Delete tenant '{}' from the local tenancy file?",
             tenant
         ))?;
         if !confirmed {
@@ -166,9 +198,15 @@ pub fn handle_tenants_delete(tenant: String, yes: bool) -> Result<()> {
         }
     }
 
-    println!("  Tenant ID: {}", color::value(&tenant));
-    println!();
-    println!("{}", color::success("Tenant deleted"));
+    remove_record(&mut store.tenants, &tenant);
+    store.save();
+    println!(
+        "{}",
+        color::success(&format!(
+            "Tenant '{}' removed from the local tenancy file",
+            tenant
+        ))
+    );
     Ok(())
 }
 
@@ -278,13 +316,20 @@ pub fn handle_roles_list(builtin: bool, custom: bool, output: String) -> Result<
 }
 
 pub fn handle_roles_show(role: String, output: String) -> Result<()> {
-    println!("{}", color::header(&format!("Role: {}", role)));
-    println!();
+    use crate::multitenancy::roles::RoleManager;
 
-    println!("  Format: {}", output);
-    println!();
-    println!("{}", color::success("Role details retrieved"));
-    Ok(())
+    let manager = RoleManager::new();
+    let builtin = manager
+        .list_roles()
+        .into_iter()
+        .find(|r| r.id == role || r.name == role)
+        .and_then(|r| serde_json::to_value(r).ok());
+    let store = TenancyStore::load();
+    let value = match builtin {
+        Some(v) => v,
+        None => find_record(&store.roles, "role", &role)?.clone(),
+    };
+    print_record(&value, &output)
 }
 
 pub fn handle_roles_create(
@@ -403,15 +448,50 @@ pub async fn handle_quotas_create(name: String, namespace: String, preset: Strin
     Ok(())
 }
 
-pub fn handle_quotas_show(quota: String, utilization: bool, output: String) -> Result<()> {
-    println!("{}", color::header(&format!("Quota: {}", quota)));
-    println!();
+/// Reduces a ResourceQuota to what an operator reads: its hard limits and, optionally, current use.
+pub(crate) fn quota_view(
+    q: &k8s_openapi::api::core::v1::ResourceQuota,
+    utilization: bool,
+) -> serde_json::Value {
+    let mut v = serde_json::json!({
+        "name": q.metadata.name,
+        "namespace": q.metadata.namespace,
+        "hard": q.spec.as_ref().and_then(|s| s.hard.clone()),
+    });
+    if utilization {
+        v["used"] = serde_json::to_value(q.status.as_ref().and_then(|s| s.used.clone()))
+            .unwrap_or(serde_json::Value::Null);
+    }
+    v
+}
 
-    println!("  Show utilization: {}", utilization);
-    println!("  Format: {}", output);
-    println!();
-    println!("{}", color::success("Quota details retrieved"));
-    Ok(())
+pub async fn handle_quotas_show(
+    quota: String,
+    utilization: bool,
+    output: String,
+    namespace: &str,
+) -> Result<()> {
+    use k8s_openapi::api::core::v1::ResourceQuota;
+
+    let client = crate::kube::get_client().await?;
+    let found = if namespace == "all" {
+        let api: kube::api::Api<ResourceQuota> = kube::api::Api::all(client);
+        api.list(&kube::api::ListParams::default())
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to list ResourceQuotas: {}", e))?
+            .items
+            .into_iter()
+            .find(|q| q.metadata.name.as_deref() == Some(quota.as_str()))
+    } else {
+        let api: kube::api::Api<ResourceQuota> = kube::api::Api::namespaced(client, namespace);
+        api.get_opt(&quota)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to read ResourceQuota: {}", e))?
+    };
+    let q = found.ok_or_else(|| {
+        anyhow::anyhow!("quota '{}' not found in namespace '{}'", quota, namespace)
+    })?;
+    print_record(&quota_view(&q, utilization), &output)
 }
 
 pub fn handle_groups_list(output: String) -> Result<()> {
@@ -480,6 +560,40 @@ pub fn handle_groups_add_user(group: String, user: String) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn find_record_matches_id_or_name_and_errors_on_miss() {
+        let items = vec![serde_json::json!({"id": "t-1", "name": "acme"})];
+        assert!(find_record(&items, "tenant", "acme").is_ok());
+        assert!(find_record(&items, "tenant", "t-1").is_ok());
+        let err = find_record(&items, "tenant", "nonexist-zzz")
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "tenant 'nonexist-zzz' not found");
+        assert!(find_record(&[], "role", "x").is_err());
+    }
+
+    #[test]
+    fn remove_record_reports_whether_it_removed() {
+        let mut items = vec![serde_json::json!({"id": "t-1", "name": "acme"})];
+        assert!(!remove_record(&mut items, "nope"));
+        assert!(remove_record(&mut items, "acme"));
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn roles_show_errors_for_unknown_role_and_finds_builtin() {
+        let err = handle_roles_show("nonexist-zzz".to_string(), "yaml".to_string());
+        assert!(err.unwrap_err().to_string().contains("not found"));
+        assert!(handle_roles_show("viewer".to_string(), "json".to_string()).is_ok());
+    }
+
+    #[test]
+    fn quota_view_includes_used_only_when_asked() {
+        let q = k8s_openapi::api::core::v1::ResourceQuota::default();
+        assert!(quota_view(&q, false).get("used").is_none());
+        assert!(quota_view(&q, true).get("used").is_some());
+    }
+
     use super::*;
 
     // ===== parse_binding_scope tests =====

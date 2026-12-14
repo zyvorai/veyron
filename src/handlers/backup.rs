@@ -148,25 +148,29 @@ pub async fn handle_backup_list(vm: Option<String>, output: String, namespace: &
     Ok(())
 }
 
-pub fn handle_backup_get(name: String, output: String, namespace: &str) -> Result<()> {
-    use crate::backup::BackupStatus;
+/// Picks the snapshot called `name` out of a listing. Backups are snapshots, so this is the lookup
+/// `backup-get` runs; a name that is not in the listing is an error, never an invented record.
+pub(crate) fn find_backup<'a>(
+    records: &'a [crate::api::kairon_ops::SnapshotRecord],
+    name: &str,
+) -> Result<&'a crate::api::kairon_ops::SnapshotRecord> {
+    records
+        .iter()
+        .find(|r| r.name == name)
+        .ok_or_else(|| anyhow::anyhow!("backup '{}' not found", name))
+}
 
-    log::debug!("Using namespace: {}", namespace);
-
-    // Derive VM name from backup name (e.g., "my-vm-backup-20240101" -> "my-vm")
-    let vm_name = if let Some(pos) = name.rfind("-backup") {
-        name[..pos].to_string()
-    } else {
-        name.clone()
-    };
-    let backup = BackupStatus::new(vm_name, &name);
+pub async fn handle_backup_get(name: String, output: String, namespace: &str) -> Result<()> {
+    let kube = crate::kube::KubeClient::new().await?;
+    let records = crate::api::kairon_ops::list_snapshots(&kube, namespace, None)
+        .await
+        .map_err(|e| anyhow::anyhow!("Failed to list snapshots: {}", e))?;
+    let backup = find_backup(&records, &name)?;
 
     if output == "json" {
-        let json = serde_json::to_string_pretty(&backup)?;
-        println!("{}", json);
+        println!("{}", serde_json::to_string_pretty(backup)?);
     } else {
-        let yaml = serde_yml::to_string(&backup)?;
-        println!("{}", yaml);
+        println!("{}", serde_yml::to_string(backup)?);
     }
     Ok(())
 }
@@ -1237,6 +1241,40 @@ pub async fn handle_evacuation_status(node: String, watch: bool, namespace: &str
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn snap(name: &str) -> crate::api::kairon_ops::SnapshotRecord {
+        crate::api::kairon_ops::SnapshotRecord {
+            name: name.to_string(),
+            vm_name: "vm1".to_string(),
+            namespace: "default".to_string(),
+            status: "Ready".to_string(),
+            ready: true,
+            reason: None,
+            age: "1m".to_string(),
+            kind: "disk",
+            type_label: "Disk (CSI)",
+            size: None,
+            created: None,
+            consistency: None,
+            require_quiesce: None,
+        }
+    }
+
+    #[test]
+    fn find_backup_returns_the_named_snapshot() {
+        let recs = vec![snap("a"), snap("b")];
+        assert_eq!(find_backup(&recs, "b").unwrap().name, "b");
+    }
+
+    #[test]
+    fn find_backup_errors_for_unknown_name() {
+        let recs = vec![snap("a")];
+        let err = find_backup(&recs, "nonexist-zzz").unwrap_err().to_string();
+        assert!(err.contains("not found"), "{err}");
+        assert!(find_backup(&[], "x").is_err());
+    }
+
     use crate::backup::recovery::{RecoveryPlan, RestoreOperation};
     use crate::backup::verify::{VerificationRunner, VerificationStatus, VerificationType};
     use crate::backup::{BackupConfig, BackupType, CompressionType};

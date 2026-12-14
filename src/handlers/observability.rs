@@ -377,16 +377,11 @@ pub fn handle_alerts_active(severity: Option<String>, output: String) -> Result<
 }
 
 pub fn handle_alerts_resolve(alert_id: String) -> Result<()> {
-    println!(
-        "{}",
-        color::header(&format!("Resolving Alert: {}", alert_id))
-    );
-    println!();
-
-    println!("  Alert ID: {}", color::value(&alert_id));
-    println!();
-    println!("{}", color::success("Alert resolved"));
-    Ok(())
+    anyhow::bail!(
+        "cannot resolve alert '{}': Veyron has no alert store to resolve it in. \
+         Resolve it where it fires (Alertmanager or the console).",
+        alert_id
+    )
 }
 
 pub fn handle_insights_generate(
@@ -559,6 +554,12 @@ pub async fn handle_health_check(component: Option<String>, output: String) -> R
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn alerts_resolve_does_not_claim_success() {
+        let err = handle_alerts_resolve("alert-1".to_string()).unwrap_err();
+        assert!(err.to_string().contains("cannot resolve alert 'alert-1'"));
+    }
+
     use super::*;
 
     // ===== parse_log_level tests =====
