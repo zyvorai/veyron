@@ -180,10 +180,10 @@ function VmOps({ row, onDone }) {
     }
   };
 
-  const remove = async (label, title, message, call) => {
+  const remove = async (label, title, message, call, confirmLabel = 'Turn off') => {
     setErr('');
     try {
-      const ok = await confirmDestroy({ title, message, confirmLabel: 'Turn off' }, async (d) => {
+      const ok = await confirmDestroy({ title, message, confirmLabel }, async (d) => {
         setBusy(label);
         await call(d);
       });
@@ -336,7 +336,7 @@ function VmOps({ row, onDone }) {
             className="btn sm secondary"
             disabled={!!busy || off}
             title={offWhy || 'Ask the guest OS to reboot itself; the machine stays running'}
-            onClick={() => remove('Guest reboot', `Reboot the guest OS on ${name}?`, `${name} keeps running; only its operating system restarts, so programs get a normal shutdown. Use Restart instead if the guest does not respond.`, async (d) => guestResult(await d.rebootGuest(ns, name)))}
+            onClick={() => remove('Guest reboot', `Reboot the guest OS on ${name}?`, `${name} keeps running; only its operating system restarts, so programs get a normal shutdown. Use Restart instead if the guest does not respond.`, async (d) => guestResult(await d.rebootGuest(ns, name)), 'Reboot')}
           >
             Reboot guest OS
           </button>
