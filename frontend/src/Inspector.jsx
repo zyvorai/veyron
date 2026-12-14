@@ -72,16 +72,16 @@ export const ACT = {
 
 const gib = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 
-/** The configured size, plus what the host holds for the VM. The host figure includes hypervisor overhead and page
+/** The configured size, plus what the host holds for the VM (nothing is held once it is stopped). The host figure includes hypervisor overhead and page
  *  cache and can exceed the size, so it is never shown as a percentage of it: nothing reports guest usage. */
-export function MemoryCard({ ram, metrics, loading }) {
+export function MemoryCard({ ram, metrics, loading, stopped = false }) {
   const host = Number(metrics?.host_memory_bytes) || 0;
   return (
     <div title="Memory the host holds for this machine, including hypervisor overhead and page cache. It is not what the guest is using, which is not reported.">
       <small>Memory</small>
       <b>{ram ?? '—'} GiB</b>
-      <small className="spark-note">{host ? `${gib(host)} held on host` : loading ? '…' : 'No host reading'}</small>
-      <small className="spark-note">Guest usage not reported</small>
+      <small className="spark-note">{stopped ? 'Not running' : host ? `${gib(host)} held on host` : loading ? '…' : 'No host reading'}</small>
+      {!stopped && <small className="spark-note">Guest usage not reported</small>}
     </div>
   );
 }
@@ -478,7 +478,7 @@ export function Vitals({ row, live }) {
           <small style={{ color: 'var(--ink-3)' }}>{live.loading ? 'Loading metrics…' : 'No live metrics'}</small>
         )}
       </div>
-      <MemoryCard ram={row.ram} metrics={live.metrics} loading={live.loading} />
+      <MemoryCard ram={row.ram} metrics={live.metrics} loading={live.loading} stopped={['Halted', 'Stopped'].includes(row.status)} />
     </div>
   );
 }
