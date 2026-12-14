@@ -1203,6 +1203,52 @@ pub enum Commands {
         output: String,
     },
 
+    /// List Kairon machine sets
+    MachinesetList {
+        /// Show all namespaces
+        #[arg(short = 'A', long)]
+        all_namespaces: bool,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
+
+    /// Show one Kairon machine set
+    MachinesetGet {
+        /// Machine set name
+        name: String,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
+
+    /// Scale a Kairon machine set (0 to 200 replicas)
+    #[command(
+        after_help = "Examples:\n  veyron machineset-scale web --replicas 5\n  veyron machineset-scale web --replicas 2 --yes   # scaling down deletes machines and their disks\n  veyron machineset-scale web --replicas 8 --dry-run"
+    )]
+    MachinesetScale {
+        /// Machine set name
+        name: String,
+
+        /// Desired replica count (0 to 200)
+        #[arg(long)]
+        replicas: u64,
+
+        /// Skip the confirmation when scaling down (scaling down deletes machines and their disks)
+        #[arg(short, long)]
+        yes: bool,
+
+        /// Show what would change without changing it
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
+
     /// Evacuate/drain a node
     EvacuateNode {
         /// Node name

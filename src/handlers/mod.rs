@@ -14,6 +14,7 @@ pub mod crds;
 pub mod devexp;
 pub mod gitops;
 pub mod infra;
+pub mod machine_sets;
 pub mod multitenancy;
 pub mod observability;
 pub mod profiles;
