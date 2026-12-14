@@ -15,7 +15,7 @@ import {
 } from './powerOps.js';
 import { eligibleTargets, noTargetMessage, followMigration } from './migration.js';
 import { readThemePref, writeThemePref, nextTheme, resolveTheme, systemPrefersDark, applyTheme } from './theme.js';
-import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb, cardMeta } from './resources.js';
+import { TONE_BY_PAGE, PAGE_ORDER, pageLabel, pageBlurb, cardMeta, RES_META } from './resources.js';
 import { useResources } from './useResources.js';
 import { createBody, scheduleAction } from './snapshotSchedules.js';
 import { Table } from './Table.jsx';
@@ -1495,6 +1495,19 @@ export default function App() {
               {page === 'templates' && <InstanceTypesPanel />}
               {page === 'atlas' && !atlasOff && <AtlasSnapshotsPanel onChanged={() => load()} />}
               {page === 'alerts' && <NotificationTest />}
+
+              {page === 'pvcs' && res.meta?.roots?.length > 0 && (
+                <>
+                  <div className="sect">
+                    <h2>Machine root disks</h2>
+                    <small>{res.meta.roots.length}</small>
+                  </div>
+                  <p>A root disk belongs to its machine and is not a volume claim, so it is listed here and is resized or removed with the machine.</p>
+                  <div className="table-card">
+                    <Table cols={RES_META.pvcs.rootCols} rows={res.meta.roots} />
+                  </div>
+                </>
+              )}
 
               {res.extra && !atlasOff && (
                 <>

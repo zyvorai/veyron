@@ -438,9 +438,56 @@ export function mapClass(raw, i) {
     cls: raw.is_default ? `${name} (default)` : name,
     prov: raw.provisioner || '—',
     total: raw.capacity || raw.total || '—',
-    used: pctOrNull(raw.used_percent),
+    // The classes endpoint reports no usage; fillPools() fills Total and Volumes from the claims.
+    used: pctOrNull(raw.used_percent) ?? NOT_REPORTED,
     vols: raw.volume_count ?? raw.vols ?? '—',
   };
+}
+
+export const NOT_REPORTED = 'not reported';
+
+const QTY_UNITS = { '': 1, k: 1e3, m: 1e6, g: 1e9, t: 1e12, p: 1e15, ki: 1024, mi: 1024 ** 2, gi: 1024 ** 3, ti: 1024 ** 4, pi: 1024 ** 5 };
+
+/** Bytes in a Kubernetes quantity such as "20Gi" or "500M", or null when it is not one. */
+export function quantityBytes(v) {
+  const m = String(v ?? '').trim().match(/^(\d+(?:\.\d+)?)\s*([a-z]{0,2})$/i);
+  const u = m && QTY_UNITS[m[2].toLowerCase()];
+  return u ? parseFloat(m[1]) * u : null;
+}
+
+/**
+ * Storage-pool rows with Total and Volumes worked out from the claims in each class. Total is the
+ * capacity those claims hold (what is provisioned, not what the backing store has free); Used stays
+ * "not reported" because the cluster API does not measure it.
+ */
+export function fillPools(classes, pvcs) {
+  return (classes || []).map((c) => {
+    const mine = (pvcs || []).filter((p) => p.cls === c.name);
+    const sizes = mine.map((p) => quantityBytes(p.size));
+    const known = sizes.filter((n) => n != null);
+    return {
+      ...c,
+      total: c.total !== '—' ? c.total : mine.length === 0 ? '0' : known.length ? fmtBytes(known.reduce((a, n) => a + n, 0)) : NOT_REPORTED,
+      vols: c.vols !== '—' ? c.vols : mine.length,
+    };
+  });
+}
+
+/**
+ * A Kairon machine's root disk is a `spec.image.diskSize` on the Machine, not a PVC, so the claims
+ * list never shows it. One read-only row per machine that records a size.
+ */
+export function rootDiskRows(vms) {
+  return (vms || [])
+    .filter((v) => v.managed === false && typeof v.disk === 'number' && !v.deleting)
+    .map((v) => ({
+      id: `${v.id}#root`,
+      name: `${v.name} root disk`,
+      vm: v.name,
+      ns: v.ns,
+      size: `${v.disk} GiB`,
+      status: v.status,
+    }));
 }
 
 export function mapSnapshot(raw, i) {

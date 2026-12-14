@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { withVmCounts } from './maintenance.js';
 import {
   api, getToken,
-  mapVm, mapNode, mapPod, mapPvc, mapClass,
+  mapVm, mapNode, mapPod, mapPvc, mapClass, fillPools, rootDiskRows,
   mapSnapshot, mapBackup, mapNetwork, mapTemplate,
   mapGpu, mapAlert, mapSoc, mapAtlasVol, mapAtlasSnap, mapMigration, mapMachineSet,
   mapCatalogTemplate, mapMachineImage, mapStoredImage, mapCapture,
@@ -67,11 +67,13 @@ const LOADERS = {
   },
   pods: async () => ({ rows: ((await api.listPods('all', { active: !pods.includeCompleted })) || []).map(mapPod) }),
   pvcs: async () => {
-    const [rows, extra] = await Promise.all([
+    const [raw, extra, vms] = await Promise.all([
       api.listPvcs('all'),
       extraRows('pvcs', () => api.listStorageClasses(), mapClass),
+      api.listVms('all').catch(() => []),
     ]);
-    return { rows: (rows || []).map(mapPvc), extra };
+    const rows = (raw || []).map(mapPvc);
+    return { rows, extra: { ...extra, rows: fillPools(extra.rows, rows) }, meta: { roots: rootDiskRows((vms || []).map(mapVm)) } };
   },
   snapshots: async () => ({ rows: ((await api.listSnapshots()) || []).map(mapSnapshot) }),
   backups: async () => ({ rows: ((await api.listBackups()) || []).map(mapBackup) }),

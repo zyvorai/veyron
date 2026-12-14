@@ -234,13 +234,20 @@ export const RES_META = {
     acts: ['resize', 'delete'],
     canCreate: true,
     extraTitle: 'Storage pools',
+    // Total and Volumes are counted from the volume claims in the class; Used is not measured.
     extraCols: [
       ['name', 'Name'],
       ['cls', 'Class', 'm'],
       ['prov', 'Provisioner', 'm'],
-      ['total', 'Total', 'n'],
-      ['used', 'Used', 'meter'],
+      ['total', 'Provisioned', 'n'],
+      ['used', 'Used', 'm'],
       ['vols', 'Volumes', 'n'],
+    ],
+    rootCols: [
+      ['name', 'Name'],
+      ['ns', 'Namespace', 'm'],
+      ['size', 'Size', 'n'],
+      ['status', 'Machine state', 'st'],
     ],
   },
   snapshots: {

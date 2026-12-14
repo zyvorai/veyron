@@ -170,6 +170,21 @@ export function lane(i, n, top = 36, bottom = 204) {
   return top + ((bottom - top) * i) / (n - 1);
 }
 
+/**
+ * The line under the flow diagram. It counts what the policy and the node report, not what fits in
+ * the picture: allow rules (the same number as the Allowed destinations header), refused flows
+ * (distinct address and port pairs the node has seen refused, as in the banner) and, in learning
+ * mode, flows that would have been refused. `drawn` is how many destinations the picture shows.
+ */
+export function flowCaption(policy, flows, drawn) {
+  const seen = summarizeFlows(flows);
+  const rules = policy?.rules?.length || 0;
+  const n = (c, one, many) => `${c} ${c === 1 ? one : many}`;
+  const total = rules + seen.blocked.length + seen.wouldBlock.length;
+  const parts = [n(rules, 'allow rule', 'allow rules'), n(seen.blocked.length, 'refused flow', 'refused flows'), `${seen.wouldBlock.length} learning`];
+  return `${parts.join(' · ')}${total > drawn ? ` · picture shows ${drawn} of ${total}` : ''}`;
+}
+
 /** Destinations to draw: allowed rules first, then refused flows, capped so the diagram stays legible. */
 export function diagramNodes(policy, flows, cap = 6) {
   const rules = (policy?.rules || []).slice(0, Math.max(0, cap - 2)).map((r) => ({ kind: 'allowed', label: r.note || r.cidr, sub: ruleLabel(r) }));
