@@ -11,6 +11,7 @@ import { VmGuest, VmDisks, VmRelay } from './VmExtras.jsx';
 import { VmNetworkAccess } from './NetworkAccess.jsx';
 import { QuotaEditor, LimitRangeEditor } from './QuotaEditor.jsx';
 import { VmResize } from './VmResize.jsx';
+import { OpsGroup } from './OpsGroup.jsx';
 import { VmProtection } from './Protection.jsx';
 import { VmYaml } from './VmYaml.jsx';
 import { ForwardAccess, forwardPort } from './ForwardAccess.jsx';
@@ -206,13 +207,57 @@ function VmOps({ row, onDone }) {
     <div className="ops">
       {err && <div className="ops-err">{err}</div>}
       <ErrorHelp message={err} ns={ns} name={name} />
+      <VmRelay row={row}>
+        {(r) => (
+          <>
+            {r.banner}
+            <OpsGroup id="power">
+              <div className="ops-block">{r.power}</div>
+            </OpsGroup>
+            <OpsGroup id="resize">
+              <VmResize row={row} onDone={onDone} />
       <div className="ops-block">
         <h4>
-          <Network size={13} /> Access
+          <Zap size={13} /> Change size without a restart
         </h4>
+        <small className="ops-hint">Set vCPU sockets and memory on the running machine. Use Resize above if it may restart.</small>
+        <div className="ops-fields">
+          <label>
+            Sockets
+            <input value={sockets} onChange={(e) => setSockets(e.target.value)} />
+          </label>
+          <label>
+            Memory
+            <input value={memory} onChange={(e) => setMemory(e.target.value)} placeholder="4Gi" />
+          </label>
+        </div>
+        <button
+          className="btn sm primary"
+          disabled={!!busy || lost}
+          title={lost ? cycleFirst(name) : undefined}
+          onClick={async () => {
+            const s = parseInt(sockets, 10);
+            if (!(await askConfirm({ title: `Hot-plug ${name}?`, message: `Change the running machine ${name} to ${s || '?'} sockets and ${memory} of memory?`, confirmLabel: 'Hot-plug' }))) return;
+            run('Hotplug', () =>
+              api.hotplugVm(ns, name, {
+                sockets: Number.isFinite(s) ? s : undefined,
+                memory: memory || undefined,
+              }),
+            );
+          }}
+        >
+          {busy === 'Hotplug' ? 'Applying…' : 'Apply live'}
+        </button>
+        {lost && <small className="ops-hint">{cycleFirst(name)}</small>}
+      </div>
+
+            </OpsGroup>
+            <OpsGroup id="access">
+              <div className="ops-block">
+      <div className="ops-block">
         <div className="ops-row">
           <span>
-            SSH expose
+            SSH
             <small title={gatewayProblem(expose)}>
               {expose?.unread ? 'could not be read' : sshOn ? (gatewayActive(expose) ? gatewayLabel(expose) : expose?.service_type || expose?.type || 'on') : 'off'}
             </small>
@@ -252,7 +297,7 @@ function VmOps({ row, onDone }) {
         </div>
         <div className="ops-row">
           <span>
-            RDP expose
+            Remote Desktop (RDP)
             <small title={gatewayProblem(rdp)}>
               {rdp?.unread ? 'could not be read' : rdpOn ? (gatewayActive(rdp) ? gatewayLabel(rdp) : rdp?.service_type || 'ClusterIP') : 'off'}
             </small>
@@ -296,23 +341,16 @@ function VmOps({ row, onDone }) {
             title={offWhy}
             onClick={() => run('Enable RDP guest', async () => guestResult(await api.enableRdpGuest(ns, name)))}
           >
-            Enable RDP in guest
-          </button>
-          <button
-            className="btn sm secondary"
-            disabled={!!busy || off}
-            title={offWhy}
-            onClick={() => remove('Disable RDP guest', `Disable RDP inside ${name}?`, 'Remote Desktop is turned off in the guest and RDP sessions drop.', async (d) => guestResult(await d.disableRdpGuest(ns, name)))}
-          >
-            Disable RDP in guest
+            Turn on Remote Desktop in the guest
           </button>
         </div>
       </div>
 
+              </div>
+            </OpsGroup>
+            <OpsGroup id="guest">
+              <div className="ops-block">
       <div className="ops-block">
-        <h4>
-          <Monitor size={13} /> Guest
-        </h4>
         <small className="ops-hint">
           {guest
             ? guest.connected || guest.guest_agent_connected
@@ -330,73 +368,60 @@ function VmOps({ row, onDone }) {
               run('Guest patch', () => api.guestPatch(ns, name, { snapshot_first: true }));
             }}
           >
-            Guest patch
+            Update software
           </button>
           <button
             className="btn sm secondary"
             disabled={!!busy || off}
-            title={offWhy || 'Ask the guest OS to reboot itself; the machine stays running'}
-            onClick={() => remove('Guest reboot', `Reboot the guest OS on ${name}?`, `${name} keeps running; only its operating system restarts, so programs get a normal shutdown. Use Restart instead if the guest does not respond.`, async (d) => guestResult(await d.rebootGuest(ns, name)), 'Reboot')}
-          >
-            Reboot guest OS
-          </button>
-          <button
-            className="btn sm secondary"
-            disabled={!!busy || off}
-            title={offWhy}
+            title={offWhy || 'Runs fstrim so blocks the guest no longer uses go back to storage'}
             onClick={() => run('Reclaim', () => api.disksReclaim(ns, name))}
           >
-            fstrim reclaim
+            Free unused disk space
           </button>
           <button
             className="btn sm secondary"
             disabled={!!busy}
             onClick={() => run('Ceph snap', () => api.atlasVmCephSnapshot(ns, name))}
           >
-            Atlas Ceph snap
+            Atlas Ceph snapshot
           </button>
         </div>
       </div>
 
-      <VmResize row={row} onDone={onDone} />
-
-      <div className="ops-block">
-        <h4>
-          <Zap size={13} /> Hotplug
-        </h4>
-        <div className="ops-fields">
-          <label>
-            Sockets
-            <input value={sockets} onChange={(e) => setSockets(e.target.value)} />
-          </label>
-          <label>
-            Memory
-            <input value={memory} onChange={(e) => setMemory(e.target.value)} placeholder="4Gi" />
-          </label>
-        </div>
-        <button
-          className="btn sm primary"
-          disabled={!!busy || lost}
-          title={lost ? cycleFirst(name) : undefined}
-          onClick={async () => {
-            const s = parseInt(sockets, 10);
-            if (!(await askConfirm({ title: `Hot-plug ${name}?`, message: `Change the running machine ${name} to ${s || '?'} sockets and ${memory} of memory?`, confirmLabel: 'Hot-plug' }))) return;
-            run('Hotplug', () =>
-              api.hotplugVm(ns, name, {
-                sockets: Number.isFinite(s) ? s : undefined,
-                memory: memory || undefined,
-              }),
-            );
-          }}
-        >
-          {busy === 'Hotplug' ? 'Applying…' : 'Apply hotplug'}
-        </button>
-        {lost && <small className="ops-hint">{cycleFirst(name)}</small>}
-      </div>
-
-      <VmDisks row={row} onDone={onDone} />
-      <ForksList ns={ns} name={name} />
-      <VmRelay row={row} />
+                <div className="ops-block">{r.guest}</div>
+              </div>
+            </OpsGroup>
+            <OpsGroup id="advanced">
+              <VmDisks row={row} onDone={onDone} />
+              <ForksList ns={ns} name={name} />
+              <div className="ops-block">{r.advanced}</div>
+            </OpsGroup>
+            <OpsGroup id="danger">
+              <div className="ops-block">
+                <div className="ops-acts">
+          <button
+            className="btn sm secondary"
+            disabled={!!busy || off}
+            title={offWhy || 'Ask the guest OS to reboot itself; the machine stays running'}
+            onClick={() => remove('Guest reboot', `Reboot the guest OS on ${name}?`, `${name} keeps running; only its operating system restarts, so programs get a normal shutdown. Use Restart instead if the guest does not respond.`, async (d) => guestResult(await d.rebootGuest(ns, name)), 'Reboot')}
+          >
+            Restart the guest OS
+          </button>
+          <button
+            className="btn sm secondary"
+            disabled={!!busy || off}
+            title={offWhy}
+            onClick={() => remove('Disable RDP guest', `Disable RDP inside ${name}?`, 'Remote Desktop is turned off in the guest and RDP sessions drop.', async (d) => guestResult(await d.disableRdpGuest(ns, name)))}
+          >
+            Turn off Remote Desktop in the guest
+          </button>
+                </div>
+                {r.danger}
+              </div>
+            </OpsGroup>
+          </>
+        )}
+      </VmRelay>
     </div>
   );
 }

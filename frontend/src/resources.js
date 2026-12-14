@@ -20,15 +20,16 @@ export const RES_META = {
       ['cpu', 'vCPU', 'n'],
       ['ram', 'Memory', 'n', ' GiB'],
       ['disk', 'Disk', 'n', ' GiB'],
-      ['host', 'Host', 'm'],
+      ['host', 'Node', 'm'],
       ['ip', 'Address', 'm'],
       ['age', 'Age', 'n'],
     ],
     insp: [
       ['Guest OS', 'os'],
-      ['Host', 'host'],
+      ['Node', 'host'],
       ['Address', 'ip'],
-      ['Disk', 'diskSrc'],
+      ['Disk size', 'diskSize'],
+      ['Disk source', 'diskSrc'],
       ['Age', 'age'],
       ['Namespace', 'ns'],
     ],
@@ -38,7 +39,7 @@ export const RES_META = {
   },
   hosts: {
     l: 'Nodes',
-    empty: 'No hosts reported.',
+    empty: 'No nodes reported.',
     I: Server,
     kind: 'Host',
     cols: [
@@ -715,7 +716,7 @@ export const NAV = [
       ['mission', 'Mission Control', 'The whole fleet at a glance, live.'],
       ['console', 'Consoles', 'Open a live screen on any running guest.'],
       ['monitoring', 'Monitoring', 'Capacity headroom and platform versions.'],
-      ['topology', 'Topology', 'How hosts, machines and networks connect.'],
+      ['topology', 'Topology', 'How nodes, machines and networks connect.'],
     ],
   },
   {
@@ -732,7 +733,7 @@ export const NAV = [
       ['workloads', null, 'Deployments, StatefulSets and DaemonSets.'],
       ['machinesets', null, 'Fleets of identical machines, scaled up and down.'],
       ['migrations', null, 'Live migrations in flight.'],
-      ['maintenance', 'Maintenance', 'Evacuate a host, then rebalance.'],
+      ['maintenance', 'Maintenance', 'Evacuate a node, then rebalance.'],
     ],
   },
   {

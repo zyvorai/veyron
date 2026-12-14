@@ -11,7 +11,7 @@ const button = (html, label) => html.slice(html.lastIndexOf('<button', html.inde
 
 describe('guest commands need a running machine', () => {
   it('disables them with the reason otherwise', () => {
-    for (const label of ['Enable RDP in guest', 'Disable RDP in guest', 'Guest patch', 'fstrim reclaim']) {
+    for (const label of ['Turn on Remote Desktop in the guest', 'Turn off Remote Desktop in the guest', 'Update software', 'Free unused disk space']) {
       expect(button(ops('Halted'), label)).toContain('disabled=""');
       expect(button(ops('Running'), label)).not.toContain('disabled=""');
     }

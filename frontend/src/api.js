@@ -340,6 +340,7 @@ function fmtBytes(n) {
 }
 
 export function mapVm(raw, i) {
+  const disk = parseDiskGb(raw.disk_gb ?? raw.disk ?? raw.storage);
   const name = raw.name || raw.metadata?.name || `vm-${i}`;
   const ns = raw.namespace || raw.metadata?.namespace || 'default';
   const deleting = Boolean(raw.deletion_timestamp || raw.deletionTimestamp || raw.metadata?.deletionTimestamp);
@@ -354,7 +355,8 @@ export function mapVm(raw, i) {
     // No machine has zero CPUs or memory: 0 means the size is not known yet.
     cpu: parseCount(raw.cpu ?? raw.cpus ?? raw.vcpus ?? raw.spec?.cpu) || '—',
     ram: parseMemGi(raw.memory || raw.ram || raw.memory_gi) || '—',
-    disk: parseDiskGb(raw.disk_gb ?? raw.disk ?? raw.storage),
+    disk,
+    diskSize: typeof disk === 'number' ? `${disk} GiB` : '—',
     diskSrc: present(raw.disk),
     host: present(raw.node || raw.host || raw.node_name),
     // Behind user-mode NAT the backend sends no ip and an `access` note (node and forwarded ports) instead.

@@ -671,3 +671,25 @@
 .create-ack input { margin-top: 2px; }
 .vy .size-opt:disabled { opacity: 0.45; cursor: not-allowed; }
 .size-opt small.size-fit { color: var(--warning-text); }
+
+/* Machine Ops tab: collapsible groups, the danger zone last and visually apart */
+.ops-group { border: 1px solid var(--hairline-1); border-radius: var(--radius-lg, 14px); background: var(--bg-elevated); }
+.ops-group > summary { display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px; cursor: pointer; list-style: none; }
+.ops-group > summary::-webkit-details-marker { display: none; }
+.ops-group > summary:focus-visible { outline: 2px solid var(--apple-blue); outline-offset: -2px; border-radius: 12px; }
+.ops-group-chev { margin-top: 3px; color: var(--text-tertiary); transition: transform 0.15s var(--ease-apple); flex: none; }
+.ops-group[open] > summary .ops-group-chev { transform: rotate(90deg); }
+.ops-group-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ops-group-t b { font-size: 14px; font-weight: 600; }
+.ops-group-t small { font-size: 12px; color: var(--text-tertiary); }
+.ops-group-body { padding: 2px 14px 14px; display: flex; flex-direction: column; gap: 16px; }
+.ops-group.danger { border-color: var(--warning-border); }
+.ops-group.danger > summary .ops-group-t b { color: var(--red); }
+.ops-group.danger[open] { background: var(--warning-bg); }
+.ops-adv { margin: 4px 0; }
+.ops-adv > summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); padding: 4px 0; }
+
+/* Wide tables (seven columns or more) tighten up so they fit beside the inspector */
+.vt.dense thead th, .vt.dense td { padding-left: 10px; padding-right: 10px; }
+.vt.dense td { max-width: 200px; }
+.vt.dense .meter { width: 56px; margin-right: 4px; }

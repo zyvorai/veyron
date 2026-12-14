@@ -327,7 +327,11 @@ export function VmDisks({ row, onDone }) {
 }
 
 /** Kairon/FluxVM relay tools on the VM Ops tab: files, diagnostics, quiesced snapshot, egress, network. */
-export function VmRelay({ row }) {
+/**
+ * Without `children` this renders every tool in one block. With a render function it hands back the
+ * pieces (banner, power, guest, advanced, danger) so the Ops tab can place them in its own groups.
+ */
+export function VmRelay({ row, children }) {
   const ns = row.ns || 'default';
   const name = row.name;
   const running = row.status === 'Running';
@@ -386,17 +390,58 @@ export function VmRelay({ row }) {
 
   const diagToken = diag?.token || diag?.id;
 
-  return (
-    <div className="ops-block">
-      <h4>
-        <Network size={13} /> Runtime tools
-      </h4>
+  const banner = (
+    <>
       {err && <div className="ops-err">{err}</div>}
       <ErrorHelp message={err} ns={row.ns} name={row.name} />
       {msg && <small className="ops-hint">{msg}</small>}
-      {!running && <small className="ops-hint">Start the VM to use these tools.</small>}
+      {!running && <small className="ops-hint">Start the machine to use these tools.</small>}
       {lost && <small className="ops-hint">{cycleFirst(name)} Guest files, snapshots and the display are off.</small>}
+    </>
+  );
+  const parts = {
+    banner,
+    power: <>
+      <div className="ops-row">
+        <span>
+          Automatic power-off<small>do something when idle, or when the machine reaches a maximum age</small>
+        </span>
+        <span className="ops-acts">
+          <select className="input" value={life.action} onChange={(e) => setLife({ ...life, action: e.target.value })}>
+            {['Pause', 'Hibernate', 'Halt', 'Stop', 'Delete'].map((a) => (
+              <option key={a}>{a}</option>
+            ))}
+          </select>
+          <input className="input" type="number" min="1" placeholder="idle min" value={life.idleMin} onChange={(e) => setLife({ ...life, idleMin: e.target.value })} />
+          <input className="input" type="number" min="1" placeholder="max hours" value={life.maxHours} onChange={(e) => setLife({ ...life, maxHours: e.target.value })} />
+          <button
+            className="btn sm secondary"
+            disabled={!!busy || (!life.idleMin && !life.maxHours)}
+            onClick={async () => {
+              const warning = lifecycleWarning(life, name);
+              if (warning && !(await askConfirm({ ...warning, danger: true }))) return;
+              run('life', async () => {
+                const body = { wakeOnConnect: true };
+                if (life.idleMin) {
+                  body.idleTimeoutSeconds = Math.max(60, Number(life.idleMin) * 60);
+                  body.idleAction = life.action;
+                }
+                if (life.maxHours) body.maxLifetimeSeconds = Math.max(60, Number(life.maxHours) * 3600);
+                await api.putLifecycle(ns, name, body);
+                setMsg('Lifecycle saved.');
+              });
+            }}
+          >
+            Save
+          </button>
+          <button className="btn sm secondary" disabled={!!busy} onClick={() => run('life-clear', async () => { await api.putLifecycle(ns, name, {}); setMsg('Lifecycle cleared.'); })}>
+            Clear
+          </button>
+        </span>
+      </div>
 
+    </>,
+    guest: <>
       <div className="ops-row">
         <span>Guest file</span>
         <span className="ops-acts">
@@ -443,7 +488,7 @@ export function VmRelay({ row }) {
 
       <div className="ops-row">
         <span>
-          Quiesced snapshot<small>disk snapshot, asks Kairon to freeze guest filesystems</small>
+          Consistent snapshot<small>a disk snapshot taken after Kairon pauses writes inside the guest</small>
         </span>
         <button
           className="btn sm secondary"
@@ -456,214 +501,6 @@ export function VmRelay({ row }) {
           }
         >
           <Snowflake size={12} /> {busy === 'quiesce' ? 'Working…' : 'Request snapshot'}
-        </button>
-      </div>
-
-      <div className="ops-row">
-        <span>
-          Diagnostics bundle<small>{diag ? String(diag.state || diag.status || 'started') : 'logs, state, optional dump'}</small>
-        </span>
-        <span className="ops-acts">
-          <button
-            className="btn sm secondary"
-            disabled={!running || !!busy}
-            onClick={() => run('diag', async () => setDiag(await api.startDiagnostics(ns, name)))}
-          >
-            Collect
-          </button>
-          {diagToken && (
-            <button
-              className="btn sm secondary"
-              onClick={() =>
-                run('diag-dl', () =>
-                  api.downloadFile(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/diagnostics/${encodeURIComponent(diagToken)}/bundle`, `${name}-diagnostics.tar.gz`),
-                )
-              }
-            >
-              <Download size={12} /> Bundle
-            </button>
-          )}
-        </span>
-      </div>
-
-      <div className="ops-row">
-        <span>
-          Egress check<small>would this guest reach a host?</small>
-        </span>
-        <span className="ops-acts">
-          <input className="input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="api.example.com" />
-          <button
-            className="btn sm secondary"
-            disabled={!running || !!busy || !host.trim()}
-            onClick={() => run('egress', async () => setEgress(await api.egressCheck(ns, name, host.trim())))}
-          >
-            Check
-          </button>
-        </span>
-      </div>
-      {egress && <pre className="mono dim">{JSON.stringify(egress, null, 2)}</pre>}
-
-      <div className="ops-row">
-        <span>Network</span>
-        <span className="ops-acts">
-          {[
-            ['stats', 'Stats'],
-            ['flows', 'Flows'],
-            ['drops', 'Drops'],
-          ].map(([k, label]) => (
-            <button key={k} className="btn sm secondary" disabled={!running || !!busy} onClick={() => run(k, async () => setNet({ k, v: await api.vmNetwork(ns, name, k) }))}>
-              {label}
-            </button>
-          ))}
-        </span>
-      </div>
-      {net && <pre className="mono dim">{JSON.stringify(net.v, null, 2).slice(0, 4000)}</pre>}
-
-      <div className="ops-row">
-        <span>
-          Fork plan<small>what a live fork would cost or be refused for</small>
-        </span>
-        <span className="ops-acts">
-          <input
-            className="input"
-            type="number"
-            min="1"
-            max="32"
-            value={forkCount}
-            onChange={(e) => setForkCount(Math.max(1, Math.min(32, Number(e.target.value) || 1)))}
-          />
-          <button
-            className="btn sm secondary"
-            disabled={!running || !!busy}
-            onClick={() => run('plan', async () => setPlan(await api.forkPlan(ns, name, { count: forkCount })))}
-          >
-            Plan
-          </button>
-        </span>
-      </div>
-      {plan && (
-        <div className="dim">
-          {plan.ok ? 'A fork of this size would be accepted.' : 'A fork would be refused:'}
-          {(plan.refusals || []).map((r, i) => (
-            <div key={i}>• {typeof r === 'string' ? r : r.message || JSON.stringify(r)}</div>
-          ))}
-          {plan.predicted && <pre className="mono dim">{JSON.stringify(plan.predicted, null, 2).slice(0, 2000)}</pre>}
-        </div>
-      )}
-
-      <div className="ops-row">
-        <span>
-          Lifecycle<small>suspend when idle, expire after a maximum age</small>
-        </span>
-        <span className="ops-acts">
-          <select className="input" value={life.action} onChange={(e) => setLife({ ...life, action: e.target.value })}>
-            {['Pause', 'Hibernate', 'Halt', 'Stop', 'Delete'].map((a) => (
-              <option key={a}>{a}</option>
-            ))}
-          </select>
-          <input className="input" type="number" min="1" placeholder="idle min" value={life.idleMin} onChange={(e) => setLife({ ...life, idleMin: e.target.value })} />
-          <input className="input" type="number" min="1" placeholder="max hours" value={life.maxHours} onChange={(e) => setLife({ ...life, maxHours: e.target.value })} />
-          <button
-            className="btn sm secondary"
-            disabled={!!busy || (!life.idleMin && !life.maxHours)}
-            onClick={async () => {
-              const warning = lifecycleWarning(life, name);
-              if (warning && !(await askConfirm({ ...warning, danger: true }))) return;
-              run('life', async () => {
-                const body = { wakeOnConnect: true };
-                if (life.idleMin) {
-                  body.idleTimeoutSeconds = Math.max(60, Number(life.idleMin) * 60);
-                  body.idleAction = life.action;
-                }
-                if (life.maxHours) body.maxLifetimeSeconds = Math.max(60, Number(life.maxHours) * 3600);
-                await api.putLifecycle(ns, name, body);
-                setMsg('Lifecycle saved.');
-              });
-            }}
-          >
-            Save
-          </button>
-          <button className="btn sm secondary" disabled={!!busy} onClick={() => run('life-clear', async () => { await api.putLifecycle(ns, name, {}); setMsg('Lifecycle cleared.'); })}>
-            Clear
-          </button>
-        </span>
-      </div>
-
-      <div className="ops-row">
-        <span>
-          Placement<small>node selector, affinity and spread rules (JSON)</small>
-        </span>
-        <span className="ops-acts">
-          <button
-            className="btn sm secondary"
-            disabled={!!busy}
-            onClick={() => run('pl-get', async () => setPlacement(JSON.stringify((await api.getPlacement(ns, name))?.placement || {}, null, 2)))}
-          >
-            Load
-          </button>
-          <button
-            className="btn sm secondary"
-            disabled={!!busy || !placement.trim()}
-            onClick={() =>
-              run('pl-put', async () => {
-                const r = await api.putPlacement(ns, name, JSON.parse(placement));
-                setPlacement(JSON.stringify(r?.placement || {}, null, 2));
-                setMsg('Placement saved. It applies the next time the VM is scheduled or migrated.');
-              })
-            }
-          >
-            Save
-          </button>
-        </span>
-      </div>
-      {placement && <textarea className="input mono" rows={6} value={placement} onChange={(e) => setPlacement(e.target.value)} />}
-
-      <div className="ops-row">
-        <span>
-          Network policy<small>{netPolicy ? 'allowed hosts and CIDRs (default deny)' : 'allow-list of egress hosts, one per line'}</small>
-        </span>
-        <span className="ops-acts">
-          <button className="btn sm secondary" disabled={!!busy} onClick={() => run('np-get', async () => {
-            try {
-              const r = await api.getNetworkPolicy(ns, name);
-              setNetPolicy(r?.policy || {});
-              setFqdns((r?.policy?.allowFqdns || []).join('\n'));
-            } catch {
-              setNetPolicy(null);
-              setMsg('No network policy on this VM.');
-            }
-          })}>
-            Load
-          </button>
-          <button className="btn sm secondary" title={adminOnly} disabled={!admin || !!busy || !netPolicy} onClick={() => confirmDestroy(
-            { title: 'Remove network policy?', message: `Remove the network policy of ${name}? Its egress is no longer limited to the allow-list.`, confirmLabel: 'Remove' },
-            (d) => run('np-del', async () => { await d.deleteNetworkPolicy(ns, name); setNetPolicy(null); setFqdns(''); setMsg('Network policy removed.'); }),
-          )}>
-            Remove
-          </button>
-        </span>
-      </div>
-      <textarea
-        className="input mono"
-        rows={3}
-        placeholder="api.example.com&#10;registry.npmjs.org"
-        value={fqdns}
-        onChange={(e) => setFqdns(e.target.value)}
-      />
-      <div className="ops-acts">
-        <button
-          className="btn sm secondary"
-          title={adminOnly} disabled={!admin || !!busy || !fqdns.trim()}
-          onClick={() =>
-            run('np-put', async () => {
-              const allowFqdns = fqdns.split('\n').map((l) => l.trim()).filter(Boolean);
-              const r = await api.putNetworkPolicy(ns, name, { defaultAllow: false, allowFqdns });
-              setNetPolicy(r?.policy || {});
-              setMsg(`Network policy applied (${allowFqdns.length} host${allowFqdns.length === 1 ? '' : 's'}).`);
-            })
-          }
-        >
-          Apply allow-list
         </button>
       </div>
 
@@ -716,9 +553,178 @@ export function VmRelay({ row }) {
         </div>
       )}
 
+    </>,
+    advanced: <>
       <div className="ops-row">
         <span>
-          Runtime events<small>Lifecycle log for this machine</small>
+          Diagnostics bundle<small>{diag ? String(diag.state || diag.status || 'started') : 'logs, state, optional dump'}</small>
+        </span>
+        <span className="ops-acts">
+          <button
+            className="btn sm secondary"
+            disabled={!running || !!busy}
+            onClick={() => run('diag', async () => setDiag(await api.startDiagnostics(ns, name)))}
+          >
+            Collect
+          </button>
+          {diagToken && (
+            <button
+              className="btn sm secondary"
+              onClick={() =>
+                run('diag-dl', () =>
+                  api.downloadFile(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/diagnostics/${encodeURIComponent(diagToken)}/bundle`, `${name}-diagnostics.tar.gz`),
+                )
+              }
+            >
+              <Download size={12} /> Bundle
+            </button>
+          )}
+        </span>
+      </div>
+
+      <div className="ops-row">
+        <span>
+          Test outbound access<small>would this machine be able to reach an address?</small>
+        </span>
+        <span className="ops-acts">
+          <input className="input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="api.example.com" />
+          <button
+            className="btn sm secondary"
+            disabled={!running || !!busy || !host.trim()}
+            onClick={() => run('egress', async () => setEgress(await api.egressCheck(ns, name, host.trim())))}
+          >
+            Check
+          </button>
+        </span>
+      </div>
+      {egress && <pre className="mono dim">{JSON.stringify(egress, null, 2)}</pre>}
+
+      <div className="ops-row">
+        <span>Network activity<small>live traffic counters, connections and dropped packets</small></span>
+        <span className="ops-acts">
+          {[
+            ['stats', 'Stats'],
+            ['flows', 'Flows'],
+            ['drops', 'Drops'],
+          ].map(([k, label]) => (
+            <button key={k} className="btn sm secondary" disabled={!running || !!busy} onClick={() => run(k, async () => setNet({ k, v: await api.vmNetwork(ns, name, k) }))}>
+              {label}
+            </button>
+          ))}
+        </span>
+      </div>
+      {net && <pre className="mono dim">{JSON.stringify(net.v, null, 2).slice(0, 4000)}</pre>}
+
+      <div className="ops-row">
+        <span>
+          Preview a live copy<small>check whether a running copy (a fork) would be accepted, and what it would use. Number of copies:</small>
+        </span>
+        <span className="ops-acts">
+          <input
+            className="input"
+            type="number"
+            min="1"
+            max="32"
+            value={forkCount}
+            onChange={(e) => setForkCount(Math.max(1, Math.min(32, Number(e.target.value) || 1)))}
+          />
+          <button
+            className="btn sm secondary"
+            disabled={!running || !!busy}
+            onClick={() => run('plan', async () => setPlan(await api.forkPlan(ns, name, { count: forkCount })))}
+          >
+            Preview
+          </button>
+        </span>
+      </div>
+      {plan && (
+        <div className="dim">
+          {plan.ok ? 'A fork of this size would be accepted.' : 'A fork would be refused:'}
+          {(plan.refusals || []).map((r, i) => (
+            <div key={i}>• {typeof r === 'string' ? r : r.message || JSON.stringify(r)}</div>
+          ))}
+          {plan.predicted && <pre className="mono dim">{JSON.stringify(plan.predicted, null, 2).slice(0, 2000)}</pre>}
+        </div>
+      )}
+
+      <details className="ops-adv">
+        <summary>Placement rules (JSON)</summary>
+      <div className="ops-row">
+        <span>
+          Where it may run<small>limit which nodes can run this machine; rules are written as JSON</small>
+        </span>
+        <span className="ops-acts">
+          <button
+            className="btn sm secondary"
+            disabled={!!busy}
+            onClick={() => run('pl-get', async () => setPlacement(JSON.stringify((await api.getPlacement(ns, name))?.placement || {}, null, 2)))}
+          >
+            Load
+          </button>
+          <button
+            className="btn sm secondary"
+            disabled={!!busy || !placement.trim()}
+            onClick={() =>
+              run('pl-put', async () => {
+                const r = await api.putPlacement(ns, name, JSON.parse(placement));
+                setPlacement(JSON.stringify(r?.placement || {}, null, 2));
+                setMsg('Placement saved. It applies the next time the VM is scheduled or migrated.');
+              })
+            }
+          >
+            Save
+          </button>
+        </span>
+      </div>
+      {placement && <textarea className="input mono" rows={6} value={placement} onChange={(e) => setPlacement(e.target.value)} />}
+
+      </details>
+      <div className="ops-row">
+        <span>
+          Outbound allow-list<small>{netPolicy ? 'only these addresses can be reached (everything else is blocked)' : 'only the addresses you list, one per line, can be reached'}</small>
+        </span>
+        <span className="ops-acts">
+          <button className="btn sm secondary" disabled={!!busy} onClick={() => run('np-get', async () => {
+            try {
+              const r = await api.getNetworkPolicy(ns, name);
+              setNetPolicy(r?.policy || {});
+              setFqdns((r?.policy?.allowFqdns || []).join('\n'));
+            } catch {
+              setNetPolicy(null);
+              setMsg('No network policy on this VM.');
+            }
+          })}>
+            Load
+          </button>
+        </span>
+      </div>
+      <textarea
+        className="input mono"
+        rows={3}
+        placeholder="api.example.com&#10;registry.npmjs.org"
+        value={fqdns}
+        onChange={(e) => setFqdns(e.target.value)}
+      />
+      <div className="ops-acts">
+        <button
+          className="btn sm secondary"
+          title={adminOnly} disabled={!admin || !!busy || !fqdns.trim()}
+          onClick={() =>
+            run('np-put', async () => {
+              const allowFqdns = fqdns.split('\n').map((l) => l.trim()).filter(Boolean);
+              const r = await api.putNetworkPolicy(ns, name, { defaultAllow: false, allowFqdns });
+              setNetPolicy(r?.policy || {});
+              setMsg(`Allow-list applied (${allowFqdns.length} address${allowFqdns.length === 1 ? '' : 'es'}).`);
+            })
+          }
+        >
+          Apply allow-list
+        </button>
+      </div>
+
+      <div className="ops-row">
+        <span>
+          Event log<small>what happened to this machine, newest last</small>
         </span>
         <button className="btn sm secondary" disabled={!!busy} onClick={() => run('events', async () => setEvents(await api.vmRuntimeEvents(ns, name)))}>
           Load
@@ -729,6 +735,32 @@ export function VmRelay({ row }) {
           {(events.items || []).slice(-30).map((e) => `${e.ts || ''}  ${e.event || e.name || ''}`).join('\n') || 'No events.'}
         </pre>
       )}
+    </>,
+    danger: <>
+      <div className="ops-row">
+        <span>
+          Remove outbound allow-list<small>the machine can reach any address again. Load the allow-list under Advanced first.</small>
+        </span>
+        <button className="btn sm secondary danger-btn" title={adminOnly || (!netPolicy ? 'Load the allow-list under Advanced first' : undefined)} disabled={!admin || !!busy || !netPolicy} onClick={() => confirmDestroy(
+          { title: 'Remove network policy?', message: `Remove the network policy of ${name}? Its egress is no longer limited to the allow-list.`, confirmLabel: 'Remove' },
+          (d) => run('np-del', async () => { await d.deleteNetworkPolicy(ns, name); setNetPolicy(null); setFqdns(''); setMsg('Network policy removed.'); }),
+        )}>
+          Remove
+        </button>
+      </div>
+    </>,
+  };
+  if (children) return children(parts);
+  return (
+    <div className="ops-block">
+      <h4>
+        <Network size={13} /> Runtime tools
+      </h4>
+      {parts.banner}
+      {parts.power}
+      {parts.guest}
+      {parts.advanced}
+      {parts.danger}
     </div>
   );
 }
