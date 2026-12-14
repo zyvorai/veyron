@@ -2810,10 +2810,21 @@ pub async fn handle_pods_list(output: String, namespace: &str) -> Result<()> {
     Ok(())
 }
 
+/// Validate a clusters-list `-o` value.
+fn parse_clusters_output(output: &str) -> Result<&str> {
+    match output {
+        "table" | "json" | "yaml" => Ok(output),
+        other => anyhow::bail!("unknown output format '{other}' (use table, json or yaml)"),
+    }
+}
+
 pub async fn handle_clusters_list(output: String) -> Result<()> {
     use crate::output::table::CliTable;
 
-    let manager = crate::multi_cluster::MultiClusterManager::new();
+    let output = parse_clusters_output(&output)?;
+    let manager = crate::multi_cluster::MultiClusterManager::load_from(
+        &crate::multi_cluster::MultiClusterManager::state_path()?,
+    )?;
 
     if output == "json" || output == "yaml" {
         let text = if output == "json" {
@@ -2831,9 +2842,7 @@ pub async fn handle_clusters_list(output: String) -> Result<()> {
     if manager.clusters.is_empty() {
         println!(
             "  {}",
-            color::muted(
-                "No clusters configured. Run 'veyron clusters-discover' to scan kubeconfig."
-            )
+            color::muted("No clusters saved. Run 'veyron clusters-discover' to scan kubeconfig.")
         );
         return Ok(());
     }
@@ -2851,7 +2860,12 @@ pub async fn handle_clusters_list(output: String) -> Result<()> {
             cluster.name.clone(),
             cluster.context.clone(),
             format!("{:?}", cluster.environment),
-            cluster.region.clone(),
+            if cluster.region == "unknown" {
+                "-".to_string()
+            } else {
+                cluster.region.clone()
+            },
+            // Discovery only reads kubeconfig; nothing here probes the cluster.
             format!("{:?}", cluster.health),
             if cluster.is_primary { "✓" } else { "" }.to_string(),
         ]);
@@ -2860,34 +2874,65 @@ pub async fn handle_clusters_list(output: String) -> Result<()> {
     Ok(())
 }
 
+/// Error unless a kubeconfig file exists; returns its path.
+fn require_kubeconfig() -> Result<String> {
+    let path = crate::multi_cluster::MultiClusterManager::kubeconfig_path();
+    if path.is_empty() || !std::path::Path::new(&path).exists() {
+        anyhow::bail!(
+            "kubeconfig not found ({}). Set KUBECONFIG or create ~/.kube/config",
+            if path.is_empty() { "no path" } else { &path }
+        );
+    }
+    Ok(path)
+}
+
 pub async fn handle_clusters_discover() -> Result<()> {
+    use crate::multi_cluster::MultiClusterManager;
+
     println!("{}", color::header("Cluster Discovery"));
     println!();
 
-    let mut manager = crate::multi_cluster::MultiClusterManager::new();
-    match manager.discover_from_kubeconfig().await {
-        Ok(count) => {
-            println!(
-                "{}",
-                color::success(&format!("Discovered {} cluster(s):", count))
-            );
-            for cluster in &manager.clusters {
-                println!(
-                    "  {} ({}) - {:?}",
-                    color::vm_name(&cluster.name),
-                    color::muted(&cluster.context),
-                    cluster.environment,
-                );
-            }
-        }
-        Err(e) => {
-            println!(
-                "{}",
-                color::error(&format!("Failed to discover clusters: {}", e))
-            );
-        }
+    require_kubeconfig()?;
+    let state = MultiClusterManager::state_path()?;
+    let mut manager = MultiClusterManager::load_from(&state)?;
+    let before = manager.clusters.len();
+    let added = manager
+        .discover_from_kubeconfig()
+        .await
+        .map_err(|e| anyhow::anyhow!("failed to discover clusters: {e}"))?;
+    manager.save_to(&state)?;
+
+    println!(
+        "{}",
+        color::success(&format!(
+            "Discovered {} new cluster(s) ({} known, saved to {}):",
+            added,
+            manager.clusters.len(),
+            state.display()
+        ))
+    );
+    for cluster in manager.clusters.iter().skip(before) {
+        println!(
+            "  {} ({}) - {:?}",
+            color::vm_name(&cluster.name),
+            color::muted(&cluster.context),
+            cluster.environment,
+        );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod clusters_tests {
+    use super::*;
+
+    #[test]
+    fn clusters_output_rejects_unknown() {
+        assert_eq!(parse_clusters_output("json").unwrap(), "json");
+        assert_eq!(parse_clusters_output("table").unwrap(), "table");
+        let e = parse_clusters_output("xml").unwrap_err().to_string();
+        assert!(e.contains("unknown output format 'xml'"), "{e}");
+    }
 }
 
 // ========== CAPACITY & PLACEMENT ==========

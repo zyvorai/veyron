@@ -2803,7 +2803,7 @@ pub enum Commands {
     },
 
     // ========== GITOPS ==========
-    /// Export all VMs as VeyronVM CRD manifests to a directory
+    /// Export the VMs of the selected namespace (`-n all` for every namespace) as VeyronVM manifests, one file per VM
     #[command(name = "gitops-export")]
     GitopsExport {
         /// Output directory for YAML manifests
@@ -2812,7 +2812,7 @@ pub enum Commands {
     },
 
     // ========== OPERATOR CRD MANAGEMENT (veyron.io/v1alpha1) ==========
-    /// List VeyronVM custom resources
+    /// List VeyronVM resources (a Veyron-level VM definition). Status columns come from the Veyron operator, which was removed, so they may be empty or stale
     #[command(name = "vrvm-list")]
     VrvmList {
         /// Output format (table, yaml, json)
@@ -2820,7 +2820,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Get a VeyronVM custom resource
+    /// Get a VeyronVM resource (a Veyron-level VM definition). Status comes from the removed Veyron operator and may be empty or stale
     #[command(name = "vrvm-get")]
     VrvmGet {
         /// VM name
@@ -2831,8 +2831,8 @@ pub enum Commands {
         output: String,
     },
 
-    /// Create a VeyronVM custom resource with full hardware configuration
-    #[command(name = "vrvm-create")]
+    /// (operator removed; only --dry-run works) Render a VeyronVM manifest; nothing is created
+    #[command(name = "vrvm-create", hide = true)]
     VrvmCreate {
         /// VM name
         name: String,
@@ -2913,11 +2913,19 @@ pub enum Commands {
         #[arg(short, long, num_args = 1)]
         label: Vec<String>,
 
-        /// Load full VeyronVMSpec from YAML file
-        #[arg(short, long)]
+        /// Load the full VeyronVMSpec from a YAML file (NAME still names the object; hardware flags are not allowed with it)
+        #[arg(
+            short,
+            long,
+            conflicts_with_all = [
+                "template", "disk", "cdrom", "network", "cloud_init", "firmware",
+                "secure_boot", "tpm", "no_rng", "no_internet", "gpu", "machine_type",
+                "eviction_strategy", "label", "start", "cpus", "memory"
+            ]
+        )]
         from_file: Option<String>,
 
-        /// Print YAML instead of creating
+        /// Print the YAML (required: creating is not available)
         #[arg(long)]
         dry_run: bool,
 
@@ -2926,19 +2934,19 @@ pub enum Commands {
         start: bool,
     },
 
-    /// Apply a VeyronVM from a YAML manifest file
-    #[command(name = "vrvm-apply")]
+    /// (operator removed; only --dry-run works) Diff a VeyronVM manifest file against the live object; nothing is applied
+    #[command(name = "vrvm-apply", hide = true)]
     VrvmApply {
         /// Path to YAML manifest file
         #[arg(short, long)]
         file: String,
 
-        /// Print diff instead of applying
+        /// Diff the file against the live object (required: applying is not available)
         #[arg(long)]
         dry_run: bool,
     },
 
-    /// Delete a VeyronVM custom resource
+    /// Delete a VeyronVM resource (asks for confirmation unless --yes)
     #[command(name = "vrvm-delete")]
     VrvmDelete {
         /// VM name
@@ -2949,15 +2957,23 @@ pub enum Commands {
         yes: bool,
     },
 
-    /// List VeyronBlueprint custom resources
+    /// List VeyronBlueprint resources (a named, ordered set of VMs to deploy together). Status comes from the removed Veyron operator and may be empty
     #[command(name = "vrbp-list")]
-    VrbpList,
+    VrbpList {
+        /// Output format (table, json, yaml)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
 
-    /// Get a VeyronBlueprint custom resource
+    /// Get a VeyronBlueprint resource (a named, ordered set of VMs to deploy together). Status comes from the removed Veyron operator and may be empty
     #[command(name = "vrbp-get")]
     VrbpGet {
         /// Blueprint name
         name: String,
+
+        /// Output format (table, json, yaml)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
     /// Delete a VeyronBlueprint custom resource
@@ -2976,15 +2992,23 @@ pub enum Commands {
         dry_run: bool,
     },
 
-    /// List VeyronPolicy custom resources
+    /// List VeyronPolicy resources (compliance rules evaluated against VMs). Violation counts come from the removed Veyron operator and may be empty
     #[command(name = "vrpol-list")]
-    VrpolList,
+    VrpolList {
+        /// Output format (table, json, yaml)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
 
-    /// Get a VeyronPolicy custom resource
+    /// Get a VeyronPolicy resource (compliance rules evaluated against VMs). Status comes from the removed Veyron operator and may be empty
     #[command(name = "vrpol-get")]
     VrpolGet {
         /// Policy name
         name: String,
+
+        /// Output format (table, json, yaml)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
     /// Delete a VeyronPolicy custom resource
@@ -3003,36 +3027,48 @@ pub enum Commands {
         dry_run: bool,
     },
 
-    /// List VeyronInsight custom resources
+    /// List VeyronInsight resources (a recorded finding or recommendation about a VM). State is written by the removed Veyron operator and may be empty
     #[command(name = "vrin-list")]
-    VrinList,
+    VrinList {
+        /// Output format (table, json, yaml)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
 
-    /// List VeyronAction custom resources
+    /// List VeyronAction resources (a remediation proposed for a VM that needs approval). Phase comes from the removed Veyron operator and may be empty
     #[command(name = "vract-list")]
-    VractList,
+    VractList {
+        /// Output format (table, json, yaml)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
 
-    /// Approve a VeyronAction
-    #[command(name = "vract-approve")]
+    /// (not available: operator removed) Always fails; no VeyronAction is approved
+    #[command(name = "vract-approve", hide = true)]
     VractApprove {
         /// Action name
         name: String,
     },
 
     // ========== GITOPS (EXTENDED) ==========
-    /// Show GitOps sync diff between local and cluster state
+    /// Compare exported VeyronVM manifests with the live VMs, field by field (selected namespace, or `-n all`)
     #[command(name = "gitops-diff")]
     GitopsDiff {
         /// Directory containing manifests
         #[arg(short, long, default_value = ".")]
         directory: String,
+
+        /// Exit non-zero when any drift is found (for CI)
+        #[arg(long)]
+        exit_code: bool,
     },
 
-    /// Show GitOps sync status
+    /// Count VMs in the namespace and YAML files in ., deploy/, manifests/, gitops/ (no Argo CD or Flux detection)
     #[command(name = "gitops-status")]
     GitopsStatus,
 
     // ========== MULTI-CLUSTER ==========
-    /// List all known Kubernetes clusters
+    /// List clusters saved by clusters-discover
     #[command(name = "clusters-list")]
     ClustersList {
         /// Output format (table, yaml, json)
@@ -3040,7 +3076,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Discover clusters from kubeconfig
+    /// Read kubeconfig contexts and save them for clusters-list (no cluster is contacted)
     #[command(name = "clusters-discover")]
     ClustersDiscover,
 
@@ -3670,7 +3706,13 @@ mod tests {
     fn test_gitops_diff_command() {
         let cli = parse(&["veyron", "gitops-diff", "--directory", "manifests"]).unwrap();
         match *cli.command {
-            Commands::GitopsDiff { ref directory } => assert_eq!(directory, "manifests"),
+            Commands::GitopsDiff {
+                ref directory,
+                exit_code,
+            } => {
+                assert_eq!(directory, "manifests");
+                assert!(!exit_code);
+            }
             _ => panic!("Expected GitopsDiff"),
         }
     }

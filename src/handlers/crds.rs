@@ -15,7 +15,6 @@ pub async fn handle_vrvm_list(namespace: &str, output: &str) -> Result<()> {
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronVM> = Api::namespaced(client, namespace);
     let list = api.list(&ListParams::default()).await?;
-
     if format::is_structured(fmt) {
         let mut items = list.items;
         for vm in &mut items {
@@ -147,12 +146,35 @@ pub async fn handle_vrvm_create(namespace: &str, name: &str, args: VrvmCreateArg
     }
 
     anyhow::bail!(
-        "{} Use --dry-run to render the manifest only. (namespace {namespace})",
+        "{} Only --dry-run works: it renders the manifest. (nothing was created in namespace {namespace})",
         crate::operator_crds::NO_CONTROLLER
     )
 }
 
 fn build_spec_from_args(name: &str, args: &VrvmCreateArgs) -> Result<VeyronVMSpec> {
+    if args.cpus == 0 {
+        anyhow::bail!("--cpus must be at least 1");
+    }
+    if let Some(ref f) = args.firmware {
+        if f != "bios" && f != "efi" {
+            anyhow::bail!("unknown --firmware '{f}' (use bios or efi)");
+        }
+        if args.secure_boot && f != "efi" {
+            anyhow::bail!("--secure-boot requires --firmware efi (or no --firmware)");
+        }
+    }
+    if let Some(ref e) = args.eviction_strategy {
+        if !["LiveMigrate", "LiveMigrateIfPossible", "External", "None"].contains(&e.as_str()) {
+            anyhow::bail!(
+                "unknown --eviction-strategy '{e}' (use LiveMigrate, LiveMigrateIfPossible, External or None)"
+            );
+        }
+    }
+    if let Some(ref t) = args.template {
+        if crate::templates::TEMPLATES.get(t).is_none() {
+            anyhow::bail!("unknown --template '{t}'");
+        }
+    }
     // Parse disks
     let mut disks: Vec<CRDDiskSpec> = args
         .disks
@@ -310,8 +332,11 @@ fn build_spec_from_args(name: &str, args: &VrvmCreateArgs) -> Result<VeyronVMSpe
     // Labels
     let mut labels = std::collections::HashMap::new();
     for l in &args.labels {
-        if let Some((k, v)) = l.split_once('=') {
-            labels.insert(k.to_string(), v.to_string());
+        match l.split_once('=') {
+            Some((k, v)) if !k.is_empty() => {
+                labels.insert(k.to_string(), v.to_string());
+            }
+            _ => anyhow::bail!("invalid --label '{l}' (expected key=value)"),
         }
     }
 
@@ -370,11 +395,13 @@ fn build_spec_from_args(name: &str, args: &VrvmCreateArgs) -> Result<VeyronVMSpe
     })
 }
 
-/// Parse a disk spec string like "name=root,size=20Gi,source=containerDisk,image=quay.io/...,boot=1"
+/// Parse a disk spec string like "name=root,size=20Gi,source=containerDisk,image=quay.io/...,boot=1".
+/// Unknown keys, unknown source/type values and missing required parts are errors;
+/// a size is never guessed.
 fn parse_disk_spec(spec: &str) -> Result<CRDDiskSpec> {
     let mut name = String::new();
-    let mut size = "20Gi".to_string();
-    let mut source_type = "blank".to_string();
+    let mut size: Option<String> = None;
+    let mut source_type: Option<String> = None;
     let mut image = None;
     let mut pvc_name = None;
     let mut boot_order: u32 = 0;
@@ -382,31 +409,70 @@ fn parse_disk_spec(spec: &str) -> Result<CRDDiskSpec> {
     let mut device_type = "disk".to_string();
 
     for part in spec.split(',') {
-        if let Some((k, v)) = part.split_once('=') {
-            match k.trim() {
-                "name" => name = v.to_string(),
-                "size" => size = v.to_string(),
-                "source" => source_type = v.to_string(),
-                "image" => image = Some(v.to_string()),
-                "pvc" => {
-                    pvc_name = Some(v.to_string());
-                    source_type = "pvc".to_string();
-                }
-                "boot" => boot_order = v.parse().unwrap_or(0),
-                "bus" => bus = Some(v.to_string()),
-                "type" => device_type = v.to_string(),
-                _ => {}
+        let Some((k, v)) = part.split_once('=') else {
+            anyhow::bail!("invalid disk option '{part}' in '{spec}' (expected key=value)");
+        };
+        match k.trim() {
+            "name" => name = v.to_string(),
+            "size" => size = Some(v.to_string()),
+            "source" => source_type = Some(v.to_string()),
+            "image" => image = Some(v.to_string()),
+            "pvc" => pvc_name = Some(v.to_string()),
+            "boot" => {
+                boot_order = v
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("invalid disk boot order '{v}' in '{spec}'"))?
             }
+            "bus" => bus = Some(v.to_string()),
+            "type" => device_type = v.to_string(),
+            other => anyhow::bail!(
+                "unknown disk option '{other}' in '{spec}' (use name, size, source, image, pvc, boot, bus, type)"
+            ),
         }
     }
 
     if name.is_empty() {
         anyhow::bail!("Disk spec missing 'name': {}", spec);
     }
+    if !["disk", "cdrom", "lun"].contains(&device_type.as_str()) {
+        anyhow::bail!("unknown disk type '{device_type}' in '{spec}' (use disk, cdrom or lun)");
+    }
+    let source_type = match (source_type, &pvc_name) {
+        (Some(s), Some(_)) if s != "pvc" => {
+            anyhow::bail!("disk '{name}': pvc= requires source=pvc (got source={s})")
+        }
+        (Some(s), _) => s,
+        (None, Some(_)) => "pvc".to_string(),
+        (None, None) => "blank".to_string(),
+    };
+    match source_type.as_str() {
+        "blank" | "dataVolume" => {
+            if size.is_none() {
+                anyhow::bail!("disk '{name}': size=... is required for source={source_type}");
+            }
+        }
+        "containerDisk" => {
+            if image.is_none() {
+                anyhow::bail!("disk '{name}': image=... is required for source=containerDisk");
+            }
+        }
+        "pvc" => {
+            if pvc_name.is_none() {
+                anyhow::bail!("disk '{name}': pvc=... is required for source=pvc");
+            }
+        }
+        other => anyhow::bail!(
+            "unknown disk source '{other}' in '{spec}' (use blank, containerDisk, pvc or dataVolume)"
+        ),
+    }
+    if image.is_some() && source_type != "containerDisk" {
+        anyhow::bail!("disk '{name}': image=... only applies to source=containerDisk");
+    }
 
     Ok(CRDDiskSpec {
         name,
-        size,
+        // "0" marks "size not applicable" (existing disk/image), as for --cdrom.
+        size: size.unwrap_or_else(|| "0".to_string()),
         storage_class: None,
         boot_order,
         source: CRDDiskSource {
@@ -423,19 +489,28 @@ fn parse_disk_spec(spec: &str) -> Result<CRDDiskSpec> {
     })
 }
 
-/// Parse a network spec string like "type=pod" or "type=multus,name=br-net"
+/// Parse a network spec string like "type=pod" or "type=multus,name=br-net".
 fn parse_network_spec(spec: &str, index: usize) -> Result<CRDInterfaceSpec> {
     let mut net_type = "pod".to_string();
     let mut net_name = None;
 
     for part in spec.split(',') {
-        if let Some((k, v)) = part.split_once('=') {
-            match k.trim() {
-                "type" => net_type = v.to_string(),
-                "name" => net_name = Some(v.to_string()),
-                _ => {}
-            }
+        let Some((k, v)) = part.split_once('=') else {
+            anyhow::bail!("invalid network option '{part}' in '{spec}' (expected key=value)");
+        };
+        match k.trim() {
+            "type" => net_type = v.to_string(),
+            "name" => net_name = Some(v.to_string()),
+            other => anyhow::bail!("unknown network option '{other}' in '{spec}' (use type, name)"),
         }
+    }
+    if !["pod", "multus", "bridge", "sriov"].contains(&net_type.as_str()) {
+        anyhow::bail!(
+            "unknown network type '{net_type}' in '{spec}' (use pod, multus, bridge or sriov)"
+        );
+    }
+    if net_type != "pod" && net_name.is_none() {
+        anyhow::bail!("network type={net_type} requires name=... in '{spec}'");
     }
 
     let iface_name = if index == 0 {
@@ -461,30 +536,57 @@ fn parse_network_spec(spec: &str, index: usize) -> Result<CRDInterfaceSpec> {
     })
 }
 
+/// Field-level differences between the live object's spec and the file's spec.
+fn spec_diff(live: &VeyronVM, file: &VeyronVM) -> Result<Vec<String>> {
+    Ok(crate::handlers::gitops::diff_lines(
+        "live",
+        &serde_json::to_value(&live.spec)?,
+        "file",
+        &serde_json::to_value(&file.spec)?,
+    ))
+}
+
 pub async fn handle_vrvm_apply(namespace: &str, file: &str, dry_run: bool) -> Result<()> {
-    let content = std::fs::read_to_string(file)?;
-    let vm: VeyronVM = serde_yml::from_str(&content)?;
+    let content =
+        std::fs::read_to_string(file).map_err(|e| anyhow::anyhow!("cannot read {file}: {e}"))?;
+    let vm: VeyronVM = serde_yml::from_str(&content)
+        .map_err(|e| anyhow::anyhow!("cannot parse {file} as a VeyronVM: {e}"))?;
 
     let name = vm
         .metadata
         .name
         .clone()
-        .unwrap_or_else(|| "unnamed".to_string());
+        .ok_or_else(|| anyhow::anyhow!("{file} has no metadata.name"))?;
     let ns = vm
         .metadata
         .namespace
         .clone()
         .unwrap_or_else(|| namespace.to_string());
 
-    if dry_run {
-        println!("{}", serde_yml::to_string(&vm)?);
-        return Ok(());
+    if !dry_run {
+        anyhow::bail!(
+            "{} Only --dry-run works: it diffs the file against the live object. ({ns}/{name} was not written)",
+            crate::operator_crds::NO_CONTROLLER
+        );
     }
 
-    anyhow::bail!(
-        "{} Use --dry-run to check the file only. ({ns}/{name} was not written)",
-        crate::operator_crds::NO_CONTROLLER
-    )
+    let client = crate::kube::get_client().await?;
+    let api: Api<VeyronVM> = Api::namespaced(client, &ns);
+    match api.get_opt(&name).await? {
+        None => println!("VeyronVM {ns}/{name} does not exist; applying would create it."),
+        Some(live) => {
+            let lines = spec_diff(&live, &vm)?;
+            if lines.is_empty() {
+                println!("VeyronVM {ns}/{name}: file matches the live spec (no changes).");
+            } else {
+                println!("VeyronVM {ns}/{name}: {} difference(s):", lines.len());
+                for l in lines {
+                    println!("  {l}");
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub async fn handle_vrvm_delete(namespace: &str, name: &str) -> Result<()> {
@@ -495,10 +597,15 @@ pub async fn handle_vrvm_delete(namespace: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_vrbp_list(namespace: &str) -> Result<()> {
+pub async fn handle_vrbp_list(namespace: &str, output: &str) -> Result<()> {
+    use crate::output::format;
+    let fmt = format::parse(output)?;
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronBlueprint> = Api::namespaced(client, namespace);
     let list = api.list(&ListParams::default()).await?;
+    if format::is_structured(fmt) {
+        return format::print(&list.items, fmt);
+    }
 
     if list.items.is_empty() {
         println!(
@@ -531,10 +638,15 @@ pub async fn handle_vrbp_list(namespace: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_vrbp_get(namespace: &str, name: &str) -> Result<()> {
+pub async fn handle_vrbp_get(namespace: &str, name: &str, output: &str) -> Result<()> {
+    use crate::output::format;
+    let fmt = format::parse(output)?;
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronBlueprint> = Api::namespaced(client, namespace);
     let bp = api.get(name).await?;
+    if format::is_structured(fmt) {
+        return format::print(&bp, fmt);
+    }
 
     println!("Name:        {}", bp.metadata.name.as_deref().unwrap_or(""));
     println!(
@@ -587,10 +699,15 @@ pub async fn handle_vrbp_delete(
     Ok(())
 }
 
-pub async fn handle_vrpol_list(namespace: &str) -> Result<()> {
+pub async fn handle_vrpol_list(namespace: &str, output: &str) -> Result<()> {
+    use crate::output::format;
+    let fmt = format::parse(output)?;
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronPolicy> = Api::namespaced(client, namespace);
     let list = api.list(&ListParams::default()).await?;
+    if format::is_structured(fmt) {
+        return format::print(&list.items, fmt);
+    }
 
     if list.items.is_empty() {
         println!(
@@ -621,10 +738,15 @@ pub async fn handle_vrpol_list(namespace: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_vrpol_get(namespace: &str, name: &str) -> Result<()> {
+pub async fn handle_vrpol_get(namespace: &str, name: &str, output: &str) -> Result<()> {
+    use crate::output::format;
+    let fmt = format::parse(output)?;
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronPolicy> = Api::namespaced(client, namespace);
     let p = api.get(name).await?;
+    if format::is_structured(fmt) {
+        return format::print(&p, fmt);
+    }
 
     println!("Name:        {}", p.metadata.name.as_deref().unwrap_or(""));
     println!("Enabled:     {}", p.spec.enabled);
@@ -671,10 +793,15 @@ pub async fn handle_vrpol_delete(
     Ok(())
 }
 
-pub async fn handle_vrin_list(namespace: &str) -> Result<()> {
+pub async fn handle_vrin_list(namespace: &str, output: &str) -> Result<()> {
+    use crate::output::format;
+    let fmt = format::parse(output)?;
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronInsight> = Api::namespaced(client, namespace);
     let list = api.list(&ListParams::default()).await?;
+    if format::is_structured(fmt) {
+        return format::print(&list.items, fmt);
+    }
 
     if list.items.is_empty() {
         println!(
@@ -705,10 +832,15 @@ pub async fn handle_vrin_list(namespace: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn handle_vract_list(namespace: &str) -> Result<()> {
+pub async fn handle_vract_list(namespace: &str, output: &str) -> Result<()> {
+    use crate::output::format;
+    let fmt = format::parse(output)?;
     let client = crate::kube::get_client().await?;
     let api: Api<VeyronAction> = Api::namespaced(client, namespace);
     let list = api.list(&ListParams::default()).await?;
+    if format::is_structured(fmt) {
+        return format::print(&list.items, fmt);
+    }
 
     if list.items.is_empty() {
         println!(
@@ -744,4 +876,193 @@ pub async fn handle_vract_approve(namespace: &str, name: &str) -> Result<()> {
         "{} ({namespace}/{name} was not approved)",
         crate::operator_crds::NO_CONTROLLER
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args() -> VrvmCreateArgs {
+        VrvmCreateArgs {
+            template: None,
+            cpus: 2,
+            memory: "4Gi".into(),
+            disks: vec![],
+            cdrom: None,
+            networks: vec![],
+            cloud_init: None,
+            firmware: None,
+            secure_boot: false,
+            tpm: false,
+            no_rng: false,
+            gpu: None,
+            machine_type: None,
+            eviction_strategy: None,
+            labels: vec![],
+            from_file: None,
+            dry_run: true,
+            start: false,
+            no_internet: false,
+        }
+    }
+
+    fn err(r: Result<impl std::fmt::Debug>) -> String {
+        r.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn disk_spec_valid_forms() {
+        let d = parse_disk_spec("name=data,size=50Gi,source=blank").unwrap();
+        assert_eq!(
+            (d.size.as_str(), d.source.source_type.as_str()),
+            ("50Gi", "blank")
+        );
+        let d = parse_disk_spec("name=r,source=containerDisk,image=quay.io/x:1,boot=1,bus=virtio")
+            .unwrap();
+        assert_eq!(d.boot_order, 1);
+        assert_eq!(d.size, "0");
+        let d = parse_disk_spec("name=e,pvc=my-pvc").unwrap();
+        assert_eq!(d.source.source_type, "pvc");
+        assert_eq!(d.source.name.as_deref(), Some("my-pvc"));
+    }
+
+    #[test]
+    fn disk_spec_rejects_bad_input() {
+        assert!(
+            err(parse_disk_spec("name=a,size=1Gi,sizee=2")).contains("unknown disk option 'sizee'")
+        );
+        assert!(err(parse_disk_spec("name=a,size")).contains("expected key=value"));
+        assert!(err(parse_disk_spec("name=a")).contains("size=... is required"));
+        assert!(
+            err(parse_disk_spec("name=a,size=1Gi,source=nfs"))
+                .contains("unknown disk source 'nfs'")
+        );
+        assert!(err(parse_disk_spec("name=a,size=1Gi,boot=x")).contains("invalid disk boot order"));
+        assert!(err(parse_disk_spec("name=a,size=1Gi,type=floppy")).contains("unknown disk type"));
+        assert!(
+            err(parse_disk_spec("name=a,source=containerDisk")).contains("image=... is required")
+        );
+        assert!(err(parse_disk_spec("name=a,source=pvc")).contains("pvc=... is required"));
+        assert!(err(parse_disk_spec("size=1Gi")).contains("missing 'name'"));
+        assert!(
+            err(parse_disk_spec("name=a,size=1Gi,image=x"))
+                .contains("only applies to source=containerDisk")
+        );
+        assert!(err(parse_disk_spec("name=a,source=blank,pvc=p")).contains("requires source=pvc"));
+    }
+
+    #[test]
+    fn network_spec_validation() {
+        assert_eq!(
+            parse_network_spec("type=pod", 0)
+                .unwrap()
+                .network_type
+                .net_type,
+            "pod"
+        );
+        let n = parse_network_spec("type=multus,name=br", 1).unwrap();
+        assert_eq!(n.network, "br");
+        assert!(
+            err(parse_network_spec("type=pod,vlan=3", 0)).contains("unknown network option 'vlan'")
+        );
+        assert!(err(parse_network_spec("type=wifi", 0)).contains("unknown network type 'wifi'"));
+        assert!(err(parse_network_spec("type=multus", 1)).contains("requires name"));
+        assert!(err(parse_network_spec("pod", 0)).contains("expected key=value"));
+    }
+
+    #[test]
+    fn build_spec_rejects_bad_flags() {
+        let mut a = args();
+        a.firmware = Some("uefi".into());
+        assert!(err(build_spec_from_args("v", &a)).contains("unknown --firmware"));
+        let mut a = args();
+        a.firmware = Some("bios".into());
+        a.secure_boot = true;
+        assert!(err(build_spec_from_args("v", &a)).contains("--secure-boot requires"));
+        let mut a = args();
+        a.eviction_strategy = Some("Maybe".into());
+        assert!(err(build_spec_from_args("v", &a)).contains("unknown --eviction-strategy"));
+        let mut a = args();
+        a.labels = vec!["novalue".into()];
+        assert!(err(build_spec_from_args("v", &a)).contains("invalid --label"));
+        let mut a = args();
+        a.cpus = 0;
+        assert!(err(build_spec_from_args("v", &a)).contains("--cpus"));
+        let mut a = args();
+        a.template = Some("no-such-template".into());
+        assert!(err(build_spec_from_args("v", &a)).contains("unknown --template"));
+    }
+
+    #[test]
+    fn build_spec_honours_flags() {
+        let mut a = args();
+        a.start = true;
+        a.no_internet = true;
+        a.labels = vec!["env=dev".into()];
+        let spec = build_spec_from_args("v", &a).unwrap();
+        assert_eq!(spec.running, Some(true));
+        assert!(!spec.allow_internet);
+        assert_eq!(spec.labels.get("env").map(String::as_str), Some("dev"));
+    }
+
+    #[tokio::test]
+    async fn create_without_dry_run_fails() {
+        let mut a = args();
+        a.dry_run = false;
+        let e = handle_vrvm_create("ns", "v", a)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Only --dry-run works"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn approve_fails() {
+        let e = handle_vract_approve("ns", "a")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("was not approved"), "{e}");
+    }
+
+    #[test]
+    fn spec_diff_reports_field_changes() {
+        let live = VeyronVM::new("v", build_spec_from_args("v", &args()).unwrap());
+        let mut a = args();
+        a.cpus = 4;
+        let file = VeyronVM::new("v", build_spec_from_args("v", &a).unwrap());
+        let d = spec_diff(&live, &file).unwrap();
+        assert_eq!(d, vec!["cpu.cores: live=2 file=4".to_string()]);
+        assert!(spec_diff(&live, &live).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn apply_errors_before_touching_cluster() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("nope.yaml");
+        let e = handle_vrvm_apply("ns", missing.to_str().unwrap(), true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("cannot read"), "{e}");
+
+        let vm = VeyronVM::new("v", build_spec_from_args("v", &args()).unwrap());
+        let f = tmp.path().join("vm.yaml");
+        std::fs::write(&f, serde_yml::to_string(&vm).unwrap()).unwrap();
+        let e = handle_vrvm_apply("ns", f.to_str().unwrap(), false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Only --dry-run works"), "{e}");
+
+        let nameless = tmp.path().join("n.yaml");
+        let mut v: serde_json::Value = serde_json::to_value(&vm).unwrap();
+        v["metadata"] = serde_json::json!({});
+        std::fs::write(&nameless, serde_yml::to_string(&v).unwrap()).unwrap();
+        let e = handle_vrvm_apply("ns", nameless.to_str().unwrap(), true)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no metadata.name"), "{e}");
+    }
 }
