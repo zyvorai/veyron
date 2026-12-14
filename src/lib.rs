@@ -328,6 +328,16 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::vm::handle_restart(name, &cli.namespace).await?;
         }
 
+        Commands::GuestReboot { name, yes } => {
+            handlers::guest_cli::handle_guest_reboot(name, yes, &cli.namespace).await?;
+        }
+        Commands::GuestFilesystems { name, output } => {
+            handlers::guest_cli::handle_guest_filesystems(name, output, &cli.namespace).await?;
+        }
+        Commands::GuestStatus { name, output } => {
+            handlers::guest_cli::handle_guest_status(name, output, &cli.namespace).await?;
+        }
+
         Commands::Pause { name } => {
             handlers::vm::handle_pause(name, &cli.namespace).await?;
         }
@@ -1461,6 +1471,9 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                         "resize",
                         "ssh",
                         "logs",
+                        "guest-status",
+                        "guest-filesystems",
+                        "guest-reboot",
                         "status",
                         "clone",
                         "resources",

@@ -14,6 +14,7 @@ pub mod crds;
 pub mod devexp;
 pub mod egress_cli;
 pub mod gitops;
+pub mod guest_cli;
 pub mod infra;
 pub mod machine_sets;
 pub mod multitenancy;

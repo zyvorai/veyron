@@ -744,19 +744,7 @@ pub(super) async fn guest_agent_disable_rdp_handler(
     }
 }
 
-/// What to run to ask a guest OS to reboot itself. The command is fixed (no caller input) and is
-/// backgrounded after a second so the exec can answer before the guest agent goes down with it.
-pub(crate) fn soft_reboot_exec_body(guest_os: Option<&str>) -> serde_json::Value {
-    let windows = guest_os.is_some_and(|o| o.to_ascii_lowercase().contains("windows"));
-    if windows {
-        serde_json::json!({"powershell": "Restart-Computer -Force", "timeout_seconds": 15})
-    } else {
-        serde_json::json!({
-            "command": "(sleep 1; systemctl reboot || reboot) >/dev/null 2>&1 &",
-            "timeout_seconds": 15,
-        })
-    }
-}
+use crate::api::kairon_ops::soft_reboot_exec_body;
 
 /// Ask the guest OS to reboot through the guest agent, like `virtctl soft-reboot`: the machine
 /// keeps running and only the guest restarts, so applications get a normal shutdown. Needs a
@@ -815,29 +803,7 @@ pub(super) async fn guest_filesystem_handler(
         s.kube_client.clone()
     };
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/vms/:ns/:name/guest-filesystem");
-    // A fixed, read-only `df -P` (no caller input) run through the guest agent. Kairon has no
-    // KubeVirt VMI to ask, so this is the only way to read the guest's disks.
-    use crate::kube::guest_filesystem as gfs;
-    let ran_ok = |r: &serde_json::Value| r["exit_code"].as_i64().unwrap_or(-1) == 0;
-    let linux = serde_json::json!({"command": gfs::LINUX_DF_CMD, "timeout_seconds": 10});
-    let mut mounts = Vec::new();
-    let mut reached_guest = false;
-    if let Ok(r) = crate::api::kairon_ops::guest_exec(&kube, &ns, &name, &linux).await {
-        reached_guest = true;
-        if ran_ok(&r) {
-            mounts = gfs::parse_linux_df_output(r["stdout"].as_str().unwrap_or(""));
-        }
-    }
-    // `sh` or `df` missing on a reachable guest usually means Windows.
-    if mounts.is_empty() && reached_guest {
-        let win = serde_json::json!({"powershell": gfs::WINDOWS_FS_PS1, "timeout_seconds": 10});
-        if let Ok(r) = crate::api::kairon_ops::guest_exec(&kube, &ns, &name, &win).await {
-            if ran_ok(&r) {
-                mounts = gfs::parse_windows_psdrive_output(r["stdout"].as_str().unwrap_or(""));
-            }
-        }
-    }
-    let rows = gfs::console_filesystems(&mounts);
+    let rows = crate::api::kairon_ops::guest_filesystem_rows(&kube, &ns, &name).await;
     if !rows.is_empty() {
         return ok_json(&ApiResponse::success(
             &serde_json::json!({"available": true, "filesystems": rows, "needs_agent": false}),

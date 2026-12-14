@@ -477,6 +477,42 @@ pub enum Commands {
         name: String,
     },
 
+    /// Ask the guest OS to reboot itself through the guest agent (the machine keeps running)
+    #[command(
+        after_help = "Examples:\n  veyron guest-reboot demo\n  veyron guest-reboot demo --yes\n  Needs a connected guest agent (see `veyron guest-status`); otherwise use `veyron restart`.\n  Also needs KAIRON_NODE_CONSOLE_TOKEN (see `veyron doctor`)."
+    )]
+    GuestReboot {
+        /// VM name
+        name: String,
+        /// Skip the confirmation prompt
+        #[arg(short, long)]
+        yes: bool,
+    },
+
+    /// Show disk usage inside a guest (read through the guest agent)
+    #[command(
+        after_help = "Examples:\n  veyron guest-filesystems demo\n  veyron guest-filesystems demo -o json\n  Needs a connected guest agent and KAIRON_NODE_CONSOLE_TOKEN (see `veyron doctor`)."
+    )]
+    GuestFilesystems {
+        /// VM name
+        name: String,
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
+
+    /// Show whether a guest agent is connected
+    #[command(
+        after_help = "Examples:\n  veyron guest-status demo\n  veyron guest-status demo -o json\n  Needs KAIRON_NODE_CONSOLE_TOKEN when the machine is running (see `veyron doctor`)."
+    )]
+    GuestStatus {
+        /// VM name
+        name: String,
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
+
     /// Pause a running VM
     Pause {
         /// VM name
