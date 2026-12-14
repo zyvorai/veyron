@@ -396,6 +396,14 @@
   background: var(--fill-tertiary); border: 1px solid var(--hairline-1); outline: none;
 }
 .create-name:focus { border-color: var(--apple-blue); box-shadow: var(--focus-ring); }
+.create-disk { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+.create-disk > span { font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.create-disk input {
+  width: 100%; height: 44px; padding: 0 14px; border-radius: 12px; font: inherit; font-size: 16px; color: var(--text-primary);
+  background: var(--fill-tertiary); border: 1px solid var(--hairline-1); outline: none;
+}
+.create-disk input:focus { border-color: var(--apple-blue); box-shadow: var(--focus-ring); }
+.create-disk input[aria-invalid='true'] { border-color: var(--apple-red, #ff453a); }
 .create-summary {
   display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 32px 24px 24px;
   background: var(--bg-elevated-2); border-left: 1px solid var(--hairline-1);
