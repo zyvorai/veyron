@@ -54,7 +54,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
     : unknown
       ? loadError ? 'Can’t read the cluster.' : 'Checking your cluster…'
     : hot.length
-      ? `${hot.length === 1 ? 'A host is' : `${hot.length} hosts are`} under pressure.`
+      ? `${hot.length === 1 ? 'A node is' : `${hot.length} nodes are`} under pressure.`
       : needs
         ? `${needs} thing${needs === 1 ? '' : 's'} need${needs === 1 ? 's' : ''} a look.`
         : !vms.length
@@ -88,10 +88,10 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
           <h1>{headline}</h1>
           <p className="story-lede">
             {unknown ? (
-              loadError || 'Fetching machines and hosts.'
+              loadError || 'Fetching machines and nodes.'
             ) : (
               <>
-                {run} of {vms.length} machine{vms.length === 1 ? '' : 's'} running on {hosts.length} host
+                {run} of {vms.length} machine{vms.length === 1 ? '' : 's'} running on {hosts.length} node
                 {hosts.length === 1 ? '' : 's'}.{' '}
                 {!healthOk ? 'The API is degraded; figures may be stale.' : loadError ? `Last refresh failed: ${loadError}` : 'Live from your cluster.'}
               </>
@@ -123,12 +123,12 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
         <Reveal className="pulse-grid">
           <PulseFigure label="Machines running" value={run} unit={`/${vms.length}`} series={series.run} tone="sky" />
           <PulseFigure
-            label="Host CPU"
+            label="Node CPU"
             value={cpuAvg ?? '—'}
             unit={cpuAvg == null ? '' : '%'}
             series={series.cpu}
             tone={cpuAvg != null && cpuAvg >= HOT_PCT ? 'amber' : 'violet'}
-            sub={cpuAvg == null ? 'No metrics-server data' : `${hosts.length} host${hosts.length === 1 ? '' : 's'}`}
+            sub={cpuAvg == null ? 'No metrics-server data' : `${hosts.length} node${hosts.length === 1 ? '' : 's'}`}
           />
           <PulseFigure label="VM memory" value={memGiB} unit=" GiB" series={series.mem} tone="emerald" sub="Allocated to running machines" />
           <PulseFigure label="Alerts" value={alertCount} series={series.alerts} tone={alertCount ? 'amber' : 'emerald'} />
@@ -151,7 +151,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
           <section className="story-band">
             <Reveal className="apple-chapter">
               <div className="kicker">Capacity</div>
-              <h2>Headroom, per host.</h2>
+              <h2>Headroom, per node.</h2>
               <p>CPU and memory pressure across the nodes running your machines.</p>
               <div className="cap-list">
                 {hosts.slice(0, 8).map((h) => (

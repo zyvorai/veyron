@@ -99,7 +99,7 @@ function forProblem(p, ns, vm) {
   if (p.code === 'quota') actions.push(open('Open quotas', '#/quotas'));
   if (p.code === 'space') { actions.push(open('Open Health', '#/health')); steps.push(STEPS.disk); }
   if (p.code === 'cache') { actions.push(open('Open Health', '#/health')); steps.push(STEPS.cache); }
-  if (p.code === 'capacity') actions.push(open('Open hosts', '#/hosts'));
+  if (p.code === 'capacity') actions.push(open('Open nodes', '#/hosts'));
   if (p.code === 'relay') { actions.push(open('Open Health', '#/health')); steps.push(STEPS.relay); }
   if (p.code === 'agent') { actions.push(open('Open the Guest tab', vmHash(ns, vm, 'Guest'))); steps.push(STEPS.guestAgent); }
   return { actions, steps };
@@ -251,7 +251,7 @@ function migrationRemedy(row, ctx) {
   const actions = [];
   if (!blocked && there && find(ctx, ns, vm)?.status !== 'Halted') actions.push(act('retry-migration', 'Try again…', 'write', { ns, vm, primary: true }));
   if (blocked) actions.push(act('cancel-migration', 'Cancel the request…', 'write', { row }));
-  actions.push(open('Open hosts', '#/hosts'), ...openVm);
+  actions.push(open('Open nodes', '#/hosts'), ...openVm);
   return {
     tone: blocked ? 'warn' : 'err',
     title: blocked ? 'Kairon will not start this migration yet' : `This migration ${/cancel/i.test(status) ? 'was cancelled' : 'did not happen'}`,
@@ -342,12 +342,12 @@ function scheduleRemedy(row, ctx) {
 }
 
 const ALERTS = [
-  [/FailedScheduling/i, 'Something cannot be placed on any node.', '#/hosts', 'Open hosts'],
+  [/FailedScheduling/i, 'Something cannot be placed on any node.', '#/hosts', 'Open nodes'],
   [/FailedMount|FailedAttachVolume|ProvisioningFailed/i, 'A volume cannot be attached or created.', '#/pvcs', 'Open storage'],
   [/BackOff|CrashLoop|Unhealthy/i, 'A program keeps failing or does not pass its health check.', '#/health', 'Open Health'],
-  [/Evict|Pressure|OOM/i, 'A node ran short of memory or disk and stopped something.', '#/hosts', 'Open hosts'],
+  [/Evict|Pressure|OOM/i, 'A node ran short of memory or disk and stopped something.', '#/hosts', 'Open nodes'],
   [/ImagePull|ErrImage/i, 'A container image cannot be downloaded.', '#/pods', 'Open pods'],
-  [/NodeNotReady/i, 'A node stopped answering.', '#/hosts', 'Open hosts'],
+  [/NodeNotReady/i, 'A node stopped answering.', '#/hosts', 'Open nodes'],
 ];
 
 function alertRemedy(row) {

@@ -3,6 +3,15 @@ import { useMemo, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Status, Meter } from './status.jsx';
 
+/** Hover text for a cell whose value may be cut off by the column width; none for meters and actions. */
+export function cellTitle(col, row) {
+  const [k, , t, unit] = col;
+  if (t === 'meter' || t === 'act' || t === 'st') return undefined;
+  const v = row[k];
+  if (v == null || v === '—' || typeof v === 'object') return undefined;
+  return `${v}${unit || ''}`;
+}
+
 function Cell({ col, row }) {
   const [k, , t, unit] = col;
   const v = row[k];
@@ -32,7 +41,7 @@ export function Table({ cols, rows, selected, focus, onRow, onMenu, rowAction, i
   }, [rows, sort]);
 
   return (
-    <table className="vt">
+    <table className={`vt${cols.length >= 7 ? ' dense' : ''}`}>
       <thead>
         <tr>
           {cols.map((c) => (
@@ -82,7 +91,7 @@ export function Table({ cols, rows, selected, focus, onRow, onMenu, rowAction, i
             onContextMenu={(e) => onMenu?.(r, e)}
           >
             {cols.map((c) => (
-              <td key={c[0]} className={c[2] === 'n' ? 'num' : ''}>
+              <td key={c[0]} className={c[2] === 'n' ? 'num' : ''} title={cellTitle(c, r)}>
                 <Cell col={c} row={r} />
               </td>
             ))}

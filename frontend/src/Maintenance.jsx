@@ -292,11 +292,11 @@ export function MaintenancePage({ user, showToast }) {
 
   return (
     <div className="chapter-page mt-page">
-      <PageHero kicker="Compute" title="Maintenance" lede="Take a host out of service without taking its VMs down: see the plan, then cordon and evacuate. Bring it back when you are done." onRefresh={load} busy={busy} />
+      <PageHero kicker="Compute" title="Maintenance" lede="Take a node out of service without taking its VMs down: see the plan, then cordon and evacuate. Bring it back when you are done." onRefresh={load} busy={busy} />
       {err && <div className="ops-err page-err">{err}</div>}
       <div className="mt-inner">
         <section className="mt-card">
-          <h3><Wrench size={16} /> Hosts</h3>
+          <h3><Wrench size={16} /> Nodes</h3>
           <table className="mt-table">
             <thead><tr><th>Node</th><th>Status</th><th>VMs</th><th>Maintenance</th><th /></tr></thead>
             <tbody>

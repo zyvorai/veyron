@@ -49,15 +49,15 @@ export function powerPrompt(action, targets) {
   return deletePrompt('machine', targets, { verb: known[0], note });
 }
 
-/** Cordon, uncordon and reboot, saying what happens to the machines already on the host. */
+/** Cordon, uncordon and reboot, saying what happens to the machines already on the node. */
 export function hostPrompt(action, targets) {
   const notes = {
     cordon: ['Cordon', 'Nothing new is scheduled there. Machines already on it keep running; use Maintenance to move them.'],
     uncordon: ['Uncordon', 'Machines can be scheduled there again. Check first that nobody is working on it.'],
-    reboot: ['Reboot', 'Each host is cordoned, then rebooted without moving anything off it first: every machine and pod on it goes down, and it stays cordoned until you uncordon it.'],
+    reboot: ['Reboot', 'Each node is cordoned, then rebooted without moving anything off it first: every machine and pod on it goes down, and it stays cordoned until you uncordon it.'],
   };
   const [verb, note] = notes[action];
-  return deletePrompt('host', targets, { verb, note });
+  return deletePrompt('node', targets, { verb, note });
 }
 
 const UNFINISHED_BACKUP = /^(pending|running|in ?progress|failed|error)$/i;

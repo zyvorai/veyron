@@ -47,7 +47,7 @@ describe('overview problems', () => {
 
   it('puts the problems before the diagram and counts what it lists', () => {
     const html = render(Mission, { data, podSummary: { failed: 3 }, healthOk: true, role: 'admin', go() {}, onFix() {} });
-    expect(html).toContain('A host is under pressure.');
+    expect(html).toContain('A node is under pressure.');
     expect(html.indexOf('aria-label="Needs attention"')).toBeGreaterThan(-1);
     expect(html.indexOf('aria-label="Needs attention"')).toBeLessThan(html.indexOf('Live fleet diagram'));
     const calm = render(Mission, { data: { ...data, hosts: { rows: [] } }, healthOk: true, go() {} });

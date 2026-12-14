@@ -45,7 +45,7 @@ export function FleetHero({ hosts, vms, onVm, onHost }) {
     if (parked.length) {
       list.push({ host: { name: 'Powered off', status: 'Stopped', cpu: 0, synthetic: true }, vms: parked });
     }
-    if (!list.length) list = [{ host: { name: 'No hosts yet', status: 'Unknown', cpu: 0, synthetic: true }, vms: [] }];
+    if (!list.length) list = [{ host: { name: 'No nodes yet', status: 'Unknown', cpu: 0, synthetic: true }, vms: [] }];
     const n = list.length;
     const gap = W / (n + 1);
     return list.map((item, i) => ({ ...item, x: gap * (i + 1), y: 238 }));
