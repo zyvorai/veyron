@@ -1348,6 +1348,47 @@ pub async fn set_windows_rdp(
     })
 }
 
+/// What to run to ask a guest OS to reboot itself. The command is fixed (no caller input) and is
+/// backgrounded after a second so the exec can answer before the guest agent goes down with it.
+pub fn soft_reboot_exec_body(guest_os: Option<&str>) -> serde_json::Value {
+    let windows = guest_os.is_some_and(|o| o.to_ascii_lowercase().contains("windows"));
+    if windows {
+        serde_json::json!({"powershell": "Restart-Computer -Force", "timeout_seconds": 15})
+    } else {
+        serde_json::json!({
+            "command": "(sleep 1; systemctl reboot || reboot) >/dev/null 2>&1 &",
+            "timeout_seconds": 15,
+        })
+    }
+}
+
+/// Real (non-pseudo) filesystems inside a guest, read through the guest agent with a fixed,
+/// read-only `df -P` (PowerShell `Get-PSDrive` for Windows). Empty when the guest cannot be read.
+/// Kairon has no KubeVirt VMI to ask, so this is the only way to read the guest's disks.
+pub async fn guest_filesystem_rows(c: &KubeClient, ns: &str, name: &str) -> Vec<serde_json::Value> {
+    use crate::kube::guest_filesystem as gfs;
+    let ran_ok = |r: &serde_json::Value| r["exit_code"].as_i64().unwrap_or(-1) == 0;
+    let linux = serde_json::json!({"command": gfs::LINUX_DF_CMD, "timeout_seconds": 10});
+    let mut mounts = Vec::new();
+    let mut reached_guest = false;
+    if let Ok(r) = guest_exec(c, ns, name, &linux).await {
+        reached_guest = true;
+        if ran_ok(&r) {
+            mounts = gfs::parse_linux_df_output(r["stdout"].as_str().unwrap_or(""));
+        }
+    }
+    // `sh` or `df` missing on a reachable guest usually means Windows.
+    if mounts.is_empty() && reached_guest {
+        let win = serde_json::json!({"powershell": gfs::WINDOWS_FS_PS1, "timeout_seconds": 10});
+        if let Ok(r) = guest_exec(c, ns, name, &win).await {
+            if ran_ok(&r) {
+                mounts = gfs::parse_windows_psdrive_output(r["stdout"].as_str().unwrap_or(""));
+            }
+        }
+    }
+    gfs::console_filesystems(&mounts)
+}
+
 /// Longest the guest probe may take before the tab reports "not reachable" instead of
 /// waiting on the node relay (whose own timeout is 30s).
 const GUEST_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
