@@ -1744,12 +1744,18 @@ pub enum Commands {
     },
 
     // ========== COST MANAGEMENT & OPTIMIZATION ==========
-    /// Show VM cost analysis
+    /// Estimate machine costs from configured sizes (not billing or usage)
+    ///
+    /// Prices Machines with static reference rates over the period.
+    ///
+    /// Examples:
+    ///   veyron cost-analyze
+    ///   veyron cost-analyze my-vm --period 7d -o json
     CostAnalyze {
-        /// VM name (optional, shows all if not provided)
+        /// VM name (optional; omit to list every VM in the namespace)
         vm: Option<String>,
 
-        /// Time period (7d, 30d, 90d, 180d, 365d)
+        /// Period: <N>d (7d, 30d, 90d, 180d, 365d, ...) or daily, weekly, monthly, yearly
         #[arg(short, long, default_value = "30d")]
         period: String,
 
@@ -1758,17 +1764,21 @@ pub enum Commands {
         output: String,
     },
 
-    /// Show cost summary
+    /// Summarise estimated machine costs across namespaces
+    ///
+    /// Examples:
+    ///   veyron cost-summary --period 90d
+    ///   veyron cost-summary -n dev --group-by namespace -o json
     CostSummary {
-        /// Namespace filter
+        /// Namespace filter (default: all namespaces)
         #[arg(short, long)]
         namespace: Option<String>,
 
-        /// Time period (7d, 30d, 90d, 180d, 365d)
+        /// Period: <N>d (7d, 30d, 90d, 180d, 365d, ...) or daily, weekly, monthly, yearly
         #[arg(short, long, default_value = "30d")]
         period: String,
 
-        /// Group by (namespace, team, project)
+        /// Group by (namespace only; team and project are not implemented)
         #[arg(long)]
         group_by: Option<String>,
 
@@ -1777,7 +1787,12 @@ pub enum Commands {
         output: String,
     },
 
-    /// Generate cost report
+    /// Generate an estimated cost report for the last day/week/month/quarter/year
+    ///
+    /// Uses current machine sizes held for the whole period; no cost history is stored.
+    ///
+    /// Examples:
+    ///   veyron cost-report --report-type quarterly --format csv --file q.csv
     CostReport {
         /// Report type (daily, weekly, monthly, quarterly, yearly)
         #[arg(short, long, default_value = "monthly")]
@@ -1787,53 +1802,68 @@ pub enum Commands {
         #[arg(short, long, default_value = "json")]
         format: String,
 
-        /// Output file (defaults to stdout)
-        #[arg(short, long)]
+        /// Write the report to this file (defaults to stdout)
+        #[arg(long)]
+        file: Option<String>,
+
+        /// Deprecated alias for --file (kept for old scripts; -o is the output format elsewhere)
+        #[arg(short = 'o', long = "output", hide = true)]
         output: Option<String>,
     },
 
-    /// Manage budgets
+    /// List budgets stored in the cluster (the same store as /costs/budgets)
+    ///
+    /// Examples:
+    ///   veyron budget-list -o json
     BudgetList {
         /// Output format (table, yaml, json)
         #[arg(short, long, default_value = "table")]
         output: String,
     },
 
-    /// Create a budget
+    /// Create a monthly budget in the cluster (the same store as /costs/budgets)
+    ///
+    /// Delete one with DELETE /costs/budgets/NAME.
+    ///
+    /// Examples:
+    ///   veyron budget-create dev-budget --amount 1000 --scope namespace:dev --alert-threshold 80
     BudgetCreate {
-        /// Budget name
+        /// Budget name (lowercase letters, digits, '-')
         name: String,
 
-        /// Budget amount
+        /// Monthly limit in USD (must be above 0)
         #[arg(short, long)]
         amount: f64,
 
-        /// Budget period (daily, weekly, monthly, quarterly, yearly)
+        /// Budget period (only monthly is stored)
         #[arg(short, long, default_value = "monthly")]
         period: String,
 
-        /// Scope (global, namespace:NAME, team:NAME, project:NAME)
+        /// Scope: global or namespace:NAME (team: and project: are not supported)
         #[arg(short, long, default_value = "global")]
         scope: String,
 
-        /// Alert threshold (e.g., 80 for 80%)
+        /// Alert threshold percent, above 0 and at most 100 (default 80)
         #[arg(long)]
         alert_threshold: Option<f64>,
     },
 
-    /// Show budget status
+    /// Show a stored budget with its current estimated run-rate
+    ///
+    /// Examples:
+    ///   veyron budget-status dev-budget -o json
     BudgetStatus {
         /// Budget name
         name: String,
 
-        /// Output format (yaml, json)
+        /// Output format (table, yaml, json)
         #[arg(short, long, default_value = "yaml")]
         output: String,
     },
 
-    /// Get cost optimization recommendations
+    /// Not implemented: needs utilisation metrics veyron does not collect
     CostOptimize {
-        /// VM name (optional, shows all if not provided)
+        /// VM name (accepted so the command can explain itself)
         vm: Option<String>,
 
         /// Show only high priority recommendations
@@ -1845,9 +1875,9 @@ pub enum Commands {
         output: String,
     },
 
-    /// Show cost waste report
+    /// Not implemented: needs utilisation and snapshot-age data veyron does not collect
     CostWaste {
-        /// Waste type filter (idle, oversized, storage, snapshots)
+        /// Waste type filter (accepted so the command can explain itself)
         #[arg(long)]
         waste_type: Option<String>,
 
@@ -1860,13 +1890,16 @@ pub enum Commands {
         output: String,
     },
 
-    /// Forecast costs
+    /// Flat run-rate cost projection for a period (no history, so no trend)
+    ///
+    /// Examples:
+    ///   veyron cost-forecast --period 90d --budget 5000
     CostForecast {
-        /// Budget to compare against
+        /// Budget to compare the projected spend against (USD, above 0)
         #[arg(short, long)]
         budget: Option<f64>,
 
-        /// Forecast period (7d, 30d, 90d)
+        /// Period: <N>d (7d, 30d, 90d, ...) or daily, weekly, monthly, yearly
         #[arg(short, long, default_value = "30d")]
         period: String,
 

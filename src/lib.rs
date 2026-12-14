@@ -1020,10 +1020,21 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::CostReport {
             report_type,
             format,
+            file,
             output,
-        } => handlers::cost::handle_cost_report(report_type, format, output)?,
+        } => {
+            let file = match (file, output) {
+                (Some(f), _) => Some(f),
+                (None, Some(o)) => {
+                    eprintln!("note: -o/--output on cost-report is deprecated, use --file");
+                    Some(o)
+                }
+                (None, None) => None,
+            };
+            handlers::cost::handle_cost_report(report_type, format, file).await?
+        }
 
-        Commands::BudgetList { output } => handlers::cost::handle_budget_list(output)?,
+        Commands::BudgetList { output } => handlers::cost::handle_budget_list(output).await?,
 
         Commands::BudgetCreate {
             name,
@@ -1031,10 +1042,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             period,
             scope,
             alert_threshold,
-        } => handlers::cost::handle_budget_create(name, amount, period, scope, alert_threshold)?,
+        } => {
+            handlers::cost::handle_budget_create(name, amount, period, scope, alert_threshold)
+                .await?
+        }
 
         Commands::BudgetStatus { name, output } => {
-            handlers::cost::handle_budget_status(name, output)?
+            handlers::cost::handle_budget_status(name, output).await?
         }
 
         Commands::CostOptimize {
@@ -1053,7 +1067,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             budget,
             period,
             output,
-        } => handlers::cost::handle_cost_forecast(budget, period, output)?,
+        } => handlers::cost::handle_cost_forecast(budget, period, output).await?,
 
         // ========== AUTOMATION & ORCHESTRATION ==========
         Commands::AutomationList {
