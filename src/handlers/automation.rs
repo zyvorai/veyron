@@ -1,9 +1,11 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
+use crate::automation::{AutomationRule, Trigger};
 use crate::tui::colors::cli as color;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 #[derive(Default, Serialize, Deserialize)]
 struct AutomationStore {
@@ -11,59 +13,93 @@ struct AutomationStore {
 }
 
 impl AutomationStore {
-    fn path() -> anyhow::Result<std::path::PathBuf> {
+    fn path() -> Result<PathBuf> {
         Ok(crate::utils::data_dir()?.join("automation_rules.json"))
     }
 
-    fn load() -> Self {
-        let path = match Self::path() {
-            Ok(p) => p,
-            Err(e) => {
-                log::error!("Failed to determine data directory: {}", e);
-                return Self::default();
-            }
-        };
-        if path.exists() {
-            std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|c| serde_json::from_str(&c).ok())
-                .unwrap_or_default()
-        } else {
-            Self::default()
-        }
+    fn load() -> Result<Self> {
+        Self::load_from(&Self::path()?)
     }
 
-    fn save(&self) {
-        let path = match Self::path() {
-            Ok(p) => p,
-            Err(e) => {
-                log::error!("Failed to save automation rules: {}", e);
-                return;
-            }
-        };
-        if let Err(e) = crate::utils::atomic_write(&path, self) {
-            log::error!("Failed to save automation rules: {}", e);
+    /// A missing file is an empty store. An unreadable or corrupt file is an
+    /// error, so a later save cannot overwrite data we failed to read.
+    fn load_from(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
         }
+        let content = std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        serde_json::from_str(&content)
+            .with_context(|| format!("{} is not valid automation JSON", path.display()))
+    }
+
+    fn save(&self) -> Result<PathBuf> {
+        let path = Self::path()?;
+        self.save_to(&path)?;
+        Ok(path)
+    }
+
+    fn save_to(&self, path: &Path) -> Result<()> {
+        crate::utils::atomic_write(path, self)
+            .with_context(|| format!("failed to save {}", path.display()))
+    }
+
+    fn rules(&self) -> Vec<AutomationRule> {
+        self.rules
+            .iter()
+            .filter_map(|v| serde_json::from_value(v.clone()).ok())
+            .collect()
     }
 }
 
-/// Parse a trigger type string into a Trigger enum.
-pub(crate) fn parse_trigger_type(trigger: &str) -> crate::automation::Trigger {
-    use crate::automation::{Operator, Trigger};
-
+/// Parse a trigger. `schedule` needs `--cron` and `event` needs `--event-type`;
+/// unknown values are rejected instead of silently becoming Manual.
+pub(crate) fn parse_trigger_type(
+    trigger: &str,
+    cron: Option<&str>,
+    event_type: Option<&str>,
+) -> Result<Trigger> {
+    if cron.is_some() && trigger != "schedule" {
+        anyhow::bail!("--cron only applies to --trigger schedule");
+    }
+    if event_type.is_some() && trigger != "event" {
+        anyhow::bail!("--event-type only applies to --trigger event");
+    }
     match trigger {
-        "schedule" => Trigger::Schedule {
-            cron: "0 * * * *".to_string(),
-        },
-        "event" => Trigger::Event {
-            event_type: "vm.started".to_string(),
-        },
-        "metric" => Trigger::MetricThreshold {
-            metric: "cpu_usage".to_string(),
-            threshold: 80.0,
-            operator: Operator::GreaterThan,
-        },
-        _ => Trigger::Manual,
+        "manual" => Ok(Trigger::Manual),
+        "schedule" => {
+            let expr = cron
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .ok_or_else(|| {
+                    anyhow::anyhow!("--trigger schedule requires --cron \"<min hour dom mon dow>\"")
+                })?;
+            if expr.split_whitespace().count() != 5 {
+                anyhow::bail!(
+                    "invalid --cron '{}': expected 5 fields (min hour dom mon dow)",
+                    expr
+                );
+            }
+            Ok(Trigger::Schedule {
+                cron: expr.to_string(),
+            })
+        }
+        "event" => {
+            let ev = event_type
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("--trigger event requires --event-type <type>"))?;
+            Ok(Trigger::Event {
+                event_type: ev.to_string(),
+            })
+        }
+        "metric" => anyhow::bail!(
+            "trigger 'metric' is not implemented (it needs a metric, threshold and operator); use manual, schedule or event"
+        ),
+        other => anyhow::bail!(
+            "unknown trigger '{}': expected manual, schedule or event",
+            other
+        ),
     }
 }
 
@@ -74,35 +110,27 @@ pub(crate) fn format_rule_state(enabled: bool) -> &'static str {
 }
 
 pub fn handle_automation_list(enabled_only: bool, output: String) -> Result<()> {
-    use crate::automation::AutomationRule;
-
-    println!("{}", color::header("Automation Rules"));
-    println!();
-
-    let store = AutomationStore::load();
-    let rules: Vec<AutomationRule> = store
-        .rules
-        .iter()
-        .filter_map(|v| serde_json::from_value(v.clone()).ok())
-        .collect();
-
-    let filtered: Vec<_> = if enabled_only {
-        rules.iter().filter(|r| r.enabled).collect()
+    // Keep stdout parseable under json/yaml: the heading goes to stderr.
+    if output == "json" || output == "yaml" {
+        eprintln!("{}", color::header("Automation Rules"));
     } else {
-        rules.iter().collect()
-    };
-
-    if filtered.is_empty() {
-        println!("  {}", color::muted("No automation rules found"));
-        return Ok(());
+        println!("{}", color::header("Automation Rules"));
+        println!();
     }
 
+    let store = AutomationStore::load()?;
+    let rules = store.rules();
+    let filtered: Vec<_> = rules
+        .iter()
+        .filter(|r| !enabled_only || r.enabled)
+        .collect();
+
     if output == "json" {
-        let json = serde_json::to_string_pretty(&filtered)?;
-        println!("{}", json);
+        println!("{}", serde_json::to_string_pretty(&filtered)?);
     } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&filtered)?;
-        println!("{}", yaml);
+        print!("{}", serde_yml::to_string(&filtered)?);
+    } else if filtered.is_empty() {
+        println!("  {}", color::muted("No automation rules found"));
     } else {
         println!(
             "{:<30} {:<15} {:<10} {}",
@@ -132,36 +160,40 @@ pub fn handle_automation_list(enabled_only: bool, output: String) -> Result<()> 
     Ok(())
 }
 
-pub fn handle_automation_create(
-    name: String,
+/// Adds a rule to the store, rejecting duplicate names.
+fn add_rule(
+    store: &mut AutomationStore,
+    name: &str,
     description: Option<String>,
-    trigger: String,
+    trigger: Trigger,
     enable: bool,
-) -> Result<()> {
-    use crate::automation::AutomationRule;
-
-    println!(
-        "{}",
-        color::header(&format!("Creating Automation Rule: {}", name))
-    );
-    println!();
-
-    let trigger_type = parse_trigger_type(&trigger);
-
-    let mut rule = AutomationRule::new(&name, trigger_type);
+) -> Result<AutomationRule> {
+    if store.rules().iter().any(|r| r.name == name) {
+        anyhow::bail!("automation rule '{}' already exists", name);
+    }
+    let mut rule = AutomationRule::new(name, trigger);
     if let Some(desc) = description {
         rule = rule.with_description(desc);
     }
     if !enable {
         rule = rule.disable();
     }
+    store.rules.push(serde_json::to_value(&rule)?);
+    Ok(rule)
+}
 
-    // Persist the rule
-    let mut store = AutomationStore::load();
-    if let Ok(value) = serde_json::to_value(&rule) {
-        store.rules.push(value);
-        store.save();
-    }
+pub fn handle_automation_create(
+    name: String,
+    description: Option<String>,
+    trigger: String,
+    cron: Option<String>,
+    event_type: Option<String>,
+    enable: bool,
+) -> Result<()> {
+    let trigger_type = parse_trigger_type(&trigger, cron.as_deref(), event_type.as_deref())?;
+    let mut store = AutomationStore::load()?;
+    let rule = add_rule(&mut store, &name, description, trigger_type, enable)?;
+    let path = store.save()?;
 
     println!("  Name:        {}", color::value(&rule.name));
     println!("  Trigger:     {}", rule.trigger);
@@ -176,7 +208,10 @@ pub fn handle_automation_create(
     println!();
     println!(
         "{}",
-        color::success("Automation rule created and persisted successfully")
+        color::success(&format!(
+            "Automation rule saved to {} (local file; nothing executes it yet)",
+            path.display()
+        ))
     );
     Ok(())
 }
@@ -194,7 +229,7 @@ pub(crate) fn find_rule(
 }
 
 pub fn handle_automation_get(rule: String, output: String) -> Result<()> {
-    let store = AutomationStore::load();
+    let store = AutomationStore::load()?;
     let automation_rule = find_rule(&store.rules, &rule)?;
 
     println!("{}", color::header(&format!("Automation Rule: {}", rule)));
@@ -210,8 +245,7 @@ pub fn handle_automation_get(rule: String, output: String) -> Result<()> {
     Ok(())
 }
 
-pub fn handle_automation_run(rule: String, dry_run: bool) -> Result<()> {
-    let _ = dry_run;
+pub fn handle_automation_run(rule: String) -> Result<()> {
     anyhow::bail!(
         "cannot run automation rule '{}': this build has no executor for stored rules, so nothing was started or snapshotted",
         rule
@@ -307,7 +341,7 @@ pub fn handle_workflow_get(workflow: String, output: String) -> Result<()> {
     Ok(())
 }
 
-pub fn handle_workflow_run(workflow: String, _watch: bool) -> Result<()> {
+pub fn handle_workflow_run(workflow: String) -> Result<()> {
     let wf = require_builtin_workflow(&workflow)?;
 
     println!("{}", color::header(&format!("Workflow: {}", workflow)));
@@ -370,7 +404,7 @@ mod tests {
 
     #[test]
     fn automation_run_does_not_claim_success() {
-        let err = handle_automation_run("r".to_string(), false).unwrap_err();
+        let err = handle_automation_run("r".to_string()).unwrap_err();
         assert!(err.to_string().contains("cannot run automation rule"));
     }
 
@@ -383,7 +417,7 @@ mod tests {
         assert!(e.contains("vm-provisioning"), "{e}");
         assert!(handle_workflow_get("maintenance".to_string(), "json".to_string()).is_ok());
         assert!(
-            handle_workflow_run("nope".to_string(), false)
+            handle_workflow_run("nope".to_string())
                 .unwrap_err()
                 .to_string()
                 .contains("not found")
@@ -419,43 +453,67 @@ mod tests {
 
     use super::*;
 
-    // ===== parse_trigger_type tests =====
-
     #[test]
-    fn test_parse_trigger_type_schedule() {
-        let trigger = parse_trigger_type("schedule");
-        assert!(
-            matches!(trigger, crate::automation::Trigger::Schedule { ref cron } if cron == "0 * * * *")
+    fn trigger_parsing_validates() {
+        assert_eq!(
+            parse_trigger_type("manual", None, None).unwrap(),
+            Trigger::Manual
         );
-    }
-
-    #[test]
-    fn test_parse_trigger_type_event() {
-        let trigger = parse_trigger_type("event");
-        assert!(
-            matches!(trigger, crate::automation::Trigger::Event { ref event_type } if event_type == "vm.started")
+        assert_eq!(
+            parse_trigger_type("schedule", Some("0 3 * * *"), None).unwrap(),
+            Trigger::Schedule {
+                cron: "0 3 * * *".into()
+            }
         );
+        assert_eq!(
+            parse_trigger_type("event", None, Some("vm.stopped")).unwrap(),
+            Trigger::Event {
+                event_type: "vm.stopped".into()
+            }
+        );
+        for bad in [
+            parse_trigger_type("cron", None, None),
+            parse_trigger_type("", None, None),
+            parse_trigger_type("metric", None, None),
+            parse_trigger_type("schedule", None, None),
+            parse_trigger_type("schedule", Some("* *"), None),
+            parse_trigger_type("manual", Some("0 * * * *"), None),
+            parse_trigger_type("event", None, None),
+            parse_trigger_type("manual", None, Some("x")),
+        ] {
+            assert!(bad.is_err());
+        }
     }
 
     #[test]
-    fn test_parse_trigger_type_metric() {
-        let trigger = parse_trigger_type("metric");
-        assert!(matches!(
-            trigger,
-            crate::automation::Trigger::MetricThreshold { .. }
-        ));
+    fn rules_reject_duplicates_and_roundtrip_through_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.json");
+        let mut s = AutomationStore::load_from(&path).unwrap();
+        add_rule(&mut s, "r1", Some("d".into()), Trigger::Manual, false).unwrap();
+        assert!(add_rule(&mut s, "r1", None, Trigger::Manual, true).is_err());
+        s.save_to(&path).unwrap();
+        let rules = AutomationStore::load_from(&path).unwrap().rules();
+        assert_eq!(rules.len(), 1);
+        assert!(!rules[0].enabled);
+        assert_eq!(rules[0].description, "d");
     }
 
     #[test]
-    fn test_parse_trigger_type_manual_default() {
-        let trigger = parse_trigger_type("anything_else");
-        assert!(matches!(trigger, crate::automation::Trigger::Manual));
-    }
-
-    #[test]
-    fn test_parse_trigger_type_empty_string() {
-        let trigger = parse_trigger_type("");
-        assert!(matches!(trigger, crate::automation::Trigger::Manual));
+    fn save_error_is_propagated_and_corrupt_file_is_not_clobbered() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "x").unwrap();
+        // Parent is a file, so the write must fail.
+        assert!(
+            AutomationStore::default()
+                .save_to(&blocker.join("s.json"))
+                .is_err()
+        );
+        let bad = dir.path().join("bad.json");
+        std::fs::write(&bad, "{not json").unwrap();
+        assert!(AutomationStore::load_from(&bad).is_err());
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{not json");
     }
 
     // ===== format_rule_state tests =====
