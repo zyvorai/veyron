@@ -1723,6 +1723,8 @@ export const destructiveApi = {
     request(`/api/v1/instance-types/${encodeURIComponent(name)}?namespace=${encodeURIComponent(namespace)}`, {
       method: 'DELETE',
     }),
+  rebootGuest: (ns, name) =>
+    request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest-agent/reboot`, { method: 'POST' }),
   disableRdpGuest: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/guest-agent/disable-rdp`, {
       method: 'POST',

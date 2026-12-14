@@ -744,6 +744,65 @@ pub(super) async fn guest_agent_disable_rdp_handler(
     }
 }
 
+/// What to run to ask a guest OS to reboot itself. The command is fixed (no caller input) and is
+/// backgrounded after a second so the exec can answer before the guest agent goes down with it.
+pub(crate) fn soft_reboot_exec_body(guest_os: Option<&str>) -> serde_json::Value {
+    let windows = guest_os.is_some_and(|o| o.to_ascii_lowercase().contains("windows"));
+    if windows {
+        serde_json::json!({"powershell": "Restart-Computer -Force", "timeout_seconds": 15})
+    } else {
+        serde_json::json!({
+            "command": "(sleep 1; systemctl reboot || reboot) >/dev/null 2>&1 &",
+            "timeout_seconds": 15,
+        })
+    }
+}
+
+/// Ask the guest OS to reboot through the guest agent, like `virtctl soft-reboot`: the machine
+/// keeps running and only the guest restarts, so applications get a normal shutdown. Needs a
+/// connected agent; otherwise Restart (a power cycle) is the way.
+pub(super) async fn guest_agent_reboot_handler(
+    State(state): State<SharedState>,
+    Path((ns, name)): Path<(String, String)>,
+) -> impl IntoResponse {
+    if let Some(resp) = validate_k8s_params(&[("namespace", &ns), ("name", &name)]) {
+        return resp;
+    }
+    let kube = {
+        let s = state.read().await;
+        s.kube_client.clone()
+    };
+    let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/guest-agent/reboot");
+    let status = match crate::api::kairon_ops::guest_status(&kube, &ns, &name).await {
+        Ok(s) => s,
+        Err(e) => return err_json(500, "GUEST_REBOOT_FAILED", &sanitize_error(&e)),
+    };
+    if status["connected"].as_bool() != Some(true) {
+        return err_json(
+            409,
+            "GUEST_AGENT_NOT_CONNECTED",
+            "The guest agent is not connected, so the guest cannot be asked to reboot itself. Use Restart to power-cycle the machine instead.",
+        );
+    }
+    let body = soft_reboot_exec_body(status["guest_os"].as_str());
+    match crate::api::kairon_ops::guest_exec(&kube, &ns, &name, &body).await {
+        Ok(r) if r["exit_code"].as_i64().unwrap_or(-1) == 0 => ok_json(&ApiResponse::success(
+            &serde_json::json!({"message": format!("Asked {name} to reboot. The machine stays running.")}),
+            &ctx.request_id,
+        )),
+        Ok(r) => err_json(
+            502,
+            "GUEST_REBOOT_REFUSED",
+            &format!(
+                "The guest did not accept the reboot (exit {}): {}",
+                r["exit_code"],
+                r["stderr"].as_str().unwrap_or("no error output").trim()
+            ),
+        ),
+        Err(e) => err_json(500, "GUEST_REBOOT_FAILED", &sanitize_error(&e)),
+    }
+}
+
 pub(super) async fn guest_filesystem_handler(
     State(state): State<SharedState>,
     Path((ns, name)): Path<(String, String)>,
@@ -2508,3 +2567,34 @@ mod create_refusal_tests {
 }
 
 // ── Templates Endpoint ───────────────────────────────────────
+
+#[cfg(test)]
+mod soft_reboot_tests {
+    use super::soft_reboot_exec_body;
+
+    #[test]
+    fn a_linux_guest_gets_a_backgrounded_systemctl_reboot() {
+        let b = soft_reboot_exec_body(Some("ubuntu-24.04"));
+        let cmd = b["command"].as_str().unwrap();
+        assert!(cmd.contains("systemctl reboot"), "{cmd}");
+        assert!(
+            cmd.ends_with('&'),
+            "must background so the exec can answer: {cmd}"
+        );
+        assert!(b.get("powershell").is_none());
+    }
+
+    #[test]
+    fn an_unknown_guest_is_treated_as_linux() {
+        assert!(soft_reboot_exec_body(None)["command"].is_string());
+    }
+
+    #[test]
+    fn a_windows_guest_gets_restart_computer() {
+        for os in ["windows-2022", "Windows 11"] {
+            let b = soft_reboot_exec_body(Some(os));
+            assert_eq!(b["powershell"], "Restart-Computer -Force", "{os}");
+            assert!(b.get("command").is_none());
+        }
+    }
+}
