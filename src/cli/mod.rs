@@ -3,6 +3,21 @@
 
 use clap::{Parser, Subcommand};
 
+/// `-o` for list commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ListFormat {
+    Table,
+    Json,
+    Yaml,
+}
+
+/// `-o` for commands that show one record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum RecordFormat {
+    Yaml,
+    Json,
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "veyron", alias = "veyron")]
 #[command(about = "Veyron — Kubernetes-native VM command center (Kairon)")]
@@ -2170,9 +2185,9 @@ pub enum Commands {
         #[arg(long)]
         active_only: bool,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
-        output: String,
+        /// Output format
+        #[arg(short, long, value_enum, default_value_t = ListFormat::Table)]
+        output: ListFormat,
     },
 
     /// Create tenant (local file only, does not touch the cluster)
@@ -2202,9 +2217,9 @@ pub enum Commands {
         /// Tenant ID or name
         tenant: String,
 
-        /// Output format (yaml, json)
-        #[arg(short, long, default_value = "yaml")]
-        output: String,
+        /// Output format
+        #[arg(short, long, value_enum, default_value_t = RecordFormat::Yaml)]
+        output: RecordFormat,
     },
 
     /// Delete tenant (local file only; not the cluster)
@@ -2227,9 +2242,9 @@ pub enum Commands {
         #[arg(short, long)]
         group: Option<String>,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
-        output: String,
+        /// Output format
+        #[arg(short, long, value_enum, default_value_t = ListFormat::Table)]
+        output: ListFormat,
     },
 
     /// Create user (local file only, does not touch the cluster)
@@ -2241,11 +2256,11 @@ pub enum Commands {
         #[arg(short, long)]
         email: String,
 
-        /// Assign role
+        /// Assign role (must be a built-in role or one created with roles-create)
         #[arg(short, long)]
         role: Option<String>,
 
-        /// Add to group
+        /// Add to group (must exist; see groups-create)
         #[arg(short, long)]
         group: Option<String>,
     },
@@ -2273,9 +2288,9 @@ pub enum Commands {
         #[arg(long)]
         custom: bool,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
-        output: String,
+        /// Output format
+        #[arg(short, long, value_enum, default_value_t = ListFormat::Table)]
+        output: ListFormat,
     },
 
     /// Show role details (built-in roles or the local file)
@@ -2283,9 +2298,9 @@ pub enum Commands {
         /// Role name
         role: String,
 
-        /// Output format (yaml, json)
-        #[arg(short, long, default_value = "yaml")]
-        output: String,
+        /// Output format
+        #[arg(short, long, value_enum, default_value_t = RecordFormat::Yaml)]
+        output: RecordFormat,
     },
 
     /// Create custom role (local file only, does not touch the cluster)
@@ -2312,9 +2327,9 @@ pub enum Commands {
         #[arg(long)]
         exceeded: bool,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
-        output: String,
+        /// Output format
+        #[arg(short, long, value_enum, default_value_t = ListFormat::Table)]
+        output: ListFormat,
     },
 
     /// Create resource quota
@@ -2326,7 +2341,7 @@ pub enum Commands {
         #[arg(short, long)]
         namespace: String,
 
-        /// Preset (small, medium, large, unlimited)
+        /// Preset: small, medium or large (applies CPU, memory, storage and VM count; 'unlimited' is refused)
         #[arg(short, long, default_value = "medium")]
         preset: String,
     },
@@ -2340,16 +2355,16 @@ pub enum Commands {
         #[arg(long)]
         utilization: bool,
 
-        /// Output format (yaml, json)
-        #[arg(short, long, default_value = "yaml")]
-        output: String,
+        /// Output format
+        #[arg(short, long, value_enum, default_value_t = RecordFormat::Yaml)]
+        output: RecordFormat,
     },
 
     /// List groups (local file only, does not touch the cluster)
     GroupsList {
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
-        output: String,
+        /// Output format
+        #[arg(short, long, value_enum, default_value_t = ListFormat::Table)]
+        output: ListFormat,
     },
 
     /// Create group (local file only, does not touch the cluster)
@@ -2361,7 +2376,7 @@ pub enum Commands {
         #[arg(short, long)]
         description: Option<String>,
 
-        /// Assign role to group
+        /// Assign role to group (must be a built-in role or one created with roles-create)
         #[arg(short, long)]
         role: Option<String>,
     },
