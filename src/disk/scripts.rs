@@ -48,6 +48,8 @@ impl std::str::FromStr for FilesystemType {
 }
 
 impl FilesystemType {
+    /// Lenient parse used by tests and callers that want a default; the CLI uses `parse()` so an
+    /// unknown name is rejected.
     pub fn from_string(s: &str) -> Self {
         s.parse().unwrap_or(FilesystemType::Ext4)
     }
@@ -213,7 +215,7 @@ fi
 
         let resize_cmd = match config.filesystem_type {
             FilesystemType::LVMXfs => "xfs_growfs /",
-            _ => &format!("resize2fs /dev/mapper/{}-{}", vg, lv),
+            _ => &format!("resize2fs /dev/{}/{}", vg, lv),
         };
 
         format!(
@@ -247,10 +249,10 @@ fi
 # Extend logical volume
 echo "Extending logical volume..."
 if [ -z "$DRY_RUN" ]; then
-    lvextend -l +100%FREE /dev/mapper/{}-{}
-    lvdisplay /dev/mapper/{}-{}
+    lvextend -l +100%FREE /dev/{}/{}
+    lvdisplay /dev/{}/{}
 else
-    echo "[DRY RUN] Would run: lvextend -l +100%FREE /dev/mapper/{}-{}"
+    echo "[DRY RUN] Would run: lvextend -l +100%FREE /dev/{}/{}"
 fi
 
 # Resize filesystem
@@ -335,6 +337,47 @@ echo ""
 echo "=== Expansion Complete ==="
 "#
         .to_string()
+    }
+
+    /// One-liner that uses the configured device, partition and (for LVM) volume group and
+    /// logical volume instead of fixed names.
+    pub fn generate_oneliner_for(config: &ExpansionScript) -> Result<String, String> {
+        validate_device_path(&config.device)?;
+        let device = &config.device;
+        let rescan = format!(
+            "echo 1 | sudo tee /sys/class/block/{}/device/rescan",
+            device.trim_start_matches("/dev/")
+        );
+        let lvm = |grow: String| {
+            let vg = config.lvm_vg.as_deref().unwrap_or("vg");
+            let lv = config.lvm_lv.as_deref().unwrap_or("root");
+            format!(
+                "{} && sudo pvresize {}{} && sudo lvextend -l +100%FREE /dev/{}/{} && {}",
+                rescan,
+                device,
+                config.partition_number.unwrap_or(3),
+                vg,
+                lv,
+                grow.replace("{vg}", vg).replace("{lv}", lv)
+            )
+        };
+        let part = config.partition_number.unwrap_or(1);
+        Ok(match config.filesystem_type {
+            FilesystemType::LVM => lvm("sudo resize2fs /dev/{vg}/{lv}".to_string()),
+            FilesystemType::LVMXfs => lvm("sudo xfs_growfs /".to_string()),
+            FilesystemType::Ext4 => format!(
+                "{} && sudo growpart {} {} && sudo resize2fs {}{}",
+                rescan, device, part, device, part
+            ),
+            FilesystemType::Xfs => format!(
+                "{} && sudo growpart {} {} && sudo xfs_growfs /",
+                rescan, device, part
+            ),
+            FilesystemType::Btrfs => format!(
+                "{} && sudo growpart {} {} && sudo btrfs filesystem resize max /",
+                rescan, device, part
+            ),
+        })
     }
 
     /// Generate one-liner script for quick execution

@@ -681,8 +681,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::infra::handle_monitor_live(vm, interval, &cli.namespace).await?
         }
 
-        Commands::MonitorStats { vm, period, output } => {
-            handlers::infra::handle_monitor_stats(vm, period, output, &cli.namespace).await?
+        Commands::MonitorStats { vm, output } => {
+            handlers::infra::handle_monitor_stats(vm, output, &cli.namespace).await?
         }
 
         Commands::MonitorCompare { vms, output } => {
@@ -693,9 +693,16 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             all_namespaces,
             sort_by,
             limit,
+            output,
         } => {
-            handlers::infra::handle_monitor_top(all_namespaces, sort_by, limit, &cli.namespace)
-                .await?
+            handlers::infra::handle_monitor_top(
+                all_namespaces,
+                sort_by,
+                limit,
+                output,
+                &cli.namespace,
+            )
+            .await?
         }
 
         // ========== DISK MANAGEMENT ==========
@@ -704,19 +711,30 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             disk,
             size,
             pvc,
-            plan,
-        } => handlers::infra::handle_disk_expand(vm, disk, size, pvc, plan, &cli.namespace).await?,
-
-        Commands::DiskHealth { vm, detailed } => {
-            handlers::infra::handle_disk_health(vm, detailed, &cli.namespace).await?
+            dry_run,
+            yes,
+        } => {
+            handlers::infra::handle_disk_expand(vm, disk, size, pvc, dry_run, yes, &cli.namespace)
+                .await?
         }
+
+        Commands::DiskHealth {
+            vm,
+            detailed,
+            output,
+        } => handlers::infra::handle_disk_health(vm, detailed, output, &cli.namespace).await?,
 
         Commands::DiskScript {
             filesystem,
             device,
+            vg,
+            lv,
+            partition,
             output,
             dry_run,
-        } => handlers::infra::handle_disk_script(filesystem, device, output, dry_run)?,
+        } => handlers::infra::handle_disk_script(
+            filesystem, device, vg, lv, partition, output, dry_run,
+        )?,
 
         Commands::DiskUsage {
             vm,
@@ -735,29 +753,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             output,
         } => handlers::infra::handle_network_get(vm, interface, output, &cli.namespace).await?,
 
-        Commands::NetworkBandwidth {
-            vm,
-            interface,
-            watch,
-            interval,
-        } => {
-            handlers::infra::handle_network_bandwidth(
-                vm,
-                interface,
-                watch,
-                interval,
-                &cli.namespace,
-            )
-            .await?
+        Commands::NetworkBandwidth { vm } => {
+            handlers::infra::handle_network_bandwidth(vm, &cli.namespace).await?
         }
 
-        Commands::NetworkTraffic {
-            vm,
-            interface,
-            period,
-            top,
-            output,
-        } => handlers::infra::handle_network_traffic(vm, interface, period, top, output)?,
+        Commands::NetworkTraffic { vm } => {
+            handlers::infra::handle_network_traffic(vm, &cli.namespace).await?
+        }
 
         Commands::NetworkPolicies {
             all_namespaces,
@@ -766,9 +768,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::infra::handle_network_policies(all_namespaces, output, &cli.namespace).await?
         }
 
-        Commands::NetworkPolicy { name, output } => {
-            handlers::infra::handle_network_policy(name, output)?
-        }
+        Commands::NetworkPolicy { name } => handlers::infra::handle_network_policy(name)?,
 
         Commands::Migrate {
             vm,
