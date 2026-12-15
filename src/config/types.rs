@@ -89,6 +89,8 @@ pub struct VmVirtioFs {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct VMConfig {
     pub name: String,
+    /// Empty when omitted; batch and create fill it from the file or `--namespace`.
+    #[serde(default)]
     pub namespace: String,
     pub cpu: CPUConfig,
     pub memory: MemoryConfig,

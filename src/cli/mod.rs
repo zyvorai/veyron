@@ -77,6 +77,27 @@ pub struct Cli {
     pub command: Box<Commands>,
 }
 
+/// `run-strategy` value. Halted and Manual power the VM off; Always and RerunOnFailure power it on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum RunStrategyArg {
+    Always,
+    Manual,
+    Halted,
+    #[value(name = "RerunOnFailure")]
+    RerunOnFailure,
+}
+
+impl RunStrategyArg {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Always => "Always",
+            Self::Manual => "Manual",
+            Self::Halted => "Halted",
+            Self::RerunOnFailure => "RerunOnFailure",
+        }
+    }
+}
+
 #[derive(Subcommand, Debug)]
 pub enum CatalogAction {
     /// Export built-in templates and profiles to operator/config/catalog YAML
@@ -594,16 +615,16 @@ pub enum Commands {
         dry_run: bool,
     },
 
-    /// Live-hotplug CPU sockets and/or memory on a running VM (Day-2)
+    /// Grow a VM's CPU count and/or memory, live when the controller can (Day-2)
     #[command(
-        after_help = "Examples:\n  veyron hotplug demo --sockets 4\n  veyron hotplug demo --memory 8Gi --dry-run   # preview only"
+        after_help = "Examples:\n  veyron hotplug demo --cpus 4\n  veyron hotplug demo --memory 8Gi --dry-run   # preview only"
     )]
     Hotplug {
         /// VM name
         name: String,
-        /// New CPU socket count
-        #[arg(long)]
-        sockets: Option<u32>,
+        /// New total CPU count (`--sockets` is the old name of this flag)
+        #[arg(long, alias = "sockets")]
+        cpus: Option<u32>,
         /// New guest memory (e.g., 4Gi)
         #[arg(long)]
         memory: Option<String>,
@@ -619,8 +640,9 @@ pub enum Commands {
     RunStrategy {
         /// VM name
         name: String,
-        /// Run strategy
-        strategy: String,
+        /// Run strategy (Halted and Manual power the VM off)
+        #[arg(value_enum, ignore_case = true)]
+        strategy: RunStrategyArg,
         /// Print what would change and apply nothing
         #[arg(long)]
         dry_run: bool,
@@ -764,8 +786,8 @@ pub enum Commands {
         #[arg(long, default_value = "3")]
         interval: u64,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
+        /// Output format (watch mode supports table only)
+        #[arg(short, long, default_value = "table", value_parser = ["table", "json", "yaml"])]
         output: String,
     },
 
@@ -785,19 +807,19 @@ pub enum Commands {
         start: bool,
     },
 
-    /// Show resource usage summary
+    /// Show requested CPU and memory per VM and in total (sizes, not live usage)
     #[command(visible_alias = "top")]
     Resources {
         /// Show all namespaces
         #[arg(short = 'A', long)]
         all_namespaces: bool,
 
-        /// Sort by (name, cpu, memory)
-        #[arg(long, default_value = "name")]
+        /// Sort by
+        #[arg(long, default_value = "name", value_parser = ["name", "cpu", "memory"])]
         sort_by: String,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
+        /// Output format
+        #[arg(short, long, default_value = "table", value_parser = ["table", "json", "yaml"])]
         output: String,
     },
 
@@ -3109,13 +3131,25 @@ pub enum Commands {
     // ========== NATURAL LANGUAGE SEARCH ==========
     /// Search VMs using natural language queries
     #[command(name = "search")]
+    #[command(
+        after_help = "Examples:\n  veyron search running vms on node worker-1 sort by cpu top 5\n  veyron search stopped vms in production\n  veyron search ubuntu vms -A -o json\n\nA query that cannot be applied (cpu/memory usage, tags) is an error, not an unfiltered list."
+    )]
     Search {
-        /// Natural language query (e.g., "running vms using more than 4 cpu")
+        /// Natural language query (e.g., "running vms on node worker-1 sort by cpu")
+        #[arg(required = true)]
         query: Vec<String>,
+
+        /// Search every namespace (a query that names a namespace already does)
+        #[arg(short = 'A', long)]
+        all_namespaces: bool,
+
+        /// Output format
+        #[arg(short, long, default_value = "table", value_parser = ["table", "json", "yaml"])]
+        output: String,
     },
 
     // ========== AI TROUBLESHOOT ==========
-    /// Run AI-assisted troubleshooting for a VM
+    /// Run rule-based checks on a VM (phase, placement, conditions, warning events)
     #[command(name = "troubleshoot")]
     Troubleshoot {
         /// VM name to troubleshoot
@@ -3123,26 +3157,27 @@ pub enum Commands {
     },
 
     // ========== CAPACITY & PLACEMENT ==========
-    /// Analyze cluster capacity and VM resource allocation
+    /// Show node capacity against the requested sizes of running VMs (not live usage)
     #[command(name = "capacity")]
     Capacity {
         /// Show detailed per-node breakdown
         #[arg(long)]
         detailed: bool,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
+        /// Output format
+        #[arg(short, long, default_value = "table", value_parser = ["table", "json", "yaml"])]
         output: String,
     },
 
-    /// Recommend optimal node placement for a VM
+    /// Rank nodes for a VM by free allocatable CPU/memory (static, not live usage)
     #[command(name = "placement")]
     Placement {
         /// VM name to find placement for
         name: String,
 
-        /// Placement strategy (spread, binpack, leastloaded)
-        #[arg(long, default_value = "leastloaded")]
+        /// Placement strategy: leastloaded (most free CPU), spread (fewest running VMs),
+        /// binpack (tightest fit)
+        #[arg(long, default_value = "leastloaded", value_parser = ["spread", "binpack", "leastloaded"])]
         strategy: String,
     },
 
@@ -3647,7 +3682,7 @@ mod tests {
     fn test_search_command() {
         let cli = parse(&["veyron", "search", "running", "vms", "in", "production"]).unwrap();
         match *cli.command {
-            Commands::Search { ref query } => {
+            Commands::Search { ref query, .. } => {
                 assert_eq!(query, &["running", "vms", "in", "production"]);
             }
             _ => panic!("Expected Search"),
@@ -3685,6 +3720,39 @@ mod tests {
             }
             _ => panic!("Expected Placement"),
         }
+    }
+
+    #[test]
+    fn test_run_strategy_is_case_insensitive_and_rejects_unknown() {
+        let cli = parse(&["veyron", "run-strategy", "vm", "halted"]).unwrap();
+        match *cli.command {
+            Commands::RunStrategy { strategy, .. } => assert_eq!(strategy, RunStrategyArg::Halted),
+            _ => panic!("Expected RunStrategy"),
+        }
+        assert!(parse(&["veyron", "run-strategy", "vm", "rerunonfailure"]).is_ok());
+        assert!(parse(&["veyron", "run-strategy", "vm", "Sometimes"]).is_err());
+    }
+
+    #[test]
+    fn test_hotplug_cpus_with_sockets_alias() {
+        for flag in ["--cpus", "--sockets"] {
+            let cli = parse(&["veyron", "hotplug", "vm", flag, "6"]).unwrap();
+            match *cli.command {
+                Commands::Hotplug { cpus, .. } => assert_eq!(cpus, Some(6)),
+                _ => panic!("Expected Hotplug"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_enum_like_flags_reject_unknown_values() {
+        assert!(parse(&["veyron", "resources", "--sort-by", "mem"]).is_err());
+        assert!(parse(&["veyron", "resources", "--sort-by", "memory", "-o", "yaml"]).is_ok());
+        assert!(parse(&["veyron", "placement", "vm", "--strategy", "binpak"]).is_err());
+        assert!(parse(&["veyron", "capacity", "-o", "xml"]).is_err());
+        assert!(parse(&["veyron", "status", "vm", "-o", "json"]).is_ok());
+        assert!(parse(&["veyron", "search"]).is_err());
+        assert!(parse(&["veyron", "search", "running", "-A", "-o", "json"]).is_ok());
     }
 
     #[test]

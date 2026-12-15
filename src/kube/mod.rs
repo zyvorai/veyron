@@ -419,6 +419,11 @@ impl KubeClient {
         Ok(())
     }
 
+    /// The Machine itself (its phase, power state, placement and conditions).
+    pub async fn get_machine(&self, namespace: &str, name: &str) -> Result<crate::kairon::Machine> {
+        self.machine(namespace, name).await
+    }
+
     async fn machine(&self, namespace: &str, name: &str) -> Result<crate::kairon::Machine> {
         Ok(
             Api::<crate::kairon::Machine>::namespaced(self.client.clone(), namespace)

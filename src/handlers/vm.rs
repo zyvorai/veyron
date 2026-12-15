@@ -1102,7 +1102,7 @@ pub async fn handle_cordon(node: String, schedulable: bool) -> Result<()> {
     Ok(())
 }
 
-/// "sockets=4, memory=8Gi" for the dry-run preview.
+/// "cpus=4, memory=8Gi" for the dry-run preview.
 fn describe_change(cpu_label: &str, cpus: Option<u32>, memory: Option<&str>) -> String {
     let mut parts = Vec::new();
     if let Some(c) = cpus {
@@ -1114,54 +1114,111 @@ fn describe_change(cpu_label: &str, cpus: Option<u32>, memory: Option<&str>) -> 
     parts.join(", ")
 }
 
-/// Live-hotplug CPU sockets / memory on a VM.
+/// Grow a VM's CPU count and/or memory (`spec.resources`). The count is the VM's total vCPUs, as
+/// in `resize --cpus`; Kairon has no separate socket setting.
 pub async fn handle_hotplug(
     name: String,
-    sockets: Option<u32>,
+    cpus: Option<u32>,
     memory: Option<String>,
     dry_run: bool,
     namespace: &str,
 ) -> Result<()> {
-    if sockets.is_none() && memory.is_none() {
-        anyhow::bail!("At least one of --sockets or --memory must be specified");
+    if cpus.is_none() && memory.is_none() {
+        anyhow::bail!("At least one of --cpus or --memory must be specified");
     }
+    crate::handlers::machine_view::validate_resize_args(cpus, memory.as_deref())?;
     if super::dry_run_notice(
         dry_run,
         &format!(
             "would hotplug VM '{name}': {}",
-            describe_change("sockets", sockets, memory.as_deref())
+            describe_change("cpus", cpus, memory.as_deref())
         ),
     ) {
         return Ok(());
     }
     let client = crate::kube::KubeClient::new().await?;
     client
-        .hotplug_vm_resources(namespace, &name, sockets, memory.as_deref())
+        .hotplug_vm_resources(namespace, &name, cpus, memory.as_deref())
         .await?;
-    println!("Hotplug requested for VM '{name}' (the controller applies it live when it can)");
+    println!(
+        "{}",
+        crate::handlers::machine_view::resize_requested_message(&name, cpus, memory.as_deref())
+    );
     Ok(())
 }
 
-/// Set a VM's run strategy (Always | Manual | Halted | RerunOnFailure).
+/// Wait until the Machine reports `want_running`, up to two minutes. `Ok(false)` means it was
+/// still changing state at the deadline; an unreadable state until then is an error.
+async fn wait_for_power(
+    client: &crate::kube::KubeClient,
+    namespace: &str,
+    name: &str,
+    want_running: bool,
+) -> Result<bool> {
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(120);
+    loop {
+        tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+        match client.is_running(namespace, name).await {
+            Ok(r) if r == want_running => return Ok(true),
+            Ok(_) if tokio::time::Instant::now() >= deadline => return Ok(false),
+            Ok(_) => {}
+            Err(e) if tokio::time::Instant::now() >= deadline => {
+                return Err(e.context(format!("could not read the state of VM '{name}'")));
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// Set a VM's run strategy. Halted and Manual power the VM off; Always and RerunOnFailure power
+/// it on. Waits for the power state to settle, like `start` and `stop`.
 pub async fn handle_run_strategy(
     name: String,
-    strategy: String,
+    strategy: crate::cli::RunStrategyArg,
     dry_run: bool,
     namespace: &str,
 ) -> Result<()> {
-    const VALID: [&str; 4] = ["Always", "Manual", "Halted", "RerunOnFailure"];
-    if !VALID.contains(&strategy.as_str()) {
-        anyhow::bail!("Invalid run strategy '{strategy}' — must be one of {VALID:?}");
-    }
+    use crate::output::spinner::spinner;
+    let strategy = strategy.as_str();
+    let powers_off = matches!(strategy, "Halted" | "Manual");
     if super::dry_run_notice(
         dry_run,
-        &format!("would set run strategy of VM '{name}' to {strategy}"),
+        &format!(
+            "would set run strategy of VM '{name}' to {strategy}{}",
+            if powers_off {
+                " (the VM will stop)"
+            } else {
+                ""
+            }
+        ),
     ) {
         return Ok(());
     }
+    if powers_off {
+        eprintln!("Warning: run strategy {strategy} powers VM '{name}' off: the VM will stop.");
+    }
     let client = crate::kube::KubeClient::new().await?;
-    client.set_run_strategy(namespace, &name, &strategy).await?;
-    println!("VM '{name}' run strategy set to {strategy}");
+    client.set_run_strategy(namespace, &name, strategy).await?;
+    let sp = spinner(&format!(
+        "Run strategy {strategy} set; waiting for VM '{name}' to {}...",
+        if powers_off { "stop" } else { "start" }
+    ));
+    let settled = wait_for_power(&client, namespace, &name, !powers_off).await;
+    sp.finish_and_clear();
+    match settled? {
+        true => println!(
+            "VM '{name}' run strategy set to {strategy}; VM is now {}",
+            if powers_off { "stopped" } else { "running" }
+        ),
+        false => println!(
+            "VM '{name}' run strategy set to {strategy}; the VM is still {}, check `veyron status {name}`",
+            if powers_off {
+                "shutting down"
+            } else {
+                "starting"
+            }
+        ),
+    }
     Ok(())
 }
 
@@ -1179,25 +1236,7 @@ pub async fn handle_resize(
         anyhow::bail!("At least one of --cpus or --memory must be specified");
     }
 
-    // Validate memory format if provided
-    if let Some(ref mem) = memory {
-        let valid = regex::Regex::new(r"^\d+(\.\d+)?(Mi|Gi|Ti|M|G|T)$")
-            .map(|re| re.is_match(mem))
-            .unwrap_or(false);
-        if !valid {
-            anyhow::bail!(
-                "Invalid memory format '{}'. Use Kubernetes quantities like '4Gi', '512Mi'",
-                mem
-            );
-        }
-    }
-
-    // Validate CPU count
-    if let Some(c) = cpus {
-        if c == 0 || c > 256 {
-            anyhow::bail!("CPU cores must be between 1 and 256, got {}", c);
-        }
-    }
+    crate::handlers::machine_view::validate_resize_args(cpus, memory.as_deref())?;
 
     if super::dry_run_notice(
         dry_run,
@@ -1216,20 +1255,13 @@ pub async fn handle_resize(
         .await?;
     sp.finish_and_clear();
 
-    let mut changes = Vec::new();
-    if let Some(c) = cpus {
-        changes.push(format!("CPUs: {}", c));
-    }
-    if let Some(ref m) = memory {
-        changes.push(format!("Memory: {}", m));
-    }
     println!(
         "{}",
-        color::success(&format!("VM '{}' resized ({})", name, changes.join(", ")))
-    );
-    println!(
-        "  {}",
-        color::muted("Note: Changes take effect after VM restart")
+        color::info(&crate::handlers::machine_view::resize_requested_message(
+            &name,
+            cpus,
+            memory.as_deref()
+        ))
     );
     Ok(())
 }
@@ -1492,40 +1524,37 @@ pub async fn handle_status(
     namespace: &str,
     output: String,
 ) -> Result<()> {
+    use crate::handlers::machine_view::OutFmt;
     use crate::kube;
-    use crate::output::format;
+    use std::io::IsTerminal;
 
-    let fmt = format::parse(&output)?;
-    if format::is_structured(fmt) {
-        if watch {
-            anyhow::bail!(
-                "--watch redraws the screen and only works with the default table output"
-            );
-        }
-        let client = kube::KubeClient::new().await?;
-        let vm = client.get_vm(namespace, &name).await?;
-        return format::print(&kube::VMStatus::from_vm(&vm), fmt);
+    let fmt = OutFmt::parse(&output)?;
+    if watch && !fmt.is_table() {
+        anyhow::bail!("--watch only supports table output");
     }
 
     let client = kube::KubeClient::new().await?;
 
+    async fn snapshot(
+        client: &kube::KubeClient,
+        namespace: &str,
+        name: &str,
+    ) -> Result<kube::VMStatus> {
+        let vm = client.get_vm(namespace, name).await?;
+        let (ip, node) = client.get_vm_ip_and_node(namespace, name).await?;
+        Ok(kube::VMStatus::from_vm(&vm).with_placement(node, ip))
+    }
+
     let interval = interval.max(1); // Enforce minimum 1-second interval
     if watch {
+        let tty = std::io::stdout().is_terminal();
         loop {
-            // Clear screen
-            print!("\x1B[2J\x1B[1;1H");
-
-            match client.get_vm(namespace, &name).await {
-                Ok(vm) => {
-                    let status = kube::VMStatus::from_vm(&vm);
-                    status.display();
-                }
-                Err(e) => {
-                    eprintln!("Error fetching VM status: {}", e);
-                    break;
-                }
+            let status = snapshot(&client, namespace, &name).await?;
+            if tty {
+                // Clear screen
+                print!("\x1B[2J\x1B[1;1H");
             }
-
+            status.display();
             println!();
             println!("Press Ctrl+C to exit watch mode...");
             tokio::select! {
@@ -1536,9 +1565,12 @@ pub async fn handle_status(
             }
         }
     } else {
-        let vm = client.get_vm(namespace, &name).await?;
-        let status = kube::VMStatus::from_vm(&vm);
-        status.display();
+        let status = snapshot(&client, namespace, &name).await?;
+        if fmt.is_table() {
+            status.display();
+        } else {
+            fmt.print(&status)?;
+        }
     }
     Ok(())
 }
@@ -1600,9 +1632,12 @@ pub async fn handle_resources(
     namespace: &str,
     output: String,
 ) -> Result<()> {
+    use crate::handlers::machine_view::{OutFmt, ResourceSort, resource_rows};
     use crate::kube;
 
-    let fmt = crate::output::format::parse(&output)?;
+    let sort = ResourceSort::parse(&sort_by)?;
+    let fmt = OutFmt::parse(&output)?;
+
     let client = kube::KubeClient::new().await?;
 
     let vms = if all_namespaces {
@@ -1612,77 +1647,18 @@ pub async fn handle_resources(
     };
 
     let summary = kube::ResourceSummary::from_vms(&vms);
+    let rows = resource_rows(&vms, sort);
 
-    let mut vm_infos: Vec<_> = vms
-        .iter()
-        .map(|vm| {
-            let name = vm.metadata.name.as_deref().unwrap_or("N/A");
-            let namespace = vm.metadata.namespace.as_deref().unwrap_or("N/A");
-            let cpu = vm
-                .spec
-                .template
-                .spec
-                .domain
-                .cpu
-                .as_ref()
-                .and_then(|c| c.cores)
-                .unwrap_or(0);
-            let memory = vm
-                .spec
-                .template
-                .spec
-                .domain
-                .memory
-                .as_ref()
-                .and_then(|m| m.guest.as_deref())
-                .unwrap_or("N/A");
-            (name, namespace, cpu, memory)
-        })
-        .collect();
-
-    // Sort
-    match sort_by.as_str() {
-        "cpu" => vm_infos.sort_by_key(|&(_, _, cpu, _)| std::cmp::Reverse(cpu)),
-        "memory" => {
-            vm_infos.sort_by(|a, b| {
-                let parse_mem = |s: &str| -> u64 {
-                    let s = s.trim();
-                    if let Some(v) = s.strip_suffix("Ti") {
-                        v.parse::<u64>().unwrap_or(0) * 1024 * 1024 * 1024 * 1024
-                    } else if let Some(v) = s.strip_suffix("Gi") {
-                        v.parse::<u64>().unwrap_or(0) * 1024 * 1024 * 1024
-                    } else if let Some(v) = s.strip_suffix("Mi") {
-                        v.parse::<u64>().unwrap_or(0) * 1024 * 1024
-                    } else if let Some(v) = s.strip_suffix("Ki") {
-                        v.parse::<u64>().unwrap_or(0) * 1024
-                    } else {
-                        s.parse::<u64>().unwrap_or(0)
-                    }
-                };
-                let a_bytes = parse_mem(a.3);
-                let b_bytes = parse_mem(b.3);
-                b_bytes.cmp(&a_bytes)
-            });
+    if !fmt.is_table() {
+        #[derive(serde::Serialize)]
+        struct Out<'a> {
+            summary: &'a kube::ResourceSummary,
+            vms: &'a [crate::handlers::machine_view::ResourceRow],
         }
-        _ => vm_infos.sort_by_key(|&(name, _, _, _)| name),
-    }
-
-    if crate::output::format::is_structured(fmt) {
-        let doc = crate::output::format::ResourcesDoc {
+        return fmt.print(&Out {
             summary: &summary,
-            vms: vm_infos
-                .iter()
-                .map(
-                    |&(name, namespace, cpu, memory)| crate::output::format::ResourceRow {
-                        name: name.to_string(),
-                        namespace: namespace.to_string(),
-                        cpu,
-                        memory: memory.to_string(),
-                    },
-                )
-                .collect(),
-        };
-        return crate::output::format::print(&doc, fmt);
+            vms: &rows,
+        });
     }
 
     summary.display();
@@ -1694,7 +1670,7 @@ pub async fn handle_resources(
     );
     println!(
         "{}",
-        color::header("║                   VM Resource Details                         ║")
+        color::header("║              VM Resource Details (requested sizes)            ║")
     );
     println!(
         "{}",
@@ -1710,13 +1686,13 @@ pub async fn handle_resources(
     );
     println!("{}", color::muted(&"-".repeat(70)));
 
-    for (name, namespace, cpu, memory) in vm_infos {
+    for row in &rows {
         println!(
             "{:<30} {:<15} {:<10} {:<10}",
-            color::vm_name(name),
-            color::namespace(namespace),
-            color::resource(&cpu.to_string(), "cpu"),
-            color::resource(memory, "memory")
+            color::vm_name(&row.name),
+            color::namespace(&row.namespace),
+            color::resource(&row.cpus.to_string(), "cpu"),
+            color::resource(&row.memory, "memory")
         );
     }
     Ok(())
@@ -1928,12 +1904,9 @@ pub async fn handle_batch(
     );
     let mut batch = utils::BatchConfig::from_file(&file)?;
 
-    // Apply namespace override
-    if let Some(ns) = namespace_override {
-        batch.apply_namespace(&ns);
-    } else {
-        batch.apply_namespace(namespace);
-    }
+    // --namespace overrides every VM; otherwise a VM's own namespace wins, then the file's,
+    // then the global --namespace.
+    batch.resolve_namespaces(namespace_override.as_deref(), namespace);
 
     println!(
         "{}",
@@ -1941,19 +1914,52 @@ pub async fn handle_batch(
     );
     println!();
 
+    // Validate every VM before creating any.
+    let invalid: Vec<(String, String)> = batch
+        .vms
+        .iter()
+        .filter_map(|vm| {
+            validate_vm_config(vm)
+                .err()
+                .map(|e| (vm.name.clone(), e.to_string()))
+        })
+        .collect();
+
     if dry_run {
         println!("{}", color::info("Dry run - VMs that would be created:"));
         for (i, vm) in batch.vms.iter().enumerate() {
+            let bad = invalid.iter().find(|(n, _)| *n == vm.name);
             println!(
-                "  {}. {} (namespace: {}, {} cores, {})",
+                "  {}. {} (namespace: {}, {} cores, {}){}",
                 color::value(&(i + 1).to_string()),
                 color::vm_name(&vm.name),
                 color::namespace(&vm.namespace),
                 color::resource(&vm.cpu.cores.to_string(), "cpu"),
-                color::resource(&vm.memory.size, "memory")
+                color::resource(&vm.memory.size, "memory"),
+                bad.map(|(_, e)| format!("  INVALID: {e}"))
+                    .unwrap_or_default()
             );
         }
+        if !invalid.is_empty() {
+            return Err(anyhow!(
+                "{} of {} VM(s) in '{}' are invalid; nothing would be created",
+                invalid.len(),
+                batch.vms.len(),
+                file
+            ));
+        }
         return Ok(());
+    }
+
+    if !invalid.is_empty() && !continue_on_error {
+        for (n, e) in &invalid {
+            eprintln!("✗ Validation failed for '{n}': {e}");
+        }
+        return Err(anyhow!(
+            "{} of {} VM(s) failed validation; nothing was created (use --continue-on-error to create the valid ones)",
+            invalid.len(),
+            batch.vms.len()
+        ));
     }
 
     let client = kube::KubeClient::new().await?;
@@ -1965,39 +1971,31 @@ pub async fn handle_batch(
             .progress_chars("=>-"),
     );
 
-    let mut success_count = 0;
-    let mut error_count = 0;
+    let mut created: Vec<String> = Vec::new();
+    let mut failed: Vec<(String, String)> = Vec::new();
+    let mut attempted = 0usize;
 
     for vm_config in batch.vms.iter() {
-        pb.set_message(format!("Creating {}", vm_config.name));
-
-        // Validate
-        if let Err(e) = validate_vm_config(vm_config) {
-            eprintln!("✗ Validation failed for '{}': {}", vm_config.name, e);
-            error_count += 1;
-
-            if !continue_on_error {
-                pb.abandon();
-                return Err(e);
-            }
-
+        if let Some((_, e)) = invalid.iter().find(|(n, _)| *n == vm_config.name) {
+            pb.println(format!("  ✗ {} invalid: {}", vm_config.name, e));
+            failed.push((vm_config.name.clone(), format!("validation failed: {e}")));
+            attempted += 1;
             pb.inc(1);
             continue;
         }
 
-        // Create
+        pb.set_message(format!("Creating {}", vm_config.name));
+        attempted += 1;
         match client.create_vm(vm_config).await {
             Ok(_) => {
-                success_count += 1;
+                created.push(vm_config.name.clone());
                 pb.println(format!("  ✓ {} created successfully", vm_config.name));
             }
             Err(e) => {
-                error_count += 1;
                 pb.println(format!("  ✗ {} failed: {}", vm_config.name, e));
-
+                failed.push((vm_config.name.clone(), e.to_string()));
                 if !continue_on_error {
-                    pb.abandon();
-                    return Err(e);
+                    break;
                 }
             }
         }
@@ -2005,7 +2003,12 @@ pub async fn handle_batch(
         pb.inc(1);
     }
 
-    pb.finish_with_message("Batch creation complete");
+    if failed.is_empty() {
+        pb.finish_with_message("Batch creation complete");
+    } else {
+        pb.abandon_with_message("Batch creation incomplete");
+    }
+    let not_attempted = batch.vms.len() - attempted;
 
     println!();
     println!(
@@ -2027,23 +2030,46 @@ pub async fn handle_batch(
     );
     println!(
         "  {:<12} {}",
-        color::label("Successful:"),
-        color::success(&format!("{} ✓", success_count))
+        color::label("Created:"),
+        color::success(&format!(
+            "{} ✓ {}",
+            created.len(),
+            if created.is_empty() {
+                String::new()
+            } else {
+                format!("({})", created.join(", "))
+            }
+        ))
     );
     println!(
         "  {:<12} {}",
         color::label("Failed:"),
-        if error_count > 0 {
-            color::error(&format!("{} ✗", error_count))
+        if failed.is_empty() {
+            color::muted("0 ✗")
         } else {
-            color::muted(&format!("{} ✗", error_count))
+            color::error(&format!(
+                "{} ✗ ({})",
+                failed.len(),
+                failed
+                    .iter()
+                    .map(|(n, _)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
         }
     );
+    if not_attempted > 0 {
+        println!(
+            "  {:<12} {}",
+            color::label("Not tried:"),
+            color::muted(&format!("{} (stopped at the first failure)", not_attempted))
+        );
+    }
 
-    if error_count > 0 {
+    if !failed.is_empty() {
         return Err(anyhow!(
-            "Batch creation had {} of {} VM(s) fail",
-            error_count,
+            "Batch creation failed: {} of {} VM(s) not created",
+            failed.len() + not_attempted,
             batch.vms.len()
         ));
     }
@@ -2296,79 +2322,53 @@ mod doctor_summary_tests {
 
 // ========== SEARCH & TROUBLESHOOT ==========
 
-pub async fn handle_search(query: Vec<String>, namespace: &str) -> Result<()> {
+pub async fn handle_search(
+    query: Vec<String>,
+    all_namespaces: bool,
+    output: String,
+    namespace: &str,
+) -> Result<()> {
+    use crate::handlers::machine_view::{OutFmt, SearchRow, apply_query, query_names_namespace};
     use crate::kube;
     use crate::nlp_search::SearchQuery;
     use crate::output::table::CliTable;
 
+    let fmt = OutFmt::parse(&output)?;
     let query_str = query.join(" ");
+    if query_str.trim().is_empty() {
+        anyhow::bail!(
+            "Give a query, e.g. `veyron search running vms on node worker-1 sort by cpu top 5`"
+        );
+    }
     if query_str.len() > 1000 {
         anyhow::bail!("Search query too long (max 1000 characters)");
     }
-    println!("{}", color::header(&format!("Search: {}", query_str)));
-    println!();
 
     let parsed = SearchQuery::parse(&query_str);
+    if parsed.is_empty() {
+        anyhow::bail!(
+            "Could not find anything to filter on in '{query_str}'. Understood: status words \
+             (running, stopped, failed), 'in <namespace>', 'on node <node>', an OS name, \
+             'sort by cpu|memory|name|age', 'top N'"
+        );
+    }
 
+    // The query text is a status line, not data: keep stdout for the results.
+    eprintln!("Search: {}", query_str);
+
+    // A query that names a namespace is not confined to --namespace.
+    let scope = if all_namespaces || query_names_namespace(&parsed) {
+        "all"
+    } else {
+        namespace
+    };
     let client = kube::KubeClient::new().await?;
-    let vms = client.list_vms(namespace).await?;
+    let machines = client.list_machines_strict(scope).await?;
+    let rows: Vec<SearchRow> = machines.iter().map(SearchRow::from_machine).collect();
+    let filtered = apply_query(rows, &parsed)?;
 
-    // Apply parsed filters to VM list
-    let mut filtered: Vec<_> = vms
-        .iter()
-        .filter(|vm| {
-            let name = vm.metadata.name.as_deref().unwrap_or("");
-            let status = vm
-                .status
-                .as_ref()
-                .and_then(|s| s.printable_status.as_deref())
-                .unwrap_or("Unknown");
-
-            // Apply parsed filters
-            for filter in &parsed.filters {
-                match filter {
-                    crate::nlp_search::Filter::Status(s) => {
-                        let status_lower = status.to_lowercase();
-                        match s {
-                            crate::nlp_search::StatusFilter::Running => {
-                                if !status_lower.contains("running") {
-                                    return false;
-                                }
-                            }
-                            crate::nlp_search::StatusFilter::Stopped => {
-                                if !status_lower.contains("stop") {
-                                    return false;
-                                }
-                            }
-                            crate::nlp_search::StatusFilter::Failed => {
-                                if !status_lower.contains("fail") {
-                                    return false;
-                                }
-                            }
-                            crate::nlp_search::StatusFilter::Any => {}
-                        }
-                    }
-                    crate::nlp_search::Filter::Name(n)
-                        if !name.to_lowercase().contains(&n.to_lowercase()) =>
-                    {
-                        return false;
-                    }
-                    crate::nlp_search::Filter::Namespace(ns) => {
-                        let vm_ns = vm.metadata.namespace.as_deref().unwrap_or("");
-                        if !vm_ns.to_lowercase().contains(&ns.to_lowercase()) {
-                            return false;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            true
-        })
-        .collect();
-
-    // Apply limit
-    if let Some(limit) = parsed.limit {
-        filtered.truncate(limit);
+    if !fmt.is_table() {
+        return fmt.print(&filtered);
     }
 
     if filtered.is_empty() {
@@ -2376,41 +2376,15 @@ pub async fn handle_search(query: Vec<String>, namespace: &str) -> Result<()> {
         return Ok(());
     }
 
-    let mut table = CliTable::new(vec!["Name", "Status", "CPU", "Memory", "Namespace"]);
-    for vm in &filtered {
-        let name = vm.metadata.name.as_deref().unwrap_or("");
-        let ns = vm.metadata.namespace.as_deref().unwrap_or("");
-        let status = vm
-            .status
-            .as_ref()
-            .and_then(|s| s.printable_status.as_deref())
-            .unwrap_or("Unknown");
-        let cpu = vm
-            .spec
-            .template
-            .spec
-            .domain
-            .cpu
-            .as_ref()
-            .and_then(|c| c.cores)
-            .map(|c| c.to_string())
-            .unwrap_or_default();
-        let memory = vm
-            .spec
-            .template
-            .spec
-            .domain
-            .memory
-            .as_ref()
-            .and_then(|m| m.guest.clone())
-            .unwrap_or_default();
-
+    let mut table = CliTable::new(vec!["Name", "Status", "CPU", "Memory", "Node", "Namespace"]);
+    for r in &filtered {
         table.add_row(vec![
-            name.to_string(),
-            status.to_string(),
-            cpu,
-            memory,
-            ns.to_string(),
+            r.name.clone(),
+            r.status.clone(),
+            r.cpus.to_string(),
+            r.memory.clone(),
+            r.node.clone().unwrap_or_else(|| "-".into()),
+            r.namespace.clone(),
         ]);
     }
 
@@ -2424,6 +2398,7 @@ pub async fn handle_search(query: Vec<String>, namespace: &str) -> Result<()> {
 }
 
 pub async fn handle_troubleshoot(name: String, namespace: &str) -> Result<()> {
+    use crate::handlers::machine_view::diagnose;
     use crate::kube;
 
     println!(
@@ -2434,156 +2409,80 @@ pub async fn handle_troubleshoot(name: String, namespace: &str) -> Result<()> {
 
     let client = kube::KubeClient::new().await?;
 
-    // Check if VM exists
-    let vm = match client.get_vm(namespace, &name).await {
-        Ok(vm) => vm,
+    let machine = match client.get_machine(namespace, &name).await {
+        Ok(m) => m,
         Err(e) => {
             if let Some(::kube::Error::Api(ae)) = e.downcast_ref::<::kube::Error>() {
                 if ae.code == 404 {
-                    println!(
-                        "{}",
-                        color::error(&format!(
-                            "VM '{}' not found in namespace '{}'",
-                            name, namespace
-                        ))
-                    );
-                    return Ok(());
+                    anyhow::bail!("VM '{}' not found in namespace '{}'", name, namespace);
                 }
             }
-            println!(
-                "{}",
-                color::error(&format!("Failed to look up VM '{}': {}", name, e))
-            );
-            return Err(e);
+            return Err(e.context(format!("Failed to look up VM '{}'", name)));
         }
     };
 
-    let status_str = vm
-        .status
-        .as_ref()
-        .and_then(|s| s.printable_status.as_deref())
-        .unwrap_or("Unknown");
-    let ready = vm.status.as_ref().and_then(|s| s.ready).unwrap_or(false);
-    let running = vm.spec.running.unwrap_or(false);
-
-    println!("  Status:  {}", color::vm_status(status_str));
-    println!(
-        "  Running: {}",
-        if running {
-            color::success("true")
-        } else {
-            color::warning("false")
-        }
-    );
-    println!(
-        "  Ready:   {}",
-        if ready {
-            color::success("true")
-        } else {
-            color::warning("false")
-        }
-    );
+    println!("  Phase:       {}", color::vm_status(machine.phase()));
+    println!("  Power state: {} (requested)", machine.power_state());
+    if let Some(node) = machine.node() {
+        println!("  Node:        {}", node);
+    }
+    for ip in machine.guest_ips() {
+        println!("  IP:          {}", ip);
+    }
     println!();
 
-    // Diagnose issues
-    let mut issues = Vec::new();
+    let mut diagnosis = diagnose(&machine);
+    // A check that could not run is reported as such, never as "nothing found".
+    let mut unchecked: Vec<String> = Vec::new();
 
-    if running && !ready {
-        issues.push((
-            "HIGH",
-            "VM is running but not ready — may be booting or stuck",
-        ));
-    }
-
-    if !running && status_str.contains("Failed") {
-        issues.push(("CRIT", "VM is in Failed state — check events for errors"));
-    }
-
-    if !running && !status_str.contains("Stop") {
-        issues.push(("MED", "VM is not running and not cleanly stopped"));
-    }
-
-    // Check for VMI
-    match client.get_vmi(namespace, &name).await {
-        Ok(vmi) => {
-            let phase = vmi
-                .status
-                .as_ref()
-                .and_then(|s| s.phase.as_deref())
-                .unwrap_or("Unknown");
-            println!("  VMI Phase: {}", phase);
-
-            if let Some(ref status) = vmi.status {
-                if !status.interfaces.is_empty() {
-                    for iface in &status.interfaces {
-                        let ip = iface.ip_address.as_deref().unwrap_or("none");
-                        let name = iface.name.as_deref().unwrap_or("unknown");
-                        println!("  Interface {}: IP={}", name, ip);
-                    }
-                } else if status.interfaces.is_empty() {
-                    issues.push(("MED", "No network interfaces reported by guest agent"));
-                }
-
-                if status.node_name.is_none() {
-                    issues.push(("HIGH", "VM is not scheduled to any node"));
-                } else {
+    match client.list_events(namespace).await {
+        Ok(events) => {
+            let warnings: Vec<_> = events
+                .iter()
+                .filter(|e| {
+                    e.involved_object
+                        .name
+                        .as_deref()
+                        .map(|n| n == name || n.starts_with(&format!("virt-launcher-{}", name)))
+                        .unwrap_or(false)
+                })
+                .filter(|e| e.type_.as_deref() == Some("Warning"))
+                .collect();
+            if !warnings.is_empty() {
+                diagnosis
+                    .issues
+                    .push(("MED", "Warning events detected for this VM".to_string()));
+                println!("  {}", color::warning("Recent warnings:"));
+                for event in warnings.iter().take(5) {
                     println!(
-                        "  Node: {}",
-                        status.node_name.as_deref().unwrap_or("unknown")
+                        "    {} - {}",
+                        event.reason.as_deref().unwrap_or("Unknown"),
+                        event.message.as_deref().unwrap_or("")
                     );
                 }
+                println!();
             }
         }
-        Err(_) => {
-            if running {
-                issues.push((
-                    "HIGH",
-                    "VM is set to running but no VMI found — instance may have failed to start",
-                ));
-            }
-        }
+        Err(e) => unchecked.push(format!("events could not be read: {e}")),
     }
 
-    // Check events
-    let events = client.list_events(namespace).await.unwrap_or_default();
-    let vm_events: Vec<_> = events
-        .iter()
-        .filter(|e| {
-            e.involved_object
-                .name
-                .as_deref()
-                .map(|n| n == name || n.starts_with(&format!("virt-launcher-{}", name)))
-                .unwrap_or(false)
-        })
-        .collect();
-
-    let warning_events: Vec<_> = vm_events
-        .iter()
-        .filter(|e| e.type_.as_deref() == Some("Warning"))
-        .collect();
-
-    if !warning_events.is_empty() {
-        issues.push(("MED", "Warning events detected for this VM"));
+    for note in &diagnosis.notes {
+        println!("  Note: {}", note);
+    }
+    if !diagnosis.notes.is_empty() {
         println!();
-        println!("  {}", color::warning("Recent warnings:"));
-        for event in warning_events.iter().take(5) {
+    }
+
+    if diagnosis.issues.is_empty() {
+        if unchecked.is_empty() {
             println!(
-                "    {} - {}",
-                event.reason.as_deref().unwrap_or("Unknown"),
-                event.message.as_deref().unwrap_or("")
+                "  {}",
+                color::success("No issues detected by the built-in checks")
             );
         }
-    }
-
-    println!();
-    if issues.is_empty() {
-        println!(
-            "  {}",
-            color::success("No issues detected — VM appears healthy")
-        );
     } else {
-        println!("  {} issue(s) found:", issues.len());
-        for (severity, description) in &issues {
+        println!("  {} issue(s) found:", diagnosis.issues.len());
+        for (severity, description) in &diagnosis.issues {
             let sev_color = match *severity {
                 "CRIT" => color::error(severity),
                 "HIGH" => color::warning(severity),
@@ -2593,6 +2492,16 @@ pub async fn handle_troubleshoot(name: String, namespace: &str) -> Result<()> {
         }
     }
 
+    if !unchecked.is_empty() {
+        for u in &unchecked {
+            eprintln!("  Unable to check: {u}");
+        }
+        anyhow::bail!(
+            "troubleshoot of '{}' is incomplete: {} check(s) could not run",
+            name,
+            unchecked.len()
+        );
+    }
     Ok(())
 }
 
@@ -2937,138 +2846,60 @@ mod clusters_tests {
 
 // ========== CAPACITY & PLACEMENT ==========
 
-pub async fn handle_capacity(detailed: bool, output: String, namespace: &str) -> Result<()> {
+pub async fn handle_capacity(detailed: bool, output: String, _namespace: &str) -> Result<()> {
+    use crate::handlers::machine_view::{OutFmt, build_capacity};
     use crate::kube;
     use crate::output::table::CliTable;
 
+    let fmt = OutFmt::parse(&output)?;
     let client = kube::KubeClient::new().await?;
     let nodes = client.list_nodes().await?;
-    let vms = client.list_vms(namespace).await?;
+    // Nodes are cluster-wide, so the VMs counted against them are too.
+    let vms = client.list_all_vms().await?;
+    let report = build_capacity(&nodes, &vms, detailed);
 
-    if output == "json" {
-        let info = serde_json::json!({
-            "nodes": nodes.len(),
-            "vms": vms.len(),
-            "running": vms.iter().filter(|v| v.spec.running.unwrap_or(false)).count(),
-        });
-        println!("{}", serde_json::to_string_pretty(&info)?);
-        return Ok(());
+    if !fmt.is_table() {
+        return fmt.print(&report);
     }
 
     println!("{}", color::header("Cluster Capacity"));
     println!();
-    println!("  Nodes: {}", color::value(&nodes.len().to_string()));
-    println!("  VMs:   {}", color::value(&vms.len().to_string()));
-
-    let running_count = vms
-        .iter()
-        .filter(|v| v.spec.running.unwrap_or(false))
-        .count();
-    println!("  Running: {}", color::value(&running_count.to_string()));
+    println!("  Nodes: {}", color::value(&report.nodes.to_string()));
+    println!(
+        "  VMs:   {} (all namespaces)",
+        color::value(&report.vms.to_string())
+    );
+    println!(
+        "  Running: {}",
+        color::value(&report.running_vms.to_string())
+    );
     println!();
-
-    let mut total_cpu = 0u64;
-    let mut total_mem_gi = 0f64;
-    for node in &nodes {
-        let cap = node.status.as_ref().and_then(|s| s.capacity.as_ref());
-        if let Some(cpu) = cap
-            .and_then(|c| c.get("cpu"))
-            .and_then(|v| v.0.parse::<u64>().ok())
-        {
-            total_cpu += cpu;
-        }
-        if let Some(mem) = cap.and_then(|c| c.get("memory")).map(|v| &v.0) {
-            total_mem_gi += crate::utils::parse_memory_gib(mem);
-        }
-    }
-
-    let mut vm_cpu = 0u64;
-    let mut vm_mem_gi = 0f64;
-    for vm in &vms {
-        if let Some(ref cpu) = vm.spec.template.spec.domain.cpu {
-            vm_cpu += cpu.cores.unwrap_or(0) as u64;
-        }
-        if let Some(ref mem) = vm.spec.template.spec.domain.memory {
-            if let Some(ref guest) = mem.guest {
-                vm_mem_gi += crate::utils::parse_memory_gib(guest);
-            }
-        }
-    }
-
-    let cpu_pct = if total_cpu > 0 {
-        (vm_cpu as f64 / total_cpu as f64 * 100.0).round()
-    } else {
-        0.0
-    };
-    let mem_pct = if total_mem_gi > 0.0 {
-        (vm_mem_gi / total_mem_gi * 100.0).round()
-    } else {
-        0.0
-    };
-
     println!(
-        "  CPU:    {}/{} cores allocated ({:.0}%)",
-        vm_cpu, total_cpu, cpu_pct
+        "  CPU:    {}/{} cores allocated to running VMs ({:.0}%)",
+        report.cpu_allocated_cores, report.cpu_capacity_cores, report.cpu_allocated_percent
     );
     println!(
-        "  Memory: {:.1}/{:.1} GiB allocated ({:.0}%)",
-        vm_mem_gi, total_mem_gi, mem_pct
+        "  Memory: {:.1}/{:.1} GiB allocated to running VMs ({:.0}%)",
+        report.memory_allocated_gib, report.memory_capacity_gib, report.memory_allocated_percent
+    );
+    println!(
+        "  {}",
+        color::muted("Requested sizes against node capacity, not live usage.")
     );
 
-    if detailed {
+    if let Some(rows) = &report.node_details {
         println!();
         let mut table = CliTable::new(vec!["Node", "Status", "CPU", "Memory", "Roles"]);
-        for node in &nodes {
-            let name = node.metadata.name.as_deref().unwrap_or("");
-            let status = node
-                .status
-                .as_ref()
-                .and_then(|s| s.conditions.as_ref())
-                .and_then(|c| c.iter().find(|c| c.type_ == "Ready"))
-                .map(|c| {
-                    if c.status == "True" {
-                        "Ready"
-                    } else {
-                        "NotReady"
-                    }
-                })
-                .unwrap_or("Unknown");
-            let cpu = node
-                .status
-                .as_ref()
-                .and_then(|s| s.capacity.as_ref())
-                .and_then(|c| c.get("cpu"))
-                .map(|v| v.0.clone())
-                .unwrap_or_default();
-            let mem = node
-                .status
-                .as_ref()
-                .and_then(|s| s.capacity.as_ref())
-                .and_then(|c| c.get("memory"))
-                .map(|v| v.0.clone())
-                .unwrap_or_default();
-            let roles: Vec<String> = node
-                .metadata
-                .labels
-                .as_ref()
-                .map(|l| {
-                    l.keys()
-                        .filter_map(|k| {
-                            k.strip_prefix("node-role.kubernetes.io/").map(String::from)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-
+        for n in rows {
             table.add_row(vec![
-                name.to_string(),
-                status.to_string(),
-                cpu,
-                mem,
-                if roles.is_empty() {
+                n.name.clone(),
+                n.status.clone(),
+                n.cpu.clone(),
+                n.memory.clone(),
+                if n.roles.is_empty() {
                     "<none>".to_string()
                 } else {
-                    roles.join(",")
+                    n.roles.join(",")
                 },
             ]);
         }
@@ -3079,73 +2910,64 @@ pub async fn handle_capacity(detailed: bool, output: String, namespace: &str) ->
 }
 
 pub async fn handle_placement(name: String, strategy: String, namespace: &str) -> Result<()> {
+    use crate::handlers::machine_view::{Strategy, node_info, node_loads, rank_nodes};
     use crate::kube;
 
-    println!("{}", color::header(&format!("Placement: {}", name)));
-    println!("  Strategy: {}", color::value(&strategy));
-    println!();
-
+    let strat = Strategy::parse(&strategy)?;
     let client = kube::KubeClient::new().await?;
-    let _vm = client.get_vm(namespace, &name).await?;
+    let machine = client.get_machine(namespace, &name).await?;
     let nodes = client.list_nodes().await?;
+    let machines = client.list_machines_strict("all").await?;
 
     if nodes.is_empty() {
-        println!("{}", color::warning("No nodes available for placement"));
-        return Ok(());
+        anyhow::bail!("No nodes available for placement");
     }
 
-    let mut scored: Vec<(String, f64, String)> = nodes
-        .iter()
-        .filter_map(|node| {
-            let node_name = node.metadata.name.as_deref()?;
-            let is_ready = node
-                .status
-                .as_ref()
-                .and_then(|s| s.conditions.as_ref())
-                .and_then(|c| c.iter().find(|c| c.type_ == "Ready"))
-                .map(|c| c.status == "True")
-                .unwrap_or(false);
-            if !is_ready {
-                return None;
-            }
+    let need_cpu = machine.vcpus() as f64;
+    let need_mem = machine.memory_bytes() as f64 / 1_073_741_824.0;
+    let infos: Vec<_> = nodes.iter().filter_map(node_info).collect();
+    let loads = node_loads(&machines, Some((namespace, &name)));
+    let (ranked, skipped) = rank_nodes(&infos, &loads, need_cpu, need_mem, strat);
 
-            let cpu_cap = node
-                .status
-                .as_ref()
-                .and_then(|s| s.capacity.as_ref())
-                .and_then(|c| c.get("cpu"))
-                .and_then(|v| v.0.parse::<f64>().ok())
-                .unwrap_or(0.0);
-            let cpu_alloc = node
-                .status
-                .as_ref()
-                .and_then(|s| s.allocatable.as_ref())
-                .and_then(|a| a.get("cpu"))
-                .and_then(|v| v.0.parse::<f64>().ok())
-                .unwrap_or(0.0);
+    println!("{}", color::header(&format!("Placement: {}", name)));
+    println!("  Strategy: {}", color::value(&strategy.to_lowercase()));
+    println!("  Needs:    {:.0} CPU, {:.1} GiB", need_cpu, need_mem);
+    println!(
+        "  {}",
+        color::muted(
+            "Static ranking: node allocatable minus the requested size of running VMs; \
+             live usage is not considered."
+        )
+    );
+    println!();
 
-            let score = match strategy.as_str() {
-                "spread" => cpu_alloc,
-                "binpack" => cpu_cap - cpu_alloc,
-                _ => cpu_alloc,
-            };
-            let reason = format!("{:.1} CPU available of {:.0}", cpu_alloc, cpu_cap);
-            Some((node_name.to_string(), score, reason))
-        })
-        .collect();
-
-    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    if ranked.is_empty() {
+        for (node, why) in &skipped {
+            eprintln!("  {node}: {why}");
+        }
+        anyhow::bail!(
+            "No node can take VM '{}' ({:.0} CPU, {:.1} GiB)",
+            name,
+            need_cpu,
+            need_mem
+        );
+    }
 
     println!("  Recommended placement (ranked):");
-    for (i, (node_name, score, reason)) in scored.iter().enumerate() {
+    for (i, r) in ranked.iter().enumerate() {
         let prefix = if i == 0 { "  → " } else { "    " };
         println!(
-            "{}{} (score: {:.1}) — {}",
+            "{}{} — {}",
             prefix,
-            color::vm_name(node_name),
-            score,
-            color::muted(reason)
+            color::vm_name(&r.node),
+            color::muted(&format!(
+                "{:.1} CPU and {:.1} GiB free, {} running VM(s)",
+                r.free_cpu, r.free_mem_gib, r.vms
+            ))
         );
+    }
+    for (node, why) in &skipped {
+        println!("    {} skipped: {}", node, color::muted(why));
     }
 
     Ok(())
