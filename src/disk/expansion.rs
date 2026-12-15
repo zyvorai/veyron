@@ -95,10 +95,8 @@ impl ExpansionPlan {
             ExpansionStep {
                 step_number: 2,
                 description: "Rescan disk in VM".to_string(),
-                command: format!(
-                    "echo 1 | sudo tee /sys/class/block/{}/device/rescan",
-                    config.name.trim_start_matches("/dev/")
-                ),
+                command: "echo 1 | sudo tee /sys/class/block/<device>/device/rescan  # <device> is the guest's disk, e.g. vda"
+                    .to_string(),
                 completed: false,
             },
             ExpansionStep {

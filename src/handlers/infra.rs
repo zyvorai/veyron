@@ -5,26 +5,6 @@ use crate::output::{OutputFormat, format_output};
 use crate::tui::colors::cli as color;
 use anyhow::{Result, anyhow};
 
-/// Classification of disk usage level based on percentage thresholds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DiskUsageLevel {
-    Normal,
-    Warning,
-    Critical,
-}
-
-/// Classify disk usage percentage into Normal, Warning, or Critical.
-/// Critical threshold: >= 90%, Warning threshold: >= 75%.
-pub(crate) fn classify_disk_usage(usage_percent: f64) -> DiskUsageLevel {
-    if usage_percent >= 90.0 {
-        DiskUsageLevel::Critical
-    } else if usage_percent >= 75.0 {
-        DiskUsageLevel::Warning
-    } else {
-        DiskUsageLevel::Normal
-    }
-}
-
 /// Derive a VM name from a snapshot name by stripping a trailing "-snapshot" or "-snapshot-TIMESTAMP" suffix.
 pub(crate) fn derive_vm_name_from_snapshot(snapshot: &str) -> String {
     // Strip trailing -snapshot-TIMESTAMP or -snapshot suffix
@@ -345,10 +325,85 @@ pub async fn handle_snapshot_restore(
     Ok(())
 }
 
+// ========== SHARED HELPERS FOR THE DISK, MONITOR AND NETWORK COMMANDS ==========
+
+/// Accept `value` only when it is one of `allowed` (case-insensitive); never fall back to a default.
+fn one_of(flag: &str, value: &str, allowed: &[&str]) -> Result<String> {
+    let v = value.to_lowercase();
+    if allowed.contains(&v.as_str()) {
+        Ok(v)
+    } else {
+        Err(anyhow!(
+            "unknown {} '{}'; use one of: {}",
+            flag,
+            value,
+            allowed.join(", ")
+        ))
+    }
+}
+
+fn is_structured(output: &str) -> bool {
+    output == "json" || output == "yaml"
+}
+
+/// Print a banner on stdout for table output, on stderr when stdout carries json or yaml.
+fn banner(output: &str, text: &str) {
+    if is_structured(output) {
+        eprintln!("{}", text);
+    } else {
+        println!("{}", text);
+    }
+}
+
+/// Print `value` as json or yaml on stdout.
+fn print_structured<T: serde::Serialize>(value: &T, output: &str) -> Result<()> {
+    if output == "json" {
+        println!("{}", serde_json::to_string_pretty(value)?);
+    } else {
+        println!("{}", serde_yml::to_string(value)?);
+    }
+    Ok(())
+}
+
+/// Bytes in a Kubernetes quantity such as `10Gi`, `500M` or `1.5Ti`; None when it does not parse.
+fn quantity_bytes(q: &str) -> Option<u64> {
+    let q = q.trim();
+    let split = q.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
+    let (num, suffix) = if split == 0 {
+        return None;
+    } else {
+        q.split_at(split)
+    };
+    let mult: f64 = match suffix {
+        "Ki" => 1024.0,
+        "Mi" => 1024f64.powi(2),
+        "Gi" => 1024f64.powi(3),
+        "Ti" => 1024f64.powi(4),
+        "Pi" => 1024f64.powi(5),
+        "Ei" => 1024f64.powi(6),
+        "k" => 1e3,
+        "M" => 1e6,
+        "G" => 1e9,
+        "T" => 1e12,
+        "P" => 1e15,
+        "E" => 1e18,
+        _ => return None,
+    };
+    let n: f64 = num.parse().ok()?;
+    Some((n * mult) as u64)
+}
+
 // ========== MONITORING HANDLERS ==========
+
+/// Sort keys for `monitor-top`.
+const TOP_SORT_KEYS: [&str; 4] = ["cpu", "memory", "disk", "score"];
 
 pub async fn handle_monitor_live(vm: String, interval: u64, namespace: &str) -> Result<()> {
     use crate::monitoring::{MetricsCollector, MonitoringReporter};
+
+    if interval == 0 {
+        anyhow::bail!("--interval must be at least 1 second");
+    }
 
     let collector = MetricsCollector::new(namespace);
     let reporter = MonitoringReporter::new();
@@ -363,7 +418,7 @@ pub async fn handle_monitor_live(vm: String, interval: u64, namespace: &str) -> 
     );
     println!();
 
-    // Monitor until interrupted (Ctrl+C) or connection fails
+    // Monitor until interrupted (Ctrl+C); a failed read ends the command with an error.
     let mut first = true;
     loop {
         if !first {
@@ -371,15 +426,11 @@ pub async fn handle_monitor_live(vm: String, interval: u64, namespace: &str) -> 
         }
         first = false;
 
-        match collector.collect(&vm).await {
-            Ok(metrics) => {
-                println!("{}", reporter.format_live_metrics(&vm, &metrics));
-            }
-            Err(e) => {
-                println!("{} Failed to collect metrics: {}", color::err_mark(), e);
-                break;
-            }
-        }
+        let metrics = collector
+            .collect(&vm)
+            .await
+            .map_err(|e| e.context("live monitoring stopped: failed to collect metrics"))?;
+        println!("{}", reporter.format_live_metrics(&vm, &metrics));
 
         // Wait for interval or Ctrl+C
         tokio::select! {
@@ -395,51 +446,42 @@ pub async fn handle_monitor_live(vm: String, interval: u64, namespace: &str) -> 
     Ok(())
 }
 
-pub async fn handle_monitor_stats(
-    vm: String,
-    period: String,
-    output: String,
-    namespace: &str,
-) -> Result<()> {
+pub async fn handle_monitor_stats(vm: String, output: String, namespace: &str) -> Result<()> {
     use crate::monitoring::{
         MetricsCollector, MonitoringReporter, PerformanceAnalyzer, ReportFormat,
+    };
+
+    let output = one_of(
+        "output format",
+        &output,
+        &["table", "json", "yaml", "summary"],
+    )?;
+    let format = match output.as_str() {
+        "json" => ReportFormat::Json,
+        "yaml" => ReportFormat::Yaml,
+        "summary" => ReportFormat::Summary,
+        _ => ReportFormat::Table,
     };
 
     let collector = MetricsCollector::new(namespace);
     let analyzer = PerformanceAnalyzer::with_default_thresholds();
     let reporter = MonitoringReporter::new();
 
-    println!(
-        "{}",
-        color::header(&format!("Performance Statistics: {}", vm))
+    let metrics = collector.collect(&vm).await?;
+
+    banner(
+        &output,
+        &color::header(&format!("Performance Statistics: {}", vm)),
     );
-    println!("  Period: {}", color::value(&period));
-    println!();
+    banner(
+        &output,
+        "  Current sample only: Veyron keeps no usage history",
+    );
+    banner(&output, "");
 
-    match collector.collect(&vm).await {
-        Ok(metrics) => {
-            let report = analyzer.analyze(&vm, &metrics);
-
-            let format = match output.as_str() {
-                "json" => ReportFormat::Json,
-                "yaml" => ReportFormat::Yaml,
-                "summary" => ReportFormat::Summary,
-                _ => ReportFormat::Table,
-            };
-
-            match reporter.format_performance_report(&report, &format) {
-                Ok(formatted) => println!("{}", formatted),
-                Err(e) => {
-                    println!("{} Failed to format report: {}", color::err_mark(), e);
-                    return Err(e);
-                }
-            }
-        }
-        Err(e) => {
-            println!("{} Failed to collect metrics: {}", color::err_mark(), e);
-            return Err(e);
-        }
-    }
+    let report = analyzer.analyze(&vm, &metrics);
+    let formatted = reporter.format_performance_report(&report, &format)?;
+    println!("{}", formatted);
     Ok(())
 }
 
@@ -451,160 +493,157 @@ pub async fn handle_monitor_compare(
     use crate::monitoring::{MetricsCollector, MonitoringReporter, PerformanceAnalyzer};
 
     if vms.len() < 2 {
-        println!(
-            "{} At least 2 VMs are required for comparison",
-            color::err_mark()
-        );
-        return Err(anyhow!("Need at least 2 VMs"));
+        anyhow::bail!("at least 2 machines are required for comparison");
     }
+    let output = one_of("output format", &output, &["table", "json", "yaml"])?;
 
     let collector = MetricsCollector::new(namespace);
     let analyzer = PerformanceAnalyzer::with_default_thresholds();
     let reporter = MonitoringReporter::new();
 
-    println!("{}", color::header(&format!("Comparing {} VMs", vms.len())));
-    println!();
-
     let mut reports = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
 
     for vm_name in &vms {
         match collector.collect(vm_name).await {
-            Ok(metrics) => {
-                let report = analyzer.analyze(vm_name, &metrics);
-                reports.push(report);
-            }
-            Err(e) => {
-                println!(
-                    "{} Failed to collect metrics for {}: {}",
-                    color::err_mark(),
-                    vm_name,
-                    e
-                );
-            }
+            Ok(metrics) => reports.push(analyzer.analyze(vm_name, &metrics)),
+            Err(e) => failed.push(format!("{}: {}", vm_name, e)),
         }
     }
 
-    if reports.is_empty() {
-        println!("{} No metrics collected", color::err_mark());
-        return Ok(());
+    if !failed.is_empty() {
+        anyhow::bail!(
+            "failed to collect metrics for {} of {} machines: {}",
+            failed.len(),
+            vms.len(),
+            failed.join("; ")
+        );
     }
 
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&reports)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&reports)?;
-        println!("{}", yaml);
+    banner(
+        &output,
+        &color::header(&format!("Comparing {} machines", vms.len())),
+    );
+    banner(&output, "");
+
+    if is_structured(&output) {
+        print_structured(&reports, &output)?;
     } else {
-        // Table format
         let comparison = analyzer.compare(reports);
         println!("{}", reporter.format_comparison(&comparison));
     }
     Ok(())
 }
 
+/// Order reports for `monitor-top`. `cpu` is the lifetime CPU average, `memory` the bytes the host
+/// holds for the machine, `disk` the bytes read and written since start (filesystem fill is not
+/// measured), `score` the performance score. Unmeasured values sort last.
+pub(crate) fn sort_reports(reports: &mut [crate::monitoring::PerformanceReport], sort_by: &str) {
+    use std::cmp::Ordering;
+    reports.sort_by(|a, b| match sort_by {
+        "cpu" => {
+            let (x, y) = (
+                a.current_metrics.cpu.usage_percent,
+                b.current_metrics.cpu.usage_percent,
+            );
+            match (x, y) {
+                (Some(x), Some(y)) => y.partial_cmp(&x).unwrap_or(Ordering::Equal),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            }
+        }
+        "memory" => b
+            .current_metrics
+            .memory
+            .host_bytes
+            .cmp(&a.current_metrics.memory.host_bytes),
+        "disk" => {
+            let moved = |r: &crate::monitoring::PerformanceReport| {
+                let d = &r.current_metrics.disk;
+                d.read_bytes_total
+                    .zip(d.write_bytes_total)
+                    .map(|(r, w)| r.saturating_add(w))
+            };
+            moved(b).cmp(&moved(a))
+        }
+        _ => b.performance_score.cmp(&a.performance_score),
+    });
+}
+
 pub async fn handle_monitor_top(
     all_namespaces: bool,
     sort_by: String,
     limit: usize,
+    output: String,
     namespace: &str,
 ) -> Result<()> {
     use crate::kube::KubeClient;
     use crate::monitoring::{MetricsCollector, MonitoringReporter, PerformanceAnalyzer};
 
-    // Query real VMs from Kubernetes
-    let vm_names: Vec<String> = match KubeClient::new().await {
-        Ok(client) => {
-            let vms = if all_namespaces {
-                client
-                    .list_all_vms()
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to list VMs: {}", e))?
-            } else {
-                client
-                    .list_vms(namespace)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to list VMs: {}", e))?
-            };
-            vms.iter()
-                .filter_map(|vm| vm.metadata.name.clone())
-                .collect()
-        }
-        Err(_) => {
-            println!(
-                "{}",
-                color::warning("Could not connect to Kubernetes cluster")
-            );
-            println!(
-                "{}",
-                color::muted("  Showing no VMs. Ensure kubeconfig is configured.")
-            );
-            return Ok(());
-        }
-    };
+    let sort_by = one_of("--sort-by", &sort_by, &TOP_SORT_KEYS)?;
+    let output = one_of("output format", &output, &["table", "json", "yaml"])?;
 
-    if vm_names.is_empty() {
-        println!("{}", color::muted("No VMs found in namespace"));
-        return Ok(());
+    let client = KubeClient::new()
+        .await
+        .map_err(|e| anyhow!("Failed to connect to Kubernetes: {}", e))?;
+    let vms = if all_namespaces {
+        client.list_all_vms().await
+    } else {
+        client.list_vms(namespace).await
     }
+    .map_err(|e| anyhow!("Failed to list machines: {}", e))?;
 
-    let collector = MetricsCollector::new(namespace);
+    // (namespace, name) so that -A reads each machine from its own namespace.
+    let targets: Vec<(String, String)> = vms
+        .iter()
+        .filter_map(|vm| {
+            let name = vm.metadata.name.clone()?;
+            let ns = vm
+                .metadata
+                .namespace
+                .clone()
+                .unwrap_or_else(|| namespace.to_string());
+            Some((ns, name))
+        })
+        .collect();
+
     let analyzer = PerformanceAnalyzer::with_default_thresholds();
     let reporter = MonitoringReporter::new();
 
-    println!(
-        "{}",
-        color::header(&format!(
-            "Top {} VMs by {}",
-            limit.min(vm_names.len()),
-            sort_by
-        ))
-    );
-    println!();
-
     let mut reports = Vec::new();
-
-    for vm_name in vm_names.iter() {
-        if let Ok(metrics) = collector.collect(vm_name).await {
-            let report = analyzer.analyze(vm_name, &metrics);
-            reports.push(report);
+    let mut failed: Vec<String> = Vec::new();
+    for (ns, vm_name) in &targets {
+        match MetricsCollector::new(ns.as_str()).collect(vm_name).await {
+            Ok(metrics) => reports.push(analyzer.analyze(vm_name, &metrics)),
+            Err(e) => failed.push(format!("{}/{}: {}", ns, vm_name, e)),
         }
     }
+    if !failed.is_empty() {
+        anyhow::bail!(
+            "failed to collect metrics for {} of {} machines: {}",
+            failed.len(),
+            targets.len(),
+            failed.join("; ")
+        );
+    }
 
-    // Sort based on sort_by parameter
-    reports.sort_by(|a, b| {
-        match sort_by.as_str() {
-            "cpu" => b
-                .current_metrics
-                .cpu
-                .usage_percent
-                .partial_cmp(&a.current_metrics.cpu.usage_percent)
-                .unwrap_or(std::cmp::Ordering::Equal),
-            // Host memory: guest usage is not measured.
-            "memory" => b
-                .current_metrics
-                .memory
-                .host_bytes
-                .cmp(&a.current_metrics.memory.host_bytes),
-            // Bytes moved since start: filesystem fill is not measured.
-            "disk" => {
-                let moved = |r: &crate::monitoring::PerformanceReport| {
-                    let d = &r.current_metrics.disk;
-                    d.read_bytes_total
-                        .zip(d.write_bytes_total)
-                        .map(|(r, w)| r.saturating_add(w))
-                };
-                moved(b).cmp(&moved(a))
-            }
-            _ => b.performance_score.cmp(&a.performance_score), // default: score
-        }
-    });
-
-    // Truncate to limit after sorting
+    sort_reports(&mut reports, &sort_by);
     reports.truncate(limit);
 
+    if is_structured(&output) {
+        return print_structured(&reports, &output);
+    }
+    if reports.is_empty() {
+        println!("{}", color::muted("No machines found"));
+        return Ok(());
+    }
+    println!(
+        "{}",
+        color::header(&format!("Top {} machines by {}", reports.len(), sort_by))
+    );
+    println!();
     println!("{}", reporter.format_comparison(&reports));
-
     println!();
     println!("{}", color::info(&format!("Sorted by: {}", sort_by)));
     Ok(())
@@ -612,46 +651,149 @@ pub async fn handle_monitor_top(
 
 // ========== DISK HANDLERS ==========
 
+/// PVC an `disk-expand` is allowed to touch: it must back one of the machine's own volumes.
+/// `pvc` names it explicitly; otherwise the volume called `disk` decides.
+pub(crate) fn resolve_pvc_claim(
+    vm: &str,
+    volumes: &[crate::kube::types::Volume],
+    disk: &str,
+    pvc: Option<&str>,
+) -> Result<String> {
+    // (volume name, claim name) for every volume backed by a PVC or DataVolume
+    let claims: Vec<(&str, &str)> = volumes
+        .iter()
+        .filter_map(|v| {
+            v.persistent_volume_claim
+                .as_ref()
+                .map(|p| (v.name.as_str(), p.claim_name.as_str()))
+                .or_else(|| {
+                    v.data_volume
+                        .as_ref()
+                        .map(|d| (v.name.as_str(), d.name.as_str()))
+                })
+        })
+        .collect();
+    let listing = || {
+        if claims.is_empty() {
+            "none".to_string()
+        } else {
+            claims
+                .iter()
+                .map(|(v, c)| format!("{} (PVC {})", v, c))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    if let Some(p) = pvc {
+        if claims.iter().any(|(_, c)| *c == p) {
+            return Ok(p.to_string());
+        }
+        anyhow::bail!(
+            "PVC '{}' does not belong to machine '{}'; its disks: {}",
+            p,
+            vm,
+            listing()
+        );
+    }
+    if let Some((_, c)) = claims.iter().find(|(v, _)| *v == disk) {
+        return Ok((*c).to_string());
+    }
+    if let Some((_, c)) = claims.iter().find(|(_, c)| *c == disk) {
+        return Ok((*c).to_string());
+    }
+    anyhow::bail!(
+        "machine '{}' has no PVC-backed disk '{}'; its disks: {}",
+        vm,
+        disk,
+        listing()
+    )
+}
+
+/// Bytes the PVC grows by; refuses a size that is not larger than the current one.
+pub(crate) fn expansion_increase(current: &str, target: &str) -> Result<u64> {
+    let cur = quantity_bytes(current)
+        .ok_or_else(|| anyhow!("cannot read the PVC's current size '{}'", current))?;
+    let new = quantity_bytes(target)
+        .ok_or_else(|| anyhow!("invalid size '{}': use a quantity such as 100Gi", target))?;
+    if new < cur {
+        anyhow::bail!(
+            "refusing to shrink: the PVC is {} and {} is smaller; volumes can only be expanded",
+            current,
+            target
+        );
+    }
+    if new == cur {
+        anyhow::bail!("the PVC is already {}; nothing to expand", current);
+    }
+    Ok(new - cur)
+}
+
 pub async fn handle_disk_expand(
     vm: String,
     disk: String,
     size: String,
     pvc: Option<String>,
-    plan: bool,
+    dry_run: bool,
+    yes: bool,
     namespace: &str,
 ) -> Result<()> {
-    use crate::disk::{DiskConfig, DiskExpansion, DiskInfo};
+    use crate::disk::{DiskConfig, DiskExpansion};
+    use crate::kube::KubeClient;
 
-    let pvc_name = pvc.as_deref().unwrap_or(&disk);
-    let config = DiskConfig::new(&disk, pvc_name).with_sizes("unknown", &size);
+    let client = KubeClient::new()
+        .await
+        .map_err(|e| anyhow!("Failed to connect to Kubernetes: {}", e))?;
+    let vm_obj = client
+        .get_vm(namespace, &vm)
+        .await
+        .map_err(|e| anyhow!("Failed to get machine '{}': {}", vm, e))?;
+    let volumes = vm_obj
+        .spec
+        .template
+        .spec
+        .volumes
+        .clone()
+        .unwrap_or_default();
+    let pvc_name = resolve_pvc_claim(&vm, &volumes, &disk, pvc.as_deref())?;
+
+    let pvc_api: kube::api::Api<k8s_openapi::api::core::v1::PersistentVolumeClaim> =
+        kube::api::Api::namespaced(client.client(), namespace);
+    let pvc_obj = pvc_api
+        .get(&pvc_name)
+        .await
+        .map_err(|e| anyhow!("Failed to read PVC '{}': {}", pvc_name, e))?;
+    let info = pvc_info(&pvc_obj);
+    let current = info
+        .requested
+        .clone()
+        .ok_or_else(|| anyhow!("PVC '{}' has no storage request to compare with", pvc_name))?;
+    let increase = expansion_increase(&current, &size)?;
 
     let expansion = DiskExpansion::new(namespace);
+    let config = DiskConfig::new(&disk, &pvc_name).with_sizes(&current, &size);
     let expansion_plan = expansion.create_plan(&vm, &config)?;
+    let increase_gi = increase.div_ceil(1024 * 1024 * 1024);
 
-    if plan {
-        // Show plan without executing
+    if dry_run {
         println!("{}", color::header(&format!("Disk Expansion Plan: {}", vm)));
-        println!("  Disk:        {}", color::value(&disk));
-        println!("  PVC:         {}", color::value(pvc_name));
-        println!("  Target Size: {}", color::value(&size));
+        println!("  Disk:         {}", color::value(&disk));
+        println!("  PVC:          {}", color::value(&pvc_name));
+        println!("  Current size: {}", color::value(&current));
+        println!("  Target size:  {}", color::value(&size));
         println!();
 
         println!("{}", color::header("Expansion Steps:"));
         for step in &expansion_plan.steps {
-            let status = if step.completed {
-                color::ok_mark()
-            } else {
-                color::muted("○")
-            };
             println!(
                 "  {} Step {}: {}",
-                status, step.step_number, step.description
+                color::muted("○"),
+                step.step_number,
+                step.description
             );
             println!("     {}", color::muted(&format!("$ {}", step.command)));
         }
 
         println!();
-        let increase_gi = DiskInfo::parse_size(&size) / (1024 * 1024 * 1024);
         println!(
             "{}",
             color::info(&format!(
@@ -659,205 +801,274 @@ pub async fn handle_disk_expand(
                 expansion.estimate_duration(increase_gi)
             ))
         );
-    } else {
-        // Execute expansion
-        println!("{}", color::header(&format!("Expanding disk: {}", disk)));
-        println!("  VM:          {}", vm);
-        println!("  Target size: {}", color::value(&size));
-        println!();
+        println!("{}", color::muted("Dry run: nothing was changed"));
+        return Ok(());
+    }
 
-        println!("{}", color::info("Starting PVC resize..."));
-        match expansion.resize_pvc(pvc_name, &size).await {
-            Ok(_) => {
-                println!("{} PVC resize initiated", color::ok_mark());
-                println!();
-                println!("{}", color::warning("Next steps (run inside VM):"));
-                println!("  1. Rescan disk:");
-                println!(
-                    "     {}",
-                    color::command("echo 1 | sudo tee /sys/class/block/vda/device/rescan")
-                );
-                println!("  2. Expand filesystem (see: veyron disk-script)");
-            }
-            Err(e) => {
-                println!("{} Failed to resize PVC: {}", color::err_mark(), e);
-                return Err(e);
-            }
+    if !super::proceed(
+        yes,
+        &format!(
+            "Expand PVC '{}' of machine '{}' from {} to {}? A PVC cannot be shrunk afterwards.",
+            pvc_name, vm, current, size
+        ),
+    )? {
+        return Ok(());
+    }
+
+    expansion.resize_pvc(&pvc_name, &size).await?;
+    println!(
+        "{} PVC '{}' now requests {} (was {}); the storage backend completes the resize",
+        color::ok_mark(),
+        pvc_name,
+        size,
+        current
+    );
+    println!();
+    println!("{}", color::warning("Next steps (run inside the machine):"));
+    println!("  1. Rescan the disk (replace <device> with the guest disk, e.g. vda):");
+    println!(
+        "     {}",
+        color::command("echo 1 | sudo tee /sys/class/block/<device>/device/rescan")
+    );
+    println!("  2. Expand the filesystem (see: veyron disk-script)");
+    Ok(())
+}
+
+/// What the cluster says about one PVC.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct PvcInfo {
+    pub requested: Option<String>,
+    pub capacity: Option<String>,
+    pub phase: Option<String>,
+}
+
+pub(crate) fn pvc_info(pvc: &k8s_openapi::api::core::v1::PersistentVolumeClaim) -> PvcInfo {
+    PvcInfo {
+        requested: pvc
+            .spec
+            .as_ref()
+            .and_then(|s| s.resources.as_ref())
+            .and_then(|r| r.requests.as_ref())
+            .and_then(|r| r.get("storage"))
+            .map(|q| q.0.clone()),
+        capacity: pvc
+            .status
+            .as_ref()
+            .and_then(|s| s.capacity.as_ref())
+            .and_then(|c| c.get("storage"))
+            .map(|q| q.0.clone()),
+        phase: pvc.status.as_ref().and_then(|s| s.phase.clone()),
+    }
+}
+
+/// One disk of a machine as the cluster knows it. Guest filesystem usage is not measured, so
+/// `usage_percent` is always null.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(crate) struct DiskRow {
+    pub vm: String,
+    pub disk: String,
+    pub source: &'static str,
+    pub pvc: Option<String>,
+    pub size: Option<String>,
+    pub capacity: Option<String>,
+    pub phase: Option<String>,
+    pub usage_percent: Option<f64>,
+}
+
+pub(crate) fn disk_rows(
+    vm: &str,
+    volumes: &[crate::kube::types::Volume],
+    pvcs: &std::collections::HashMap<String, PvcInfo>,
+) -> Vec<DiskRow> {
+    let mut rows = Vec::new();
+    for vol in volumes {
+        let (source, claim) = if let Some(p) = &vol.persistent_volume_claim {
+            ("pvc", Some(p.claim_name.clone()))
+        } else if let Some(d) = &vol.data_volume {
+            ("dataVolume", Some(d.name.clone()))
+        } else if vol.empty_disk.is_some() {
+            ("emptyDisk", None)
+        } else {
+            continue; // container disks and cloud-init drives are not data disks
+        };
+        let info = claim.as_ref().and_then(|c| pvcs.get(c));
+        let size = match (&vol.empty_disk, info) {
+            (Some(e), _) => Some(e.capacity.clone()),
+            (None, Some(i)) => i.requested.clone(),
+            _ => None,
+        };
+        rows.push(DiskRow {
+            vm: vm.to_string(),
+            disk: vol.name.clone(),
+            source,
+            pvc: claim,
+            size,
+            capacity: info.and_then(|i| i.capacity.clone()),
+            phase: info.and_then(|i| i.phase.clone()),
+            usage_percent: None,
+        });
+    }
+    rows
+}
+
+async fn pvc_infos(
+    client: &crate::kube::KubeClient,
+    namespace: &str,
+) -> Result<std::collections::HashMap<String, PvcInfo>> {
+    let api: kube::api::Api<k8s_openapi::api::core::v1::PersistentVolumeClaim> =
+        kube::api::Api::namespaced(client.client(), namespace);
+    let list = api
+        .list(&kube::api::ListParams::default())
+        .await
+        .map_err(|e| anyhow!("Failed to list PVCs: {}", e))?;
+    Ok(list
+        .items
+        .iter()
+        .filter_map(|p| Some((p.metadata.name.clone()?, pvc_info(p))))
+        .collect())
+}
+
+#[derive(serde::Serialize)]
+struct DiskHealthReport<'a> {
+    vm: &'a str,
+    /// Always "Unknown": guest filesystem usage is not measured.
+    status: &'static str,
+    usage_measured: bool,
+    disks: &'a [DiskRow],
+}
+
+pub async fn handle_disk_health(
+    vm: String,
+    detailed: bool,
+    output: String,
+    namespace: &str,
+) -> Result<()> {
+    use crate::kube::KubeClient;
+
+    let output = one_of("output format", &output, &["table", "json", "yaml"])?;
+
+    let client = KubeClient::new()
+        .await
+        .map_err(|e| anyhow!("Failed to connect to Kubernetes: {}", e))?;
+    let vm_obj = client
+        .get_vm(namespace, &vm)
+        .await
+        .map_err(|e| anyhow!("Failed to get machine '{}': {}", vm, e))?;
+    let pvcs = pvc_infos(&client, namespace).await?;
+    let volumes = vm_obj
+        .spec
+        .template
+        .spec
+        .volumes
+        .clone()
+        .unwrap_or_default();
+    let rows = disk_rows(&vm, &volumes, &pvcs);
+
+    if is_structured(&output) {
+        return print_structured(
+            &DiskHealthReport {
+                vm: &vm,
+                status: "Unknown",
+                usage_measured: false,
+                disks: &rows,
+            },
+            &output,
+        );
+    }
+
+    println!("{}", color::header(&format!("Disk Health: {}", vm)));
+    println!();
+    println!(
+        "Overall Status: {}",
+        color::muted("UNKNOWN (filesystem usage inside the guest is not measured)")
+    );
+    println!();
+
+    if rows.is_empty() {
+        println!("{}", color::muted("No data disks found for this machine"));
+        return Ok(());
+    }
+
+    for row in &rows {
+        let phase = row.phase.as_deref().unwrap_or("-");
+        if detailed {
+            println!("  {}", color::value(&row.disk));
+            println!("    Source:     {}", row.source);
+            println!("    PVC:        {}", row.pvc.as_deref().unwrap_or("-"));
+            println!("    Requested:  {}", row.size.as_deref().unwrap_or("-"));
+            println!("    Capacity:   {}", row.capacity.as_deref().unwrap_or("-"));
+            println!("    PVC phase:  {}", phase);
+            println!("    Used:       {}", color::muted("not measured"));
+            println!();
+        } else {
+            println!(
+                "  {:<20} {:<12} PVC phase: {:<10} used: not measured",
+                row.disk,
+                row.size.as_deref().unwrap_or("-"),
+                phase
+            );
         }
     }
     Ok(())
 }
 
-pub async fn handle_disk_health(vm: String, detailed: bool, namespace: &str) -> Result<()> {
-    use crate::disk::health::DiskHealthStatus;
-    use crate::disk::{DiskHealthCheck, DiskInfo};
-    use crate::kube::KubeClient;
-
-    println!("{}", color::header(&format!("Disk Health: {}", vm)));
-    println!();
-
-    // Query real VM and PVC data from Kubernetes
-    let disks = match KubeClient::new().await {
-        Ok(client) => match client.get_vm(namespace, &vm).await {
-            Ok(vm_obj) => {
-                let pvc_api: kube::api::Api<k8s_openapi::api::core::v1::PersistentVolumeClaim> =
-                    kube::api::Api::namespaced(client.client(), namespace);
-                let mut disk_list = Vec::new();
-                if let Some(volumes) = &vm_obj.spec.template.spec.volumes {
-                    for vol in volumes {
-                        let mut d = DiskInfo::new(&vol.name);
-                        if let Some(ref pvc) = vol.persistent_volume_claim {
-                            // Try to get PVC size
-                            let pvcs = &pvc_api;
-                            if let Ok(pvc_obj) = pvcs.get(&pvc.claim_name).await {
-                                let size = pvc_obj
-                                    .spec
-                                    .as_ref()
-                                    .and_then(|s| s.resources.as_ref())
-                                    .and_then(|r| r.requests.as_ref())
-                                    .and_then(|req| req.get("storage"))
-                                    .map(|q| q.0.clone())
-                                    .unwrap_or_else(|| "unknown".to_string());
-                                d.size = size.clone();
-                                // Actual disk usage not available via KubeVirt API
-                                let total = DiskInfo::parse_size(&size);
-                                d.used = DiskInfo::format_size(0);
-                                d.available = DiskInfo::format_size(total);
-                                d.usage_percent = 0.0; // Note: actual disk usage not available via KubeVirt API
-
-                                // Get PVC status phase and actual capacity
-                                if let Some(ref status) = pvc_obj.status {
-                                    if let Some(ref phase) = status.phase {
-                                        d.device = format!("pvc:{} ({})", pvc.claim_name, phase);
-                                    } else {
-                                        d.device = format!("pvc:{}", pvc.claim_name);
-                                    }
-                                    // Get actual capacity if different from requested
-                                    if let Some(ref cap) = status.capacity {
-                                        if let Some(actual) = cap.get("storage") {
-                                            if actual.0 != size {
-                                                d.size = format!("{} (actual: {})", size, actual.0);
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    d.device = format!("pvc:{}", pvc.claim_name);
-                                }
-                            } else {
-                                d.device = format!("pvc:{}", pvc.claim_name);
-                            }
-                        } else if let Some(ref empty) = vol.empty_disk {
-                            d.size = empty.capacity.clone();
-                            let total = DiskInfo::parse_size(&empty.capacity);
-                            d.used = DiskInfo::format_size(0);
-                            d.available = DiskInfo::format_size(total);
-                            d.usage_percent = 0.0; // Note: actual disk usage not available via KubeVirt API
-                        } else if let Some(ref dv) = vol.data_volume {
-                            d.device = format!("dv:{}", dv.name);
-                            d.size = "unknown".to_string();
-                        } else if vol.container_disk.is_some() {
-                            d.device = "container-disk".to_string();
-                            continue; // Skip container disks for health
-                        } else if vol.cloud_init_no_cloud.is_some() {
-                            continue; // Skip cloud-init volumes
-                        }
-                        d.mount_point = format!("/{}", vol.name);
-                        d.filesystem = "ext4".to_string();
-                        disk_list.push(d);
-                    }
-                }
-                if disk_list.is_empty() {
-                    println!("{}", color::muted("No persistent disks found for this VM"));
-                    return Ok(());
-                }
-                disk_list
-            }
-            Err(e) => {
-                return Err(anyhow!("Failed to get VM '{}': {}", vm, e));
-            }
-        },
-        Err(e) => {
-            return Err(anyhow!("Failed to connect to Kubernetes: {}", e));
-        }
-    };
-
-    let checker = DiskHealthCheck::with_defaults();
-    let health = checker.check_vm(&vm, disks.clone());
-
-    let status_str = match health.overall_status {
-        DiskHealthStatus::Healthy => color::success("HEALTHY"),
-        DiskHealthStatus::Warning => color::warning("WARNING"),
-        DiskHealthStatus::Critical => color::error("CRITICAL"),
-        DiskHealthStatus::Full => color::error("FULL"),
-    };
-
-    println!("Overall Status: {}", status_str);
-    println!();
-
-    if detailed {
-        println!("{}", color::header("Disk Details:"));
-        for disk in &disks {
-            let status = checker.check_disk(disk);
-            let status_icon = match status {
-                DiskHealthStatus::Healthy => color::ok_mark(),
-                DiskHealthStatus::Warning => color::warn_mark(),
-                DiskHealthStatus::Critical => color::err_mark(),
-                DiskHealthStatus::Full => color::err_mark(),
-            };
-
-            println!();
-            println!("  {} {}", status_icon, color::value(&disk.mount_point));
-            println!("    Size:       {}", disk.size);
-            println!("    Used:       {} ({:.1}%)", disk.used, disk.usage_percent);
-            println!("    Available:  {}", disk.available);
-            println!("    Filesystem: {}", disk.filesystem);
-            println!("    Device:     {}", color::muted(&disk.device));
-
-            if status != DiskHealthStatus::Healthy {
-                let recommended = checker.recommend_expansion_size(disk, 60.0);
-                println!(
-                    "    {}",
-                    color::warning(&format!("→ Recommended size: {}", recommended))
-                );
-            }
-        }
+/// Names that are safe to put in a generated shell script.
+pub(crate) fn validate_lvm_name(kind: &str, name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '.' | '-'));
+    if ok {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "invalid {} name '{}': use letters, digits and + _ . -",
+            kind,
+            name
+        ))
     }
-
-    if !health.alerts.is_empty() {
-        println!();
-        println!("{}", color::header("Alerts:"));
-        for alert in &health.alerts {
-            println!("  {} {}", color::warn_mark(), alert.message);
-            println!("    {}", color::muted(&alert.recommendation));
-        }
-    }
-
-    if health.needs_expansion {
-        println!();
-        println!(
-            "{}",
-            color::info("Use 'veyron disk-expand' to expand disks")
-        );
-    }
-    Ok(())
 }
 
 pub fn handle_disk_script(
     filesystem: String,
     device: String,
+    vg: String,
+    lv: String,
+    partition: u32,
     output: Option<String>,
     dry_run: bool,
 ) -> Result<()> {
     use crate::disk::{ExpansionScript, FilesystemType, ScriptGenerator};
 
-    let fs_type = FilesystemType::from_string(&filesystem);
+    let fs_type: FilesystemType = filesystem
+        .parse()
+        .map_err(|e: String| anyhow!("{}; use one of: ext4, xfs, lvm, lvm-xfs, btrfs", e))?;
+    if partition == 0 {
+        anyhow::bail!("--partition must be at least 1");
+    }
+    validate_lvm_name("volume group", &vg)?;
+    validate_lvm_name("logical volume", &lv)?;
+
     let script_config = ExpansionScript::new(fs_type.clone(), &device)
-        .with_lvm("ubuntu-vg", "ubuntu-lv")
-        .with_partition(3)
+        .with_lvm(&vg, &lv)
+        .with_partition(partition)
         .dry_run(dry_run);
 
     let script = ScriptGenerator::generate(&script_config)
         .map_err(|e| anyhow::anyhow!("Invalid device path: {}", e))?;
+    let oneliner = ScriptGenerator::generate_oneliner_for(&script_config)
+        .map_err(|e| anyhow::anyhow!("Invalid device path: {}", e))?;
+
+    if matches!(fs_type, FilesystemType::LVM | FilesystemType::LVMXfs) {
+        eprintln!(
+            "{}",
+            color::muted(&format!(
+                "Using volume group '{}', logical volume '{}' and partition {}; change them with --vg, --lv and --partition to match the guest",
+                vg, lv, partition
+            ))
+        );
+    }
 
     if let Some(output_file) = output {
         std::fs::write(&output_file, &script)?;
@@ -876,10 +1087,19 @@ pub fn handle_disk_script(
 
     println!();
     println!("{}", color::header("Quick One-Liner:"));
-    let oneliner = ScriptGenerator::generate_oneliner(&fs_type, &device)
-        .map_err(|e| anyhow::anyhow!("Invalid device path: {}", e))?;
     println!("{}", color::command(&oneliner));
     Ok(())
+}
+
+/// Sort `disk-usage` rows. Usage is not measured, so only name and size can order them.
+pub(crate) fn sort_disk_rows(rows: &mut [DiskRow], sort_by: &str) {
+    match sort_by {
+        "size" => rows.sort_by(|a, b| {
+            let bytes = |r: &DiskRow| r.size.as_deref().and_then(quantity_bytes);
+            bytes(b).cmp(&bytes(a))
+        }),
+        _ => rows.sort_by(|a, b| (&a.vm, &a.disk).cmp(&(&b.vm, &b.disk))),
+    }
 }
 
 pub async fn handle_disk_usage(
@@ -888,16 +1108,18 @@ pub async fn handle_disk_usage(
     output: String,
     namespace: &str,
 ) -> Result<()> {
-    use crate::disk::DiskInfo;
     use crate::kube::KubeClient;
 
-    println!("{}", color::header("Disk Usage"));
-    if let Some(vm_name) = &vm {
-        println!("  VM: {}", color::value(vm_name));
+    let output = one_of("output format", &output, &["table", "json", "yaml"])?;
+    let sort_by = sort_by.to_lowercase();
+    if sort_by == "usage" || sort_by == "available" {
+        anyhow::bail!(
+            "cannot sort by {}: guest disk usage is not measured; sort by name or size",
+            sort_by
+        );
     }
-    println!();
+    let sort_by = one_of("--sort-by", &sort_by, &["name", "size"])?;
 
-    // Query real VM and PVC data from Kubernetes
     let client = KubeClient::new()
         .await
         .map_err(|e| anyhow!("Failed to connect to Kubernetes: {}", e))?;
@@ -905,238 +1127,223 @@ pub async fn handle_disk_usage(
     let vms = if let Some(ref vm_name) = vm {
         match client.get_vm(namespace, vm_name).await {
             Ok(v) => vec![v],
-            Err(e) => return Err(anyhow!("Failed to get VM '{}': {}", vm_name, e)),
+            Err(e) => return Err(anyhow!("Failed to get machine '{}': {}", vm_name, e)),
         }
     } else {
         client
             .list_vms(namespace)
             .await
-            .map_err(|e| anyhow::anyhow!("Failed to list VMs: {}", e))?
+            .map_err(|e| anyhow::anyhow!("Failed to list machines: {}", e))?
     };
+    let pvcs = pvc_infos(&client, namespace).await?;
 
-    let pvcs: kube::api::Api<k8s_openapi::api::core::v1::PersistentVolumeClaim> =
-        kube::api::Api::namespaced(client.client(), namespace);
-    let pvc_list = pvcs
-        .list(&kube::api::ListParams::default())
-        .await
-        .map_err(|e| anyhow!("Failed to list PVCs: {}", e))?;
-
-    let mut disks: Vec<DiskInfo> = Vec::new();
-
+    let mut rows: Vec<DiskRow> = Vec::new();
     for vm_obj in &vms {
-        let vm_name = vm_obj.metadata.name.clone().unwrap_or_default();
-        if let Some(volumes) = &vm_obj.spec.template.spec.volumes {
-            for vol in volumes {
-                if let Some(ref pvc_ref) = vol.persistent_volume_claim {
-                    let mut d = DiskInfo::new(&vm_name);
-                    d.mount_point = format!("/{}", vol.name);
+        let name = vm_obj.metadata.name.clone().unwrap_or_default();
+        let volumes = vm_obj
+            .spec
+            .template
+            .spec
+            .volumes
+            .clone()
+            .unwrap_or_default();
+        rows.extend(disk_rows(&name, &volumes, &pvcs));
+    }
+    sort_disk_rows(&mut rows, &sort_by);
 
-                    // Find the PVC in our list
-                    if let Some(pvc_obj) = pvc_list
-                        .items
-                        .iter()
-                        .find(|p| p.metadata.name.as_deref() == Some(&pvc_ref.claim_name))
-                    {
-                        let size = pvc_obj
-                            .spec
-                            .as_ref()
-                            .and_then(|s| s.resources.as_ref())
-                            .and_then(|r| r.requests.as_ref())
-                            .and_then(|req| req.get("storage"))
-                            .map(|q| q.0.clone())
-                            .unwrap_or_else(|| "unknown".to_string());
-                        d.size = size.clone();
-                        let total = DiskInfo::parse_size(&size);
-                        d.used = DiskInfo::format_size(0);
-                        d.available = DiskInfo::format_size(total);
-                        d.usage_percent = 0.0; // Note: actual disk usage not available via KubeVirt API
-                    }
-                    disks.push(d);
-                } else if let Some(ref empty) = vol.empty_disk {
-                    let mut d = DiskInfo::new(&vm_name);
-                    d.mount_point = format!("/{}", vol.name);
-                    d.size = empty.capacity.clone();
-                    let total = DiskInfo::parse_size(&empty.capacity);
-                    d.used = DiskInfo::format_size(0);
-                    d.available = DiskInfo::format_size(total);
-                    d.usage_percent = 0.0; // Note: actual disk usage not available via KubeVirt API
-                    disks.push(d);
-                }
-            }
-        }
+    if is_structured(&output) {
+        return print_structured(&rows, &output);
     }
 
-    if disks.is_empty() {
-        println!("{}", color::muted("No disk data found"));
+    println!("{}", color::header("Disk Usage"));
+    println!();
+    if rows.is_empty() {
+        println!("{}", color::muted("No disks found"));
         return Ok(());
     }
-
-    // Sort disks
-    match sort_by.as_str() {
-        "usage" => disks.sort_by(|a, b| {
-            b.usage_percent
-                .partial_cmp(&a.usage_percent)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }),
-        "size" => disks.sort_by(|a, b| {
-            let a_size = DiskInfo::parse_size(&a.size);
-            let b_size = DiskInfo::parse_size(&b.size);
-            b_size.cmp(&a_size)
-        }),
-        "available" => disks.sort_by(|a, b| {
-            let a_avail = DiskInfo::parse_size(&a.available);
-            let b_avail = DiskInfo::parse_size(&b.available);
-            a_avail.cmp(&b_avail)
-        }),
-        _ => disks.sort_by(|a, b| a.name.cmp(&b.name)),
-    }
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&disks)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&disks)?;
-        println!("{}", yaml);
-    } else {
-        // Table format
+    println!(
+        "{:<20} {:<16} {:<12} {:<12} {}",
+        color::label("MACHINE"),
+        color::label("DISK"),
+        color::label("SIZE"),
+        color::label("PVC PHASE"),
+        color::label("USED")
+    );
+    println!("{}", "-".repeat(78));
+    for r in &rows {
         println!(
-            "{:<20} {:<12} {:<12} {:<12} {:<10}",
-            color::label("VM"),
-            color::label("SIZE"),
-            color::label("USED"),
-            color::label("AVAILABLE"),
-            color::label("USAGE%")
+            "{:<20} {:<16} {:<12} {:<12} {}",
+            r.vm,
+            r.disk,
+            r.size.as_deref().unwrap_or("-"),
+            r.phase.as_deref().unwrap_or("-"),
+            color::muted("not measured")
         );
-        println!("{}", "-".repeat(70));
-
-        for disk in &disks {
-            let usage_str = match classify_disk_usage(disk.usage_percent) {
-                DiskUsageLevel::Critical => color::error(&format!("{:.1}%", disk.usage_percent)),
-                DiskUsageLevel::Warning => color::warning(&format!("{:.1}%", disk.usage_percent)),
-                DiskUsageLevel::Normal => format!("{:.1}%", disk.usage_percent),
-            };
-
-            println!(
-                "{:<20} {:<12} {:<12} {:<12} {}",
-                disk.name, disk.size, disk.used, disk.available, usage_str
-            );
-        }
     }
-
     println!();
-    println!("{}", color::info(&format!("Sorted by: {}", sort_by)));
+    println!(
+        "{}",
+        color::info(&format!(
+            "Sorted by: {}. Sizes are what the cluster allocates; usage inside the guest is not measured.",
+            sort_by
+        ))
+    );
     Ok(())
 }
 
 // ========== NETWORK HANDLERS ==========
 
-pub async fn handle_network_list(vm: String, output: String, namespace: &str) -> Result<()> {
+/// One network interface as the machine spec and its running instance report it. Link state is
+/// not reported, so there is no state field.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(crate) struct NetRow {
+    pub name: String,
+    pub network: Option<String>,
+    pub interface_type: &'static str,
+    pub model: Option<String>,
+    pub mac_address: Option<String>,
+    pub ip_address: Option<String>,
+}
+
+pub(crate) fn net_row(
+    iface: &crate::kube::types::Interface,
+    networks: &[crate::kube::types::Network],
+    live: &[crate::kube::types::VmiInterface],
+) -> NetRow {
+    let net = networks.iter().find(|n| n.name == iface.name);
+    let mut interface_type = if iface.masquerade.is_some() {
+        "masquerade"
+    } else if iface.bridge.is_some() {
+        "bridge"
+    } else if iface.sriov.is_some() {
+        "sriov"
+    } else {
+        "unknown"
+    };
+    let network = net.and_then(|n| {
+        if n.pod.is_some() {
+            Some("pod-network".to_string())
+        } else if let Some(m) = &n.multus {
+            interface_type = "multus";
+            Some(m.network_name.clone())
+        } else {
+            None
+        }
+    });
+    let seen = live
+        .iter()
+        .find(|l| l.name.as_deref() == Some(iface.name.as_str()));
+    NetRow {
+        name: iface.name.clone(),
+        network,
+        interface_type,
+        model: iface.model.clone(),
+        mac_address: iface
+            .mac_address
+            .clone()
+            .or_else(|| seen.and_then(|l| l.mac.clone())),
+        ip_address: seen.and_then(|l| {
+            l.ip_address
+                .clone()
+                .or_else(|| l.ip_addresses.first().cloned())
+        }),
+    }
+}
+
+async fn net_rows(vm: &str, namespace: &str) -> Result<Vec<NetRow>> {
     use crate::kube::KubeClient;
-    use crate::network::{self, NetworkInterface};
 
-    println!("{}", color::header(&format!("Network Interfaces: {}", vm)));
-    println!();
-
-    // Query real VM spec for network interfaces
     let client = KubeClient::new()
         .await
         .map_err(|e| anyhow!("Failed to connect to Kubernetes: {}", e))?;
-
     let vm_obj = client
-        .get_vm(namespace, &vm)
+        .get_vm(namespace, vm)
         .await
-        .map_err(|e| anyhow!("Failed to get VM '{}': {}", vm, e))?;
+        .map_err(|e| anyhow!("Failed to get machine '{}': {}", vm, e))?;
+    // A machine that is not running has no instance; addresses are then simply unknown.
+    let live = client
+        .get_vmi(namespace, vm)
+        .await
+        .ok()
+        .and_then(|v| v.status)
+        .map(|s| s.interfaces)
+        .unwrap_or_default();
+    let spec = &vm_obj.spec.template.spec;
+    let networks = spec.networks.clone().unwrap_or_default();
+    let ifaces = spec
+        .domain
+        .devices
+        .as_ref()
+        .and_then(|d| d.interfaces.clone())
+        .unwrap_or_default();
+    Ok(ifaces
+        .iter()
+        .map(|i| net_row(i, &networks, &live))
+        .collect())
+}
 
-    let mut interfaces: Vec<NetworkInterface> = Vec::new();
+pub async fn handle_network_list(vm: String, output: String, namespace: &str) -> Result<()> {
+    let output = one_of("output format", &output, &["table", "json", "yaml"])?;
+    let interfaces = net_rows(&vm, namespace).await?;
 
-    // Extract interfaces from VM spec
-    if let Some(ref devices) = vm_obj.spec.template.spec.domain.devices {
-        if let Some(ref ifaces) = devices.interfaces {
-            for iface in ifaces {
-                let mut net_iface = NetworkInterface::new(&iface.name);
-
-                // Determine interface type from spec
-                if iface.masquerade.is_some() {
-                    net_iface.interface_type = network::InterfaceType::Masquerade;
-                } else if iface.bridge.is_some() {
-                    net_iface.interface_type = network::InterfaceType::Bridge;
-                }
-
-                if let Some(ref model) = iface.model {
-                    net_iface.model = model.clone();
-                }
-
-                // Match with network definitions
-                if let Some(ref networks) = vm_obj.spec.template.spec.networks {
-                    if let Some(net) = networks.iter().find(|n| n.name == iface.name) {
-                        if net.pod.is_some() {
-                            net_iface.network = "pod-network".to_string();
-                        } else if let Some(ref multus) = net.multus {
-                            net_iface.network = multus.network_name.clone();
-                            net_iface.interface_type = network::InterfaceType::Multus;
-                        }
-                    }
-                }
-
-                // VM is presumably running if we can query it
-                let is_running = vm_obj.spec.running.unwrap_or(false);
-                net_iface.state = if is_running {
-                    network::InterfaceState::Up
-                } else {
-                    network::InterfaceState::Down
-                };
-
-                interfaces.push(net_iface);
-            }
-        }
+    if is_structured(&output) {
+        return print_structured(&interfaces, &output);
     }
 
+    println!("{}", color::header(&format!("Network Interfaces: {}", vm)));
+    println!();
     if interfaces.is_empty() {
         println!(
             "{}",
-            color::muted("No network interfaces found for this VM")
+            color::muted("No network interfaces found for this machine")
         );
         return Ok(());
     }
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&interfaces)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&interfaces)?;
-        println!("{}", yaml);
-    } else {
-        // Table format
+    println!(
+        "{:<12} {:<15} {:<20} {:<18} {:<12} {}",
+        color::label("NAME"),
+        color::label("NETWORK"),
+        color::label("MAC ADDRESS"),
+        color::label("IP ADDRESS"),
+        color::label("TYPE"),
+        color::label("MODEL")
+    );
+    println!("{}", "-".repeat(95));
+    for iface in &interfaces {
         println!(
             "{:<12} {:<15} {:<20} {:<18} {:<12} {}",
-            color::label("NAME"),
-            color::label("NETWORK"),
-            color::label("MAC ADDRESS"),
-            color::label("IP ADDRESS"),
-            color::label("TYPE"),
-            color::label("STATE")
+            iface.name,
+            iface.network.as_deref().unwrap_or("-"),
+            iface.mac_address.as_deref().unwrap_or("-"),
+            iface.ip_address.as_deref().unwrap_or("-"),
+            iface.interface_type,
+            iface.model.as_deref().unwrap_or("-")
         );
-        println!("{}", "-".repeat(95));
-
-        for iface in &interfaces {
-            let state_str = match iface.state {
-                network::InterfaceState::Up => color::success("UP"),
-                network::InterfaceState::Down => color::error("DOWN"),
-                network::InterfaceState::Unknown => color::muted("UNKNOWN"),
-            };
-
-            println!(
-                "{:<12} {:<15} {:<20} {:<18} {:<12} {}",
-                iface.name,
-                iface.network,
-                iface.mac_address,
-                iface.ip_address.as_deref().unwrap_or("-"),
-                iface.interface_type.as_str(),
-                state_str
-            );
-        }
     }
     Ok(())
+}
+
+/// Pick `interface` out of `rows`, or say which ones exist.
+pub(crate) fn find_interface(rows: &[NetRow], vm: &str, interface: &str) -> Result<NetRow> {
+    rows.iter()
+        .find(|r| r.name == interface)
+        .cloned()
+        .ok_or_else(|| {
+            let available = if rows.is_empty() {
+                "none".to_string()
+            } else {
+                rows.iter()
+                    .map(|r| r.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            anyhow!(
+                "interface {} not found on machine '{}'; available: {}",
+                interface,
+                vm,
+                available
+            )
+        })
 }
 
 pub async fn handle_network_get(
@@ -1145,135 +1352,56 @@ pub async fn handle_network_get(
     output: String,
     namespace: &str,
 ) -> Result<()> {
-    use crate::kube::KubeClient;
-    use crate::network::{self, NetworkInterface};
-
-    let client = KubeClient::new()
-        .await
-        .map_err(|e| anyhow!("Failed to connect to Kubernetes: {}", e))?;
-
-    let vm_obj = client
-        .get_vm(namespace, &vm)
-        .await
-        .map_err(|e| anyhow!("Failed to get VM '{}': {}", vm, e))?;
-
-    let mut iface = NetworkInterface::new(&interface);
-
-    // Find the interface in VM spec
-    if let Some(ref devices) = vm_obj.spec.template.spec.domain.devices {
-        if let Some(ref ifaces) = devices.interfaces {
-            if let Some(spec_iface) = ifaces.iter().find(|i| i.name == interface) {
-                if spec_iface.masquerade.is_some() {
-                    iface.interface_type = network::InterfaceType::Masquerade;
-                } else if spec_iface.bridge.is_some() {
-                    iface.interface_type = network::InterfaceType::Bridge;
-                }
-                if let Some(ref model) = spec_iface.model {
-                    iface.model = model.clone();
-                }
-            }
-        }
-    }
-
-    // Match with network definitions
-    if let Some(ref networks) = vm_obj.spec.template.spec.networks {
-        if let Some(net) = networks.iter().find(|n| n.name == interface) {
-            if net.pod.is_some() {
-                iface.network = "pod-network".to_string();
-            } else if let Some(ref multus) = net.multus {
-                iface.network = multus.network_name.clone();
-                iface.interface_type = network::InterfaceType::Multus;
-            }
-        }
-    }
-
-    let is_running = vm_obj.spec.running.unwrap_or(false);
-    iface.state = if is_running {
-        network::InterfaceState::Up
-    } else {
-        network::InterfaceState::Down
-    };
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&iface)?;
-        println!("{}", json);
-    } else {
-        let yaml = serde_yml::to_string(&iface)?;
-        println!("{}", yaml);
-    }
-    Ok(())
+    let output = one_of("output format", &output, &["yaml", "json"])?;
+    let rows = net_rows(&vm, namespace).await?;
+    let row = find_interface(&rows, &vm, &interface)?;
+    print_structured(&row, &output)
 }
 
-pub async fn handle_network_bandwidth(
-    vm: String,
-    interface: Option<String>,
-    _watch: bool,
-    _interval: u64,
-    namespace: &str,
-) -> Result<()> {
-    let iface_name = interface.unwrap_or_else(|| "eth0".to_string());
-    println!("{}", color::header(&format!("Network Bandwidth: {}", vm)));
-    println!("  Interface: {}", color::value(&iface_name));
-    println!();
-
-    // Fetch real interface info from VMI
-    let client = crate::kube::KubeClient::new().await.ok();
-    if let Some(ref client) = client {
-        if let Ok(vmi) = client.get_vmi(namespace, &vm).await {
-            if let Some(status) = &vmi.status {
-                if !status.interfaces.is_empty() {
-                    println!("{}", color::header("VMI Interfaces:"));
-                    for iface in &status.interfaces {
-                        if let Some(ref name) = iface.name {
-                            println!(
-                                "  {} - IP: {}, MAC: {}",
-                                color::value(name),
-                                iface.ip_address.as_deref().unwrap_or("n/a"),
-                                iface.mac.as_deref().unwrap_or("n/a")
-                            );
-                        }
-                    }
-                    println!();
-                }
-            }
-        }
-    }
-
-    // Kairon reports no per-Machine network counters, so there is nothing to watch.
-    println!(
-        "{}",
-        color::info("Bandwidth is not available: Kairon reports no network usage per Machine")
-    );
-    Ok(())
+/// Kairon reports no per-machine network counters, so bandwidth and traffic cannot be shown.
+/// The machine is still looked up so a wrong name is reported as such.
+async fn network_metrics_unavailable(vm: &str, what: &str, namespace: &str) -> Result<()> {
+    crate::kube::KubeClient::new()
+        .await
+        .map_err(|e| anyhow!("Failed to connect to Kubernetes: {}", e))?
+        .get_vm(namespace, vm)
+        .await
+        .map_err(|e| anyhow!("Failed to get machine '{}': {}", vm, e))?;
+    anyhow::bail!(
+        "network {} is not available: Kairon reports no network usage per machine",
+        what
+    )
 }
 
-pub fn handle_network_traffic(
-    vm: String,
-    interface: Option<String>,
-    period: String,
-    _top: usize,
-    _output: String,
-) -> Result<()> {
-    println!(
-        "{}",
-        color::header(&format!("Network Traffic Analysis: {}", vm))
-    );
-    if let Some(iface) = &interface {
-        println!("  Interface: {}", color::value(iface));
-    }
-    println!("  Period: {}", color::value(&period));
-    println!();
+pub async fn handle_network_bandwidth(vm: String, namespace: &str) -> Result<()> {
+    network_metrics_unavailable(&vm, "bandwidth", namespace).await
+}
 
-    // Real traffic flow analysis requires Prometheus or guest agent integration.
-    // No live network metrics are available without a monitoring backend.
-    println!(
-        "{}",
-        color::info("Network metrics require Prometheus or guest agent integration")
-    );
-    println!("  Configure with: veyron config set monitoring.prometheus-url <url>");
-    println!();
-    println!("  {}", color::muted("No network traffic data available"));
-    Ok(())
+pub async fn handle_network_traffic(vm: String, namespace: &str) -> Result<()> {
+    network_metrics_unavailable(&vm, "traffic", namespace).await
+}
+
+/// A Kubernetes NetworkPolicy with the counts the API actually reports.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(crate) struct PolicyRow {
+    pub name: String,
+    pub namespace: Option<String>,
+    pub ingress_rules: usize,
+    pub egress_rules: usize,
+    pub selector: std::collections::BTreeMap<String, String>,
+}
+
+pub(crate) fn policy_row(p: &k8s_openapi::api::networking::v1::NetworkPolicy) -> PolicyRow {
+    let spec = p.spec.as_ref();
+    PolicyRow {
+        name: p.metadata.name.clone().unwrap_or_default(),
+        namespace: p.metadata.namespace.clone(),
+        ingress_rules: spec.and_then(|s| s.ingress.as_ref()).map_or(0, |i| i.len()),
+        egress_rules: spec.and_then(|s| s.egress.as_ref()).map_or(0, |e| e.len()),
+        selector: spec
+            .and_then(|s| s.pod_selector.match_labels.clone())
+            .unwrap_or_default(),
+    }
 }
 
 pub async fn handle_network_policies(
@@ -1281,110 +1409,62 @@ pub async fn handle_network_policies(
     output: String,
     namespace: &str,
 ) -> Result<()> {
-    use crate::network::policies::{NetworkPolicy, VMSelector};
+    let output = one_of("output format", &output, &["table", "json", "yaml"])?;
+
+    let client = crate::kube::get_client().await?;
+    let api: kube::api::Api<k8s_openapi::api::networking::v1::NetworkPolicy> = if all_namespaces {
+        kube::api::Api::all(client)
+    } else {
+        kube::api::Api::namespaced(client, namespace)
+    };
+    let list = api
+        .list(&kube::api::ListParams::default())
+        .await
+        .map_err(|e| anyhow!("Failed to list network policies: {}", e))?;
+    let policies: Vec<PolicyRow> = list.items.iter().map(policy_row).collect();
+
+    if is_structured(&output) {
+        return print_structured(&policies, &output);
+    }
 
     println!("{}", color::header("Network Policies"));
     if all_namespaces {
         println!("  Namespace: {}", color::value("All"));
     }
     println!();
-
-    // Query real K8s NetworkPolicy resources
-    let client = crate::kube::get_client().await?;
-
-    let k8s_policies_api: kube::api::Api<k8s_openapi::api::networking::v1::NetworkPolicy> =
-        if all_namespaces {
-            kube::api::Api::all(client)
-        } else {
-            kube::api::Api::namespaced(client, namespace)
-        };
-
-    let k8s_policies = k8s_policies_api
-        .list(&kube::api::ListParams::default())
-        .await
-        .map_err(|e| anyhow!("Failed to list network policies: {}", e))?;
-
-    // Convert K8s NetworkPolicy to our NetworkPolicy type
-    let policies: Vec<NetworkPolicy> = k8s_policies
-        .items
-        .iter()
-        .map(|p| {
-            let name = p.metadata.name.clone().unwrap_or_default();
-            let mut selector = VMSelector::default();
-
-            // Extract pod selector labels (which select VMs in KubeVirt)
-            if let Some(ref spec) = p.spec {
-                if let Some(ref labels) = spec.pod_selector.match_labels {
-                    for (k, v) in labels {
-                        selector = selector.with_label(k.clone(), v.clone());
-                    }
-                }
-            }
-
-            let mut policy = NetworkPolicy::new(name).with_vm_selector(selector);
-
-            // Count ingress/egress rules
-            if let Some(ref spec) = p.spec {
-                if let Some(ref ingress) = spec.ingress {
-                    policy
-                        .ingress_rules
-                        .extend(ingress.iter().map(|_| Default::default()));
-                }
-                if let Some(ref egress) = spec.egress {
-                    policy
-                        .egress_rules
-                        .extend(egress.iter().map(|_| Default::default()));
-                }
-            }
-
-            policy
-        })
-        .collect();
-
     if policies.is_empty() {
         println!("{}", color::muted("No network policies found"));
         return Ok(());
     }
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&policies)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&policies)?;
-        println!("{}", yaml);
-    } else {
+    println!(
+        "{:<25} {:<18} {:<9} {:<9} {}",
+        color::label("NAME"),
+        color::label("NAMESPACE"),
+        color::label("INGRESS"),
+        color::label("EGRESS"),
+        color::label("SELECTOR")
+    );
+    println!("{}", "-".repeat(80));
+    for p in &policies {
+        let selector = p
+            .selector
+            .iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect::<Vec<_>>()
+            .join(",");
         println!(
-            "{:<25} {:<12} {:<12} {}",
-            color::label("NAME"),
-            color::label("INGRESS"),
-            color::label("EGRESS"),
-            color::label("SELECTOR")
+            "{:<25} {:<18} {:<9} {:<9} {}",
+            p.name,
+            p.namespace.as_deref().unwrap_or("-"),
+            p.ingress_rules,
+            p.egress_rules,
+            selector
         );
-        println!("{}", "-".repeat(70));
-
-        for policy in &policies {
-            let selector_str = policy
-                .vm_selector
-                .labels
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join(",");
-
-            println!(
-                "{:<25} {:<12} {:<12} {}",
-                policy.name,
-                policy.ingress_rules.len(),
-                policy.egress_rules.len(),
-                selector_str
-            );
-        }
     }
     Ok(())
 }
 
-pub fn handle_network_policy(name: String, output: String) -> Result<()> {
-    let _ = output;
+pub fn handle_network_policy(name: String) -> Result<()> {
     anyhow::bail!(
         "cannot show network policy '{}': policies are not read from the cluster by this command. Use 'kubectl get networkpolicy {}' or the console.",
         name,
@@ -1396,58 +1476,11 @@ pub fn handle_network_policy(name: String, output: String) -> Result<()> {
 mod tests {
     #[test]
     fn network_policy_does_not_show_simulated_data() {
-        let err = handle_network_policy("p".to_string(), "yaml".to_string()).unwrap_err();
+        let err = handle_network_policy("p".to_string()).unwrap_err();
         assert!(err.to_string().contains("cannot show network policy"));
     }
 
     use super::*;
-
-    // ===== classify_disk_usage tests =====
-
-    #[test]
-    fn test_classify_disk_usage_normal_zero() {
-        assert_eq!(classify_disk_usage(0.0), DiskUsageLevel::Normal);
-    }
-
-    #[test]
-    fn test_classify_disk_usage_normal_low() {
-        assert_eq!(classify_disk_usage(50.0), DiskUsageLevel::Normal);
-    }
-
-    #[test]
-    fn test_classify_disk_usage_normal_just_below_warning() {
-        assert_eq!(classify_disk_usage(74.9), DiskUsageLevel::Normal);
-    }
-
-    #[test]
-    fn test_classify_disk_usage_warning_boundary() {
-        assert_eq!(classify_disk_usage(75.0), DiskUsageLevel::Warning);
-    }
-
-    #[test]
-    fn test_classify_disk_usage_warning_mid() {
-        assert_eq!(classify_disk_usage(85.0), DiskUsageLevel::Warning);
-    }
-
-    #[test]
-    fn test_classify_disk_usage_warning_just_below_critical() {
-        assert_eq!(classify_disk_usage(89.9), DiskUsageLevel::Warning);
-    }
-
-    #[test]
-    fn test_classify_disk_usage_critical_boundary() {
-        assert_eq!(classify_disk_usage(90.0), DiskUsageLevel::Critical);
-    }
-
-    #[test]
-    fn test_classify_disk_usage_critical_high() {
-        assert_eq!(classify_disk_usage(99.5), DiskUsageLevel::Critical);
-    }
-
-    #[test]
-    fn test_classify_disk_usage_critical_100() {
-        assert_eq!(classify_disk_usage(100.0), DiskUsageLevel::Critical);
-    }
 
     // ===== derive_vm_name_from_snapshot tests =====
 
@@ -1518,5 +1551,406 @@ mod tests {
             default_restore_target_name("snap-restored"),
             "snap-restored-restored"
         );
+    }
+
+    // ===== output / enum validation =====
+
+    #[test]
+    fn one_of_rejects_unknown_values() {
+        assert_eq!(
+            one_of("output format", "JSON", &["table", "json"]).unwrap(),
+            "json"
+        );
+        let e = one_of("output format", "xml", &["table", "json"])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("unknown output format 'xml'"), "{e}");
+        assert!(e.contains("table, json"), "{e}");
+    }
+
+    #[test]
+    fn quantity_bytes_reads_kubernetes_quantities() {
+        assert_eq!(quantity_bytes("10Gi"), Some(10 * 1024 * 1024 * 1024));
+        assert_eq!(quantity_bytes("500M"), Some(500_000_000));
+        assert_eq!(quantity_bytes("1.5Ti"), Some(1_649_267_441_664));
+        assert_eq!(quantity_bytes("Gi"), None);
+        assert_eq!(quantity_bytes("10"), None);
+        assert_eq!(quantity_bytes("ten"), None);
+    }
+
+    // ===== monitor-top sorting =====
+
+    fn report(
+        name: &str,
+        cpu: Option<f64>,
+        host: Option<u64>,
+        rw: Option<(u64, u64)>,
+    ) -> crate::monitoring::PerformanceReport {
+        let mut m = crate::monitoring::VMMetrics::new();
+        m.cpu.usage_percent = cpu;
+        m.memory.host_bytes = host;
+        m.disk.read_bytes_total = rw.map(|x| x.0);
+        m.disk.write_bytes_total = rw.map(|x| x.1);
+        crate::monitoring::PerformanceAnalyzer::with_default_thresholds().analyze(name, &m)
+    }
+
+    fn names(r: &[crate::monitoring::PerformanceReport]) -> Vec<&str> {
+        r.iter().map(|x| x.vm_name.as_str()).collect()
+    }
+
+    #[test]
+    fn monitor_top_sorts_by_each_key_and_puts_unmeasured_last() {
+        let mut r = vec![
+            report("none", None, None, None),
+            report("low", Some(10.0), Some(1), Some((1, 1))),
+            report("high", Some(90.0), Some(9), Some((50, 50))),
+        ];
+        sort_reports(&mut r, "cpu");
+        assert_eq!(names(&r), ["high", "low", "none"]);
+        sort_reports(&mut r, "memory");
+        assert_eq!(names(&r), ["high", "low", "none"]);
+        sort_reports(&mut r, "disk");
+        assert_eq!(names(&r), ["high", "low", "none"]);
+    }
+
+    #[test]
+    fn monitor_top_rejects_an_unknown_sort_key() {
+        assert!(one_of("--sort-by", "ram", &TOP_SORT_KEYS).is_err());
+        assert!(one_of("--sort-by", "score", &TOP_SORT_KEYS).is_ok());
+    }
+
+    #[tokio::test]
+    async fn monitor_live_refuses_a_zero_interval() {
+        let e = handle_monitor_live("vm".into(), 0, "ns").await.unwrap_err();
+        assert!(e.to_string().contains("--interval"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn monitor_compare_needs_two_machines_and_a_known_format() {
+        let e = handle_monitor_compare(vec!["a".into()], "table".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("at least 2"), "{e}");
+        let e = handle_monitor_compare(vec!["a".into(), "b".into()], "xml".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown output format"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn monitor_stats_and_top_reject_unknown_values_before_any_cluster_call() {
+        let e = handle_monitor_stats("a".into(), "xml".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown output format"), "{e}");
+        let e = handle_monitor_top(false, "ram".into(), 5, "table".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown --sort-by"), "{e}");
+        let e = handle_monitor_top(false, "cpu".into(), 5, "xml".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown output format"), "{e}");
+    }
+
+    // ===== disk-expand =====
+
+    fn pvc_vol(name: &str, claim: &str) -> crate::kube::types::Volume {
+        crate::kube::types::Volume {
+            name: name.into(),
+            persistent_volume_claim: Some(crate::kube::types::PersistentVolumeClaimVolumeSource {
+                claim_name: claim.into(),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn disk_expand_only_touches_pvcs_that_belong_to_the_machine() {
+        let vols = vec![pvc_vol("root", "web-root"), pvc_vol("data", "web-data")];
+        assert_eq!(
+            resolve_pvc_claim("web", &vols, "data", None).unwrap(),
+            "web-data"
+        );
+        assert_eq!(
+            resolve_pvc_claim("web", &vols, "web-root", None).unwrap(),
+            "web-root"
+        );
+        assert_eq!(
+            resolve_pvc_claim("web", &vols, "x", Some("web-data")).unwrap(),
+            "web-data"
+        );
+        let e = resolve_pvc_claim("web", &vols, "data", Some("db-data"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("does not belong to machine 'web'"), "{e}");
+        assert!(e.contains("web-root"), "{e}");
+        let e = resolve_pvc_claim("web", &vols, "nope", None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no PVC-backed disk 'nope'"), "{e}");
+        let e = resolve_pvc_claim("web", &[], "nope", None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("none"), "{e}");
+    }
+
+    #[test]
+    fn disk_expand_refuses_shrink_and_same_size() {
+        assert_eq!(
+            expansion_increase("10Gi", "30Gi").unwrap(),
+            20 * 1024 * 1024 * 1024
+        );
+        let e = expansion_increase("50Gi", "20Gi").unwrap_err().to_string();
+        assert!(e.contains("refusing to shrink"), "{e}");
+        let e = expansion_increase("20Gi", "20Gi").unwrap_err().to_string();
+        assert!(e.contains("nothing to expand"), "{e}");
+        assert!(expansion_increase("unknown", "20Gi").is_err());
+        assert!(expansion_increase("10Gi", "lots").is_err());
+    }
+
+    // ===== disk-health / disk-usage =====
+
+    #[test]
+    fn disk_rows_never_invent_usage_and_list_each_disk_once() {
+        let mut pvcs = std::collections::HashMap::new();
+        pvcs.insert(
+            "web-data".to_string(),
+            PvcInfo {
+                requested: Some("20Gi".into()),
+                capacity: Some("10Gi".into()),
+                phase: Some("Bound".into()),
+            },
+        );
+        let vols = vec![
+            pvc_vol("data", "web-data"),
+            pvc_vol("scratch", "gone"),
+            crate::kube::types::Volume {
+                name: "tmp".into(),
+                empty_disk: Some(crate::kube::types::EmptyDiskSource {
+                    capacity: "1Gi".into(),
+                }),
+                ..Default::default()
+            },
+            crate::kube::types::Volume {
+                name: "ci".into(),
+                ..Default::default()
+            },
+        ];
+        let rows = disk_rows("web", &vols, &pvcs);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|r| r.usage_percent.is_none()));
+        assert_eq!(rows[0].size.as_deref(), Some("20Gi"));
+        assert_eq!(rows[0].capacity.as_deref(), Some("10Gi"));
+        assert_eq!(rows[0].phase.as_deref(), Some("Bound"));
+        // PVC missing from the namespace: nothing is made up
+        assert_eq!(rows[1].size, None);
+        assert_eq!(rows[1].phase, None);
+        assert_eq!(rows[2].source, "emptyDisk");
+        assert_eq!(rows[2].size.as_deref(), Some("1Gi"));
+        let json = serde_json::to_value(&rows[0]).unwrap();
+        assert!(json["usage_percent"].is_null());
+    }
+
+    #[test]
+    fn disk_usage_sorts_by_name_or_size_only() {
+        let mk = |vm: &str, disk: &str, size: &str| DiskRow {
+            vm: vm.into(),
+            disk: disk.into(),
+            source: "pvc",
+            pvc: None,
+            size: Some(size.into()),
+            capacity: None,
+            phase: None,
+            usage_percent: None,
+        };
+        let mut rows = vec![
+            mk("b", "d", "5Gi"),
+            mk("a", "z", "50Gi"),
+            mk("a", "y", "1Gi"),
+        ];
+        sort_disk_rows(&mut rows, "name");
+        assert_eq!((rows[0].vm.as_str(), rows[0].disk.as_str()), ("a", "y"));
+        sort_disk_rows(&mut rows, "size");
+        assert_eq!(rows[0].size.as_deref(), Some("50Gi"));
+    }
+
+    #[tokio::test]
+    async fn disk_usage_refuses_to_sort_by_unmeasured_columns() {
+        for key in ["usage", "available"] {
+            let e = handle_disk_usage(None, key.into(), "table".into(), "ns")
+                .await
+                .unwrap_err();
+            assert!(e.to_string().contains("not measured"), "{e}");
+        }
+        let e = handle_disk_usage(None, "colour".into(), "table".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown --sort-by"), "{e}");
+        let e = handle_disk_usage(None, "name".into(), "csv".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown output format"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn disk_health_rejects_unknown_output() {
+        let e = handle_disk_health("vm".into(), false, "csv".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown output format"), "{e}");
+    }
+
+    // ===== disk-script =====
+
+    fn script(fs: &str, vg: &str, lv: &str, part: u32) -> Result<()> {
+        handle_disk_script(
+            fs.into(),
+            "/dev/vda".into(),
+            vg.into(),
+            lv.into(),
+            part,
+            None,
+            true,
+        )
+    }
+
+    #[test]
+    fn disk_script_rejects_unknown_filesystem_and_unsafe_names() {
+        let e = script("zfs", "vg", "lv", 3).unwrap_err().to_string();
+        assert!(e.contains("Unknown filesystem type: zfs"), "{e}");
+        assert!(script("lvm", "vg; rm -rf /", "lv", 3).is_err());
+        assert!(script("lvm", "vg", "", 3).is_err());
+        assert!(script("lvm", "vg", "lv", 0).is_err());
+        assert!(script("lvm", "data-vg", "data_lv", 2).is_ok());
+    }
+
+    #[test]
+    fn lvm_names_are_validated() {
+        assert!(validate_lvm_name("vg", "ubuntu-vg").is_ok());
+        assert!(validate_lvm_name("vg", "-bad").is_err());
+        assert!(validate_lvm_name("vg", "a b").is_err());
+        assert!(validate_lvm_name("vg", "$(x)").is_err());
+    }
+
+    // ===== network =====
+
+    fn iface(name: &str, bridge: bool, mac: Option<&str>) -> crate::kube::types::Interface {
+        crate::kube::types::Interface {
+            name: name.into(),
+            model: Some("virtio".into()),
+            mac_address: mac.map(String::from),
+            masquerade: if bridge {
+                None
+            } else {
+                Some(Default::default())
+            },
+            bridge: if bridge {
+                Some(Default::default())
+            } else {
+                None
+            },
+            sriov: None,
+            ports: None,
+            boot_order: None,
+        }
+    }
+
+    fn live(name: &str, ip: &str, mac: &str) -> crate::kube::types::VmiInterface {
+        crate::kube::types::VmiInterface {
+            name: Some(name.into()),
+            ip_address: Some(ip.into()),
+            ip_addresses: vec![],
+            mac: Some(mac.into()),
+            interface_name: None,
+        }
+    }
+
+    #[test]
+    fn net_row_reports_only_what_the_spec_and_instance_say() {
+        let nets = vec![crate::kube::types::Network {
+            name: "default".into(),
+            pod: Some(Default::default()),
+            multus: None,
+        }];
+        // stopped machine: no MAC (not in spec), no IP
+        let r = net_row(&iface("default", false, None), &nets, &[]);
+        assert_eq!(r.mac_address, None);
+        assert_eq!(r.ip_address, None);
+        assert_eq!(r.interface_type, "masquerade");
+        assert_eq!(r.network.as_deref(), Some("pod-network"));
+        // running machine: address and MAC come from the instance
+        let r = net_row(
+            &iface("default", false, None),
+            &nets,
+            &[live("default", "10.0.0.5", "aa:bb")],
+        );
+        assert_eq!(r.ip_address.as_deref(), Some("10.0.0.5"));
+        assert_eq!(r.mac_address.as_deref(), Some("aa:bb"));
+        // spec MAC wins; interface with no binding is "unknown", not bridge
+        let mut i = iface("x", true, Some("02:00"));
+        i.bridge = None;
+        let r = net_row(&i, &[], &[]);
+        assert_eq!(r.mac_address.as_deref(), Some("02:00"));
+        assert_eq!(r.interface_type, "unknown");
+        assert_eq!(r.network, None);
+    }
+
+    #[test]
+    fn network_get_names_the_available_interfaces_when_missing() {
+        let rows = vec![
+            net_row(&iface("eth1", true, None), &[], &[]),
+            net_row(&iface("eth2", true, None), &[], &[]),
+        ];
+        assert_eq!(find_interface(&rows, "vm", "eth2").unwrap().name, "eth2");
+        let e = find_interface(&rows, "vm", "eth9").unwrap_err().to_string();
+        assert_eq!(
+            e,
+            "interface eth9 not found on machine 'vm'; available: eth1, eth2"
+        );
+        let e = find_interface(&[], "vm", "eth0").unwrap_err().to_string();
+        assert!(e.ends_with("available: none"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn network_list_and_get_reject_unknown_output() {
+        let e = handle_network_list("vm".into(), "csv".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown output format"), "{e}");
+        let e = handle_network_get("vm".into(), "eth0".into(), "table".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown output format"), "{e}");
+        let e = handle_network_policies(false, "csv".into(), "ns")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown output format"), "{e}");
+    }
+
+    #[test]
+    fn policy_row_counts_real_rules() {
+        use k8s_openapi::api::networking::v1::{
+            NetworkPolicy, NetworkPolicyEgressRule, NetworkPolicyIngressRule, NetworkPolicySpec,
+        };
+        let p = NetworkPolicy {
+            metadata: k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta {
+                name: Some("p".into()),
+                namespace: Some("ns".into()),
+                ..Default::default()
+            },
+            spec: Some(NetworkPolicySpec {
+                ingress: Some(vec![
+                    NetworkPolicyIngressRule::default(),
+                    NetworkPolicyIngressRule::default(),
+                ]),
+                egress: Some(vec![NetworkPolicyEgressRule::default()]),
+                ..Default::default()
+            }),
+        };
+        let r = policy_row(&p);
+        assert_eq!((r.ingress_rules, r.egress_rules), (2, 1));
+        let none = policy_row(&NetworkPolicy::default());
+        assert_eq!((none.ingress_rules, none.egress_rules), (0, 0));
     }
 }

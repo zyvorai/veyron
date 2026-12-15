@@ -1137,33 +1137,29 @@ pub enum Commands {
     },
 
     // ========== PERFORMANCE MONITORING ==========
-    /// Show live performance monitoring for a VM
+    /// Show live performance monitoring for a machine
     MonitorLive {
-        /// VM name
+        /// Machine name
         vm: String,
 
-        /// Update interval in seconds
-        #[arg(short, long, default_value = "5")]
+        /// Update interval in seconds (at least 1)
+        #[arg(short, long, default_value = "5", value_parser = clap::value_parser!(u64).range(1..))]
         interval: u64,
     },
 
-    /// Get performance statistics for a VM
+    /// Get the current performance sample for a machine (Veyron keeps no usage history)
     MonitorStats {
-        /// VM name
+        /// Machine name
         vm: String,
-
-        /// Time period (5m, 15m, 1h, 6h, 24h, 7d)
-        #[arg(short, long, default_value = "1h")]
-        period: String,
 
         /// Output format (table, json, yaml, summary)
         #[arg(short, long, default_value = "table")]
         output: String,
     },
 
-    /// Compare performance of multiple VMs
+    /// Compare performance of multiple machines
     MonitorCompare {
-        /// VM names to compare
+        /// Machine names to compare (at least 2)
         vms: Vec<String>,
 
         /// Output format (table, json, yaml)
@@ -1171,50 +1167,63 @@ pub enum Commands {
         output: String,
     },
 
-    /// Show top VMs by resource usage
+    /// Show top machines by resource usage
     MonitorTop {
         /// Show all namespaces
         #[arg(short = 'A', long)]
         all_namespaces: bool,
 
-        /// Sort by (cpu, memory, disk, score)
+        /// Sort by: cpu (lifetime CPU average), memory (bytes the host holds for the machine),
+        /// disk (bytes read and written since start; filesystem fill is not measured), score
         #[arg(long, default_value = "score")]
         sort_by: String,
 
-        /// Number of VMs to show
+        /// Number of machines to show
         #[arg(short, long, default_value = "10")]
         limit: usize,
+
+        /// Output format (table, json, yaml)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
     // ========== DISK MANAGEMENT ==========
-    /// Expand VM disk size
+    /// Expand a machine's disk (the PVC must belong to the machine; it cannot shrink)
     DiskExpand {
-        /// VM name
+        /// Machine name
         vm: String,
 
-        /// Disk name
+        /// Disk (volume) name
         disk: String,
 
-        /// New size (e.g., 100Gi)
+        /// New size (e.g., 100Gi); must be larger than the current size
         size: String,
 
-        /// PVC name (if different from disk name)
+        /// PVC name (must be one of the machine's own PVCs; default: the PVC behind the disk)
         #[arg(long)]
         pvc: Option<String>,
 
-        /// Show expansion plan without executing
-        #[arg(long)]
-        plan: bool,
+        /// Show the expansion plan without changing anything
+        #[arg(long = "dry-run", visible_alias = "plan")]
+        dry_run: bool,
+
+        /// Skip the confirmation prompt
+        #[arg(short, long)]
+        yes: bool,
     },
 
-    /// Check disk health for a VM
+    /// Show the disks of a machine (guest filesystem usage is not measured, so status is Unknown)
     DiskHealth {
-        /// VM name
+        /// Machine name
         vm: String,
 
         /// Show detailed disk information
         #[arg(short, long)]
         detailed: bool,
+
+        /// Output format (table, json, yaml)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
     /// Generate filesystem expansion script
@@ -1227,6 +1236,18 @@ pub enum Commands {
         #[arg(short, long, default_value = "/dev/vda")]
         device: String,
 
+        /// LVM volume group in the guest (lvm filesystems)
+        #[arg(long, default_value = "ubuntu-vg")]
+        vg: String,
+
+        /// LVM logical volume in the guest (lvm filesystems)
+        #[arg(long, default_value = "ubuntu-lv")]
+        lv: String,
+
+        /// Partition number on the device that holds the filesystem or LVM physical volume
+        #[arg(long, default_value = "3")]
+        partition: u32,
+
         /// Output file (defaults to stdout)
         #[arg(short, long)]
         output: Option<String>,
@@ -1236,13 +1257,13 @@ pub enum Commands {
         dry_run: bool,
     },
 
-    /// Get disk usage statistics for VMs
+    /// List machine disks and their allocated sizes (usage inside the guest is not measured)
     DiskUsage {
-        /// VM name (optional, shows all VMs if not provided)
+        /// Machine name (optional, shows all machines if not provided)
         vm: Option<String>,
 
-        /// Sort by (name, usage, size, available)
-        #[arg(long, default_value = "usage")]
+        /// Sort by (name, size)
+        #[arg(long, default_value = "name")]
         sort_by: String,
 
         /// Output format (table, json, yaml)
@@ -1251,9 +1272,9 @@ pub enum Commands {
     },
 
     // ========== NETWORK MANAGEMENT ==========
-    /// List network interfaces for a VM
+    /// List network interfaces for a machine
     NetworkList {
-        /// VM name
+        /// Machine name
         vm: String,
 
         /// Output format (table, yaml, json)
@@ -1263,7 +1284,7 @@ pub enum Commands {
 
     /// Show network interface details
     NetworkGet {
-        /// VM name
+        /// Machine name
         vm: String,
 
         /// Interface name
@@ -1274,44 +1295,16 @@ pub enum Commands {
         output: String,
     },
 
-    /// Monitor network bandwidth for a VM
+    /// Network bandwidth (not available: fails, Kairon reports no network usage per machine)
     NetworkBandwidth {
-        /// VM name
+        /// Machine name
         vm: String,
-
-        /// Interface name (optional, shows all if not provided)
-        #[arg(short, long)]
-        interface: Option<String>,
-
-        /// Watch mode - continuously update
-        #[arg(short, long)]
-        watch: bool,
-
-        /// Update interval in seconds (for watch mode)
-        #[arg(long, default_value = "5")]
-        interval: u64,
     },
 
-    /// Show network traffic analysis
+    /// Network traffic analysis (not available: fails, Kairon reports no network usage per machine)
     NetworkTraffic {
-        /// VM name
+        /// Machine name
         vm: String,
-
-        /// Interface name
-        #[arg(short, long)]
-        interface: Option<String>,
-
-        /// Time period (5m, 15m, 1h, 6h)
-        #[arg(short, long, default_value = "15m")]
-        period: String,
-
-        /// Show top N talkers
-        #[arg(long, default_value = "10")]
-        top: usize,
-
-        /// Output format (table, json, yaml)
-        #[arg(short, long, default_value = "table")]
-        output: String,
     },
 
     /// List network policies
@@ -1329,10 +1322,6 @@ pub enum Commands {
     NetworkPolicy {
         /// Policy name
         name: String,
-
-        /// Output format (yaml, json)
-        #[arg(short, long, default_value = "yaml")]
-        output: String,
     },
 
     // ========== VM MIGRATION & HIGH AVAILABILITY ==========
