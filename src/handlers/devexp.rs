@@ -406,6 +406,308 @@ pub fn handle_init(
     Ok(())
 }
 
+/// Group headings for `veyron commands`. Only the headings and ordering are curated here: which
+/// commands exist comes from the clap definition, so a name that is not a real command is never
+/// shown and a real command that is missing from this table lands under "Other".
+const COMMAND_GROUPS: &[(&str, &[&str])] = &[
+    (
+        "VM Management",
+        &[
+            "create",
+            "list",
+            "get",
+            "delete",
+            "start",
+            "stop",
+            "restart",
+            "pause",
+            "unpause",
+            "resize",
+            "ssh",
+            "logs",
+            "status",
+            "clone",
+            "resources",
+            "export",
+            "wizard",
+            "batch",
+        ],
+    ),
+    (
+        "Templates & Config",
+        &["generate", "templates", "template", "validate"],
+    ),
+    (
+        "Profiles & Blueprints",
+        &[
+            "profiles",
+            "profile",
+            "profile-create",
+            "profile-edit",
+            "profile-delete",
+            "blueprints",
+            "blueprint",
+            "deploy",
+            "blueprint-create",
+            "blueprint-edit",
+            "blueprint-delete",
+            "blueprint-validate",
+            "health",
+            "recommend",
+        ],
+    ),
+    (
+        "Snapshots",
+        &[
+            "snapshot-create",
+            "snapshot-list",
+            "snapshot-get",
+            "snapshot-delete",
+            "snapshot-restore",
+        ],
+    ),
+    (
+        "Monitoring",
+        &[
+            "monitor-live",
+            "monitor-stats",
+            "monitor-compare",
+            "monitor-top",
+        ],
+    ),
+    (
+        "Disk Management",
+        &["disk-expand", "disk-health", "disk-script", "disk-usage"],
+    ),
+    (
+        "Network",
+        &[
+            "network-list",
+            "network-get",
+            "network-bandwidth",
+            "network-traffic",
+            "network-policies",
+            "network-policy",
+        ],
+    ),
+    (
+        "Migration",
+        &[
+            "migrate",
+            "migration-status",
+            "migration-list",
+            "machineset-list",
+            "machineset-get",
+            "machineset-scale",
+            "evacuate-node",
+            "evacuation-status",
+        ],
+    ),
+    (
+        "Backup & Recovery",
+        &[
+            "backup-create",
+            "backup-list",
+            "backup-get",
+            "backup-delete",
+            "backup-restore",
+            "backup-verify",
+            "backup-schedules",
+            "backup-schedule-create",
+            "recovery-plan",
+            "recovery-execute",
+        ],
+    ),
+    (
+        "Security & Compliance",
+        &[
+            "security-scan",
+            "security-assess",
+            "security-harden",
+            "security-profiles",
+            "compliance-check",
+            "compliance-report",
+            "audit-list",
+            "audit-get",
+            "audit-stats",
+        ],
+    ),
+    (
+        "Cost Management",
+        &[
+            "cost-analyze",
+            "cost-summary",
+            "cost-report",
+            "budget-list",
+            "budget-create",
+            "budget-status",
+            "cost-optimize",
+            "cost-waste",
+            "cost-forecast",
+        ],
+    ),
+    (
+        "Automation",
+        &[
+            "automation-list",
+            "automation-create",
+            "automation-get",
+            "automation-run",
+            "workflow-list",
+            "workflow-create",
+            "workflow-get",
+            "workflow-run",
+            "workflow-executions",
+            "schedule-list",
+            "schedule-create",
+        ],
+    ),
+    (
+        "Observability",
+        &[
+            "logs-query",
+            "logs-stats",
+            "logs-patterns",
+            "metrics-collect",
+            "metrics-query",
+            "metrics-snapshot",
+            "alerts-list",
+            "alerts-create",
+            "alerts-active",
+            "alerts-resolve",
+            "insights-generate",
+            "recommendations",
+            "trends-analyze",
+            "health-check",
+        ],
+    ),
+    (
+        "Multi-Tenancy & RBAC",
+        &[
+            "tenants-list",
+            "tenants-create",
+            "tenants-show",
+            "tenants-delete",
+            "users-list",
+            "users-create",
+            "users-assign-role",
+            "roles-list",
+            "roles-show",
+            "roles-create",
+            "quotas-list",
+            "quotas-create",
+            "quotas-show",
+            "groups-list",
+            "groups-create",
+            "groups-add-user",
+        ],
+    ),
+    (
+        "Developer Tools",
+        &[
+            "completions",
+            "config-save",
+            "config-load",
+            "config-list",
+            "config-delete",
+            "diff",
+            "init",
+            "info",
+        ],
+    ),
+    (
+        "API & Interface",
+        &[
+            "api-serve",
+            "api-status",
+            "api-routes",
+            "api-spec",
+            "api-key-list",
+            "api-key-create",
+            "api-key-delete",
+            "webhook-list",
+            "webhook-create",
+            "webhook-delete",
+            "tui",
+        ],
+    ),
+    (
+        "Configuration",
+        &["config-show", "config-init", "commands", "doctor"],
+    ),
+    (
+        "Infrastructure",
+        &[
+            "events",
+            "nodes",
+            "pods",
+            "import",
+            "clusters-list",
+            "clusters-discover",
+        ],
+    ),
+    ("GitOps", &["gitops-export", "gitops-diff", "gitops-status"]),
+];
+
+/// Real top-level commands (name and one-line description), grouped. Hidden commands are skipped.
+pub fn command_groups(root: &clap::Command) -> Vec<(String, Vec<(String, String)>)> {
+    let real: Vec<(String, String)> = root
+        .get_subcommands()
+        .filter(|c| !c.is_hide_set())
+        .map(|c| {
+            let about = c
+                .get_about()
+                .map(|a| a.to_string().lines().next().unwrap_or("").to_string())
+                .unwrap_or_default();
+            (c.get_name().to_string(), about)
+        })
+        .collect();
+    let mut placed = std::collections::HashSet::new();
+    let mut groups = Vec::new();
+    for (heading, names) in COMMAND_GROUPS {
+        let rows: Vec<(String, String)> = names
+            .iter()
+            .filter_map(|n| real.iter().find(|(r, _)| r.as_str() == *n).cloned())
+            .filter(|(n, _)| placed.insert(n.clone()))
+            .collect();
+        if !rows.is_empty() {
+            groups.push((heading.to_string(), rows));
+        }
+    }
+    let rest: Vec<(String, String)> = real
+        .into_iter()
+        .filter(|(n, _)| !placed.contains(n))
+        .collect();
+    if !rest.is_empty() {
+        groups.push(("Other".to_string(), rest));
+    }
+    groups
+}
+
+pub fn handle_commands(root: &clap::Command) {
+    let groups = command_groups(root);
+    let total: usize = groups.iter().map(|(_, c)| c.len()).sum();
+    println!("{}", color::header("Veyron Commands"));
+    println!();
+    let width = groups
+        .iter()
+        .flat_map(|(_, c)| c.iter().map(|(n, _)| n.len()))
+        .max()
+        .unwrap_or(0);
+    for (heading, cmds) in &groups {
+        println!("  {}", color::header(heading));
+        for (name, about) in cmds {
+            println!(
+                "    {}  {}",
+                color::value(&format!("{name:<width$}")),
+                color::muted(about)
+            );
+        }
+        println!();
+    }
+    println!("{total} commands. Use 'veyron <command> --help' for details on a specific command");
+}
+
 pub fn handle_info(
     detailed: bool,
     diagnostics: bool,
@@ -414,16 +716,25 @@ pub fn handle_info(
 ) -> Result<()> {
     use crate::devexp::info::{DiagnosticStatus, EnvironmentInfo, run_diagnostics};
 
+    if !matches!(output.as_str(), "text" | "yaml" | "json") {
+        anyhow::bail!("unknown output format '{output}' (text, yaml, json)");
+    }
     let info = EnvironmentInfo::collect(cli_namespace);
 
     match output.as_str() {
-        "json" => {
-            let json = serde_json::to_string_pretty(&info)?;
-            println!("{}", json);
-        }
-        "yaml" => {
-            let yaml = serde_yml::to_string(&info)?;
-            println!("{}", yaml);
+        "json" | "yaml" => {
+            // Machine output always carries the full feature list (what --detailed adds to the
+            // text view) and, with --diagnostics, the diagnostic results.
+            let checks = diagnostics.then(run_diagnostics);
+            let value = info_value(&info, checks.as_deref())?;
+            if output == "json" {
+                println!("{}", serde_json::to_string_pretty(&value)?);
+            } else {
+                print!("{}", serde_yml::to_string(&value)?);
+            }
+            if let Some(checks) = checks {
+                diagnostics_outcome(&checks)?;
+            }
         }
         _ => {
             println!("{}", color::header("Veyron Environment Info"));
@@ -501,8 +812,30 @@ pub fn handle_info(
                     },
                     checks.len()
                 );
+                diagnostics_outcome(&checks)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// `info` as one JSON value: the environment, plus `diagnostics` when they were run.
+fn info_value(
+    info: &crate::devexp::info::EnvironmentInfo,
+    checks: Option<&[crate::devexp::info::DiagnosticCheck]>,
+) -> Result<serde_json::Value> {
+    let mut value = serde_json::to_value(info)?;
+    if let (Some(checks), Some(obj)) = (checks, value.as_object_mut()) {
+        obj.insert("diagnostics".to_string(), serde_json::to_value(checks)?);
+    }
+    Ok(value)
+}
+
+/// `info --diagnostics` fails (non-zero) when any diagnostic failed.
+fn diagnostics_outcome(checks: &[crate::devexp::info::DiagnosticCheck]) -> Result<()> {
+    let failed = checks.iter().filter(|c| c.is_fail()).count();
+    if failed > 0 {
+        anyhow::bail!("{failed} diagnostic check(s) failed");
     }
     Ok(())
 }
@@ -510,6 +843,75 @@ pub fn handle_info(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ===== commands =====
+
+    fn real_cli() -> clap::Command {
+        use clap::CommandFactory;
+        crate::cli::Cli::command()
+    }
+
+    #[test]
+    fn commands_lists_every_real_command_once_and_nothing_else() {
+        let root = real_cli();
+        let real: std::collections::BTreeSet<String> = root
+            .get_subcommands()
+            .filter(|c| !c.is_hide_set())
+            .map(|c| c.get_name().to_string())
+            .collect();
+        let listed: Vec<String> = command_groups(&root)
+            .into_iter()
+            .flat_map(|(_, c)| c.into_iter().map(|(n, _)| n))
+            .collect();
+        assert_eq!(
+            listed.len(),
+            real.len(),
+            "a command is listed twice or missing"
+        );
+        let listed_set: std::collections::BTreeSet<String> = listed.into_iter().collect();
+        assert_eq!(listed_set, real);
+        assert!(!listed_set.contains("import"), "`import` is not a command");
+        for needed in ["doctor", "webhook-create", "auth-user", "event-list"] {
+            assert!(listed_set.contains(needed), "{needed} missing");
+        }
+    }
+
+    // ===== info =====
+
+    fn check(
+        status: crate::devexp::info::DiagnosticStatus,
+    ) -> crate::devexp::info::DiagnosticCheck {
+        crate::devexp::info::DiagnosticCheck {
+            name: "c".into(),
+            status,
+            message: "m".into(),
+            details: None,
+        }
+    }
+
+    #[test]
+    fn info_json_includes_diagnostics_only_when_asked() {
+        let info = crate::devexp::info::EnvironmentInfo::collect("default");
+        let without = info_value(&info, None).unwrap();
+        assert!(without.get("diagnostics").is_none());
+        assert!(without.get("features").is_some());
+        let checks = [check(crate::devexp::info::DiagnosticStatus::Pass)];
+        let with = info_value(&info, Some(&checks)).unwrap();
+        assert_eq!(with["diagnostics"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_failed_diagnostic_makes_info_fail() {
+        use crate::devexp::info::DiagnosticStatus::*;
+        assert!(diagnostics_outcome(&[check(Pass), check(Warning)]).is_ok());
+        assert!(diagnostics_outcome(&[check(Pass), check(Fail)]).is_err());
+    }
+
+    #[test]
+    fn info_rejects_unknown_output_formats() {
+        let e = handle_info(false, false, "xml".into(), "default").unwrap_err();
+        assert!(e.to_string().contains("unknown output format"));
+    }
 
     // ===== is_valid_template_name tests =====
 

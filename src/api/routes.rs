@@ -181,22 +181,39 @@ impl Default for Router {
     }
 }
 
+/// HTTP methods the route catalogue can hold.
+pub const HTTP_METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+
+/// Upper-case a user-supplied method and reject anything that is not an HTTP method.
+pub fn normalize_method(m: &str) -> anyhow::Result<String> {
+    let up = m.trim().to_ascii_uppercase();
+    if HTTP_METHODS.contains(&up.as_str()) {
+        Ok(up)
+    } else {
+        anyhow::bail!(
+            "unknown HTTP method '{m}' (one of {})",
+            HTTP_METHODS.join(", ")
+        )
+    }
+}
+
 /// Build the default Veyron API router
 pub fn build_default_router() -> Router {
     let mut router = Router::new();
     router.add_global_middleware("request-id");
     router.add_global_middleware("logging");
 
-    // VM routes
+    // VM routes (the real API addresses a VM as /vms/:ns/:name)
     let mut vm_group = RouteGroup::new("vms", "/vms");
     vm_group.add_route(Route::new("GET", "", "list_vms"));
     vm_group.add_route(Route::new("POST", "", "create_vm").with_middleware("auth"));
-    vm_group.add_route(Route::new("GET", "/:name", "get_vm"));
-    vm_group.add_route(Route::new("PUT", "/:name", "update_vm").with_middleware("auth"));
-    vm_group.add_route(Route::new("DELETE", "/:name", "delete_vm").with_middleware("auth"));
-    vm_group.add_route(Route::new("POST", "/:name/start", "start_vm").with_middleware("auth"));
-    vm_group.add_route(Route::new("POST", "/:name/stop", "stop_vm").with_middleware("auth"));
-    vm_group.add_route(Route::new("POST", "/:name/restart", "restart_vm").with_middleware("auth"));
+    vm_group.add_route(Route::new("GET", "/:ns/:name", "get_vm"));
+    vm_group.add_route(Route::new("GET", "/:ns/:name/events", "list_vm_events"));
+    vm_group.add_route(Route::new("DELETE", "/:ns/:name", "delete_vm").with_middleware("auth"));
+    vm_group.add_route(Route::new("POST", "/:ns/:name/start", "start_vm").with_middleware("auth"));
+    vm_group.add_route(Route::new("POST", "/:ns/:name/stop", "stop_vm").with_middleware("auth"));
+    vm_group
+        .add_route(Route::new("POST", "/:ns/:name/restart", "restart_vm").with_middleware("auth"));
     router.add_group(vm_group);
 
     // Template routes
@@ -208,84 +225,36 @@ pub fn build_default_router() -> Router {
     // Profile routes
     let mut profile_group = RouteGroup::new("profiles", "/profiles");
     profile_group.add_route(Route::new("GET", "", "list_profiles"));
-    profile_group.add_route(Route::new("GET", "/:name", "get_profile"));
     router.add_group(profile_group);
-
-    // Blueprint routes
-    let mut blueprint_group = RouteGroup::new("blueprints", "/blueprints");
-    blueprint_group.add_route(Route::new("GET", "", "list_blueprints"));
-    blueprint_group.add_route(Route::new("GET", "/:name", "get_blueprint"));
-    blueprint_group
-        .add_route(Route::new("POST", "/:name/deploy", "deploy_blueprint").with_middleware("auth"));
-    router.add_group(blueprint_group);
 
     // Snapshot routes
     let mut snapshot_group = RouteGroup::new("snapshots", "/snapshots");
     snapshot_group.add_route(Route::new("GET", "", "list_snapshots"));
     snapshot_group.add_route(Route::new("POST", "", "create_snapshot").with_middleware("auth"));
-    snapshot_group.add_route(Route::new("GET", "/:id", "get_snapshot"));
-    snapshot_group
-        .add_route(Route::new("DELETE", "/:id", "delete_snapshot").with_middleware("auth"));
-    snapshot_group
-        .add_route(Route::new("POST", "/:id/restore", "restore_snapshot").with_middleware("auth"));
+    snapshot_group.add_route(Route::new("GET", "/:ns/:vm", "list_vm_snapshots"));
+    snapshot_group.add_route(
+        Route::new("POST", "/:ns/:vm/create", "create_vm_snapshot").with_middleware("auth"),
+    );
+    snapshot_group.add_route(
+        Route::new("POST", "/:ns/:name/restore", "restore_snapshot").with_middleware("auth"),
+    );
+    snapshot_group.add_route(
+        Route::new("POST", "/:ns/:name/delete", "delete_snapshot").with_middleware("auth"),
+    );
     router.add_group(snapshot_group);
 
     // Events/Activity routes
     let mut events_group = RouteGroup::new("events", "/events");
     events_group.add_route(Route::new("GET", "", "list_events"));
     events_group.add_route(Route::new("GET", "/recent", "list_recent_events"));
-    events_group.add_route(Route::new("GET", "/vm/:name", "list_vm_events"));
     router.add_group(events_group);
 
     // RDP routes
     let mut rdp_group = RouteGroup::new("rdp", "/rdp");
     rdp_group.add_route(Route::new("GET", "/sessions", "list_rdp_sessions"));
-    rdp_group
-        .add_route(Route::new("POST", "/sessions", "create_rdp_session").with_middleware("auth"));
     rdp_group.add_route(Route::new("GET", "/sessions/:id", "get_rdp_session"));
-    rdp_group.add_route(
-        Route::new("DELETE", "/sessions/:id", "delete_rdp_session").with_middleware("auth"),
-    );
-    rdp_group.add_route(Route::new(
-        "POST",
-        "/sessions/:id/resize",
-        "resize_rdp_session",
-    ));
-    rdp_group.add_route(Route::new(
-        "GET",
-        "/sessions/:id/clipboard",
-        "get_clipboard",
-    ));
-    rdp_group.add_route(Route::new(
-        "POST",
-        "/sessions/:id/clipboard",
-        "send_clipboard",
-    ));
-    rdp_group.add_route(Route::new(
-        "GET",
-        "/sessions/:id/stats",
-        "get_session_stats",
-    ));
-    rdp_group.add_route(Route::new(
-        "GET",
-        "/sessions/:id/screenshot",
-        "take_screenshot",
-    ));
-    rdp_group.add_route(Route::new(
-        "POST",
-        "/sessions/:id/disconnect",
-        "disconnect_rdp_session",
-    ));
-    rdp_group.add_route(Route::new(
-        "POST",
-        "/sessions/:id/reconnect",
-        "reconnect_rdp_session",
-    ));
     rdp_group.add_route(Route::new("GET", "/vms", "list_rdp_capable_vms"));
     rdp_group.add_route(Route::new("GET", "/config/defaults", "get_default_config"));
-    rdp_group.add_route(Route::new("GET", "/gateway", "get_gateway_config"));
-    rdp_group
-        .add_route(Route::new("POST", "/gateway", "set_gateway_config").with_middleware("auth"));
     router.add_group(rdp_group);
 
     // Health routes
@@ -451,5 +420,111 @@ mod tests {
         let router = build_default_router();
         let group = router.get_group("health");
         assert!(group.is_some());
+    }
+
+    /// Route paths literally written as `.route("...")` in the server sources, with parameter
+    /// names erased (`:ns` and `:vm` both become `:x`). Paths in `api/handlers` are nested under
+    /// `/api/v1` by `handlers::all_routes`.
+    fn served_paths() -> std::collections::HashSet<String> {
+        fn norm(p: &str) -> String {
+            let mut out = String::new();
+            let mut chars = p.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == ':' || c == '{' {
+                    out.push_str(":x");
+                    while let Some(&n) = chars.peek() {
+                        if n.is_alphanumeric() || n == '_' || n == '}' {
+                            chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        }
+        fn scan(src: &str, prefix: &str, out: &mut std::collections::HashSet<String>) {
+            let mut rest = src;
+            while let Some(i) = rest.find(".route(") {
+                rest = &rest[i + ".route(".len()..];
+                let t = rest.trim_start();
+                if let Some(t) = t.strip_prefix('"') {
+                    if let Some(end) = t.find('"') {
+                        out.insert(format!("{prefix}{}", norm(&t[..end])));
+                    }
+                }
+            }
+        }
+        let mut out = std::collections::HashSet::new();
+        scan(include_str!("http_server.rs"), "", &mut out);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/api/handlers");
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            if entry.path().extension().is_some_and(|e| e == "rs") {
+                let src = std::fs::read_to_string(entry.path()).unwrap();
+                scan(&src, "/api/v1", &mut out);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn default_catalogue_only_lists_routes_the_server_serves() {
+        let served = served_paths();
+        assert!(served.contains("/api/v1/vms"), "scanner found nothing");
+        let router = build_default_router();
+        let missing: Vec<String> = router
+            .all_routes()
+            .iter()
+            .map(|r| {
+                let p = r.full_path();
+                p.split('/')
+                    .map(|seg| if seg.starts_with(':') { ":x" } else { seg })
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .filter(|p| !served.contains(p))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "api-routes lists routes the server does not serve: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn default_openapi_spec_only_documents_served_paths() {
+        let served = served_paths();
+        let spec = crate::api::openapi::generate_default_spec();
+        let json = serde_json::to_value(&spec).unwrap();
+        let paths = json["paths"].as_object().expect("paths object");
+        let missing: Vec<&String> = paths
+            .keys()
+            .filter(|k| {
+                let n: String = k
+                    .split('/')
+                    .map(|seg| if seg.starts_with('{') { ":x" } else { seg })
+                    .collect::<Vec<_>>()
+                    .join("/");
+                !served.contains(&n)
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "api-spec documents paths the server does not serve: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn method_filter_is_case_insensitive_and_validated() {
+        assert_eq!(normalize_method("get").unwrap(), "GET");
+        assert_eq!(normalize_method(" Delete ").unwrap(), "DELETE");
+        assert!(normalize_method("FETCH").is_err());
+        let router = build_default_router();
+        assert!(
+            !router
+                .routes_by_method(&normalize_method("post").unwrap())
+                .is_empty()
+        );
     }
 }

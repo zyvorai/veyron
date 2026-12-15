@@ -3,49 +3,7 @@
 
 use crate::tui::colors::cli as color;
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
-
-#[derive(Default, Serialize, Deserialize)]
-struct WebhookStore {
-    webhooks: Vec<serde_json::Value>,
-}
-
-impl WebhookStore {
-    fn path() -> anyhow::Result<std::path::PathBuf> {
-        Ok(crate::utils::data_dir()?.join("webhooks.json"))
-    }
-
-    fn load() -> Self {
-        let path = match Self::path() {
-            Ok(p) => p,
-            Err(e) => {
-                log::error!("Failed to determine data directory: {}", e);
-                return Self::default();
-            }
-        };
-        if path.exists() {
-            std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|c| serde_json::from_str(&c).ok())
-                .unwrap_or_default()
-        } else {
-            Self::default()
-        }
-    }
-
-    fn save(&self) {
-        let path = match Self::path() {
-            Ok(p) => p,
-            Err(e) => {
-                log::error!("Failed to save webhooks: {}", e);
-                return;
-            }
-        };
-        if let Err(e) = crate::utils::atomic_write(&path, self) {
-            log::error!("Failed to save webhooks: {}", e);
-        }
-    }
-}
+use serde::Serialize;
 
 /// Check whether an IP address is private/internal and should be blocked for SSRF prevention.
 fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
@@ -258,52 +216,104 @@ pub async fn deliver_webhook(url: &str, event: &str, data: &serde_json::Value) -
     }
 }
 
+/// `--auth` used to be parsed and printed but never reached the server, which always
+/// authenticates with the keys in `VEYRON_API_KEY` / `VEYRON_API_KEYS` (and dashboard sessions).
+/// Only the one method it really implements is accepted; the rest are refused instead of printed.
+pub fn check_serve_auth(auth: Option<&str>) -> Result<()> {
+    use crate::api::AuthMethod;
+    let Some(raw) = auth else {
+        return Ok(());
+    };
+    match AuthMethod::parse(raw) {
+        Some(AuthMethod::ApiKey) => Ok(()),
+        Some(other) => anyhow::bail!(
+            "--auth {other} is not implemented: the API server always authenticates with API keys (set VEYRON_API_KEY or VEYRON_API_KEYS) and dashboard login sessions"
+        ),
+        None => anyhow::bail!(
+            "unknown auth method '{raw}' (none, api-key, bearer, basic, oauth2, mtls); only api-key is implemented"
+        ),
+    }
+}
+
+/// What the server will really require, from the environment it will read at startup.
+pub fn serve_auth_summary(primary: Option<&str>, extra: Option<&str>) -> (String, bool) {
+    let keys = configured_api_keys(primary, extra);
+    if keys.is_empty() {
+        (
+            "API key required, but none is configured (set VEYRON_API_KEY or VEYRON_API_KEYS); requests with API keys are rejected until then".to_string(),
+            false,
+        )
+    } else {
+        (
+            format!(
+                "API key required ({} key(s) from the environment; dashboard login sessions also accepted)",
+                keys.len()
+            ),
+            true,
+        )
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_api_serve(
     port: u16,
     host: String,
-    #[allow(unused_variables)] namespace: String,
+    namespace: String,
     tls: bool,
     tls_cert: Option<String>,
     tls_key: Option<String>,
-    auth: String,
+    auth: Option<String>,
     rate_limit: u32,
 ) -> Result<()> {
-    use crate::api::server::{ApiServer, default_endpoints};
-    use crate::api::{ApiConfig, AuthMethod, RateLimitConfig};
+    check_serve_auth(auth.as_deref())?;
+    run_api_server(port, host, namespace, tls, tls_cert, tls_key, rate_limit).await
+}
+
+#[cfg(not(feature = "web"))]
+async fn run_api_server(
+    _port: u16,
+    _host: String,
+    _namespace: String,
+    _tls: bool,
+    _tls_cert: Option<String>,
+    _tls_key: Option<String>,
+    _rate_limit: u32,
+) -> Result<()> {
+    anyhow::bail!("api-serve is not available: this build was compiled without the `web` feature")
+}
+
+#[cfg(feature = "web")]
+async fn run_api_server(
+    port: u16,
+    host: String,
+    namespace: String,
+    tls: bool,
+    tls_cert: Option<String>,
+    tls_key: Option<String>,
+    rate_limit: u32,
+) -> Result<()> {
+    use crate::api::ApiConfig;
 
     let mut config = ApiConfig::new(port).with_host(&host);
-
-    // Clone TLS paths before they are consumed by ApiConfig
-    let tls_cert_path = tls_cert.clone();
-    let tls_key_path = tls_key.clone();
-
-    if tls {
-        if let (Some(cert), Some(key)) = (tls_cert, tls_key) {
-            config = config.with_tls(cert, key);
-        } else {
-            return Err(anyhow::anyhow!(
-                "TLS requires both --tls-cert and --tls-key"
-            ));
+    let tls_config = if tls {
+        match (tls_cert, tls_key) {
+            (Some(cert), Some(key)) => {
+                config = config.with_tls(cert.clone(), key.clone());
+                Some(crate::api::http_server::web::TlsConfig {
+                    cert_path: cert,
+                    key_path: key,
+                })
+            }
+            _ => anyhow::bail!("TLS requires both --tls-cert and --tls-key"),
         }
-    }
-
-    let auth_method = AuthMethod::parse(&auth).ok_or_else(|| {
-        anyhow::anyhow!(
-            "Invalid auth method '{}'. Valid values: none, api-key, bearer, basic",
-            auth
-        )
-    })?;
-    config = config.with_auth(auth_method.clone());
-
-    if rate_limit > 0 {
-        config = config.with_rate_limit(RateLimitConfig::new(rate_limit));
     } else {
-        config = config.with_rate_limit(RateLimitConfig::disabled());
-    }
+        None
+    };
 
-    let mut server = ApiServer::new(config.clone());
-    server.start();
+    let (auth_text, auth_ok) = serve_auth_summary(
+        std::env::var("VEYRON_API_KEY").ok().as_deref(),
+        std::env::var("VEYRON_API_KEYS").ok().as_deref(),
+    );
 
     println!("{}", color::header("Veyron API Server"));
     println!();
@@ -317,7 +327,14 @@ pub async fn handle_api_serve(
             color::muted("Disabled")
         }
     );
-    println!("  Auth:        {}", color::value(&auth_method.to_string()));
+    println!(
+        "  Auth:        {}",
+        if auth_ok {
+            color::value(&auth_text)
+        } else {
+            color::warning(&auth_text)
+        }
+    );
     println!(
         "  Rate Limit:  {}",
         if rate_limit > 0 {
@@ -326,93 +343,148 @@ pub async fn handle_api_serve(
             color::muted("Disabled")
         }
     );
+    println!(
+        "  Dashboard:   {}",
+        color::value(&format!("{}/dashboard", config.base_url()))
+    );
     println!();
+    println!("  Starting; the server logs when it is listening. Press Ctrl+C to stop.");
 
-    let endpoints = default_endpoints();
-    println!("  Endpoints:   {} registered", endpoints.len());
-    println!();
-
-    let health = server.health_status();
-    println!("  Status:      {}", color::success(&health.status));
-
-    #[cfg(feature = "web")]
-    {
-        println!(
-            "  Dashboard:   {}",
-            color::value(&format!("{}/dashboard", config.base_url()))
-        );
-    }
-
-    println!();
-    println!("{}", color::success("API server started"));
-    println!("  {}", color::muted("Press Ctrl+C to stop"));
-
-    #[cfg(feature = "web")]
-    {
-        let tls_config = if tls {
-            Some(crate::api::http_server::web::TlsConfig {
-                cert_path: tls_cert_path.unwrap_or_default(),
-                key_path: tls_key_path.unwrap_or_default(),
-            })
-        } else {
-            None
-        };
-        crate::api::http_server::web::start_server(
-            &host,
-            port,
-            namespace,
-            tls_config,
-            rate_limit as u64,
-        )
-        .await?;
-    }
-
+    crate::api::http_server::web::start_server(
+        &host,
+        port,
+        namespace,
+        tls_config,
+        rate_limit as u64,
+    )
+    .await?;
     Ok(())
 }
 
-pub fn handle_api_status(output: String) -> Result<()> {
-    // Note: This shows configuration info. For live server health,
-    // query the /api/v1/health endpoint directly.
+/// URL the status probe asks: the configured host/port, with a wildcard bind address replaced by
+/// loopback (you cannot connect to 0.0.0.0).
+pub fn health_probe_url(host: &str, port: u16, tls: bool) -> String {
+    let h = match host {
+        "0.0.0.0" | "" => "127.0.0.1",
+        "::" => "[::1]",
+        other if other.contains(':') && !other.starts_with('[') => {
+            return format!(
+                "{}://[{other}]:{port}/api/v1/health",
+                if tls { "https" } else { "http" }
+            );
+        }
+        other => other,
+    };
+    format!(
+        "{}://{h}:{port}/api/v1/health",
+        if tls { "https" } else { "http" }
+    )
+}
+
+/// Outcome of one health probe.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ApiProbe {
+    pub url: String,
+    pub reachable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl ApiProbe {
+    pub fn healthy(&self) -> bool {
+        self.reachable && self.http_status.is_some_and(|c| (200..300).contains(&c))
+    }
+}
+
+#[cfg(feature = "web")]
+async fn probe_health(url: &str) -> ApiProbe {
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return ApiProbe {
+                url: url.to_string(),
+                reachable: false,
+                http_status: None,
+                error: Some(e.to_string()),
+            };
+        }
+    };
+    match client.get(url).send().await {
+        Ok(r) => ApiProbe {
+            url: url.to_string(),
+            reachable: true,
+            http_status: Some(r.status().as_u16()),
+            error: None,
+        },
+        Err(e) => ApiProbe {
+            url: url.to_string(),
+            reachable: false,
+            http_status: None,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+/// `api-status`: ask the API server at the configured host/port for `/api/v1/health`. Exits
+/// non-zero when it is not reachable or not healthy.
+pub async fn handle_api_status(output: String, host: &str, port: u16, tls: bool) -> Result<()> {
+    if !matches!(output.as_str(), "text" | "yaml" | "json") {
+        anyhow::bail!("unknown output format '{output}' (text, yaml, json)");
+    }
+    let url = health_probe_url(host, port, tls);
+    #[cfg(feature = "web")]
+    let probe = probe_health(&url).await;
+    #[cfg(not(feature = "web"))]
+    let probe: ApiProbe = {
+        let _ = url;
+        anyhow::bail!(
+            "api-status is not available: this build was compiled without the `web` feature"
+        );
+    };
     match output.as_str() {
-        "json" => {
-            let info = serde_json::json!({
-                "hint": "Query /api/v1/health on the running server for live status",
-                "default_port": 8080,
-            });
-            println!("{}", serde_json::to_string_pretty(&info)?);
-        }
-        "yaml" => {
-            println!("hint: Query /api/v1/health on the running server for live status");
-            println!("default_port: 8080");
-        }
+        "json" => println!("{}", serde_json::to_string_pretty(&probe)?),
+        "yaml" => print!("{}", serde_yml::to_string(&probe)?),
         _ => {
             println!("{}", color::header("API Server Status"));
             println!();
-            println!(
-                "  {}",
-                color::muted(
-                    "This command does not look inside the cluster, so it cannot see the Veyron API running there."
-                )
-            );
-            println!(
-                "  {}",
-                color::muted(
-                    "In-cluster API: kubectl -n veyron-system get pods. Live status: query /api/v1/health on the server."
-                )
-            );
-            println!();
-            println!("  Default port: {}", color::value("8080"));
-            println!("  Start with:   {}", color::value("veyron api-serve"));
+            println!("  URL:      {}", color::value(&probe.url));
+            match (probe.reachable, probe.http_status) {
+                (true, Some(code)) => println!("  Response: HTTP {code}"),
+                _ => println!(
+                    "  Response: {}",
+                    color::error(probe.error.as_deref().unwrap_or("no response"))
+                ),
+            }
         }
+    }
+    if !probe.reachable {
+        anyhow::bail!(
+            "API server not reachable at {}: {}",
+            probe.url,
+            probe.error.as_deref().unwrap_or("no response")
+        );
+    }
+    if !probe.healthy() {
+        anyhow::bail!(
+            "API server at {} answered HTTP {} (not healthy)",
+            probe.url,
+            probe.http_status.unwrap_or(0)
+        );
     }
     Ok(())
 }
 
 pub fn handle_api_routes(method: Option<String>, output: String) -> Result<()> {
-    use crate::api::routes::build_default_router;
+    use crate::api::routes::{build_default_router, normalize_method};
 
     let router = build_default_router();
 
+    let method = method.as_deref().map(normalize_method).transpose()?;
     let routes = if let Some(ref m) = method {
         router.routes_by_method(m)
     } else {
@@ -428,11 +500,17 @@ pub fn handle_api_routes(method: Option<String>, output: String) -> Result<()> {
             let yaml = serde_yml::to_string(&routes)?;
             println!("{}", yaml);
         }
-        _ => {
+        "table" => {
             println!("{}", color::header("API Routes"));
             if let Some(ref m) = method {
                 println!("  Filter: {}", color::value(m));
             }
+            println!(
+                "  {}",
+                color::muted(
+                    "Curated catalogue of the core routes; the server serves more (see /api/openapi.json on a running server)."
+                )
+            );
             println!();
 
             println!(
@@ -462,27 +540,43 @@ pub fn handle_api_routes(method: Option<String>, output: String) -> Result<()> {
 
             println!();
             println!(
-                "  {} routes across {} groups",
+                "  {} routes shown ({} in the catalogue, {} groups)",
+                routes.len(),
                 router.total_routes(),
                 router.group_count(),
             );
         }
+        other => anyhow::bail!("unknown output format '{other}' (table, yaml, json)"),
     }
     Ok(())
 }
 
-pub fn handle_api_spec(format: String, output: Option<String>) -> Result<()> {
+/// Refuse to replace an existing file unless `force`.
+fn check_spec_target(path: &std::path::Path, force: bool) -> Result<()> {
+    if path.exists() && !force {
+        anyhow::bail!(
+            "{} already exists; pass --force to overwrite it",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+pub fn handle_api_spec(format: String, output: Option<String>, force: bool) -> Result<()> {
     use crate::api::openapi::generate_default_spec;
 
     let spec = generate_default_spec();
 
     let content = match format.as_str() {
         "json" => serde_json::to_string_pretty(&spec)?,
-        _ => serde_yml::to_string(&spec)?,
+        "yaml" => serde_yml::to_string(&spec)?,
+        other => anyhow::bail!("unknown format '{other}' (yaml, json)"),
     };
 
     if let Some(output_file) = output {
-        std::fs::write(&output_file, &content)?;
+        check_spec_target(std::path::Path::new(&output_file), force)?;
+        std::fs::write(&output_file, &content)
+            .map_err(|e| anyhow::anyhow!("could not write {output_file}: {e}"))?;
         println!(
             "{}",
             color::success(&format!("OpenAPI specification written to {}", output_file))
@@ -583,7 +677,7 @@ fn env_keys() -> Vec<ConfiguredKey> {
 }
 
 /// `api-key-list`: environment keys plus the persistent key store. A store that cannot be read
-/// (no cluster access) is reported on stderr and the environment keys are still shown.
+/// (no cluster access) fails the command, after the environment keys have been shown.
 pub async fn handle_api_key_list_all(
     active_only: bool,
     output: String,
@@ -608,7 +702,11 @@ environment's VEYRON_API_KEY_PEPPER / VEYRON_API_KEY; they will not validate on 
             }
             keys.extend(list.into_iter().map(stored_key_row));
         }
-        Err(e) => eprintln!("note: stored API keys not shown ({e})"),
+        Err(e) => {
+            // Show what is known (environment keys), then fail: the listing is incomplete.
+            render_keys(keys, &output, active_only)?;
+            anyhow::bail!("could not read the stored API keys: {e}");
+        }
     }
     render_keys(keys, &output, active_only)
 }
@@ -792,175 +890,182 @@ revoked here: remove them from the environment (Helm: auth.apiKey) and restart t
     Ok(())
 }
 
-pub fn handle_webhook_list(active_only: bool, output: String) -> Result<()> {
-    use crate::api::webhooks::WebhookConfig;
+/// Webhooks live in the cluster, as ConfigMaps labelled `veyron.io/type=webhook` (plus a Secret for
+/// the signing key), exactly like `GET/POST/DELETE /api/v1/webhooks`.
+const WEBHOOK_LABEL: &str = "veyron.io/type=webhook";
 
-    println!("{}", color::header("Webhooks"));
-    println!();
-
-    let store = WebhookStore::load();
-    let webhooks: Vec<WebhookConfig> = store
-        .webhooks
-        .iter()
-        .filter_map(|v| serde_json::from_value(v.clone()).ok())
-        .collect();
-
-    let filtered: Vec<_> = if active_only {
-        webhooks.iter().filter(|w| w.enabled).collect()
+async fn list_webhook_configmaps(
+    namespace: &str,
+) -> Result<(kube::Client, Vec<k8s_openapi::api::core::v1::ConfigMap>)> {
+    use anyhow::Context;
+    use k8s_openapi::api::core::v1::ConfigMap;
+    let client = crate::kube::KubeClient::new()
+        .await
+        .context("connect to cluster")?
+        .client();
+    let api: kube::Api<ConfigMap> = if namespace == "all" {
+        kube::Api::all(client.clone())
     } else {
-        webhooks.iter().collect()
+        kube::Api::namespaced(client.clone(), namespace)
     };
+    let list = api
+        .list(&kube::api::ListParams::default().labels(WEBHOOK_LABEL))
+        .await
+        .map_err(|e| anyhow::anyhow!("could not list webhooks: {e}"))?;
+    Ok((client, list.items))
+}
 
-    println!("  Total webhooks: {}", filtered.len());
-    println!("  Format: {}", output);
+/// Entries in the old local `webhooks.json`. Nothing reads that file any more (it was never
+/// delivered from), so list says so instead of showing them as if they worked.
+fn legacy_webhook_count() -> usize {
+    let Ok(dir) = crate::utils::data_dir() else {
+        return 0;
+    };
+    std::fs::read_to_string(dir.join("webhooks.json"))
+        .ok()
+        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+        .and_then(|v| v.get("webhooks").and_then(|w| w.as_array().map(Vec::len)))
+        .unwrap_or(0)
+}
 
-    if filtered.is_empty() {
-        println!();
-        println!("  {}", color::muted("No webhooks registered"));
-        println!(
-            "  {}",
-            color::muted("Use 'veyron webhook-create' to register one")
-        );
-    } else if output == "json" {
-        let json = serde_json::to_string_pretty(&filtered)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&filtered)?;
-        println!("{}", yaml);
-    } else {
-        println!();
-        println!(
-            "  {:<30} {:<40} {:<10} {}",
-            color::label("NAME"),
-            color::label("URL"),
-            color::label("STATUS"),
-            color::label("EVENTS"),
-        );
-        println!("  {}", "-".repeat(90));
-
-        for wh in &filtered {
-            let status = if wh.enabled {
-                color::success("Enabled")
-            } else {
-                color::muted("Disabled")
-            };
-            println!(
-                "  {:<30} {:<40} {:<10} {}",
-                wh.name,
-                wh.url,
-                status,
-                wh.event_count(),
-            );
-        }
+/// Text for json/yaml, or the empty-table message. `None` means "print the table".
+fn render_webhooks(
+    rows: &[crate::api::handlers::webhooks::WebhookResponse],
+    output: &str,
+) -> Result<Option<String>> {
+    match output {
+        "json" => Ok(Some(serde_json::to_string_pretty(rows)?)),
+        "yaml" => Ok(Some(serde_yml::to_string(rows)?.trim_end().to_string())),
+        "table" if rows.is_empty() => Ok(Some(
+            "No webhooks registered. Create one with: veyron webhook-create <name> --url https://... --events vm.created"
+                .to_string(),
+        )),
+        "table" => Ok(None),
+        other => anyhow::bail!("unknown output format '{other}' (table, yaml, json)"),
     }
+}
 
-    println!();
-    println!("{}", color::success("Webhooks listed"));
+fn print_webhook_table(rows: &[crate::api::handlers::webhooks::WebhookResponse]) {
+    let mut t = crate::output::table::CliTable::new(vec![
+        "ID", "NAME", "URL", "STATUS", "SIGNED", "EVENTS",
+    ]);
+    for w in rows {
+        t.add_row(vec![
+            w.id.clone(),
+            w.name.clone(),
+            w.url.clone(),
+            if w.active { "Enabled" } else { "Disabled" }.to_string(),
+            if w.secret_configured { "yes" } else { "no" }.to_string(),
+            w.events.join(","),
+        ]);
+    }
+    t.print();
+}
+
+pub async fn handle_webhook_list(active_only: bool, output: String, namespace: &str) -> Result<()> {
+    use crate::api::handlers::webhooks::response_from_configmap;
+    let (_, cms) = list_webhook_configmaps(namespace).await?;
+    let total = cms.len();
+    let mut rows: Vec<_> = cms.iter().filter_map(response_from_configmap).collect();
+    if rows.len() < total {
+        eprintln!(
+            "note: {} webhook ConfigMap(s) have no data and are not shown",
+            total - rows.len()
+        );
+    }
+    if active_only {
+        rows.retain(|w| w.active);
+    }
+    let legacy = legacy_webhook_count();
+    if legacy > 0 {
+        eprintln!(
+            "note: {legacy} entr{} in the old local webhooks.json are not used and never delivered; recreate them with webhook-create",
+            if legacy == 1 { "y" } else { "ies" }
+        );
+    }
+    match render_webhooks(&rows, &output)? {
+        Some(text) => println!("{text}"),
+        None => print_webhook_table(&rows),
+    }
     Ok(())
 }
 
-pub fn handle_webhook_create(
+fn generate_webhook_secret() -> String {
+    use rand::RngCore;
+    let mut b = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    hex::encode(b)
+}
+
+pub async fn handle_webhook_create(
     name: String,
     url: String,
     events: String,
     secret: Option<String>,
+    namespace: &str,
 ) -> Result<()> {
-    use crate::api::webhooks::{WebhookConfig, WebhookEvent};
-
+    use crate::api::handlers::webhooks::{build_webhook_objects, create_webhook_objects};
+    if namespace == "all" {
+        anyhow::bail!("webhook-create needs one namespace; pass --namespace <ns> instead of 'all'");
+    }
+    let event_list: Vec<String> = events.split(',').map(|e| e.trim().to_string()).collect();
+    let generated = secret.as_deref().is_none_or(str::is_empty);
+    let secret = if generated {
+        generate_webhook_secret()
+    } else {
+        secret.unwrap_or_default()
+    };
+    // Validate everything before touching the cluster.
+    let (cm, sec) = build_webhook_objects(&name, &url, &event_list, Some(&secret), namespace)?;
+    let client = {
+        use anyhow::Context;
+        crate::kube::KubeClient::new()
+            .await
+            .context("connect to cluster")?
+            .client()
+    };
+    let created = create_webhook_objects(client, namespace, &cm, sec.as_ref()).await?;
+    println!("Webhook '{name}' created in namespace '{namespace}'");
     println!(
-        "{}",
-        color::header(&format!("Registering Webhook: {}", name))
+        "  ID:      {}",
+        created.metadata.uid.as_deref().unwrap_or("-")
     );
-    println!();
-
-    let mut webhook = WebhookConfig::new(&name, &url)?;
-
-    if let Some(s) = secret {
-        webhook = webhook.with_secret(s);
+    println!("  URL:     {url}");
+    println!("  Events:  {}", event_list.join(","));
+    if generated {
+        println!("  Secret:  {secret}");
+        println!("  (generated; shown only now. Deliveries are signed with HMAC-SHA256 using it.)");
+    } else {
+        println!("  Secret:  configured (not shown)");
     }
-
-    let event_list: Vec<&str> = events.split(',').map(|e| e.trim()).collect();
-    for event_str in &event_list {
-        let event = match *event_str {
-            "vm.created" => WebhookEvent::VMCreated,
-            "vm.deleted" => WebhookEvent::VMDeleted,
-            "vm.started" => WebhookEvent::VMStarted,
-            "vm.stopped" => WebhookEvent::VMStopped,
-            "vm.failed" => WebhookEvent::VMFailed,
-            "backup.completed" => WebhookEvent::BackupCompleted,
-            "backup.failed" => WebhookEvent::BackupFailed,
-            "alert.triggered" => WebhookEvent::AlertTriggered,
-            "alert.resolved" => WebhookEvent::AlertResolved,
-            other => WebhookEvent::Custom(other.to_string()),
-        };
-        webhook.add_event(event);
-    }
-
-    // Persist the webhook
-    let mut store = WebhookStore::load();
-    if let Ok(value) = serde_json::to_value(&webhook) {
-        store.webhooks.push(value);
-        store.save();
-    }
-
-    println!("  Name:     {}", color::value(&name));
-    println!("  URL:      {}", url);
-    println!("  Events:   {}", events);
-    println!("  ID:       {}", color::muted(&webhook.id));
-    println!();
-    println!(
-        "{}",
-        color::success("Webhook registered and persisted successfully")
-    );
     Ok(())
 }
 
-pub fn handle_webhook_delete(webhook: String, yes: bool) -> Result<()> {
-    println!(
-        "{}",
-        color::header(&format!("Deleting Webhook: {}", webhook))
-    );
-    println!();
-
-    if !yes {
-        let confirmed = super::confirm("This will permanently remove the webhook. Continue?")?;
-        if !confirmed {
-            println!("{}", color::muted("Cancelled"));
-            return Ok(());
+pub async fn handle_webhook_delete(webhook: String, yes: bool, namespace: &str) -> Result<()> {
+    use crate::api::handlers::webhooks::{secret_to_delete, select_webhook};
+    use k8s_openapi::api::core::v1::{ConfigMap, Secret};
+    if namespace == "all" {
+        anyhow::bail!("webhook-delete needs one namespace; pass --namespace <ns> instead of 'all'");
+    }
+    let (client, cms) = list_webhook_configmaps(namespace).await?;
+    let cm = select_webhook(&cms, &webhook)?;
+    let cm_name = cm.metadata.name.clone().unwrap_or_default();
+    let secret_name = cm.data.as_ref().and_then(|d| secret_to_delete(&cm_name, d));
+    if !yes && !super::confirm(&format!("Delete webhook '{webhook}' ({cm_name})?"))? {
+        println!("Cancelled; webhook '{webhook}' was not deleted");
+        return Ok(());
+    }
+    let api: kube::Api<ConfigMap> = kube::Api::namespaced(client.clone(), namespace);
+    api.delete(&cm_name, &kube::api::DeleteParams::default())
+        .await
+        .map_err(|e| anyhow::anyhow!("could not delete webhook {cm_name}: {e}"))?;
+    if let Some(sn) = secret_name {
+        let sapi: kube::Api<Secret> = kube::Api::namespaced(client, namespace);
+        if let Err(e) = sapi.delete(&sn, &kube::api::DeleteParams::default()).await {
+            eprintln!("warning: webhook deleted but its secret {sn} could not be removed: {e}");
         }
     }
-
-    // Remove from persistent store
-    let mut store = WebhookStore::load();
-    let before = store.webhooks.len();
-    store.webhooks.retain(|v| {
-        v.get("id")
-            .and_then(|id| id.as_str())
-            .map(|id| id != webhook)
-            .unwrap_or(true)
-            && v.get("name")
-                .and_then(|n| n.as_str())
-                .map(|n| n != webhook)
-                .unwrap_or(true)
-    });
-    let removed = before - store.webhooks.len();
-    store.save();
-
-    println!();
-    if removed > 0 {
-        println!(
-            "{}",
-            color::success(&format!(
-                "Webhook '{}' deleted and removed from store",
-                webhook
-            ))
-        );
-    } else {
-        println!(
-            "{}",
-            color::success(&format!("Webhook '{}' deleted", webhook))
-        );
-    }
+    println!("Webhook '{webhook}' deleted ({cm_name})");
     Ok(())
 }
 
@@ -1033,12 +1138,15 @@ async fn print_events(
     limit: usize,
     output: String,
 ) -> Result<()> {
+    if !matches!(output.as_str(), "table" | "text" | "yaml" | "json") {
+        anyhow::bail!("unknown output format '{output}' (table, yaml, json)");
+    }
     let client = crate::kube::KubeClient::new().await?;
-    let rows = event_rows(
-        client.list_events_for_scope(&namespace).await,
-        vm.as_deref(),
-        limit,
-    );
+    let events = client
+        .try_list_events_for_scope(&namespace)
+        .await
+        .map_err(|e| anyhow::anyhow!("could not list events: {e}"))?;
+    let rows = event_rows(events, vm.as_deref(), limit);
     match output.as_str() {
         "json" => println!("{}", crate::output::to_json(&rows)?),
         "yaml" => print!("{}", crate::output::to_yaml(&rows)?),
@@ -1169,6 +1277,176 @@ pub async fn handle_tui(
 
 #[cfg(test)]
 mod tests {
+    // ===== honest api / webhook / event commands =====
+
+    #[test]
+    fn serve_auth_flag_only_accepts_what_the_server_implements() {
+        use super::check_serve_auth;
+        assert!(check_serve_auth(None).is_ok());
+        assert!(check_serve_auth(Some("api-key")).is_ok());
+        for bad in ["none", "bearer", "basic", "oauth2", "mtls"] {
+            let e = check_serve_auth(Some(bad)).unwrap_err().to_string();
+            assert!(e.contains("not implemented"), "{bad}: {e}");
+        }
+        let e = check_serve_auth(Some("kerberos")).unwrap_err().to_string();
+        assert!(e.contains("unknown auth method"), "{e}");
+    }
+
+    #[test]
+    fn serve_auth_summary_reports_the_real_state() {
+        use super::serve_auth_summary;
+        let (text, ok) = serve_auth_summary(None, None);
+        assert!(!ok && text.contains("none is configured"), "{text}");
+        let (text, ok) = serve_auth_summary(Some("k"), Some("ci:abc:write"));
+        assert!(ok && text.contains("2 key(s)"), "{text}");
+        assert!(!text.contains("abc"), "key material must not be printed");
+    }
+
+    #[test]
+    fn health_probe_url_uses_loopback_for_wildcard_binds() {
+        use super::health_probe_url;
+        assert_eq!(
+            health_probe_url("0.0.0.0", 8080, false),
+            "http://127.0.0.1:8080/api/v1/health"
+        );
+        assert_eq!(
+            health_probe_url("example.com", 443, true),
+            "https://example.com:443/api/v1/health"
+        );
+        assert_eq!(
+            health_probe_url("::1", 8080, false),
+            "http://[::1]:8080/api/v1/health"
+        );
+    }
+
+    #[test]
+    fn probe_is_healthy_only_for_a_2xx_answer() {
+        use super::ApiProbe;
+        let p = |reachable, code| ApiProbe {
+            url: "u".into(),
+            reachable,
+            http_status: code,
+            error: None,
+        };
+        assert!(p(true, Some(200)).healthy());
+        assert!(!p(true, Some(503)).healthy());
+        assert!(!p(false, None).healthy());
+    }
+
+    #[tokio::test]
+    async fn api_status_fails_when_nothing_listens() {
+        // Port 1 on loopback is closed.
+        let e = super::handle_api_status("json".into(), "127.0.0.1", 1, false).await;
+        #[cfg(feature = "web")]
+        assert!(e.unwrap_err().to_string().contains("not reachable"));
+        #[cfg(not(feature = "web"))]
+        assert!(e.is_err());
+        assert!(
+            super::handle_api_status("xml".into(), "127.0.0.1", 1, false)
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn api_routes_rejects_a_bad_method_and_accepts_lower_case() {
+        assert!(super::handle_api_routes(Some("FETCH".into()), "json".into()).is_err());
+        assert!(super::handle_api_routes(Some("get".into()), "json".into()).is_ok());
+        assert!(super::handle_api_routes(None, "xml".into()).is_err());
+    }
+
+    #[test]
+    fn api_spec_will_not_overwrite_without_force() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("spec.yaml");
+        std::fs::write(&f, "keep me").unwrap();
+        let path = f.to_str().unwrap().to_string();
+        let e = super::handle_api_spec("yaml".into(), Some(path.clone()), false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("--force"), "{e}");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "keep me");
+        super::handle_api_spec("yaml".into(), Some(path), true).unwrap();
+        assert_ne!(std::fs::read_to_string(&f).unwrap(), "keep me");
+        assert!(super::handle_api_spec("toml".into(), None, false).is_err());
+    }
+
+    #[test]
+    fn webhook_list_renders_an_empty_json_list_and_rejects_unknown_formats() {
+        use super::render_webhooks;
+        assert_eq!(render_webhooks(&[], "json").unwrap().as_deref(), Some("[]"));
+        assert!(
+            render_webhooks(&[], "table")
+                .unwrap()
+                .unwrap()
+                .contains("No webhooks")
+        );
+        assert!(render_webhooks(&[], "csv").is_err());
+    }
+
+    #[test]
+    fn generated_webhook_secrets_are_long_and_distinct() {
+        let (a, b) = (
+            super::generate_webhook_secret(),
+            super::generate_webhook_secret(),
+        );
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, b);
+    }
+
+    #[tokio::test]
+    async fn webhook_create_validates_before_touching_the_cluster() {
+        // None of these reach the cluster: they fail on the arguments alone.
+        let ns = "default";
+        let e = super::handle_webhook_create(
+            "a".into(),
+            "http://x.example/h".into(),
+            "vm.created".into(),
+            None,
+            ns,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("https://"), "{e}");
+        let e = super::handle_webhook_create(
+            "a".into(),
+            "https://x.example/h".into(),
+            "vm.creatd".into(),
+            None,
+            ns,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("unknown webhook event 'vm.creatd'"), "{e}");
+        assert!(
+            super::handle_webhook_create(
+                "a".into(),
+                "https://x.example/h".into(),
+                "*".into(),
+                None,
+                "all"
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            super::handle_webhook_delete("a".into(), true, "all")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn event_list_rejects_unknown_output_before_connecting() {
+        let e = super::handle_event_list("default".into(), None, 5, "xml".into())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("unknown output format"), "{e}");
+    }
+
     use crate::api::webhooks::{WebhookConfig, WebhookEvent, WebhookManager};
     use crate::api::{ApiKey, ApiKeyManager, AuthMethod, RateLimitConfig};
 
@@ -1443,7 +1721,7 @@ mod tests {
         let spec = generate_default_spec();
         assert!(spec.paths.contains_key("/api/v1/events"));
         assert!(spec.paths.contains_key("/api/v1/events/recent"));
-        assert!(spec.paths.contains_key("/api/v1/events/vm/{name}"));
+        assert!(spec.paths.contains_key("/api/v1/vms/{ns}/{name}/events"));
         assert!(spec.components.schemas.contains_key("ActivityEvent"));
         assert!(spec.tags.iter().any(|t| t.name == "events"));
     }

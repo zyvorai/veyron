@@ -739,29 +739,43 @@ impl KubeClient {
         Ok(event_list.items)
     }
 
-    /// Events in one namespace or cluster-wide (`scope == "all"`), with fan-out fallback.
+    /// Events in one namespace or cluster-wide (`scope == "all"`). Callers that need to tell "no
+    /// events" from "could not read events" use [`Self::try_list_events_for_scope`].
     pub async fn list_events_for_scope(
         &self,
         scope: &str,
     ) -> Vec<k8s_openapi::api::core::v1::Event> {
-        if scope == "all" {
-            match self.list_all_events().await {
-                Ok(events) => events,
-                Err(_) => {
-                    let mut out = Vec::new();
-                    if let Ok(namespaces) = self.list_namespaces().await {
-                        for ns in namespaces.into_iter().filter_map(|n| n.metadata.name) {
-                            if let Ok(mut ev) = self.list_events(&ns).await {
-                                out.append(&mut ev);
-                            }
-                        }
-                    }
-                    out
-                }
-            }
-        } else {
-            self.list_events(scope).await.unwrap_or_default()
+        self.try_list_events_for_scope(scope)
+            .await
+            .unwrap_or_default()
+    }
+
+    /// Like [`Self::list_events_for_scope`] but reports a failed read (RBAC, network, ...) instead
+    /// of turning it into an empty list. Cluster-wide it falls back to a per-namespace sweep and
+    /// only fails when no namespace could be read.
+    pub async fn try_list_events_for_scope(
+        &self,
+        scope: &str,
+    ) -> Result<Vec<k8s_openapi::api::core::v1::Event>> {
+        if scope != "all" {
+            return self.list_events(scope).await;
         }
+        let first_err = match self.list_all_events().await {
+            Ok(events) => return Ok(events),
+            Err(e) => e,
+        };
+        let Ok(namespaces) = self.list_namespaces().await else {
+            return Err(first_err);
+        };
+        let mut out = Vec::new();
+        let mut ok_any = false;
+        for ns in namespaces.into_iter().filter_map(|n| n.metadata.name) {
+            if let Ok(mut ev) = self.list_events(&ns).await {
+                ok_any = true;
+                out.append(&mut ev);
+            }
+        }
+        if ok_any { Ok(out) } else { Err(first_err) }
     }
 
     /// List all namespaces
