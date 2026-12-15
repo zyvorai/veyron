@@ -775,9 +775,17 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             target_node,
             migration_type,
             plan,
+            yes,
         } => {
-            handlers::backup::handle_migrate(vm, target_node, migration_type, plan, &cli.namespace)
-                .await?;
+            handlers::backup::handle_migrate(
+                vm,
+                target_node,
+                migration_type,
+                plan,
+                yes,
+                &cli.namespace,
+            )
+            .await?;
         }
 
         Commands::MigrationStatus {
@@ -834,6 +842,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             timeout,
             force,
             plan,
+            yes,
         } => {
             handlers::backup::handle_evacuate_node(
                 node,
@@ -842,31 +851,17 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 timeout,
                 force,
                 plan,
-                &cli.namespace,
+                yes,
             )
             .await?;
         }
 
         Commands::EvacuationStatus { node, watch } => {
-            handlers::backup::handle_evacuation_status(node, watch, &cli.namespace).await?;
+            handlers::backup::handle_evacuation_status(node, watch).await?;
         }
 
-        Commands::BackupCreate {
-            vm,
-            name,
-            backup_type,
-            compression,
-            no_encryption,
-        } => {
-            handlers::backup::handle_backup_create(
-                vm,
-                name,
-                backup_type,
-                compression,
-                no_encryption,
-                &cli.namespace,
-            )
-            .await?;
+        Commands::BackupCreate { vm, name } => {
+            handlers::backup::handle_backup_create(vm, name, &cli.namespace).await?;
         }
 
         Commands::BackupList { vm, output } => {
@@ -899,27 +894,56 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             .await?;
         }
 
-        Commands::BackupVerify {
-            name,
-            verification_type,
-        } => {
-            handlers::backup::handle_backup_verify(name, verification_type, &cli.namespace).await?;
+        Commands::BackupVerify { name } => {
+            handlers::backup::handle_backup_verify(name, &cli.namespace).await?;
         }
 
         Commands::BackupSchedules { output } => {
-            handlers::backup::handle_backup_schedules(output, &cli.namespace)?;
+            handlers::backup::handle_backup_schedules(output, &cli.namespace).await?;
         }
 
-        Commands::BackupScheduleCreate { name, schedule, vm } => {
-            handlers::backup::handle_backup_schedule_create(name, schedule, vm, &cli.namespace)?;
+        Commands::BackupScheduleCreate {
+            name,
+            schedule,
+            vm,
+            full_every,
+            keep_hourly,
+            keep_daily,
+            keep_monthly,
+            s3_endpoint,
+            s3_bucket,
+            s3_region,
+            s3_prefix,
+            credentials_secret,
+            encryption_key_secret,
+        } => {
+            handlers::backup::handle_backup_schedule_create(
+                handlers::backup::ScheduleArgs {
+                    name,
+                    schedule,
+                    vm,
+                    full_every,
+                    keep_hourly,
+                    keep_daily,
+                    keep_monthly,
+                    s3_endpoint,
+                    s3_bucket,
+                    s3_region,
+                    s3_prefix,
+                    credentials_secret,
+                    encryption_key_secret,
+                },
+                &cli.namespace,
+            )
+            .await?;
         }
 
         Commands::RecoveryPlan { name, output } => {
-            handlers::backup::handle_recovery_plan(name, output, &cli.namespace)?;
+            handlers::backup::handle_recovery_plan(name, output, &cli.namespace).await?;
         }
 
-        Commands::RecoveryExecute { plan, dry_run } => {
-            handlers::backup::handle_recovery_execute(plan, dry_run, &cli.namespace).await?;
+        Commands::RecoveryExecute { plan, dry_run, yes } => {
+            handlers::backup::handle_recovery_execute(plan, dry_run, yes, &cli.namespace).await?;
         }
 
         // ========== SECURITY & COMPLIANCE ==========
