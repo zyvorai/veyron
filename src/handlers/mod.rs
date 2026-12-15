@@ -17,6 +17,7 @@ pub mod gitops;
 pub mod guest_cli;
 pub mod infra;
 pub mod machine_sets;
+pub mod machine_view;
 pub mod multitenancy;
 pub mod observability;
 pub mod profiles;
@@ -116,7 +117,7 @@ mod dry_run_tests {
         vm::handle_hotplug("a".into(), Some(2), None, true, "ns")
             .await
             .unwrap();
-        vm::handle_run_strategy("a".into(), "Manual".into(), true, "ns")
+        vm::handle_run_strategy("a".into(), crate::cli::RunStrategyArg::Manual, true, "ns")
             .await
             .unwrap();
         backup::handle_backup_restore("b".into(), None, false, false, true, "ns")
@@ -138,11 +139,6 @@ mod dry_run_tests {
 
     #[tokio::test]
     async fn dry_run_still_validates_input() {
-        assert!(
-            vm::handle_run_strategy("a".into(), "Bogus".into(), true, "ns")
-                .await
-                .is_err()
-        );
         assert!(
             vm::handle_resize("a".into(), None, None, true, "ns")
                 .await

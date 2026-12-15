@@ -376,11 +376,11 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
         Commands::Hotplug {
             name,
-            sockets,
+            cpus,
             memory,
             dry_run,
         } => {
-            handlers::vm::handle_hotplug(name, sockets, memory, dry_run, &cli.namespace).await?;
+            handlers::vm::handle_hotplug(name, cpus, memory, dry_run, &cli.namespace).await?;
         }
         Commands::RunStrategy {
             name,
@@ -1918,8 +1918,12 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         // ========== SEARCH & TROUBLESHOOT ==========
-        Commands::Search { query } => {
-            handlers::vm::handle_search(query, &cli.namespace).await?;
+        Commands::Search {
+            query,
+            all_namespaces,
+            output,
+        } => {
+            handlers::vm::handle_search(query, all_namespaces, output, &cli.namespace).await?;
         }
 
         Commands::Troubleshoot { name } => {

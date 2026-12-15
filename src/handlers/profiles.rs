@@ -399,64 +399,185 @@ pub async fn handle_deploy(
     println!("  VMs to create: {}", bp.vms.len());
     println!();
 
+    // Resolve every VM (template, profile, overrides) and order them by depends_on before
+    // anything is created, so a bad template or profile name fails the run with nothing
+    // half-deployed. This also applies to --dry-run.
+    let plan = {
+        let profiles = PROFILES
+            .read()
+            .map_err(|e| anyhow::anyhow!("Failed to lock profiles: {}", e))?;
+        build_deploy_plan(
+            &bp,
+            &vm_prefix,
+            &namespace,
+            start,
+            |t| TEMPLATES.get(t),
+            |p| profiles.get(p),
+        )?
+    };
+
     if dry_run {
         println!("{}", color::info("Dry run - VMs that would be created:"));
-        for (i, vm_spec) in bp.vms.iter().enumerate() {
-            let vm_name = format!("{}-{}", vm_prefix, vm_spec.name);
-            println!("  {}. {}", i + 1, cli::vm_name(&vm_name));
-            println!("     Template: {}", vm_spec.template);
-            if let Some(profile_name) = &vm_spec.profile {
-                let profiles = PROFILES
-                    .read()
-                    .map_err(|e| anyhow::anyhow!("Failed to lock profiles: {}", e))?;
-                if let Some(profile) = profiles.get(profile_name) {
-                    println!(
-                        "     Profile: {} ({}, {})",
-                        profile_name,
-                        color::resource(&profile.cpu_cores.to_string(), "cpu"),
-                        color::resource(&profile.memory, "memory")
-                    );
-                }
+        for (i, step) in plan.iter().enumerate() {
+            println!("  {}. {}", i + 1, cli::vm_name(&step.config.name));
+            println!("     Template: {}", step.spec.template);
+            if let Some(profile_name) = &step.spec.profile {
+                println!(
+                    "     Profile: {} ({}, {})",
+                    profile_name,
+                    color::resource(&step.config.cpu.cores.to_string(), "cpu"),
+                    color::resource(&step.config.memory.size, "memory")
+                );
             }
-            if !vm_spec.depends_on.is_empty() {
-                println!("     Depends on: {}", vm_spec.depends_on.join(", "));
+            if !step.spec.depends_on.is_empty() {
+                println!("     Depends on: {}", step.spec.depends_on.join(", "));
             }
             println!();
         }
         return Ok(());
     }
 
-    // Create VMs in dependency order
     let client = kube::KubeClient::new().await?;
 
-    for vm_spec in &bp.vms {
-        let vm_name = format!("{}-{}", vm_prefix, vm_spec.name);
+    let mut created: Vec<String> = Vec::new();
+    let mut failed: Vec<(String, String)> = Vec::new();
+    let mut failed_specs: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-        println!("{}", color::info(&format!("Creating VM: {}", vm_name)));
+    for step in &plan {
+        let vm_name = step.config.name.clone();
 
-        // Get base config from template
-        let mut config = TEMPLATES
-            .get(&vm_spec.template)
-            .ok_or_else(|| anyhow!("Template not found: {}", vm_spec.template))?;
-
-        config.name = vm_name.clone();
-        config.namespace = namespace.clone();
-
-        // Apply profile if specified (scope lock to avoid holding across await)
-        if let Some(profile_name) = &vm_spec.profile {
-            let profiles = PROFILES
-                .read()
-                .map_err(|e| anyhow::anyhow!("Failed to lock profiles: {}", e))?;
-            if let Some(profile) = profiles.get(profile_name) {
-                config.cpu.cores = profile.cpu_cores;
-                config.cpu.sockets = profile.cpu_sockets;
-                config.cpu.threads = profile.cpu_threads;
-                config.memory.size = profile.memory.clone();
-            }
-            drop(profiles);
+        // A VM whose dependency was not created is not created either.
+        if let Some(dep) = step
+            .spec
+            .depends_on
+            .iter()
+            .find(|d| failed_specs.contains(*d))
+        {
+            println!(
+                "{}",
+                cli::error(&format!(
+                    "Skipping VM '{}': dependency '{}' was not created",
+                    vm_name, dep
+                ))
+            );
+            failed_specs.insert(step.spec.name.clone());
+            failed.push((vm_name, format!("dependency '{}' was not created", dep)));
+            continue;
         }
 
-        // Apply custom overrides
+        println!("{}", color::info(&format!("Creating VM: {}", vm_name)));
+        match client.create_vm(&step.config).await {
+            Ok(_) => {
+                if start {
+                    println!(
+                        "{}",
+                        cli::success(&format!(
+                            "VM '{}' created, start requested (check `veyron status {}`)",
+                            vm_name, vm_name
+                        ))
+                    );
+                } else {
+                    println!(
+                        "{}",
+                        cli::success(&format!("VM '{}' created (stopped)", vm_name))
+                    );
+                }
+                created.push(vm_name);
+            }
+            Err(e) => {
+                println!(
+                    "{}",
+                    cli::error(&format!("Failed to create VM '{}': {}", vm_name, e))
+                );
+                failed_specs.insert(step.spec.name.clone());
+                failed.push((vm_name, e.to_string()));
+            }
+        }
+        println!();
+    }
+
+    if !failed.is_empty() {
+        eprintln!(
+            "Created {} of {} VM(s): {}",
+            created.len(),
+            plan.len(),
+            if created.is_empty() {
+                "none".to_string()
+            } else {
+                created.join(", ")
+            }
+        );
+        for (n, why) in &failed {
+            eprintln!("  failed: {n}: {why}");
+        }
+        return Err(anyhow!(
+            "Blueprint '{}' deployment incomplete: {} of {} VM(s) not created",
+            blueprint,
+            failed.len(),
+            plan.len()
+        ));
+    }
+
+    println!(
+        "{}",
+        cli::success(&format!(
+            "Blueprint deployment complete: {} VM(s) created",
+            created.len()
+        ))
+    );
+    Ok(())
+}
+
+/// One resolved VM of a blueprint deployment.
+pub(crate) struct DeployStep {
+    pub spec: crate::blueprints::VMSpec,
+    pub config: crate::config::VMConfig,
+}
+
+/// Resolve every VM of `bp` into a creatable config and order the result so a VM comes after
+/// everything it `depends_on`. Collects every unknown template/profile and any dependency
+/// problem and fails with all of them, so nothing is created from a blueprint that cannot be
+/// deployed in full.
+pub(crate) fn build_deploy_plan(
+    bp: &crate::blueprints::Blueprint,
+    prefix: &str,
+    namespace: &str,
+    start: bool,
+    template: impl Fn(&str) -> Option<crate::config::VMConfig>,
+    profile: impl Fn(&str) -> Option<crate::profiles::Profile>,
+) -> Result<Vec<DeployStep>> {
+    let mut problems: Vec<String> = Vec::new();
+    let mut steps: Vec<DeployStep> = Vec::new();
+
+    for vm_spec in &bp.vms {
+        let vm_name = format!("{}-{}", prefix, vm_spec.name);
+        let Some(mut config) = template(&vm_spec.template) else {
+            problems.push(format!(
+                "VM '{}': template not found: {}",
+                vm_spec.name, vm_spec.template
+            ));
+            continue;
+        };
+        config.name = vm_name;
+        config.namespace = namespace.to_string();
+
+        if let Some(profile_name) = &vm_spec.profile {
+            match profile(profile_name) {
+                Some(p) => {
+                    config.cpu.cores = p.cpu_cores;
+                    config.cpu.sockets = p.cpu_sockets;
+                    config.cpu.threads = p.cpu_threads;
+                    config.memory.size = p.memory.clone();
+                }
+                None => {
+                    problems.push(format!(
+                        "VM '{}': profile not found: {}",
+                        vm_spec.name, profile_name
+                    ));
+                    continue;
+                }
+            }
+        }
         if let Some(cpu) = vm_spec.cpu {
             config.cpu.cores = cpu;
         }
@@ -468,39 +589,64 @@ pub async fn handle_deploy(
                 disk.size = disk_size.clone();
             }
         }
-
-        // Apply labels
         for (k, v) in &vm_spec.labels {
             config.labels.insert(k.clone(), v.clone());
         }
-
-        // Create the VM; without --start it is created stopped.
         config.set_start(start);
-        match client.create_vm(&config).await {
-            Ok(_) => {
-                println!(
-                    "{}",
-                    cli::success(&format!("VM '{}' created successfully", vm_name))
-                );
-            }
-            Err(e) => {
-                println!(
-                    "{}",
-                    cli::error(&format!("Failed to create VM '{}': {}", vm_name, e))
-                );
-                continue;
-            }
-        }
-
-        if start {
-            println!("{}", cli::success(&format!("VM '{}' started", vm_name)));
-        }
-
-        println!();
+        steps.push(DeployStep {
+            spec: vm_spec.clone(),
+            config,
+        });
     }
 
-    println!("{}", cli::success("Blueprint deployment complete!"));
-    Ok(())
+    // Order by depends_on (stable: declared order is kept among independent VMs).
+    let names: std::collections::HashSet<&str> = bp.vms.iter().map(|v| v.name.as_str()).collect();
+    for vm in &bp.vms {
+        for dep in &vm.depends_on {
+            if !names.contains(dep.as_str()) {
+                problems.push(format!(
+                    "VM '{}' depends on '{}' which is not in the blueprint",
+                    vm.name, dep
+                ));
+            }
+        }
+    }
+    if !problems.is_empty() {
+        anyhow::bail!(
+            "Blueprint '{}' cannot be deployed:\n  {}",
+            bp.name,
+            problems.join("\n  ")
+        );
+    }
+
+    let mut ordered: Vec<DeployStep> = Vec::with_capacity(steps.len());
+    let mut placed: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut remaining = steps;
+    while !remaining.is_empty() {
+        let before = remaining.len();
+        let mut next = Vec::new();
+        for step in remaining {
+            if step.spec.depends_on.iter().all(|d| placed.contains(d)) {
+                placed.insert(step.spec.name.clone());
+                ordered.push(step);
+            } else {
+                next.push(step);
+            }
+        }
+        remaining = next;
+        if remaining.len() == before {
+            anyhow::bail!(
+                "Blueprint '{}' has a circular dependency involving: {}",
+                bp.name,
+                remaining
+                    .iter()
+                    .map(|s| s.spec.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+    }
+    Ok(ordered)
 }
 
 pub fn handle_blueprint_create(
@@ -953,4 +1099,106 @@ pub fn handle_recommend(workload: String, alternatives: bool) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod deploy_tests {
+    use super::*;
+    use crate::blueprints::{Blueprint, VMSpec};
+    use crate::config::VMConfigBuilder;
+    use std::collections::HashMap;
+
+    fn spec(name: &str, template: &str, deps: &[&str]) -> VMSpec {
+        VMSpec {
+            name: name.into(),
+            template: template.into(),
+            profile: None,
+            cpu: None,
+            memory: None,
+            disk_size: None,
+            depends_on: deps.iter().map(|s| s.to_string()).collect(),
+            labels: HashMap::new(),
+        }
+    }
+
+    fn bp(vms: Vec<VMSpec>) -> Blueprint {
+        Blueprint {
+            name: "bp".into(),
+            description: String::new(),
+            vms,
+            tags: vec![],
+        }
+    }
+
+    fn tmpl(name: &str) -> Option<crate::config::VMConfig> {
+        (name != "missing").then(|| VMConfigBuilder::new("t").memory("1Gi").build())
+    }
+
+    fn no_profile(_: &str) -> Option<crate::profiles::Profile> {
+        None
+    }
+
+    #[test]
+    fn plan_orders_by_depends_on() {
+        let b = bp(vec![
+            spec("web", "ubuntu", &["db"]),
+            spec("db", "ubuntu", &[]),
+            spec("cache", "ubuntu", &[]),
+        ]);
+        let plan = build_deploy_plan(&b, "p", "ns", false, tmpl, no_profile).unwrap();
+        let names: Vec<_> = plan.iter().map(|s| s.config.name.as_str()).collect();
+        assert_eq!(names, ["p-db", "p-cache", "p-web"]);
+        assert!(plan.iter().all(|s| s.config.namespace == "ns"));
+    }
+
+    #[test]
+    fn plan_reports_every_missing_template_before_creating_anything() {
+        let b = bp(vec![
+            spec("a", "ubuntu", &[]),
+            spec("b", "missing", &[]),
+            spec("c", "missing", &[]),
+        ]);
+        let err = build_deploy_plan(&b, "p", "ns", false, tmpl, no_profile)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("VM 'b'") && err.contains("VM 'c'"), "{err}");
+    }
+
+    #[test]
+    fn plan_rejects_unknown_profile() {
+        let mut s = spec("a", "ubuntu", &[]);
+        s.profile = Some("nope".into());
+        let err = build_deploy_plan(&bp(vec![s]), "p", "ns", false, tmpl, no_profile)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("profile not found: nope"), "{err}");
+    }
+
+    #[test]
+    fn plan_rejects_cycles_and_unknown_dependencies() {
+        let cyc = bp(vec![spec("a", "u", &["b"]), spec("b", "u", &["a"])]);
+        let err = build_deploy_plan(&cyc, "p", "ns", false, tmpl, no_profile)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("circular"), "{err}");
+        let unk = bp(vec![spec("a", "u", &["zzz"])]);
+        let err = build_deploy_plan(&unk, "p", "ns", false, tmpl, no_profile)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("'zzz'"), "{err}");
+    }
+
+    #[test]
+    fn plan_applies_overrides() {
+        let mut s = spec("a", "u", &[]);
+        s.cpu = Some(6);
+        s.memory = Some("9Gi".into());
+        let plan = build_deploy_plan(&bp(vec![s]), "p", "ns", true, tmpl, no_profile).unwrap();
+        assert_eq!(plan[0].config.cpu.cores, 6);
+        assert_eq!(plan[0].config.memory.size, "9Gi");
+    }
 }

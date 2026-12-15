@@ -2,9 +2,50 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 use super::types::VirtualMachine;
+use serde::Serialize;
+
+/// vCPUs a VM was given: cores x sockets x threads (an unset factor counts as 1). `0` when the
+/// VM reports no CPU section at all. One definition for every command that shows or sums CPUs.
+pub fn vm_vcpus(vm: &VirtualMachine) -> u32 {
+    match vm.spec.template.spec.domain.cpu.as_ref() {
+        Some(cpu) => {
+            let n = (cpu.cores.unwrap_or(1) as u64)
+                .saturating_mul(cpu.sockets.unwrap_or(1) as u64)
+                .saturating_mul(cpu.threads.unwrap_or(1) as u64);
+            n.min(u32::MAX as u64) as u32
+        }
+        None => 0,
+    }
+}
+
+/// Memory a VM was given, as a Kubernetes quantity. Kairon Machines project their memory into
+/// `resources.requests`; KubeVirt style objects carry it in `memory.guest`.
+pub fn vm_memory(vm: &VirtualMachine) -> Option<String> {
+    let domain = &vm.spec.template.spec.domain;
+    domain
+        .memory
+        .as_ref()
+        .and_then(|m| m.guest.clone())
+        .or_else(|| {
+            domain
+                .resources
+                .requests
+                .as_ref()
+                .and_then(|r| r.get("memory").cloned())
+        })
+        .filter(|m| !m.is_empty())
+}
+
+/// Whether the VM is running now (what it reports), not merely asked to run.
+pub fn vm_is_running(vm: &VirtualMachine) -> bool {
+    vm.status
+        .as_ref()
+        .map(|s| s.ready.unwrap_or(false) || s.printable_status.as_deref() == Some("Running"))
+        .unwrap_or(false)
+}
 
 /// Detailed VM status information
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct VMStatus {
     pub name: String,
     pub namespace: String,
@@ -21,7 +62,7 @@ pub struct VMStatus {
     pub conditions: Vec<StatusCondition>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct StatusCondition {
     pub condition_type: String,
     pub status: String,
@@ -33,7 +74,7 @@ impl VMStatus {
     pub fn from_vm(vm: &VirtualMachine) -> Self {
         let name = vm.metadata.name.clone().unwrap_or_default();
         let namespace = vm.metadata.namespace.clone().unwrap_or_default();
-        let running = vm.spec.running.unwrap_or(false);
+        let running = vm_is_running(vm);
 
         let (ready, phase) = if let Some(status) = &vm.status {
             let ready = status.ready.unwrap_or(false);
@@ -46,25 +87,9 @@ impl VMStatus {
             (false, "Unknown".to_string())
         };
 
-        let cpu_cores = vm
-            .spec
-            .template
-            .spec
-            .domain
-            .cpu
-            .as_ref()
-            .and_then(|c| c.cores)
-            .unwrap_or(0);
+        let cpu_cores = vm_vcpus(vm);
 
-        let memory = vm
-            .spec
-            .template
-            .spec
-            .domain
-            .memory
-            .as_ref()
-            .and_then(|m| m.guest.clone())
-            .unwrap_or_else(|| "Unknown".to_string());
+        let memory = vm_memory(vm).unwrap_or_else(|| "Unknown".to_string());
 
         let volumes = vm
             .spec
@@ -118,7 +143,7 @@ impl VMStatus {
             phase,
             cpu_cores,
             memory,
-            node: None, // Would need VMI for this
+            node: None, // filled by `with_placement`
             ip_address: None,
             created_at,
             volumes,
@@ -132,6 +157,13 @@ impl VMStatus {
         let mut status = Self::from_vm(vm);
         status.ip_address = ip;
         status
+    }
+
+    /// Attach where the machine runs and its guest address.
+    pub fn with_placement(mut self, node: Option<String>, ip: Option<String>) -> Self {
+        self.node = node;
+        self.ip_address = ip;
+        self
     }
 
     pub fn display(&self) {
@@ -206,10 +238,11 @@ impl VMStatus {
 }
 
 /// Resource summary across multiple VMs
-#[derive(Debug, Default, serde::Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct ResourceSummary {
     pub total_vms: usize,
     pub running_vms: usize,
+    /// VMs that are not running now (stopped, paused, pending or failed).
     pub stopped_vms: usize,
     pub total_cpu_cores: u32,
     pub total_memory_gi: f64,
@@ -223,24 +256,17 @@ impl ResourceSummary {
         let mut total_memory_gi = 0.0f64;
 
         for vm in vms {
-            if vm.spec.running.unwrap_or(false) {
+            if vm_is_running(vm) {
                 running_vms += 1;
             } else {
                 stopped_vms += 1;
             }
 
-            if let Some(cpu) = &vm.spec.template.spec.domain.cpu {
-                let cores = cpu.cores.unwrap_or(1) as u64;
-                let sockets = cpu.sockets.unwrap_or(1) as u64;
-                let threads = cpu.threads.unwrap_or(1) as u64;
-                total_cpu_cores += (cores.saturating_mul(sockets).saturating_mul(threads)) as u32;
-            }
+            total_cpu_cores = total_cpu_cores.saturating_add(vm_vcpus(vm));
 
-            if let Some(memory) = &vm.spec.template.spec.domain.memory {
-                if let Some(mem_str) = &memory.guest {
-                    if let Some(mem_gi) = parse_memory_to_gi(mem_str) {
-                        total_memory_gi += mem_gi;
-                    }
+            if let Some(mem_str) = vm_memory(vm) {
+                if let Some(mem_gi) = parse_memory_to_gi(&mem_str) {
+                    total_memory_gi += mem_gi;
                 }
             }
         }
@@ -262,9 +288,9 @@ impl ResourceSummary {
         println!("VMs:");
         println!("  Total:      {}", self.total_vms);
         println!("  Running:    {} ✓", self.running_vms);
-        println!("  Stopped:    {} ✗", self.stopped_vms);
+        println!("  Not running: {} ✗", self.stopped_vms);
         println!();
-        println!("Resources (Requested):");
+        println!("Resources (requested sizes, not live usage):");
         println!("  Total CPU:    {} cores", self.total_cpu_cores);
         println!("  Total Memory: {:.2} Gi", self.total_memory_gi);
 
@@ -283,10 +309,18 @@ impl ResourceSummary {
     }
 }
 
-fn parse_memory_to_gi(mem_str: &str) -> Option<f64> {
+/// A Kubernetes memory quantity in GiB (binary and decimal suffixes, plain bytes), or `None`
+/// when it is not one. The single parser behind the resource summary and `resources --sort-by`.
+pub fn parse_memory_to_gi(mem_str: &str) -> Option<f64> {
     let mem_str = mem_str.trim();
 
-    if mem_str.ends_with("Gi") {
+    if mem_str.ends_with("Ki") {
+        mem_str
+            .trim_end_matches("Ki")
+            .parse::<f64>()
+            .ok()
+            .map(|k| k / (1024.0 * 1024.0))
+    } else if mem_str.ends_with("Gi") {
         mem_str.trim_end_matches("Gi").parse::<f64>().ok()
     } else if mem_str.ends_with("Mi") {
         mem_str
@@ -319,7 +353,7 @@ fn parse_memory_to_gi(mem_str: &str) -> Option<f64> {
             .ok()
             .map(|m| m * 1_000_000_000_000.0 / 1_073_741_824.0)
     } else {
-        None
+        mem_str.parse::<f64>().ok().map(|b| b / 1_073_741_824.0)
     }
 }
 
@@ -335,5 +369,48 @@ mod tests {
         assert!((parse_memory_to_gi("8G").unwrap() - 7.45).abs() < 0.01);
         assert!((parse_memory_to_gi("512M").unwrap() - 0.477).abs() < 0.01);
         assert!(parse_memory_to_gi("invalid").is_none());
+        assert_eq!(parse_memory_to_gi("1048576Ki"), Some(1.0));
+        assert_eq!(parse_memory_to_gi("1073741824"), Some(1.0));
+    }
+
+    fn vm_from(json: serde_json::Value) -> VirtualMachine {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn vcpus_multiply_topology_and_default_unset_factors() {
+        let vm = vm_from(serde_json::json!({
+            "metadata": {"name": "a"},
+            "spec": {"template": {"spec": {"domain": {
+                "cpu": {"cores": 2, "sockets": 2, "threads": 2}, "resources": {}}}}}
+        }));
+        assert_eq!(vm_vcpus(&vm), 8);
+        let vm = vm_from(serde_json::json!({
+            "metadata": {"name": "a"},
+            "spec": {"template": {"spec": {"domain": {"cpu": {"cores": 4}, "resources": {}}}}}
+        }));
+        assert_eq!(vm_vcpus(&vm), 4);
+        let vm = vm_from(serde_json::json!({
+            "metadata": {"name": "a"},
+            "spec": {"template": {"spec": {"domain": {"resources": {}}}}}
+        }));
+        assert_eq!(vm_vcpus(&vm), 0);
+    }
+
+    #[test]
+    fn memory_falls_back_to_requests_and_running_uses_status() {
+        let vm = vm_from(serde_json::json!({
+            "metadata": {"name": "a"},
+            "spec": {"running": true, "template": {"spec": {"domain": {
+                "resources": {"requests": {"memory": "8G"}}}}}},
+            "status": {"ready": false, "printableStatus": "Pending"}
+        }));
+        assert_eq!(vm_memory(&vm).as_deref(), Some("8G"));
+        // Asked to run (spec.running) but not running yet.
+        assert!(!vm_is_running(&vm));
+        let summary = ResourceSummary::from_vms(&[vm]);
+        assert_eq!(summary.running_vms, 0);
+        assert_eq!(summary.stopped_vms, 1);
+        assert!((summary.total_memory_gi - 7.45).abs() < 0.01);
     }
 }
