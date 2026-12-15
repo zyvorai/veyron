@@ -33,6 +33,9 @@ const DEFAULT_FULL_EVERY: &str = "168h";
 pub struct ScheduleRequest {
     pub namespace: String,
     pub vm_name: String,
+    /// Name of the schedule; `<vm_name>-backup` when omitted.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Time between backups, e.g. `1h` or `1d`; at least `5m`.
     pub every: String,
     /// Time between full backups; `168h` when omitted.
@@ -57,6 +60,16 @@ pub struct S3Target {
     pub region: Option<String>,
     pub prefix: Option<String>,
     pub credentials_secret: String,
+}
+
+impl ScheduleRequest {
+    /// The schedule's object name, which is also its selector label value.
+    pub fn schedule_name(&self) -> String {
+        match self.name.as_deref().filter(|n| !n.is_empty()) {
+            Some(n) => n.to_string(),
+            None => schedule_name(&self.vm_name),
+        }
+    }
 }
 
 fn invalid(message: impl std::fmt::Display) -> anyhow::Error {
@@ -104,6 +117,20 @@ fn is_name(s: &str) -> bool {
 pub fn validate(req: &ScheduleRequest) -> Result<()> {
     if !is_name(&req.namespace) || !is_name(&req.vm_name) {
         return Err(invalid("namespace and vm_name must be Kubernetes names"));
+    }
+    if let Some(name) = req.name.as_deref().filter(|n| !n.is_empty()) {
+        let edge =
+            |c: Option<char>| c.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+        if name.len() > 63
+            || !is_name(name)
+            || name.contains('.')
+            || !edge(name.chars().next())
+            || !edge(name.chars().last())
+        {
+            return Err(invalid(
+                "the schedule name must be at most 63 characters of a-z, 0-9 and -, starting and ending with a letter or digit",
+            ));
+        }
     }
     let every =
         duration_secs(&req.every).ok_or_else(|| invalid("every must look like 30m, 6h or 1d"))?;
@@ -161,7 +188,7 @@ pub fn schedule_name(vm: &str) -> String {
 
 /// The `MachineBackupPolicy` for a request that passed [`validate`].
 pub fn policy_manifest(req: &ScheduleRequest) -> Value {
-    let name = schedule_name(&req.vm_name);
+    let name = req.schedule_name();
     let mut s3 = json!({
         "endpoint": req.s3.endpoint,
         "bucket": req.s3.bucket,
@@ -370,7 +397,7 @@ pub async fn create(c: &KubeClient, req: &ScheduleRequest) -> Result<Value> {
         }
     }
 
-    let name = schedule_name(vm);
+    let name = req.schedule_name();
     let existing = policies(c, Some(ns));
     // A Machine carries one schedule label, so a second schedule would silently detach the first.
     if let Some(other) = machine
@@ -521,6 +548,24 @@ mod tests {
             "s3": {"endpoint": "http://minio:9000", "bucket": "vm-backups", "credentials_secret": "s3-backup"}
         }))
         .expect("request")
+    }
+
+    #[test]
+    fn a_requested_name_is_used_and_checked() {
+        let mut r = request();
+        r.name = Some("nightly-web".into());
+        validate(&r).unwrap();
+        assert_eq!(policy_manifest(&r)["metadata"]["name"], "nightly-web");
+        assert_eq!(
+            policy_manifest(&r)["spec"]["selector"][LABEL_SCHEDULE],
+            "nightly-web"
+        );
+        for bad in ["Bad Name", "-x", "x-", "a.b", &"a".repeat(64)] {
+            r.name = Some(bad.to_string());
+            assert!(validate(&r).is_err(), "{bad}");
+        }
+        r.name = None;
+        assert_eq!(r.schedule_name(), "web-backup");
     }
 
     #[test]

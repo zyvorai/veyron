@@ -1364,13 +1364,17 @@ pub enum Commands {
         #[arg(short, long)]
         target_node: Option<String>,
 
-        /// Migration type (live, offline, post-copy)
+        /// Migration type (live, offline, post-copy); anything else is an error
         #[arg(long, default_value = "live")]
         migration_type: String,
 
         /// Show migration plan without executing
-        #[arg(long)]
+        #[arg(long, visible_alias = "dry-run")]
         plan: bool,
+
+        /// Skip the confirmation prompt (required when stdin is not a terminal)
+        #[arg(short, long)]
+        yes: bool,
     },
 
     /// Show migration status
@@ -1393,7 +1397,7 @@ pub enum Commands {
         #[arg(short = 'A', long)]
         all_namespaces: bool,
 
-        /// Filter by state (running, succeeded, failed)
+        /// Filter by the migration's phase, matched whole (pending, running, succeeded, failed, ...)
         #[arg(long)]
         state: Option<String>,
 
@@ -1453,28 +1457,32 @@ pub enum Commands {
         /// Node name
         node: String,
 
-        /// Reason for evacuation
+        /// Reason for evacuation (recorded on the node as an annotation)
         #[arg(short, long)]
         reason: Option<String>,
 
-        /// Max parallel migrations
+        /// Migrations started at a time; the next batch starts when the current one has finished
         #[arg(long, default_value = "2")]
         max_parallel: u32,
 
-        /// Timeout in seconds
+        /// Stop starting and waiting for migrations after this many seconds (running ones are left running)
         #[arg(long, default_value = "3600")]
         timeout: u64,
 
-        /// Force evacuation
+        /// Also migrate machines with passthrough devices (bypasses Kairon's device guard)
         #[arg(long)]
         force: bool,
 
-        /// Show evacuation plan without executing
-        #[arg(long)]
+        /// Show the plan without cordoning or migrating anything
+        #[arg(long, visible_alias = "dry-run")]
         plan: bool,
+
+        /// Skip the confirmation prompt (required when stdin is not a terminal)
+        #[arg(short, long)]
+        yes: bool,
     },
 
-    /// Show node evacuation status
+    /// Show the status of the last evacuation of a node (fails if the node was never evacuated)
     EvacuationStatus {
         /// Node name
         node: String,
@@ -1485,7 +1493,7 @@ pub enum Commands {
     },
 
     // ========== BACKUP & DISASTER RECOVERY ==========
-    /// Create a VM backup
+    /// Create a VM backup (a Kairon snapshot of the VM)
     BackupCreate {
         /// VM name
         vm: String,
@@ -1493,18 +1501,6 @@ pub enum Commands {
         /// Backup name (auto-generated if not specified)
         #[arg(short, long)]
         name: Option<String>,
-
-        /// Backup type (full, incremental, differential)
-        #[arg(long, default_value = "full")]
-        backup_type: String,
-
-        /// Compression type (gzip, zstd, lz4, none)
-        #[arg(long, default_value = "gzip")]
-        compression: String,
-
-        /// Disable encryption
-        #[arg(long)]
-        no_encryption: bool,
     },
 
     /// List backups
@@ -1545,7 +1541,7 @@ pub enum Commands {
         /// Backup name
         backup: String,
 
-        /// Target VM name (defaults to original)
+        /// Target VM name (defaults to <vm>-restored-<timestamp>)
         #[arg(short, long)]
         target: Option<String>,
 
@@ -1560,38 +1556,74 @@ pub enum Commands {
         dry_run: bool,
     },
 
-    /// Verify backup integrity
+    /// Check a backup's snapshot state (exists, ready, not failed); disk contents are not read
     BackupVerify {
         /// Backup name
         name: String,
-
-        /// Verification type (quick, standard, full)
-        #[arg(long, default_value = "standard")]
-        verification_type: String,
     },
 
-    /// List backup schedules
+    /// List the cluster's backup schedules (Kairon MachineBackupPolicy objects)
     BackupSchedules {
         /// Output format (table, yaml, json)
         #[arg(short, long, default_value = "table")]
         output: String,
     },
 
-    /// Create backup schedule
+    /// Create a backup schedule for one VM (incremental S3 backups run by Kairon)
     BackupScheduleCreate {
-        /// Schedule name
+        /// Schedule name (object name; defaults to <vm>-backup when empty)
         name: String,
 
-        /// Schedule type (hourly, daily, weekly, monthly)
+        /// Time between backups: hourly, daily, weekly, monthly, or an interval such as 30m, 6h, 1d (at least 5m)
         #[arg(long)]
         schedule: String,
 
-        /// VM selector (all, or specific VM name)
+        /// The VM to back up (required: a schedule covers one machine)
         #[arg(long)]
         vm: Option<String>,
+
+        /// Time between full backups (default 168h)
+        #[arg(long)]
+        full_every: Option<String>,
+
+        /// Keep the newest backup of each of the last N hours (0 = no limit)
+        #[arg(long, default_value = "0")]
+        keep_hourly: u32,
+
+        /// Keep the newest backup of each of the last N days (0 = no limit)
+        #[arg(long, default_value = "0")]
+        keep_daily: u32,
+
+        /// Keep the newest backup of each of the last N months (0 = no limit)
+        #[arg(long, default_value = "0")]
+        keep_monthly: u32,
+
+        /// S3 endpoint URL
+        #[arg(long)]
+        s3_endpoint: Option<String>,
+
+        /// S3 bucket
+        #[arg(long)]
+        s3_bucket: Option<String>,
+
+        /// S3 region
+        #[arg(long)]
+        s3_region: Option<String>,
+
+        /// S3 key prefix
+        #[arg(long)]
+        s3_prefix: Option<String>,
+
+        /// Secret holding accessKeyId and secretAccessKey (labelled kairon.zyvor.dev/backup-credentials=true)
+        #[arg(long)]
+        credentials_secret: Option<String>,
+
+        /// Secret holding the AES key `key`; backups are not encrypted when omitted
+        #[arg(long)]
+        encryption_key_secret: Option<String>,
     },
 
-    /// Show disaster recovery plan
+    /// Show a disaster recovery plan (Kairon MachineRecoveryPlan); fails if it does not exist
     RecoveryPlan {
         /// Plan name
         name: String,
@@ -1601,14 +1633,18 @@ pub enum Commands {
         output: String,
     },
 
-    /// Execute disaster recovery
+    /// Restore the newest ready snapshot of every VM in the namespace (the plan must exist)
     RecoveryExecute {
         /// Plan name
         plan: String,
 
-        /// Dry run - show what would be done
+        /// Dry run - show exactly what would be restored, change nothing
         #[arg(long)]
         dry_run: bool,
+
+        /// Skip the confirmation prompt (required when stdin is not a terminal)
+        #[arg(short, long)]
+        yes: bool,
     },
 
     // ========== SECURITY & COMPLIANCE ==========
@@ -3639,22 +3675,50 @@ mod tests {
 
     #[test]
     fn test_backup_create() {
-        let cli = parse(&[
-            "veyron",
-            "backup-create",
-            "db-vm",
-            "--backup-type",
-            "incremental",
-        ])
-        .unwrap();
+        let cli = parse(&["veyron", "backup-create", "db-vm", "--name", "nightly"]).unwrap();
         match *cli.command {
-            Commands::BackupCreate {
-                vm, backup_type, ..
-            } => {
+            Commands::BackupCreate { vm, name } => {
                 assert_eq!(vm, "db-vm");
-                assert_eq!(backup_type, "incremental");
+                assert_eq!(name.as_deref(), Some("nightly"));
             }
             _ => panic!("Expected BackupCreate command"),
+        }
+        // Flags that were only echoed back are gone, so they are errors now.
+        for flag in ["--backup-type", "--compression"] {
+            assert!(
+                parse(&["veyron", "backup-create", "db-vm", flag, "x"]).is_err(),
+                "{flag}"
+            );
+        }
+        assert!(parse(&["veyron", "backup-create", "db-vm", "--no-encryption"]).is_err());
+        assert!(
+            parse(&[
+                "veyron",
+                "backup-verify",
+                "b",
+                "--verification-type",
+                "full"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn test_migrate_and_evacuate_take_yes_and_dry_run() {
+        let cli = parse(&["veyron", "migrate", "vm1", "--dry-run", "-y"]).unwrap();
+        match *cli.command {
+            Commands::Migrate { plan, yes, .. } => assert!(plan && yes),
+            _ => panic!("Expected Migrate command"),
+        }
+        let cli = parse(&["veyron", "evacuate-node", "n1", "--dry-run", "--yes"]).unwrap();
+        match *cli.command {
+            Commands::EvacuateNode { plan, yes, .. } => assert!(plan && yes),
+            _ => panic!("Expected EvacuateNode command"),
+        }
+        let cli = parse(&["veyron", "recovery-execute", "dr", "--yes"]).unwrap();
+        match *cli.command {
+            Commands::RecoveryExecute { yes, dry_run, .. } => assert!(yes && !dry_run),
+            _ => panic!("Expected RecoveryExecute command"),
         }
     }
 
