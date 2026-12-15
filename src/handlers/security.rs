@@ -1,8 +1,112 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
+use crate::security::audit::{AuditEvent, AuditLog, EventSeverity};
+use crate::security::compliance::{ComplianceChecker, ComplianceFramework, ComplianceReport};
+use crate::security::hardening::{HardeningEngine, HardeningProfile, SecurityBaseline};
+use crate::security::scan::ScanType;
 use crate::tui::colors::cli as color;
 use anyhow::Result;
+use std::path::{Path, PathBuf};
+
+const TABLE_JSON_YAML: &[&str] = &["table", "json", "yaml"];
+const JSON_YAML: &[&str] = &["json", "yaml"];
+
+/// Reject an output format that the command does not implement, instead of silently
+/// falling back to another one.
+fn check_output(output: &str, allowed: &[&str]) -> Result<()> {
+    if allowed.contains(&output) {
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "unknown output format '{output}': use one of {}",
+            allowed.join(", ")
+        )
+    }
+}
+
+fn is_structured(output: &str) -> bool {
+    output == "json" || output == "yaml"
+}
+
+fn print_structured<T: serde::Serialize>(value: &T, output: &str) -> Result<()> {
+    if output == "json" {
+        println!("{}", serde_json::to_string_pretty(value)?);
+    } else {
+        println!("{}", serde_yml::to_string(value)?);
+    }
+    Ok(())
+}
+
+fn parse_scan_type(s: &str) -> Result<ScanType> {
+    match s {
+        "quick" => Ok(ScanType::Quick),
+        "standard" => Ok(ScanType::Standard),
+        "deep" => Ok(ScanType::Deep),
+        "compliance" => Ok(ScanType::Compliance),
+        other => anyhow::bail!(
+            "unknown scan type '{other}': use one of quick, standard, deep, compliance"
+        ),
+    }
+}
+
+/// Frameworks that have a real checker.
+const SUPPORTED_FRAMEWORKS: &str = "pci-dss, hipaa, soc2";
+
+fn parse_framework(s: &str) -> Result<ComplianceFramework> {
+    match s {
+        "pci-dss" | "pci_dss" => Ok(ComplianceFramework::PCIDSS),
+        "hipaa" => Ok(ComplianceFramework::HIPAA),
+        "soc2" => Ok(ComplianceFramework::SOC2),
+        "iso27001" | "gdpr" | "nist" | "cis" => anyhow::bail!(
+            "compliance framework '{s}' is not implemented (no checker exists); supported: {SUPPORTED_FRAMEWORKS}"
+        ),
+        other => anyhow::bail!(
+            "unknown compliance framework '{other}'; supported: {SUPPORTED_FRAMEWORKS}"
+        ),
+    }
+}
+
+fn run_framework_check(
+    fw: &ComplianceFramework,
+    vm: &str,
+    vm_obj: &crate::kube::types::VirtualMachine,
+) -> Result<ComplianceReport> {
+    match fw {
+        ComplianceFramework::PCIDSS => Ok(ComplianceChecker::check_pci_dss(vm, vm_obj)),
+        ComplianceFramework::HIPAA => Ok(ComplianceChecker::check_hipaa(vm, vm_obj)),
+        ComplianceFramework::SOC2 => Ok(ComplianceChecker::check_soc2(vm, vm_obj)),
+        other => anyhow::bail!("compliance framework '{other}' is not implemented"),
+    }
+}
+
+/// Hardening profiles that have a real ruleset. `security-profiles` lists exactly these and
+/// `security-harden` accepts exactly these.
+fn hardening_profiles() -> Vec<(&'static str, SecurityBaseline, HardeningProfile)> {
+    vec![
+        ("cis", SecurityBaseline::CIS, HardeningEngine::cis_profile()),
+        (
+            "stig",
+            SecurityBaseline::STIG,
+            HardeningEngine::stig_profile(),
+        ),
+    ]
+}
+
+fn find_hardening_profile(name: &str) -> Result<HardeningProfile> {
+    if let Some((_, _, p)) = hardening_profiles()
+        .into_iter()
+        .find(|(n, _, _)| *n == name)
+    {
+        return Ok(p);
+    }
+    match name {
+        "pci-dss" | "nist" | "custom" => anyhow::bail!(
+            "hardening profile '{name}' is not implemented (no ruleset exists); available: cis, stig"
+        ),
+        other => anyhow::bail!("unknown hardening profile '{other}'; available: cis, stig"),
+    }
+}
 
 pub async fn handle_security_scan(
     vm: String,
@@ -11,50 +115,42 @@ pub async fn handle_security_scan(
     output: String,
     namespace: &str,
 ) -> Result<()> {
-    use crate::security::scan::{ScanConfig, ScanType, VulnerabilityScanner};
+    use crate::security::scan::{ScanConfig, VulnerabilityScanner};
 
     log::debug!("Using namespace: {}", namespace);
-
-    println!("{}", color::header(&format!("Scanning VM: {}", vm)));
-    println!();
-
-    let s_type = match scan_type.as_str() {
-        "quick" => ScanType::Quick,
-        "deep" => ScanType::Deep,
-        "compliance" => ScanType::Compliance,
-        _ => ScanType::Standard,
-    };
+    check_output(&output, TABLE_JSON_YAML)?;
+    let s_type = parse_scan_type(&scan_type)?;
+    let structured = is_structured(&output);
 
     let mut config = ScanConfig::new(&vm, s_type);
     if containers {
         config = config.enable_containers();
     }
 
-    println!("  Scan Type:  {}", color::value(&scan_type));
-    println!(
-        "  Containers: {}",
-        if containers {
-            color::success("Yes")
-        } else {
-            "No".to_string()
-        }
-    );
-    println!();
-    println!("Scanning...");
+    if !structured {
+        println!("{}", color::header(&format!("Scanning VM: {}", vm)));
+        println!();
+        println!("  Scan Type:  {}", color::value(&scan_type));
+        println!("  Containers: {}", if containers { "Yes" } else { "No" });
+        println!();
+        println!("Scanning...");
+    }
 
     let result = VulnerabilityScanner::scan(&config).await;
 
     if !result.was_scanned() {
         // The machine-readable result still says what happened; no counts are printed.
-        if output == "json" {
-            println!("{}", serde_json::to_string_pretty(&result)?);
-        } else if output == "yaml" {
-            println!("{}", serde_yml::to_string(&result)?);
+        if structured {
+            print_structured(&result, &output)?;
         }
         anyhow::bail!(
-            "{vm} was not scanned: {}",
+            "{vm} was not scanned: {} (set VEYRON_TRIVY_URL to a scanner API)",
             result.error_message.as_deref().unwrap_or("unknown error")
         );
+    }
+
+    if structured {
+        return print_structured(&result, &output);
     }
 
     println!();
@@ -85,71 +181,89 @@ pub async fn handle_security_scan(
     );
     println!("  Medium:     {}", result.statistics.medium);
     println!("  Low:        {}", result.statistics.low);
-    println!();
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&result)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&result)?;
-        println!("{}", yaml);
-    }
-
     Ok(())
 }
 
+/// Load vulnerability findings from `dir`. Returns the findings, whether at least one file
+/// was read, and the files that could not be read or parsed.
+fn load_vulnerability_files(
+    dir: &Path,
+) -> (Vec<crate::security::Vulnerability>, bool, Vec<String>) {
+    use crate::security::Vulnerability;
+    let mut found = Vec::new();
+    let mut loaded = false;
+    let mut skipped = Vec::new();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return (found, loaded, skipped);
+    };
+    let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if !matches!(ext, "yaml" | "yml" | "json") {
+            continue;
+        }
+        let content = match std::fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(e) => {
+                skipped.push(format!("{}: {e}", path.display()));
+                continue;
+            }
+        };
+        let parsed: Result<Vec<Vulnerability>, String> = if ext == "json" {
+            serde_json::from_str(&content).map_err(|e| e.to_string())
+        } else {
+            serde_yml::from_str(&content).map_err(|e| e.to_string())
+        };
+        match parsed {
+            Ok(v) => {
+                found.extend(v);
+                loaded = true;
+            }
+            Err(e) => skipped.push(format!("{}: {e}", path.display())),
+        }
+    }
+    (found, loaded, skipped)
+}
+
 pub async fn handle_security_assess(vm: String, output: String, namespace: &str) -> Result<()> {
-    use crate::security::{SecurityAssessment, Vulnerability};
+    use crate::security::SecurityAssessment;
 
     log::debug!("Using namespace: {}", namespace);
+    check_output(&output, JSON_YAML)?;
 
     let mut assessment = SecurityAssessment::new(&vm);
 
     // Load vulnerabilities from config directory if available
     let vuln_dir = dirs::config_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from(".config"))
+        .unwrap_or_else(|| PathBuf::from(".config"))
         .join("veyron")
         .join("vulnerabilities");
 
-    let mut loaded_from_file = false;
-    if vuln_dir.exists() {
-        if let Ok(entries) = std::fs::read_dir(&vuln_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path
-                    .extension()
-                    .map(|e| e == "yaml" || e == "yml" || e == "json")
-                    .unwrap_or(false)
-                {
-                    if let Ok(content) = std::fs::read_to_string(&path) {
-                        if let Ok(vulns) = serde_yml::from_str::<Vec<Vulnerability>>(&content) {
-                            for v in vulns {
-                                assessment.add_vulnerability(v);
-                            }
-                            loaded_from_file = true;
-                        } else if let Ok(vulns) =
-                            serde_json::from_str::<Vec<Vulnerability>>(&content)
-                        {
-                            for v in vulns {
-                                assessment.add_vulnerability(v);
-                            }
-                            loaded_from_file = true;
-                        }
-                    }
-                }
-            }
-        }
+    let (found, loaded_from_file, skipped) = load_vulnerability_files(&vuln_dir);
+    for s in &skipped {
+        eprintln!("warning: skipped unreadable vulnerability file {s}");
+    }
+    if loaded_from_file {
+        eprintln!(
+            "note: findings come from files in {} and are not tied to a VM; they are applied to {vm} as given",
+            vuln_dir.display()
+        );
+    }
+    for v in found {
+        assessment.add_vulnerability(v);
     }
 
     // Without findings on file, only a scan that really ran can be scored.
     if !loaded_from_file {
-        use crate::security::scan::{ScanConfig, ScanType, VulnerabilityScanner};
+        use crate::security::scan::{ScanConfig, VulnerabilityScanner};
         let scan_config = ScanConfig::new(&vm, ScanType::Standard);
         let result = VulnerabilityScanner::scan(&scan_config).await;
         if !result.was_scanned() {
             anyhow::bail!(
-                "{vm} was not assessed: {}",
-                result.error_message.as_deref().unwrap_or("unknown error")
+                "{vm} was not assessed: {} (set VEYRON_TRIVY_URL to a scanner API, or put findings in {})",
+                result.error_message.as_deref().unwrap_or("unknown error"),
+                vuln_dir.display()
             );
         }
 
@@ -160,112 +274,67 @@ pub async fn handle_security_assess(vm: String, output: String, namespace: &str)
 
     assessment.calculate_score();
 
-    println!("{}", color::header(&format!("Security Assessment: {}", vm)));
-    println!();
-    println!(
-        "  Score:         {}",
-        color::value(&assessment.overall_score.to_string())
+    // Both output formats are machine-readable: the summary goes to stderr.
+    eprintln!("{}", color::header(&format!("Security Assessment: {}", vm)));
+    eprintln!(
+        "  Score: {}  Risk: {}  Vulnerabilities: {} (critical {}, high {})",
+        assessment.overall_score,
+        assessment.risk_level,
+        assessment.vulnerabilities.len(),
+        assessment.critical_count(),
+        assessment.high_count()
     );
-    println!(
-        "  Risk Level:    {}",
-        match assessment.risk_level {
-            crate::security::RiskLevel::Critical => color::error("Critical"),
-            crate::security::RiskLevel::High => color::error("High"),
-            crate::security::RiskLevel::Medium => color::warning("Medium"),
-            crate::security::RiskLevel::Low => color::success("Low"),
-            crate::security::RiskLevel::Unknown => color::muted("Unknown"),
-        }
-    );
-    println!("  Vulnerabilities: {}", assessment.vulnerabilities.len());
-    println!(
-        "    Critical:    {}",
-        color::error(&assessment.critical_count().to_string())
-    );
-    println!(
-        "    High:        {}",
-        color::warning(&assessment.high_count().to_string())
-    );
-    println!();
 
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&assessment)?;
-        println!("{}", json);
-    } else {
-        let yaml = serde_yml::to_string(&assessment)?;
-        println!("{}", yaml);
-    }
-
-    Ok(())
+    print_structured(&assessment, &output)
 }
 
 pub fn handle_security_harden(
     vm: String,
     profile: String,
-    verify_only: bool,
+    output: String,
     namespace: &str,
 ) -> Result<()> {
-    use crate::security::hardening::{HardeningEngine, SecurityBaseline};
-
     log::debug!("Using namespace: {}", namespace);
+    check_output(&output, TABLE_JSON_YAML)?;
+    let hardening_profile = find_hardening_profile(&profile)?;
+
+    if is_structured(&output) {
+        return print_structured(&hardening_profile, &output);
+    }
 
     println!("{}", color::header(&format!("Security Hardening: {}", vm)));
     println!();
-
-    let baseline = match profile.as_str() {
-        "stig" => SecurityBaseline::STIG,
-        "pci-dss" => SecurityBaseline::PciDss,
-        "nist" => SecurityBaseline::NIST,
-        "custom" => SecurityBaseline::Custom,
-        _ => SecurityBaseline::CIS,
-    };
-
-    let hardening_profile = match profile.as_str() {
-        "stig" => HardeningEngine::stig_profile(),
-        "cis" => HardeningEngine::cis_profile(),
-        other => {
-            println!(
-                "{}",
-                color::warning(&format!(
-                    "Profile '{}' does not have a dedicated hardening ruleset. Using CIS as baseline.",
-                    other
-                ))
-            );
-            HardeningEngine::cis_profile()
-        }
-    };
-
-    println!("  Profile:     {}", color::value(&baseline.to_string()));
+    println!(
+        "  Profile:     {}",
+        color::value(&hardening_profile.baseline.to_string())
+    );
     println!("  Rules:       {}", hardening_profile.rule_count());
     println!();
-    println!("Checklist (apply and check inside the guest):");
+    println!("Checklist (nothing is applied or checked; apply inside the guest):");
     for rule in &hardening_profile.rules {
         println!("  {}  {}", rule.id, rule.title);
         if !rule.remediation.is_empty() {
             println!("      {}", rule.remediation);
         }
     }
-    println!();
-
-    let action = if verify_only { "verify" } else { "apply" };
-    anyhow::bail!(
-        "Veyron cannot {action} hardening inside a guest: nothing was applied or checked on {vm}"
-    )
+    Ok(())
 }
 
-pub fn handle_security_profiles(details: bool) -> Result<()> {
-    use crate::security::hardening::{HardeningEngine, SecurityBaseline};
+pub fn handle_security_profiles(details: bool, output: String) -> Result<()> {
+    check_output(&output, TABLE_JSON_YAML)?;
+    let profiles = hardening_profiles();
+
+    if is_structured(&output) {
+        let list: Vec<&HardeningProfile> = profiles.iter().map(|(_, _, p)| p).collect();
+        return print_structured(&list, &output);
+    }
 
     println!("{}", color::header("Security Hardening Profiles"));
     println!();
 
-    let profiles = vec![
-        (SecurityBaseline::CIS, HardeningEngine::cis_profile()),
-        (SecurityBaseline::STIG, HardeningEngine::stig_profile()),
-    ];
-
     if details {
-        for (baseline, profile) in profiles {
-            println!("Profile: {}", color::value(&baseline.to_string()));
+        for (key, baseline, profile) in profiles {
+            println!("Profile: {} ({})", color::value(&baseline.to_string()), key);
             println!("  Name:        {}", profile.name);
             println!("  Description: {}", profile.description);
             println!("  Rules:       {}", profile.rule_count());
@@ -273,16 +342,18 @@ pub fn handle_security_profiles(details: bool) -> Result<()> {
         }
     } else {
         println!(
-            "{:<20} {:<50} {}",
+            "{:<8} {:<20} {:<50} {}",
+            color::label("NAME"),
             color::label("PROFILE"),
             color::label("DESCRIPTION"),
             color::label("RULES")
         );
-        println!("{}", "-".repeat(80));
+        println!("{}", "-".repeat(88));
 
-        for (baseline, profile) in profiles {
+        for (key, baseline, profile) in profiles {
             println!(
-                "{:<20} {:<50} {}",
+                "{:<8} {:<20} {:<50} {}",
+                key,
                 baseline.to_string(),
                 profile.description,
                 profile.rule_count()
@@ -299,26 +370,10 @@ pub async fn handle_compliance_check(
     output: String,
     namespace: &str,
 ) -> Result<()> {
-    use crate::security::compliance::{ComplianceChecker, ComplianceFramework};
-
     log::debug!("Using namespace: {}", namespace);
-
-    println!("{}", color::header(&format!("Compliance Check: {}", vm)));
-    println!();
-
-    let fw = match framework.as_str() {
-        "hipaa" => ComplianceFramework::HIPAA,
-        "soc2" => ComplianceFramework::SOC2,
-        "iso27001" => ComplianceFramework::ISO27001,
-        "gdpr" => ComplianceFramework::GDPR,
-        "nist" => ComplianceFramework::NIST,
-        "cis" => ComplianceFramework::CIS,
-        _ => ComplianceFramework::PCIDSS,
-    };
-
-    println!("  Framework:   {}", color::value(&fw.to_string()));
-    println!();
-    println!("Fetching VM from Kubernetes...");
+    check_output(&output, TABLE_JSON_YAML)?;
+    let fw = parse_framework(&framework)?;
+    let structured = is_structured(&output);
 
     let client = crate::kube::KubeClient::new()
         .await
@@ -328,26 +383,35 @@ pub async fn handle_compliance_check(
         .await
         .map_err(|e| anyhow::anyhow!("Failed to get VM '{}': {}", vm, e))?;
 
-    println!("Checking compliance...");
+    let report = run_framework_check(&fw, &vm, &vm_obj)?;
 
-    let report = match framework.as_str() {
-        "hipaa" => ComplianceChecker::check_hipaa(&vm, &vm_obj),
-        "soc2" => ComplianceChecker::check_soc2(&vm, &vm_obj),
-        "pci-dss" | "pci_dss" => ComplianceChecker::check_pci_dss(&vm, &vm_obj),
-        other => {
-            println!(
-                "{}",
-                color::warning(&format!(
-                    "Framework '{}' does not have a dedicated checker. Using PCI-DSS as baseline.",
-                    other
-                ))
-            );
-            ComplianceChecker::check_pci_dss(&vm, &vm_obj)
-        }
-    };
+    if structured {
+        print_structured(&report, &output)?;
+    } else {
+        print_compliance_table(&vm, &fw, &report);
+    }
 
+    compliance_verdict(&vm, &fw, &report)
+}
+
+/// Non-compliance is a failure for scripts: the command exits non-zero.
+fn compliance_verdict(vm: &str, fw: &ComplianceFramework, report: &ComplianceReport) -> Result<()> {
+    if report.compliant {
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "{vm} is not compliant with {fw}: {} failed, {} need manual review",
+            report.summary.failed,
+            report.summary.manual_review
+        )
+    }
+}
+
+fn print_compliance_table(vm: &str, fw: &ComplianceFramework, report: &ComplianceReport) {
+    use crate::security::compliance::CheckStatus;
+    println!("{}", color::header(&format!("Compliance Check: {}", vm)));
     println!();
-    println!("Compliance Report:");
+    println!("  Framework:   {}", color::value(&fw.to_string()));
     println!(
         "  Status:      {}",
         if report.compliant {
@@ -370,6 +434,7 @@ pub async fn handle_compliance_check(
             color::success("0")
         }
     );
+    println!("  Manual:      {}", report.summary.manual_review);
     println!(
         "  Critical:    {}",
         if report.summary.critical_failures > 0 {
@@ -378,28 +443,48 @@ pub async fn handle_compliance_check(
             color::success("0")
         }
     );
-    println!();
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&report)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&report)?;
-        println!("{}", yaml);
+    let rows: Vec<_> = report
+        .check_results
+        .iter()
+        .filter(|r| matches!(r.status, CheckStatus::Failed | CheckStatus::ManualReview))
+        .collect();
+    if !rows.is_empty() {
+        println!();
+        println!(
+            "{:<14} {:<10} {:<10} {}",
+            color::label("STATUS"),
+            color::label("CONTROL"),
+            color::label("SEVERITY"),
+            color::label("CHECK")
+        );
+        for r in rows {
+            println!(
+                "{:<14} {:<10} {:<10} {}: {}",
+                r.status.to_string(),
+                r.control_id,
+                format!("{:?}", r.severity),
+                r.title,
+                r.message
+            );
+        }
     }
-
-    Ok(())
 }
 
 pub async fn handle_compliance_report(
     vm: String,
+    framework: String,
     report_id: Option<String>,
     output: String,
     namespace: &str,
 ) -> Result<()> {
-    use crate::security::compliance::ComplianceChecker;
-
     log::debug!("Using namespace: {}", namespace);
+    check_output(&output, JSON_YAML)?;
+    let fw = parse_framework(&framework)?;
+    if let Some(id) = report_id {
+        anyhow::bail!(
+            "cannot show report '{id}': stored compliance reports are not implemented; omit --report-id to generate a fresh report"
+        );
+    }
 
     let client = crate::kube::KubeClient::new()
         .await
@@ -409,29 +494,173 @@ pub async fn handle_compliance_report(
         .await
         .map_err(|e| anyhow::anyhow!("Failed to get VM '{}': {}", vm, e))?;
 
-    let report = ComplianceChecker::check_pci_dss(&vm, &vm_obj);
-
-    println!("{}", color::header(&format!("Compliance Report: {}", vm)));
-    println!();
-    println!(
-        "  Report ID:   {}",
-        report_id.as_deref().unwrap_or(&report.report_id)
+    let report = run_framework_check(&fw, &vm, &vm_obj)?;
+    eprintln!(
+        "Compliance report for {vm} ({fw}), generated now: {}",
+        report.report_id
     );
-    println!(
-        "  Generated:   {}",
-        report.generated_at.format("%Y-%m-%d %H:%M:%S")
-    );
-    println!();
+    print_structured(&report, &output)
+}
 
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&report)?;
-        println!("{}", json);
-    } else {
-        let yaml = serde_yml::to_string(&report)?;
-        println!("{}", yaml);
+// ---------- audit ----------
+
+fn audit_dir() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from(".config"))
+        .join("veyron")
+        .join("audit")
+}
+
+/// Everything read from the local audit directory.
+#[derive(Default)]
+struct LoadedAudit {
+    logs: Vec<AuditLog>,
+    /// Each event with the VM name of the log file it came from, if any.
+    events: Vec<(Option<String>, AuditEvent)>,
+    skipped: Vec<String>,
+}
+
+fn parse_audit_text(text: &str, json: bool) -> Result<(Option<AuditLog>, Vec<AuditEvent>), String> {
+    fn de<T: serde::de::DeserializeOwned>(text: &str, json: bool) -> Result<T, String> {
+        if json {
+            serde_json::from_str(text).map_err(|e| e.to_string())
+        } else {
+            serde_yml::from_str(text).map_err(|e| e.to_string())
+        }
     }
+    if let Ok(log) = de::<AuditLog>(text, json) {
+        let events = log.events.iter().cloned().collect();
+        return Ok((Some(log), events));
+    }
+    if let Ok(events) = de::<Vec<AuditEvent>>(text, json) {
+        return Ok((None, events));
+    }
+    de::<AuditEvent>(text, json)
+        .map(|e| (None, vec![e]))
+        .map_err(|e| format!("not an audit log or event: {e}"))
+}
 
-    Ok(())
+fn load_audit_dir(dir: &Path) -> LoadedAudit {
+    let mut out = LoadedAudit::default();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if !matches!(ext, "yaml" | "yml" | "json") {
+            continue;
+        }
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                out.skipped.push(format!("{}: {e}", path.display()));
+                continue;
+            }
+        };
+        match parse_audit_text(&text, ext == "json") {
+            Ok((log, events)) => {
+                let vm_name = log.as_ref().and_then(|l| l.vm_name.clone());
+                for e in events {
+                    out.events.push((vm_name.clone(), e));
+                }
+                if let Some(l) = log {
+                    out.logs.push(l);
+                }
+            }
+            Err(e) => out.skipped.push(format!("{}: {e}", path.display())),
+        }
+    }
+    out.events.sort_by_key(|(_, e)| e.timestamp);
+    out
+}
+
+fn warn_skipped(skipped: &[String]) {
+    for s in skipped {
+        eprintln!("warning: skipped audit file {s}");
+    }
+}
+
+fn parse_severity(s: &str) -> Result<EventSeverity> {
+    match s.to_lowercase().as_str() {
+        "critical" => Ok(EventSeverity::Critical),
+        "high" => Ok(EventSeverity::High),
+        "medium" => Ok(EventSeverity::Medium),
+        "low" => Ok(EventSeverity::Low),
+        "info" => Ok(EventSeverity::Info),
+        _ => anyhow::bail!("unknown severity '{s}': use one of critical, high, medium, low, info"),
+    }
+}
+
+const EVENT_TYPE_NAMES: &[&str] = &[
+    "Authentication",
+    "Authorization",
+    "VM Operation",
+    "Configuration",
+    "Security Violation",
+    "Policy Violation",
+    "Data Access",
+    "Network Access",
+    "System Change",
+];
+
+fn normalize(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+/// Validate an `--event-type` filter: it must match at least one known event type.
+fn check_event_type_filter(s: &str) -> Result<()> {
+    let q = normalize(s);
+    if !q.is_empty() && EVENT_TYPE_NAMES.iter().any(|n| normalize(n).contains(&q)) {
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "unknown event type '{s}': use one of {}",
+            EVENT_TYPE_NAMES.join(", ")
+        )
+    }
+}
+
+fn event_matches_vm(vm_name: &Option<String>, e: &AuditEvent, vm: &str) -> bool {
+    e.target == vm
+        || vm_name.as_deref() == Some(vm)
+        || e.details.get("vm").map(String::as_str) == Some(vm)
+}
+
+#[derive(Default)]
+struct AuditFilter {
+    vm: Option<String>,
+    event_type: Option<String>,
+    severity: Option<EventSeverity>,
+    security_only: bool,
+    since: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+fn filter_events<'a>(loaded: &'a LoadedAudit, f: &AuditFilter) -> Vec<&'a AuditEvent> {
+    loaded
+        .events
+        .iter()
+        .filter(|(vm_name, e)| {
+            f.vm.as_deref()
+                .map(|vm| event_matches_vm(vm_name, e, vm))
+                .unwrap_or(true)
+                && (!f.security_only || e.is_security_event())
+                && f.event_type
+                    .as_deref()
+                    .map(|et| normalize(&e.event_type.to_string()).contains(&normalize(et)))
+                    .unwrap_or(true)
+                && f.severity
+                    .as_ref()
+                    .map(|s| &e.severity == s)
+                    .unwrap_or(true)
+                && f.since.map(|t| e.timestamp >= t).unwrap_or(true)
+        })
+        .map(|(_, e)| e)
+        .collect()
 }
 
 pub fn handle_audit_list(
@@ -442,163 +671,136 @@ pub fn handle_audit_list(
     output: String,
     namespace: &str,
 ) -> Result<()> {
-    use crate::security::audit::{AuditEvent, AuditLog, EventSeverity};
-
     log::debug!("Using namespace: {}", namespace);
+    check_output(&output, TABLE_JSON_YAML)?;
+    if let Some(et) = &event_type {
+        check_event_type_filter(et)?;
+    }
+    let severity = severity.as_deref().map(parse_severity).transpose()?;
 
-    println!("{}", color::header("Audit Events"));
+    let dir = audit_dir();
+    let loaded = load_audit_dir(&dir);
+    warn_skipped(&loaded.skipped);
+
+    let filter = AuditFilter {
+        vm: vm.clone(),
+        event_type,
+        severity,
+        security_only,
+        since: None,
+    };
+    let events = filter_events(&loaded, &filter);
+
+    if is_structured(&output) {
+        return print_structured(&events, &output);
+    }
+
+    println!("{}", color::header("Audit Events (local audit files)"));
     if let Some(ref vm_name) = vm {
         println!("  VM: {}", color::value(vm_name));
     }
     println!();
 
-    // Load audit events from config directory
-    let audit_dir = dirs::config_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from(".config"))
-        .join("veyron")
-        .join("audit");
-
-    let mut log = AuditLog::new(vm.clone());
-
-    if audit_dir.exists() {
-        if let Ok(entries) = std::fs::read_dir(&audit_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path
-                    .extension()
-                    .map(|e| e == "yaml" || e == "yml" || e == "json")
-                    .unwrap_or(false)
-                {
-                    if let Ok(content) = std::fs::read_to_string(&path) {
-                        // Try to load events from file
-                        if let Ok(events) = serde_yml::from_str::<Vec<AuditEvent>>(&content) {
-                            for event in events {
-                                log.add_event(event);
-                            }
-                        } else if let Ok(events) = serde_json::from_str::<Vec<AuditEvent>>(&content)
-                        {
-                            for event in events {
-                                log.add_event(event);
-                            }
-                        } else if let Ok(event) = serde_yml::from_str::<AuditEvent>(&content) {
-                            log.add_event(event);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if log.events.is_empty() {
-        println!("{}", color::muted("No audit events found"));
-        println!();
-        println!(
-            "{}",
-            color::info(&format!(
-                "Audit events can be stored in: {}",
-                audit_dir.display()
-            ))
-        );
+    if events.is_empty() {
+        eprintln!("No audit events found in {}", dir.display());
         return Ok(());
     }
 
-    // Apply filters
-    let events: Vec<&AuditEvent> = if security_only {
-        log.security_events()
-    } else {
-        let mut filtered: Vec<&AuditEvent> = log.events.iter().collect();
+    println!(
+        "{:<25} {:<20} {:<15} {:<10} {}",
+        color::label("TIMESTAMP"),
+        color::label("TYPE"),
+        color::label("ACTOR"),
+        color::label("SEVERITY"),
+        color::label("ACTION")
+    );
+    println!("{}", "-".repeat(90));
 
-        if let Some(ref et) = event_type {
-            filtered.retain(|e| {
-                e.event_type
-                    .to_string()
-                    .to_lowercase()
-                    .contains(&et.to_lowercase())
-            });
-        }
+    for event in events {
+        let severity_str = match event.severity {
+            EventSeverity::Critical => color::error("Critical"),
+            EventSeverity::High => color::error("High"),
+            EventSeverity::Medium => color::warning("Medium"),
+            EventSeverity::Low => color::info("Low"),
+            EventSeverity::Info => color::muted("Info"),
+        };
 
-        if let Some(ref sev) = severity {
-            filtered.retain(|e| {
-                let event_sev = match e.severity {
-                    EventSeverity::Critical => "critical",
-                    EventSeverity::High => "high",
-                    EventSeverity::Medium => "medium",
-                    EventSeverity::Low => "low",
-                    EventSeverity::Info => "info",
-                };
-                event_sev == sev.to_lowercase()
-            });
-        }
-
-        filtered
-    };
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&events)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&events)?;
-        println!("{}", yaml);
-    } else {
         println!(
             "{:<25} {:<20} {:<15} {:<10} {}",
-            color::label("TIMESTAMP"),
-            color::label("TYPE"),
-            color::label("ACTOR"),
-            color::label("SEVERITY"),
-            color::label("ACTION")
+            event.timestamp.format("%Y-%m-%d %H:%M:%S"),
+            event.event_type.to_string(),
+            event.actor,
+            severity_str,
+            event.action
         );
-        println!("{}", "-".repeat(90));
-
-        for event in events {
-            let severity_str = match event.severity {
-                EventSeverity::Critical => color::error("Critical"),
-                EventSeverity::High => color::error("High"),
-                EventSeverity::Medium => color::warning("Medium"),
-                EventSeverity::Low => color::info("Low"),
-                EventSeverity::Info => color::muted("Info"),
-            };
-
-            println!(
-                "{:<25} {:<20} {:<15} {:<10} {}",
-                event.timestamp.format("%Y-%m-%d %H:%M:%S"),
-                event.event_type.to_string(),
-                event.actor,
-                severity_str,
-                event.action
-            );
-        }
     }
 
     Ok(())
 }
 
-pub fn handle_audit_get(log_id: String, output: String, namespace: &str) -> Result<()> {
-    use crate::security::audit::AuditLog;
+/// What `audit-get` can find: a stored log by `log_id`, or one event by `event_id`.
+enum AuditFound<'a> {
+    Log(&'a AuditLog),
+    Event(&'a AuditEvent),
+}
 
-    log::debug!("Using namespace: {}", namespace);
-
-    let log = AuditLog::new(Some(log_id.to_string()));
-
-    println!("{}", color::header(&format!("Audit Log: {}", log_id)));
-    println!();
-    println!("  Log ID:      {}", log.log_id);
-    println!("  Events:      {}", log.event_count());
-    println!(
-        "  Created:     {}",
-        log.created_at.format("%Y-%m-%d %H:%M:%S")
-    );
-    println!();
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&log)?;
-        println!("{}", json);
-    } else {
-        let yaml = serde_yml::to_string(&log)?;
-        println!("{}", yaml);
+fn find_audit<'a>(loaded: &'a LoadedAudit, id: &str) -> Option<AuditFound<'a>> {
+    if let Some(l) = loaded.logs.iter().find(|l| l.log_id == id) {
+        return Some(AuditFound::Log(l));
     }
+    loaded
+        .events
+        .iter()
+        .find(|(_, e)| e.event_id == id)
+        .map(|(_, e)| AuditFound::Event(e))
+}
 
-    Ok(())
+pub fn handle_audit_get(log_id: String, output: String, namespace: &str) -> Result<()> {
+    log::debug!("Using namespace: {}", namespace);
+    check_output(&output, JSON_YAML)?;
+
+    let dir = audit_dir();
+    let loaded = load_audit_dir(&dir);
+    warn_skipped(&loaded.skipped);
+
+    match find_audit(&loaded, &log_id) {
+        Some(AuditFound::Log(l)) => print_structured(l, &output),
+        Some(AuditFound::Event(e)) => print_structured(e, &output),
+        None => anyhow::bail!(
+            "audit log or event '{log_id}' not found in local audit files ({})",
+            dir.display()
+        ),
+    }
+}
+
+/// Parse `24h`, `7d`, `30d`, ... into a duration.
+fn parse_period(s: &str) -> Result<chrono::Duration> {
+    let bad = || {
+        anyhow::anyhow!("invalid period '{s}': use a number with h or d, e.g. 24h, 7d, 30d, 90d")
+    };
+    let (num, unit) = s.split_at(s.len().saturating_sub(1));
+    let n: i64 = num.parse().map_err(|_| bad())?;
+    if n <= 0 {
+        return Err(bad());
+    }
+    match unit {
+        "h" => Ok(chrono::Duration::hours(n)),
+        "d" => Ok(chrono::Duration::days(n)),
+        _ => Err(bad()),
+    }
+}
+
+fn compute_stats(
+    loaded: &LoadedAudit,
+    filter: &AuditFilter,
+    vm: Option<String>,
+) -> crate::security::audit::AuditStatistics {
+    let mut log = AuditLog::new(vm);
+    log.max_entries = usize::MAX;
+    for e in filter_events(loaded, filter) {
+        log.add_event(e.clone());
+    }
+    crate::security::audit::AuditStatistics::from_log(&log)
 }
 
 pub fn handle_audit_stats(
@@ -607,199 +809,320 @@ pub fn handle_audit_stats(
     output: String,
     namespace: &str,
 ) -> Result<()> {
-    use crate::security::audit::{AuditLog, AuditStatistics};
-
     log::debug!("Using namespace: {}", namespace);
+    check_output(&output, TABLE_JSON_YAML)?;
+    let window = parse_period(&period)?;
 
-    println!("{}", color::header("Audit Statistics"));
+    let dir = audit_dir();
+    let loaded = load_audit_dir(&dir);
+    warn_skipped(&loaded.skipped);
+
+    let filter = AuditFilter {
+        vm: vm.clone(),
+        since: Some(chrono::Utc::now() - window),
+        ..Default::default()
+    };
+    let stats = compute_stats(&loaded, &filter, vm.clone());
+
+    if is_structured(&output) {
+        return print_structured(&stats, &output);
+    }
+
+    println!("{}", color::header("Audit Statistics (local audit files)"));
     if let Some(ref vm_name) = vm {
         println!("  VM:          {}", color::value(vm_name));
     }
     println!("  Period:      {}", period);
     println!();
-
-    let log = AuditLog::new(vm);
-    let stats = AuditStatistics::from_log(&log);
-
-    if output == "json" {
-        let json = serde_json::to_string_pretty(&stats)?;
-        println!("{}", json);
-    } else if output == "yaml" {
-        let yaml = serde_yml::to_string(&stats)?;
-        println!("{}", yaml);
-    } else {
-        println!("Summary:");
-        println!("  Total Events:      {}", stats.total_events);
-        println!("  Security Events:   {}", stats.security_events);
-        println!(
-            "  Critical Events:   {}",
-            if stats.critical_events > 0 {
-                color::error(&stats.critical_events.to_string())
-            } else {
-                color::success("0")
-            }
-        );
-        println!(
-            "  Failed Events:     {}",
-            if stats.failed_events > 0 {
-                color::warning(&stats.failed_events.to_string())
-            } else {
-                color::success("0")
-            }
-        );
-    }
-
+    println!("Summary:");
+    println!("  Total Events:      {}", stats.total_events);
+    println!("  Security Events:   {}", stats.security_events);
+    println!(
+        "  Critical Events:   {}",
+        if stats.critical_events > 0 {
+            color::error(&stats.critical_events.to_string())
+        } else {
+            color::success("0")
+        }
+    );
+    println!(
+        "  Failed Events:     {}",
+        if stats.failed_events > 0 {
+            color::warning(&stats.failed_events.to_string())
+        } else {
+            color::success("0")
+        }
+    );
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::security::compliance::{ComplianceChecker, ComplianceFramework};
-    use crate::security::hardening::{HardeningEngine, SecurityBaseline};
-    use crate::security::scan::ScanType;
+    use super::*;
+    use crate::security::audit::{EventOutcome, EventType};
     use crate::security::{SecurityAssessment, Severity, Vulnerability};
 
-    #[test]
-    fn test_scan_type_parsing() {
-        assert_eq!(
-            match "quick" {
-                "quick" => ScanType::Quick,
-                "deep" => ScanType::Deep,
-                "compliance" => ScanType::Compliance,
-                _ => ScanType::Standard,
-            },
-            ScanType::Quick
-        );
-        assert_eq!(
-            match "deep" {
-                "quick" => ScanType::Quick,
-                "deep" => ScanType::Deep,
-                "compliance" => ScanType::Compliance,
-                _ => ScanType::Standard,
-            },
-            ScanType::Deep
-        );
-        assert_eq!(
-            match "other" {
-                "quick" => ScanType::Quick,
-                "deep" => ScanType::Deep,
-                "compliance" => ScanType::Compliance,
-                _ => ScanType::Standard,
-            },
-            ScanType::Standard
-        );
+    fn ev(t: EventType, sev: EventSeverity, target: &str) -> AuditEvent {
+        AuditEvent::new(t, "alice", target, "do").with_severity(sev)
+    }
+
+    fn write_events(dir: &Path, name: &str, events: &[AuditEvent]) {
+        std::fs::write(dir.join(name), serde_json::to_string(events).unwrap()).unwrap();
     }
 
     #[test]
-    fn test_security_baseline_parsing() {
-        assert_eq!(
-            match "stig" {
-                "stig" => SecurityBaseline::STIG,
-                "pci-dss" => SecurityBaseline::PciDss,
-                "nist" => SecurityBaseline::NIST,
-                "custom" => SecurityBaseline::Custom,
-                _ => SecurityBaseline::CIS,
-            },
-            SecurityBaseline::STIG
-        );
-        assert_eq!(
-            match "cis" {
-                "stig" => SecurityBaseline::STIG,
-                "pci-dss" => SecurityBaseline::PciDss,
-                "nist" => SecurityBaseline::NIST,
-                "custom" => SecurityBaseline::Custom,
-                _ => SecurityBaseline::CIS,
-            },
-            SecurityBaseline::CIS
-        );
+    fn output_format_is_validated() {
+        assert!(check_output("table", TABLE_JSON_YAML).is_ok());
+        assert!(check_output("xml", TABLE_JSON_YAML).is_err());
+        assert!(check_output("table", JSON_YAML).is_err());
     }
 
     #[test]
-    fn test_compliance_framework_parsing() {
+    fn scan_type_rejects_unknown() {
+        assert_eq!(parse_scan_type("deep").unwrap(), ScanType::Deep);
+        assert_eq!(parse_scan_type("standard").unwrap(), ScanType::Standard);
+        let e = parse_scan_type("bogus").unwrap_err().to_string();
+        assert!(e.contains("quick, standard, deep, compliance"), "{e}");
+    }
+
+    #[test]
+    fn framework_rejects_unimplemented_and_unknown() {
         assert_eq!(
-            match "hipaa" {
-                "hipaa" => ComplianceFramework::HIPAA,
-                "soc2" => ComplianceFramework::SOC2,
-                _ => ComplianceFramework::PCIDSS,
-            },
+            parse_framework("hipaa").unwrap(),
             ComplianceFramework::HIPAA
         );
         assert_eq!(
-            match "other" {
-                "hipaa" => ComplianceFramework::HIPAA,
-                "soc2" => ComplianceFramework::SOC2,
-                _ => ComplianceFramework::PCIDSS,
-            },
+            parse_framework("pci_dss").unwrap(),
             ComplianceFramework::PCIDSS
+        );
+        for f in ["iso27001", "gdpr", "nist", "cis"] {
+            let e = parse_framework(f).unwrap_err().to_string();
+            assert!(
+                e.contains("not implemented") && e.contains("pci-dss, hipaa, soc2"),
+                "{e}"
+            );
+        }
+        assert!(
+            parse_framework("nope")
+                .unwrap_err()
+                .to_string()
+                .contains("unknown")
         );
     }
 
     #[test]
-    fn test_hardening_profiles() {
-        let cis = HardeningEngine::cis_profile();
-        assert!(cis.rule_count() >= 3);
-        let stig = HardeningEngine::stig_profile();
-        assert!(stig.rule_count() >= 2);
+    fn harden_profiles_and_listing_agree() {
+        for (key, _, p) in hardening_profiles() {
+            assert_eq!(find_hardening_profile(key).unwrap().name, p.name);
+        }
+        for bad in ["pci-dss", "nist", "custom"] {
+            assert!(
+                find_hardening_profile(bad)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not implemented")
+            );
+        }
+        assert!(
+            find_hardening_profile("x")
+                .unwrap_err()
+                .to_string()
+                .contains("unknown")
+        );
+        assert!(find_hardening_profile("cis").unwrap().rule_count() >= 3);
     }
 
     #[test]
-    fn test_compliance_checker_all_frameworks() {
-        use crate::kube::types::*;
-        use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+    fn compliance_verdict_fails_when_non_compliant() {
+        let mut r = ComplianceReport::new("vm", ComplianceFramework::PCIDSS);
+        r.add_result(crate::security::compliance::CheckResult::new("c", "1.1", "t").failed("bad"));
+        r.finalize();
+        let e = compliance_verdict("vm", &ComplianceFramework::PCIDSS, &r).unwrap_err();
+        assert!(e.to_string().contains("1 failed"), "{e}");
+        let mut ok = ComplianceReport::new("vm", ComplianceFramework::PCIDSS);
+        ok.add_result(crate::security::compliance::CheckResult::new("c", "1.1", "t").passed());
+        ok.finalize();
+        assert!(compliance_verdict("vm", &ComplianceFramework::PCIDSS, &ok).is_ok());
+    }
 
-        let vm = VirtualMachine {
-            metadata: ObjectMeta {
-                name: Some("test-vm".to_string()),
-                namespace: Some("default".to_string()),
+    #[test]
+    fn audit_loader_reads_formats_and_reports_skipped() {
+        let d = tempfile::tempdir().unwrap();
+        write_events(
+            d.path(),
+            "a.json",
+            &[ev(EventType::Authentication, EventSeverity::High, "vm1")],
+        );
+        let mut log = AuditLog::new(Some("vm2".into()));
+        let e2 = ev(EventType::VMOperation, EventSeverity::Info, "other");
+        let e2_id = e2.event_id.clone();
+        log.add_event(e2);
+        std::fs::write(d.path().join("b.yaml"), serde_yml::to_string(&log).unwrap()).unwrap();
+        std::fs::write(d.path().join("bad.json"), "{nope").unwrap();
+        std::fs::write(d.path().join("note.txt"), "ignored").unwrap();
+
+        let loaded = load_audit_dir(d.path());
+        assert_eq!(loaded.events.len(), 2);
+        assert_eq!(loaded.logs.len(), 1);
+        assert_eq!(loaded.skipped.len(), 1);
+        assert!(loaded.skipped[0].contains("bad.json"));
+
+        // audit-get: by log id and by event id; unknown id is not found.
+        assert!(
+            matches!(find_audit(&loaded, &log.log_id), Some(AuditFound::Log(l)) if l.events.len() == 1)
+        );
+        assert!(matches!(
+            find_audit(&loaded, &e2_id),
+            Some(AuditFound::Event(_))
+        ));
+        assert!(find_audit(&loaded, "log-does-not-exist").is_none());
+    }
+
+    #[test]
+    fn audit_missing_dir_is_empty() {
+        let d = tempfile::tempdir().unwrap();
+        let loaded = load_audit_dir(&d.path().join("nope"));
+        assert!(loaded.events.is_empty() && loaded.skipped.is_empty());
+    }
+
+    #[test]
+    fn audit_filters_all_apply_together() {
+        let d = tempfile::tempdir().unwrap();
+        write_events(
+            d.path(),
+            "a.json",
+            &[
+                ev(EventType::Authentication, EventSeverity::High, "vm1"),
+                ev(EventType::Authentication, EventSeverity::Low, "vm1"),
+                ev(EventType::SecurityViolation, EventSeverity::High, "vm2"),
+                ev(EventType::VMOperation, EventSeverity::High, "vm1"),
+            ],
+        );
+        let loaded = load_audit_dir(d.path());
+        let all = filter_events(&loaded, &AuditFilter::default());
+        assert_eq!(all.len(), 4);
+        let by_vm = filter_events(
+            &loaded,
+            &AuditFilter {
+                vm: Some("vm1".into()),
                 ..Default::default()
             },
-            spec: VirtualMachineSpec {
-                running: Some(false),
-                run_strategy: None,
-                instancetype: None,
-                preference: None,
-                data_volume_templates: None,
-                template: VirtualMachineInstanceTemplateSpec {
-                    metadata: None,
-                    spec: VirtualMachineInstanceSpec {
-                        architecture: None,
-                        dns_policy: None,
-                        dns_config: None,
-                        domain: DomainSpec {
-                            resources: ResourceRequirements {
-                                requests: None,
-                                limits: None,
-                            },
-                            cpu: None,
-                            memory: None,
-                            devices: None,
-                            filesystems: None,
-                            features: None,
-                            clock: None,
-                            firmware: None,
-                            machine: None,
-                            io_threads_policy: None,
-                        },
-                        volumes: None,
-                        networks: None,
-                        termination_grace_period_seconds: None,
-                        eviction_strategy: None,
-                        node_selector: None,
-                        priority_class_name: None,
-                        affinity: None,
-                        tolerations: None,
-                        topology_spread_constraints: None,
-                        scheduler_name: None,
-                        access_credentials: None,
-                    },
-                },
+        );
+        assert_eq!(by_vm.len(), 3);
+        // --security-only combined with --severity and --event-type is not ignored.
+        let combined = filter_events(
+            &loaded,
+            &AuditFilter {
+                security_only: true,
+                severity: Some(EventSeverity::High),
+                event_type: Some("authentication".into()),
+                ..Default::default()
             },
-            status: None,
-        };
+        );
+        assert_eq!(combined.len(), 1);
+        assert_eq!(combined[0].target, "vm1");
+    }
 
-        let pci = ComplianceChecker::check_pci_dss("test-vm", &vm);
-        assert_eq!(pci.framework, ComplianceFramework::PCIDSS);
-        assert!(pci.summary.total_checks >= 4);
+    #[test]
+    fn audit_filter_values_are_validated() {
+        assert!(parse_severity("HIGH").is_ok());
+        assert!(parse_severity("urgent").is_err());
+        assert!(check_event_type_filter("vm-operation").is_ok());
+        assert!(check_event_type_filter("auth").is_ok());
+        assert!(check_event_type_filter("bogus").is_err());
+    }
+
+    #[test]
+    fn stats_are_computed_and_respect_period() {
+        let d = tempfile::tempdir().unwrap();
+        let mut old = ev(EventType::Authentication, EventSeverity::Critical, "vm1");
+        old.timestamp = chrono::Utc::now() - chrono::Duration::days(40);
+        let recent = ev(EventType::Authorization, EventSeverity::Critical, "vm1")
+            .with_outcome(EventOutcome::Failure);
+        write_events(d.path(), "a.json", &[old, recent]);
+        let loaded = load_audit_dir(d.path());
+        let week = AuditFilter {
+            since: Some(chrono::Utc::now() - parse_period("7d").unwrap()),
+            ..Default::default()
+        };
+        let s = compute_stats(&loaded, &week, None);
+        assert_eq!(
+            (
+                s.total_events,
+                s.critical_events,
+                s.failed_events,
+                s.security_events
+            ),
+            (1, 1, 1, 1)
+        );
+        let s90 = compute_stats(
+            &loaded,
+            &AuditFilter {
+                since: Some(chrono::Utc::now() - parse_period("90d").unwrap()),
+                ..Default::default()
+            },
+            None,
+        );
+        assert_eq!(s90.total_events, 2);
+    }
+
+    #[test]
+    fn period_parsing() {
+        assert_eq!(parse_period("24h").unwrap(), chrono::Duration::hours(24));
+        assert_eq!(parse_period("7d").unwrap(), chrono::Duration::days(7));
+        for bad in ["", "d", "7", "7w", "0d", "-1d", "xd"] {
+            assert!(parse_period(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn vulnerability_loader_reports_skipped_files() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vulnerability::new("V1", "t", Severity::High);
+        std::fs::write(
+            d.path().join("ok.json"),
+            serde_json::to_string(&vec![v]).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(d.path().join("bad.yaml"), "{{{{").unwrap();
+        let (found, loaded, skipped) = load_vulnerability_files(d.path());
+        assert!(loaded);
+        assert_eq!(found.len(), 1);
+        assert_eq!(skipped.len(), 1);
+        assert!(skipped[0].contains("bad.yaml"));
+        let (f, l, s) = load_vulnerability_files(&d.path().join("missing"));
+        assert!(f.is_empty() && !l && s.is_empty());
+    }
+
+    #[tokio::test]
+    async fn compliance_report_rejects_report_id_and_bad_framework_before_cluster() {
+        let e = handle_compliance_report(
+            "vm".into(),
+            "pci-dss".into(),
+            Some("r-1".into()),
+            "yaml".into(),
+            "ns",
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("not implemented") && e.contains("r-1"), "{e}");
+        let e = handle_compliance_report("vm".into(), "gdpr".into(), None, "yaml".into(), "ns")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("gdpr"), "{e}");
+        let e = handle_compliance_report("vm".into(), "pci-dss".into(), None, "table".into(), "ns")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("unknown output format"), "{e}");
+    }
+
+    #[test]
+    fn hardening_profiles_have_rules() {
+        assert!(HardeningEngine::cis_profile().rule_count() >= 3);
+        assert!(HardeningEngine::stig_profile().rule_count() >= 2);
     }
 
     #[test]
