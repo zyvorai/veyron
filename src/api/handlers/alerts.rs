@@ -404,36 +404,26 @@ async fn create_alert(
     }
 }
 
-#[cfg(feature = "web")]
-async fn resolve_alert(
-    State(state): State<SharedState>,
-    Path(id): Path<String>,
-) -> (StatusCode, Json<serde_json::Value>) {
+/// Record alert `id` as resolved in a ConfigMap in `ns`; returns the resolve time. `id` must
+/// pass `valid_alert_id`. Shared by `PUT /alerts/:id/resolve` and `veyron alerts-resolve`.
+pub async fn mark_resolved(
+    client: kube::Client,
+    ns: &str,
+    id: &str,
+) -> Result<String, kube::Error> {
     use k8s_openapi::api::core::v1::ConfigMap;
 
-    let (raw_client, default_ns) = {
-        let s = state.read().await;
-        (s.kube_client.client(), s.namespace.clone())
-    };
     let now = chrono::Utc::now().to_rfc3339();
-    if !valid_alert_id(&id) {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "That is not an alert id." })),
-        );
-    }
-
-    // Persist resolved state in a ConfigMap keyed by alert id
     let cm_name = format!("veyron-resolved-{}", id);
     let mut data = std::collections::BTreeMap::new();
-    data.insert("alert_id".to_string(), id.clone());
+    data.insert("alert_id".to_string(), id.to_string());
     data.insert("resolved_at".to_string(), now.clone());
     data.insert("status".to_string(), "resolved".to_string());
 
     let cm = ConfigMap {
         metadata: k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta {
             name: Some(cm_name),
-            namespace: Some(default_ns.clone()),
+            namespace: Some(ns.to_string()),
             labels: Some(
                 [("veyron.io/type".to_string(), "alert-resolved".to_string())]
                     .into_iter()
@@ -445,8 +435,8 @@ async fn resolve_alert(
         ..Default::default()
     };
 
-    let api: kube::api::Api<ConfigMap> = kube::api::Api::namespaced(raw_client, &default_ns);
-    let saved = match api.create(&kube::api::PostParams::default(), &cm).await {
+    let api: kube::api::Api<ConfigMap> = kube::api::Api::namespaced(client, ns);
+    match api.create(&kube::api::PostParams::default(), &cm).await {
         // Resolved before and fired again: move the resolve time forward.
         Err(kube::Error::Api(e)) if e.code == 409 => api
             .patch(
@@ -457,14 +447,35 @@ async fn resolve_alert(
             .await
             .map(|_| ()),
         other => other.map(|_| ()),
+    }?;
+    Ok(now)
+}
+
+#[cfg(feature = "web")]
+async fn resolve_alert(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let (raw_client, default_ns) = {
+        let s = state.read().await;
+        (s.kube_client.client(), s.namespace.clone())
     };
-    if let Err(e) = saved {
-        log::error!("could not record alert {id} as resolved: {e}");
+    if !valid_alert_id(&id) {
         return (
-            StatusCode::BAD_GATEWAY,
-            Json(serde_json::json!({ "error": "The alert could not be marked resolved." })),
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "That is not an alert id." })),
         );
     }
+    let now = match mark_resolved(raw_client, &default_ns, &id).await {
+        Ok(now) => now,
+        Err(e) => {
+            log::error!("could not record alert {id} as resolved: {e}");
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": "The alert could not be marked resolved." })),
+            );
+        }
+    };
 
     log::info!("Alert resolved: id={}", id);
     (

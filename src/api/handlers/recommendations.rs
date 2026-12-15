@@ -41,8 +41,7 @@ pub fn router(state: SharedState) -> Router {
 
 /// Advice from what Kairon Machines declare. Nothing here changes what is billed, so no saving is claimed,
 /// and an empty list means there is nothing to recommend.
-#[cfg(feature = "web")]
-fn recommend(machines: &[crate::kairon::Machine]) -> Vec<Recommendation> {
+pub fn recommend(machines: &[crate::kairon::Machine]) -> Vec<Recommendation> {
     machines
         .iter()
         .filter(|m| !super::compliance::has_resource_limits(m))
