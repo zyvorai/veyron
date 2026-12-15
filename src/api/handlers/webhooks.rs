@@ -40,6 +40,228 @@ pub struct WebhookQuery {
     pub namespace: Option<String>,
 }
 
+/// Event names a webhook may subscribe to: every known event, `*`, or a group wildcard such as
+/// `vm.*`. Anything else is rejected, so a typo cannot register a webhook that never fires.
+pub fn validate_events(events: &[String]) -> anyhow::Result<Vec<String>> {
+    let known = crate::api::webhooks::WebhookEvent::known_names();
+    let mut out: Vec<String> = Vec::new();
+    for raw in events {
+        let e = raw.trim();
+        if e.is_empty() {
+            continue;
+        }
+        let ok = e == "*"
+            || known.iter().any(|k| k == e)
+            || e.strip_suffix(".*")
+                .is_some_and(|g| known.iter().any(|k| k.starts_with(&format!("{g}."))));
+        if !ok {
+            anyhow::bail!(
+                "unknown webhook event '{e}'. Valid events: {}, or `*` / `<group>.*` (e.g. vm.*)",
+                known.join(", ")
+            );
+        }
+        if !out.iter().any(|x| x == e) {
+            out.push(e.to_string());
+        }
+    }
+    if out.is_empty() {
+        anyhow::bail!(
+            "no events given. Valid events: {}, or `*` / `<group>.*`",
+            known.join(", ")
+        );
+    }
+    Ok(out)
+}
+
+/// ConfigMap name for a webhook. Names are lower-cased with spaces turned into dashes, and the
+/// result has to be a valid Kubernetes name.
+pub fn webhook_cm_name(name: &str) -> anyhow::Result<String> {
+    let cm = format!("webhook-{}", name.trim().to_lowercase().replace(' ', "-"));
+    let valid = cm.len() <= 240
+        && cm.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        });
+    if name.trim().is_empty() || !valid {
+        anyhow::bail!(
+            "invalid webhook name '{name}': use letters, digits, '-' and '.' (it becomes the object name {cm})"
+        );
+    }
+    Ok(cm)
+}
+
+/// The ConfigMap (and, with a secret, the Secret holding the HMAC signing key) that represent a
+/// webhook. The secret never appears in the ConfigMap.
+pub fn build_webhook_objects(
+    name: &str,
+    url: &str,
+    events: &[String],
+    secret: Option<&str>,
+    namespace: &str,
+) -> anyhow::Result<(
+    k8s_openapi::api::core::v1::ConfigMap,
+    Option<k8s_openapi::api::core::v1::Secret>,
+)> {
+    use k8s_openapi::ByteString;
+    use k8s_openapi::api::core::v1::{ConfigMap, Secret};
+    use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+
+    if !url.starts_with("https://") {
+        anyhow::bail!("webhook URL must use https:// (plain http is rejected)");
+    }
+    let events = validate_events(events)?;
+    let cm_name = webhook_cm_name(name)?;
+
+    let mut data = std::collections::BTreeMap::new();
+    data.insert("name".to_string(), name.to_string());
+    data.insert("url".to_string(), url.to_string());
+    data.insert("events".to_string(), events.join(","));
+    data.insert("active".to_string(), "true".to_string());
+
+    let secret_obj = secret.filter(|s| !s.is_empty()).map(|s| {
+        let secret_name = format!("{cm_name}-hmac");
+        data.insert("secret_configured".to_string(), "true".to_string());
+        data.insert("secret_ref".to_string(), secret_name.clone());
+        Secret {
+            metadata: ObjectMeta {
+                name: Some(secret_name),
+                namespace: Some(namespace.to_string()),
+                labels: Some(
+                    [("veyron.io/type".to_string(), "webhook-secret".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                ..Default::default()
+            },
+            data: Some(
+                [("secret".to_string(), ByteString(s.as_bytes().to_vec()))]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..Default::default()
+        }
+    });
+
+    let cm = ConfigMap {
+        metadata: ObjectMeta {
+            name: Some(cm_name),
+            namespace: Some(namespace.to_string()),
+            labels: Some(
+                [("veyron.io/type".to_string(), "webhook".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..Default::default()
+        },
+        data: Some(data),
+        ..Default::default()
+    };
+    Ok((cm, secret_obj))
+}
+
+/// Create the webhook objects. The Secret goes first; if the ConfigMap then fails the Secret is
+/// removed again so nothing half-registered is left behind.
+pub async fn create_webhook_objects(
+    client: kube::Client,
+    namespace: &str,
+    cm: &k8s_openapi::api::core::v1::ConfigMap,
+    secret: Option<&k8s_openapi::api::core::v1::Secret>,
+) -> anyhow::Result<k8s_openapi::api::core::v1::ConfigMap> {
+    use k8s_openapi::api::core::v1::{ConfigMap, Secret};
+    let cms: kube::api::Api<ConfigMap> = kube::api::Api::namespaced(client.clone(), namespace);
+    let secrets: kube::api::Api<Secret> = kube::api::Api::namespaced(client, namespace);
+    let cm_name = cm.metadata.name.clone().unwrap_or_default();
+    let pp = kube::api::PostParams::default();
+    if let Some(sec) = secret {
+        secrets
+            .create(&pp, sec)
+            .await
+            .map_err(|e| anyhow::anyhow!("could not store the webhook secret: {e}"))?;
+    }
+    match cms.create(&pp, cm).await {
+        Ok(created) => Ok(created),
+        Err(e) => {
+            if let Some(sec) = secret {
+                let _ = secrets
+                    .delete(
+                        sec.metadata.name.as_deref().unwrap_or_default(),
+                        &kube::api::DeleteParams::default(),
+                    )
+                    .await;
+            }
+            anyhow::bail!("could not create webhook {cm_name}: {e}");
+        }
+    }
+}
+
+/// A webhook as listed, read back from its ConfigMap. `None` when the ConfigMap has no data.
+pub fn response_from_configmap(
+    cm: &k8s_openapi::api::core::v1::ConfigMap,
+) -> Option<WebhookResponse> {
+    let data = cm.data.as_ref()?;
+    Some(WebhookResponse {
+        id: cm.metadata.uid.clone().unwrap_or_default(),
+        name: data.get("name").cloned().unwrap_or_default(),
+        url: data.get("url").cloned().unwrap_or_default(),
+        events: data
+            .get("events")
+            .map(|e| e.split(',').map(|s| s.trim().to_string()).collect())
+            .unwrap_or_default(),
+        active: data.get("active").map(|v| v == "true").unwrap_or(true),
+        secret_configured: data
+            .get("secret_configured")
+            .map(|v| v == "true")
+            .unwrap_or_else(|| data.get("secret").is_some()),
+        last_triggered: data.get("last_triggered").cloned(),
+        failure_count: data
+            .get("failure_count")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        created_at: cm
+            .metadata
+            .creation_timestamp
+            .as_ref()
+            .map(|t| t.0.to_rfc3339())
+            .unwrap_or_default(),
+    })
+}
+
+/// Pick the one webhook ConfigMap that `key` (id, webhook name or object name) refers to.
+pub fn select_webhook<'a>(
+    cms: &'a [k8s_openapi::api::core::v1::ConfigMap],
+    key: &str,
+) -> anyhow::Result<&'a k8s_openapi::api::core::v1::ConfigMap> {
+    let matches: Vec<_> = cms
+        .iter()
+        .filter(|cm| {
+            cm.metadata.uid.as_deref() == Some(key)
+                || cm.metadata.name.as_deref() == Some(key)
+                || cm
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("name"))
+                    .map(String::as_str)
+                    == Some(key)
+        })
+        .collect();
+    match matches.as_slice() {
+        [] => anyhow::bail!("no webhook named {key}"),
+        [one] => Ok(one),
+        many => anyhow::bail!(
+            "'{key}' matches {} webhooks ({}); use the id from webhook-list",
+            many.len(),
+            many.iter()
+                .map(|c| c.metadata.uid.as_deref().unwrap_or("?"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
 #[cfg(feature = "web")]
 pub fn router(state: SharedState) -> Router {
     Router::new()
@@ -70,34 +292,7 @@ async fn list_webhooks(
     let results: Vec<WebhookResponse> = cms
         .items
         .iter()
-        .filter_map(|cm| {
-            let data = cm.data.as_ref()?;
-            Some(WebhookResponse {
-                id: cm.metadata.uid.clone().unwrap_or_default(),
-                name: data.get("name").cloned().unwrap_or_default(),
-                url: data.get("url").cloned().unwrap_or_default(),
-                events: data
-                    .get("events")
-                    .map(|e| e.split(',').map(|s| s.trim().to_string()).collect())
-                    .unwrap_or_default(),
-                active: data.get("active").map(|v| v == "true").unwrap_or(true),
-                secret_configured: data
-                    .get("secret_configured")
-                    .map(|v| v == "true")
-                    .unwrap_or_else(|| data.get("secret").is_some()),
-                last_triggered: data.get("last_triggered").cloned(),
-                failure_count: data
-                    .get("failure_count")
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0),
-                created_at: cm
-                    .metadata
-                    .creation_timestamp
-                    .as_ref()
-                    .map(|t| t.0.to_rfc3339())
-                    .unwrap_or_default(),
-            })
-        })
+        .filter_map(response_from_configmap)
         .collect();
 
     Json(results)
@@ -106,7 +301,7 @@ async fn list_webhooks(
 /// The HMAC Secret to remove along with a webhook ConfigMap. It is only ever the one
 /// `create_webhook` derives from the ConfigMap's own name, never a name read from the data, so a
 /// ConfigMap edited to point at another Secret cannot make a delete remove it.
-fn secret_to_delete(
+pub fn secret_to_delete(
     cm_name: &str,
     data: &std::collections::BTreeMap<String, String>,
 ) -> Option<String> {
@@ -189,96 +384,33 @@ async fn create_webhook(
     Query(query): Query<WebhookQuery>,
     Json(req): Json<CreateWebhookRequest>,
 ) -> (axum::http::StatusCode, Json<serde_json::Value>) {
-    use k8s_openapi::api::core::v1::ConfigMap;
-
-    // Validate URL
-    if !req.url.starts_with("https://") {
-        return (
-            axum::http::StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({
-                "error": "INVALID_URL",
-                "message": "Webhook URL must use HTTPS"
-            })),
-        );
-    }
+    use axum::http::StatusCode;
 
     let s = state.read().await;
     let namespace = query.namespace.unwrap_or_else(|| s.namespace.clone());
-    let api: kube::api::Api<ConfigMap> =
-        kube::api::Api::namespaced(s.client().client(), &namespace);
-
-    let cm_name = format!("webhook-{}", req.name.to_lowercase().replace(' ', "-"));
-
-    let mut data = std::collections::BTreeMap::new();
-    data.insert("name".to_string(), req.name.clone());
-    data.insert("url".to_string(), req.url.clone());
-    data.insert("events".to_string(), req.events.join(","));
-    data.insert("active".to_string(), "true".to_string());
-
-    // Store the HMAC signing secret in a Secret (not the ConfigMap, which is
-    // unencrypted at rest and visible to a wider RBAC audience). The ConfigMap
-    // only records that a secret is configured and the Secret's name.
-    if let Some(ref secret) = req.secret {
-        use k8s_openapi::ByteString;
-        use k8s_openapi::api::core::v1::Secret;
-        let secret_name = format!("{cm_name}-hmac");
-        let secret_api: kube::api::Api<Secret> =
-            kube::api::Api::namespaced(s.client().client(), &namespace);
-        let secret_obj = Secret {
-            metadata: k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta {
-                name: Some(secret_name.clone()),
-                namespace: Some(namespace.clone()),
-                labels: Some(
-                    [("veyron.io/type".to_string(), "webhook-secret".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..Default::default()
-            },
-            data: Some(
-                [(
-                    "secret".to_string(),
-                    ByteString(secret.clone().into_bytes()),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..Default::default()
-        };
-        if let Err(e) = secret_api
-            .create(&kube::api::PostParams::default(), &secret_obj)
-            .await
-        {
+    let (cm, secret) = match build_webhook_objects(
+        &req.name,
+        &req.url,
+        &req.events,
+        req.secret.as_deref(),
+        &namespace,
+    ) {
+        Ok(objs) => objs,
+        Err(e) => {
+            let code = if req.url.starts_with("https://") {
+                "INVALID_WEBHOOK"
+            } else {
+                "INVALID_URL"
+            };
             return (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({
-                    "error": "WEBHOOK_SECRET_FAILED",
-                    "message": format!("Failed to store webhook secret: {e}"),
-                })),
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": code, "message": e.to_string()})),
             );
         }
-        data.insert("secret_configured".to_string(), "true".to_string());
-        data.insert("secret_ref".to_string(), secret_name);
-    }
-
-    let cm = ConfigMap {
-        metadata: k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta {
-            name: Some(cm_name),
-            namespace: Some(namespace),
-            labels: Some(
-                [("veyron.io/type".to_string(), "webhook".to_string())]
-                    .into_iter()
-                    .collect(),
-            ),
-            ..Default::default()
-        },
-        data: Some(data),
-        ..Default::default()
     };
-
-    match api.create(&kube::api::PostParams::default(), &cm).await {
+    match create_webhook_objects(s.client().client(), &namespace, &cm, secret.as_ref()).await {
         Ok(_) => (
-            axum::http::StatusCode::CREATED,
+            StatusCode::CREATED,
             Json(serde_json::json!({
                 "status": "created",
                 "name": req.name,
@@ -286,10 +418,10 @@ async fn create_webhook(
             })),
         ),
         Err(e) => (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({
                 "error": "CREATE_FAILED",
-                "message": format!("Failed to create webhook: {}", e)
+                "message": e.to_string()
             })),
         ),
     }
@@ -331,5 +463,106 @@ mod delete_tests {
     #[test]
     fn a_webhook_without_a_secret_has_nothing_extra_to_remove() {
         assert_eq!(secret_to_delete("webhook-ci", &data(None)), None);
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+    use k8s_openapi::api::core::v1::ConfigMap;
+
+    fn evs(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn secret_round_trips_into_the_secret_and_never_the_configmap() {
+        let (cm, sec) = build_webhook_objects(
+            "ci hook",
+            "https://example.com/hook",
+            &evs(&["vm.created", "backup.failed"]),
+            Some("s3cr3t-value"),
+            "veyron-system",
+        )
+        .unwrap();
+        let sec = sec.expect("a secret object");
+        assert_eq!(sec.metadata.name.as_deref(), Some("webhook-ci-hook-hmac"));
+        let stored = sec.data.as_ref().unwrap().get("secret").unwrap();
+        assert_eq!(stored.0, b"s3cr3t-value");
+        let data = cm.data.as_ref().unwrap();
+        assert_eq!(data.get("secret_ref").unwrap(), "webhook-ci-hook-hmac");
+        assert_eq!(data.get("secret_configured").unwrap(), "true");
+        assert!(
+            !data.values().any(|v| v.contains("s3cr3t-value")),
+            "secret leaked into the ConfigMap"
+        );
+        // What the API lists is the same thing the CLI wrote.
+        let row = response_from_configmap(&cm).unwrap();
+        assert_eq!(row.name, "ci hook");
+        assert_eq!(row.events, vec!["vm.created", "backup.failed"]);
+        assert!(row.secret_configured && row.active);
+    }
+
+    #[test]
+    fn no_secret_means_no_secret_object() {
+        let (cm, sec) =
+            build_webhook_objects("a", "https://example.com/h", &evs(&["*"]), None, "default")
+                .unwrap();
+        assert!(sec.is_none());
+        assert!(!cm.data.unwrap().contains_key("secret_ref"));
+    }
+
+    #[test]
+    fn unknown_events_and_http_urls_are_rejected() {
+        let err = validate_events(&evs(&["vm.creatd"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown webhook event 'vm.creatd'"), "{err}");
+        assert!(err.contains("vm.created"), "lists valid events: {err}");
+        assert!(validate_events(&evs(&["vm.*", "import.*", "*"])).is_ok());
+        assert!(validate_events(&evs(&["nope.*"])).is_err());
+        assert!(validate_events(&evs(&[" ", ""])).is_err());
+        let e = build_webhook_objects("a", "http://example.com", &evs(&["vm.created"]), None, "d")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("https://"), "{e}");
+    }
+
+    #[test]
+    fn invalid_names_are_rejected() {
+        assert!(webhook_cm_name("Good Name").is_ok());
+        assert!(webhook_cm_name("bad/name").is_err());
+        assert!(webhook_cm_name("  ").is_err());
+        assert!(webhook_cm_name("-x-").is_err());
+    }
+
+    fn cm(name: &str, uid: &str, wh: &str) -> ConfigMap {
+        let mut c = ConfigMap::default();
+        c.metadata.name = Some(name.into());
+        c.metadata.uid = Some(uid.into());
+        c.data = Some([("name".to_string(), wh.to_string())].into_iter().collect());
+        c
+    }
+
+    #[test]
+    fn select_matches_id_or_name_and_fails_when_nothing_matches() {
+        let cms = vec![cm("webhook-a", "u1", "a"), cm("webhook-b", "u2", "b")];
+        assert_eq!(
+            select_webhook(&cms, "u2").unwrap().metadata.name.as_deref(),
+            Some("webhook-b")
+        );
+        assert_eq!(
+            select_webhook(&cms, "a").unwrap().metadata.name.as_deref(),
+            Some("webhook-a")
+        );
+        let e = select_webhook(&cms, "zzz").unwrap_err().to_string();
+        assert_eq!(e, "no webhook named zzz");
+        let dup = vec![cm("webhook-a", "u1", "x"), cm("webhook-b", "u2", "x")];
+        assert!(
+            select_webhook(&dup, "x")
+                .unwrap_err()
+                .to_string()
+                .contains("matches 2")
+        );
     }
 }

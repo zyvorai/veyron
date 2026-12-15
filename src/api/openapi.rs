@@ -535,13 +535,22 @@ pub fn generate_default_spec() -> OpenApiSpec {
             description: Some("Returns activity events filtered by VM name".to_string()),
             operation_id: "listVMEvents".to_string(),
             tags: vec!["events".to_string()],
-            parameters: vec![Parameter {
-                name: "name".to_string(),
-                location: ParameterLocation::Path,
-                required: true,
-                description: "VM name".to_string(),
-                schema_type: "string".to_string(),
-            }],
+            parameters: vec![
+                Parameter {
+                    name: "ns".to_string(),
+                    location: ParameterLocation::Path,
+                    required: true,
+                    description: "VM namespace".to_string(),
+                    schema_type: "string".to_string(),
+                },
+                Parameter {
+                    name: "name".to_string(),
+                    location: ParameterLocation::Path,
+                    required: true,
+                    description: "VM name".to_string(),
+                    schema_type: "string".to_string(),
+                },
+            ],
             responses: {
                 let mut r = HashMap::new();
                 r.insert(
@@ -559,7 +568,7 @@ pub fn generate_default_spec() -> OpenApiSpec {
     );
 
     spec.add_path(
-        "/api/v1/events/vm/{name}",
+        "/api/v1/vms/{ns}/{name}/events",
         PathItem {
             operations: vm_events_ops,
         },

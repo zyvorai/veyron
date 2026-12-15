@@ -44,6 +44,25 @@ pub fn session_valid(users: &[UserAccount], sub: &str, token_version: u64) -> bo
         .any(|u| u.username == sub && u.token_version == token_version)
 }
 
+/// The accounts that remain once `username` is deleted. Errors when there is no such user, or
+/// when it is the only admin (deleting it would lock everyone out of the dashboard).
+pub fn users_after_delete(users: &[UserAccount], username: &str) -> Result<Vec<UserAccount>> {
+    let target = users
+        .iter()
+        .find(|u| u.username == username)
+        .ok_or_else(|| anyhow::anyhow!("user '{username}' not found"))?;
+    if target.role == "admin" && users.iter().filter(|u| u.role == "admin").count() == 1 {
+        anyhow::bail!(
+            "refusing to delete '{username}': it is the last admin. Create another admin first"
+        );
+    }
+    Ok(users
+        .iter()
+        .filter(|u| u.username != username)
+        .cloned()
+        .collect())
+}
+
 /// Short-lived cache of the user list so per-request session checks do not
 /// read the Secret every time. Cleared on every write; stale by at most the TTL
 /// across API replicas.
@@ -164,15 +183,11 @@ impl KubeClient {
         self.write_users(namespace, &users).await
     }
 
-    /// Delete a user account. No-op (Ok) if the username doesn't exist.
+    /// Delete a user account. Fails if the user does not exist or is the last admin.
     pub async fn delete_user(&self, namespace: &str, username: &str) -> Result<()> {
-        let mut users = self.list_users(namespace).await?;
-        let before = users.len();
-        users.retain(|u| u.username != username);
-        if users.len() == before {
-            return Ok(());
-        }
-        self.write_users(namespace, &users).await
+        let users = self.list_users(namespace).await?;
+        let remaining = users_after_delete(&users, username)?;
+        self.write_users(namespace, &remaining).await
     }
 
     /// Whether a login-minted session token is still valid (user exists, token
@@ -403,5 +418,49 @@ mod tests {
         assert!(validate_role("write"));
         assert!(validate_role("readonly"));
         assert!(!validate_role("superuser"));
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+
+    fn user(name: &str, role: &str) -> UserAccount {
+        UserAccount {
+            username: name.into(),
+            password_hash: String::new(),
+            role: role.into(),
+            display_name: name.into(),
+            created_at: String::new(),
+            token_version: 0,
+        }
+    }
+
+    #[test]
+    fn deleting_a_missing_user_is_an_error() {
+        let e = users_after_delete(&[user("a", "admin")], "ghost")
+            .unwrap_err()
+            .to_string();
+        assert_eq!(e, "user 'ghost' not found");
+    }
+
+    #[test]
+    fn the_last_admin_cannot_be_deleted() {
+        let users = [user("root", "admin"), user("bob", "write")];
+        let e = users_after_delete(&users, "root").unwrap_err().to_string();
+        assert!(e.contains("last admin"), "{e}");
+    }
+
+    #[test]
+    fn a_second_admin_or_a_non_admin_can_be_deleted() {
+        let users = [
+            user("a", "admin"),
+            user("b", "admin"),
+            user("c", "readonly"),
+        ];
+        let left = users_after_delete(&users, "a").unwrap();
+        assert_eq!(left.len(), 2);
+        assert!(left.iter().all(|u| u.username != "a"));
+        assert_eq!(users_after_delete(&users, "c").unwrap().len(), 2);
     }
 }

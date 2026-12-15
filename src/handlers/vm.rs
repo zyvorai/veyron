@@ -2102,18 +2102,26 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
     hp!();
 
     let mut issues = 0u32;
+    let mut notes = 0u32;
 
     // 1. Check kubeconfig
     hpn!("  Kubeconfig ............ ");
-    let kubeconfig_display = if let Some(p) = crate::kube::KUBECONFIG_PATH.get() {
-        format!("--kubeconfig {}", p)
-    } else if let Ok(env) = std::env::var("KUBECONFIG") {
-        format!("$KUBECONFIG={}", env)
+    let kc = check_kubeconfig(
+        crate::kube::KUBECONFIG_PATH.get().map(String::as_str),
+        std::env::var("KUBECONFIG").ok().as_deref(),
+        std::env::var_os("HOME").map(std::path::PathBuf::from),
+        std::env::var_os("KUBERNETES_SERVICE_HOST").is_some(),
+        |p| p.is_file(),
+    );
+    if kc.found {
+        hp!("{}", color::success(&kc.detail));
+        check("Kubeconfig", "ok", kc.detail.clone());
     } else {
-        "~/.kube/config (default)".to_string()
-    };
-    hp!("{}", color::success(&kubeconfig_display));
-    check("Kubeconfig", "ok", kubeconfig_display.clone());
+        hp!("{}", color::error("NOT FOUND"));
+        hp!("    {}", color::muted(&kc.detail));
+        check("Kubeconfig", "fail", kc.detail.clone());
+        issues += 1;
+    }
 
     // 2. Check cluster connectivity
     hpn!("  Cluster connection .... ");
@@ -2145,20 +2153,11 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
                 hp!("{}", color::success("installed"));
                 check("Kairon Machine CRD", "ok", "installed".into());
             }
-            Err(_) => {
-                hp!("{}", color::error("NOT FOUND"));
-                hp!(
-                    "    {}",
-                    color::muted(
-                        "machines.kairon.zyvor.dev is not available. Install kairon-controller and kairon-node."
-                    )
-                );
-                check(
-                    "Kairon Machine CRD",
-                    "fail",
-                    "machines.kairon.zyvor.dev is not available. Install kairon-controller and kairon-node."
-                        .into(),
-                );
+            Err(e) => {
+                let probe = classify_machine_probe(&e);
+                hp!("{}", color::error(probe.label()));
+                hp!("    {}", color::muted(&probe.advice()));
+                check("Kairon Machine CRD", "fail", probe.advice());
                 issues += 1;
             }
         }
@@ -2181,8 +2180,8 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
                 hp!("{}", color::success("exists"));
                 check(&format!("Namespace '{}'", namespace), "ok", "exists".into());
             }
-            Err(_) => {
-                hp!("{}", color::warning("NOT FOUND"));
+            Err(kube::Error::Api(ae)) if ae.code == 404 => {
+                hp!("{}", color::error("NOT FOUND"));
                 hp!(
                     "    {}",
                     color::muted(&format!(
@@ -2197,6 +2196,26 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
                         "Namespace '{}' does not exist. Create it or use --namespace.",
                         namespace
                     ),
+                );
+                issues += 1;
+            }
+            Err(kube::Error::Api(ae)) if ae.code == 401 || ae.code == 403 => {
+                let detail = format!(
+                    "Not allowed to read namespaces ({}); this credential may still work inside '{}'.",
+                    ae.message, namespace
+                );
+                hp!("{}", color::warning("cannot check"));
+                hp!("    {}", color::muted(&detail));
+                check(&format!("Namespace '{}'", namespace), "warn", detail);
+                notes += 1;
+            }
+            Err(e) => {
+                hp!("{}", color::error("FAILED"));
+                hp!("    {}", color::muted(&format!("could not check: {e}")));
+                check(
+                    &format!("Namespace '{}'", namespace),
+                    "fail",
+                    format!("could not check: {e}"),
                 );
                 issues += 1;
             }
@@ -2235,7 +2254,6 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
     // 5b. The kairon-node relay token: veyron logs, snapshot-* and backup-* go through the relay and fail
     // without it, so a doctor that reports green here sends a newcomer straight into that error.
     hpn!("  Node relay token ...... ");
-    let mut notes = 0u32;
     if crate::kairon::relay::relay_configured() {
         hp!("{}", color::success("set"));
         check("Node relay token", "ok", "set".into());
@@ -2287,7 +2305,8 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
     }
 
     if !human {
-        return format::print(&DoctorReport::new(checks, issues, notes), fmt);
+        format::print(&DoctorReport::new(checks, issues, notes), fmt)?;
+        return doctor_outcome(issues);
     }
 
     // Summary
@@ -2300,7 +2319,116 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
         hp!("{}", color::error(&format!("{} issue(s) found", issues)));
     }
 
-    Ok(())
+    doctor_outcome(issues)
+}
+
+/// Doctor exits non-zero when it found any issue, so scripts and CI can rely on it.
+fn doctor_outcome(issues: u32) -> Result<()> {
+    if issues == 0 {
+        Ok(())
+    } else {
+        Err(anyhow!("doctor found {issues} issue(s)"))
+    }
+}
+
+/// What the kubeconfig check found.
+#[derive(Debug, PartialEq, Eq)]
+struct KubeconfigCheck {
+    found: bool,
+    detail: String,
+}
+
+/// Whether a kubeconfig is actually there: `--kubeconfig`, `$KUBECONFIG` (a `:`-separated list),
+/// `~/.kube/config`, or in-cluster credentials. `exists` is injected so the logic is testable.
+fn check_kubeconfig(
+    explicit: Option<&str>,
+    env: Option<&str>,
+    home: Option<std::path::PathBuf>,
+    in_cluster: bool,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> KubeconfigCheck {
+    if let Some(p) = explicit {
+        return if exists(std::path::Path::new(p)) {
+            KubeconfigCheck {
+                found: true,
+                detail: format!("--kubeconfig {p}"),
+            }
+        } else {
+            KubeconfigCheck {
+                found: false,
+                detail: format!("--kubeconfig {p}: file does not exist"),
+            }
+        };
+    }
+    if let Some(env) = env.filter(|e| !e.is_empty()) {
+        let paths: Vec<&str> = env.split(':').filter(|p| !p.is_empty()).collect();
+        return if paths.iter().any(|p| exists(std::path::Path::new(p))) {
+            KubeconfigCheck {
+                found: true,
+                detail: format!("$KUBECONFIG={env}"),
+            }
+        } else {
+            KubeconfigCheck {
+                found: false,
+                detail: format!("$KUBECONFIG={env}: no such file"),
+            }
+        };
+    }
+    if let Some(home) = home {
+        let default = home.join(".kube").join("config");
+        if exists(&default) {
+            return KubeconfigCheck {
+                found: true,
+                detail: format!("{} (default)", default.display()),
+            };
+        }
+    }
+    if in_cluster {
+        return KubeconfigCheck {
+            found: true,
+            detail: "in-cluster service account".to_string(),
+        };
+    }
+    KubeconfigCheck {
+        found: false,
+        detail: "no kubeconfig: ~/.kube/config does not exist and neither --kubeconfig nor $KUBECONFIG is set".to_string(),
+    }
+}
+
+/// Why listing Machines failed, so "CRD missing" is not confused with "not allowed" or "no route".
+#[derive(Debug, PartialEq, Eq)]
+enum MachineProbe {
+    NotInstalled,
+    Forbidden(String),
+    Unreachable(String),
+}
+
+impl MachineProbe {
+    fn label(&self) -> &'static str {
+        match self {
+            MachineProbe::NotInstalled => "NOT FOUND",
+            MachineProbe::Forbidden(_) => "FORBIDDEN",
+            MachineProbe::Unreachable(_) => "UNREACHABLE",
+        }
+    }
+
+    fn advice(&self) -> String {
+        match self {
+            MachineProbe::NotInstalled => "machines.kairon.zyvor.dev is not available. Install kairon-controller and kairon-node.".to_string(),
+            MachineProbe::Forbidden(m) => format!("Not allowed to list Machines ({m}); the CRD may be installed. Check your RBAC."),
+            MachineProbe::Unreachable(m) => format!("Could not reach the cluster to check for the CRD: {m}"),
+        }
+    }
+}
+
+fn classify_machine_probe(e: &kube::Error) -> MachineProbe {
+    match e {
+        kube::Error::Api(ae) if ae.code == 404 => MachineProbe::NotInstalled,
+        kube::Error::Api(ae) if ae.code == 401 || ae.code == 403 => {
+            MachineProbe::Forbidden(ae.message.clone())
+        }
+        other => MachineProbe::Unreachable(other.to_string()),
+    }
 }
 
 /// The doctor summary when nothing is broken but an optional setting is missing.
@@ -2310,7 +2438,67 @@ fn doctor_notes_summary(notes: u32) -> String {
 
 #[cfg(test)]
 mod doctor_summary_tests {
-    use super::doctor_notes_summary;
+    use super::*;
+
+    fn api_err(code: u16) -> kube::Error {
+        kube::Error::Api(kube::core::ErrorResponse {
+            status: "Failure".into(),
+            message: "boom".into(),
+            reason: "r".into(),
+            code,
+        })
+    }
+
+    #[test]
+    fn doctor_exits_non_zero_exactly_when_issues_were_found() {
+        assert!(doctor_outcome(0).is_ok());
+        let e = doctor_outcome(2).unwrap_err().to_string();
+        assert_eq!(e, "doctor found 2 issue(s)");
+    }
+
+    #[test]
+    fn machine_probe_tells_missing_crd_from_rbac_and_network() {
+        assert_eq!(
+            classify_machine_probe(&api_err(404)),
+            MachineProbe::NotInstalled
+        );
+        assert!(matches!(
+            classify_machine_probe(&api_err(403)),
+            MachineProbe::Forbidden(_)
+        ));
+        assert!(matches!(
+            classify_machine_probe(&api_err(401)),
+            MachineProbe::Forbidden(_)
+        ));
+        assert!(matches!(
+            classify_machine_probe(&api_err(500)),
+            MachineProbe::Unreachable(_)
+        ));
+        assert!(
+            !MachineProbe::Forbidden("x".into())
+                .advice()
+                .contains("Install kairon")
+        );
+    }
+
+    #[test]
+    fn kubeconfig_check_looks_for_the_file() {
+        let none = |_: &std::path::Path| false;
+        let all = |_: &std::path::Path| true;
+        let home = Some(std::path::PathBuf::from("/home/u"));
+        assert!(!check_kubeconfig(Some("/x/kc"), None, home.clone(), false, none).found);
+        assert!(check_kubeconfig(Some("/x/kc"), None, home.clone(), false, all).found);
+        assert!(!check_kubeconfig(None, Some("/a:/b"), home.clone(), false, none).found);
+        let only_b = |p: &std::path::Path| p == std::path::Path::new("/b");
+        assert!(check_kubeconfig(None, Some("/a:/b"), home.clone(), false, only_b).found);
+        assert!(!check_kubeconfig(None, None, home.clone(), false, none).found);
+        assert!(
+            check_kubeconfig(None, None, home.clone(), false, all)
+                .detail
+                .contains(".kube/config")
+        );
+        assert!(check_kubeconfig(None, None, None, true, none).found);
+    }
 
     #[test]
     fn a_missing_optional_setting_is_not_reported_as_all_checks_passed() {

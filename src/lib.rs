@@ -1361,7 +1361,6 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             let tls = tls || app_config.api.tls;
             let tls_cert = tls_cert.or(app_config.api.tls_cert.clone());
             let tls_key = tls_key.or(app_config.api.tls_key.clone());
-            let auth = auth.unwrap_or_else(|| app_config.api.auth.clone());
             let rate_limit = rate_limit.unwrap_or(app_config.api.rate_limit);
             handlers::api::handle_api_serve(
                 port,
@@ -1375,9 +1374,21 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             )
             .await?;
         }
-        Commands::ApiStatus { output } => handlers::api::handle_api_status(output)?,
+        Commands::ApiStatus { output } => {
+            handlers::api::handle_api_status(
+                output,
+                &app_config.api.host,
+                app_config.api.port,
+                app_config.api.tls,
+            )
+            .await?
+        }
         Commands::ApiRoutes { method, output } => handlers::api::handle_api_routes(method, output)?,
-        Commands::ApiSpec { format, output } => handlers::api::handle_api_spec(format, output)?,
+        Commands::ApiSpec {
+            format,
+            output,
+            force,
+        } => handlers::api::handle_api_spec(format, output, force)?,
         Commands::ApiKeyList {
             active_only,
             output,
@@ -1405,15 +1416,17 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::WebhookList {
             active_only,
             output,
-        } => handlers::api::handle_webhook_list(active_only, output)?,
+        } => handlers::api::handle_webhook_list(active_only, output, &cli.namespace).await?,
         Commands::WebhookCreate {
             name,
             url,
             events,
             secret,
-        } => handlers::api::handle_webhook_create(name, url, events, secret)?,
+        } => {
+            handlers::api::handle_webhook_create(name, url, events, secret, &cli.namespace).await?
+        }
         Commands::WebhookDelete { webhook, yes } => {
-            handlers::api::handle_webhook_delete(webhook, yes)?
+            handlers::api::handle_webhook_delete(webhook, yes, &cli.namespace).await?
         }
         Commands::EventList { vm, limit, output } => {
             handlers::api::handle_event_list(cli.namespace.clone(), vm, limit, output).await?
@@ -1491,267 +1504,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         Commands::CommandList => {
-            use tui::colors::cli as color;
-            println!("{}", color::header("Veyron Commands"));
-            println!();
-            let groups = [
-                (
-                    "VM Management",
-                    vec![
-                        "create",
-                        "list",
-                        "get",
-                        "delete",
-                        "start",
-                        "stop",
-                        "restart",
-                        "pause",
-                        "unpause",
-                        "resize",
-                        "ssh",
-                        "logs",
-                        "guest-status",
-                        "guest-filesystems",
-                        "guest-reboot",
-                        "status",
-                        "clone",
-                        "resources",
-                        "export",
-                        "wizard",
-                        "batch",
-                    ],
-                ),
-                (
-                    "Templates & Config",
-                    vec!["generate", "templates", "template", "validate"],
-                ),
-                (
-                    "Profiles & Blueprints",
-                    vec![
-                        "profiles",
-                        "profile",
-                        "profile-create",
-                        "profile-edit",
-                        "profile-delete",
-                        "blueprints",
-                        "blueprint",
-                        "deploy",
-                        "blueprint-create",
-                        "blueprint-edit",
-                        "blueprint-delete",
-                        "blueprint-validate",
-                        "health",
-                        "recommend",
-                    ],
-                ),
-                (
-                    "Snapshots",
-                    vec![
-                        "snapshot-create",
-                        "snapshot-list",
-                        "snapshot-get",
-                        "snapshot-delete",
-                        "snapshot-restore",
-                    ],
-                ),
-                (
-                    "Monitoring",
-                    vec![
-                        "monitor-live",
-                        "monitor-stats",
-                        "monitor-compare",
-                        "monitor-top",
-                    ],
-                ),
-                (
-                    "Disk Management",
-                    vec!["disk-expand", "disk-health", "disk-script", "disk-usage"],
-                ),
-                (
-                    "Network",
-                    vec![
-                        "network-list",
-                        "network-get",
-                        "network-bandwidth",
-                        "network-traffic",
-                        "network-policies",
-                        "network-policy",
-                    ],
-                ),
-                (
-                    "Migration",
-                    vec![
-                        "migrate",
-                        "migration-status",
-                        "migration-list",
-                        "machineset-list",
-                        "machineset-get",
-                        "machineset-scale",
-                        "evacuate-node",
-                        "evacuation-status",
-                    ],
-                ),
-                (
-                    "Backup & Recovery",
-                    vec![
-                        "backup-create",
-                        "backup-list",
-                        "backup-get",
-                        "backup-delete",
-                        "backup-restore",
-                        "backup-verify",
-                        "backup-schedules",
-                        "backup-schedule-create",
-                        "recovery-plan",
-                        "recovery-execute",
-                    ],
-                ),
-                (
-                    "Security & Compliance",
-                    vec![
-                        "security-scan",
-                        "security-assess",
-                        "security-harden",
-                        "security-profiles",
-                        "compliance-check",
-                        "compliance-report",
-                        "audit-list",
-                        "audit-get",
-                        "audit-stats",
-                    ],
-                ),
-                (
-                    "Cost Management",
-                    vec![
-                        "cost-analyze",
-                        "cost-summary",
-                        "cost-report",
-                        "budget-list",
-                        "budget-create",
-                        "budget-status",
-                        "cost-optimize",
-                        "cost-waste",
-                        "cost-forecast",
-                    ],
-                ),
-                (
-                    "Automation",
-                    vec![
-                        "automation-list",
-                        "automation-create",
-                        "automation-get",
-                        "automation-run",
-                        "workflow-list",
-                        "workflow-create",
-                        "workflow-get",
-                        "workflow-run",
-                        "workflow-executions",
-                        "schedule-list",
-                        "schedule-create",
-                    ],
-                ),
-                (
-                    "Observability",
-                    vec![
-                        "logs-query",
-                        "logs-stats",
-                        "logs-patterns",
-                        "metrics-collect",
-                        "metrics-query",
-                        "metrics-snapshot",
-                        "alerts-list",
-                        "alerts-create",
-                        "alerts-active",
-                        "alerts-resolve",
-                        "insights-generate",
-                        "recommendations",
-                        "trends-analyze",
-                        "health-check",
-                    ],
-                ),
-                (
-                    "Multi-Tenancy & RBAC",
-                    vec![
-                        "tenants-list",
-                        "tenants-create",
-                        "tenants-show",
-                        "tenants-delete",
-                        "users-list",
-                        "users-create",
-                        "users-assign-role",
-                        "roles-list",
-                        "roles-show",
-                        "roles-create",
-                        "quotas-list",
-                        "quotas-create",
-                        "quotas-show",
-                        "groups-list",
-                        "groups-create",
-                        "groups-add-user",
-                    ],
-                ),
-                (
-                    "Developer Tools",
-                    vec![
-                        "completions",
-                        "config-save",
-                        "config-load",
-                        "config-list",
-                        "config-delete",
-                        "diff",
-                        "init",
-                        "info",
-                    ],
-                ),
-                (
-                    "API & Interface",
-                    vec![
-                        "api-serve",
-                        "api-status",
-                        "api-routes",
-                        "api-spec",
-                        "api-key-list",
-                        "api-key-create",
-                        "api-key-delete",
-                        "webhook-list",
-                        "webhook-create",
-                        "webhook-delete",
-                        "tui",
-                    ],
-                ),
-                (
-                    "Configuration",
-                    vec!["config-show", "config-init", "commands", "doctor"],
-                ),
-                (
-                    "Infrastructure",
-                    vec![
-                        "events",
-                        "nodes",
-                        "pods",
-                        "import",
-                        "clusters-list",
-                        "clusters-discover",
-                    ],
-                ),
-                (
-                    "GitOps",
-                    vec!["gitops-export", "gitops-diff", "gitops-status"],
-                ),
-            ];
-
-            for (group_name, cmds) in &groups {
-                println!("  {}", color::header(group_name));
-                for cmd in cmds {
-                    println!("    {}", color::value(cmd));
-                }
-                println!();
-            }
-
-            println!(
-                "{}",
-                color::muted("Use 'veyron <command> --help' for details on a specific command")
-            );
+            use clap::CommandFactory;
+            handlers::devexp::handle_commands(&Cli::command());
         }
 
         Commands::Doctor { output } => {

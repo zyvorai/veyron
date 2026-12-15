@@ -141,11 +141,19 @@ pub enum AuthUserCommands {
         display_name: Option<String>,
     },
     /// List dashboard login accounts (never prints password hashes).
-    List,
-    /// Delete a dashboard login account.
+    List {
+        /// Output format
+        #[arg(short, long, default_value = "table", value_parser = ["table", "yaml", "json"])]
+        output: String,
+    },
+    /// Delete a dashboard login account (refuses to delete the last admin).
     Delete {
         /// Username
         username: String,
+
+        /// Skip the confirmation prompt (required when stdin is not a terminal)
+        #[arg(short, long)]
+        yes: bool,
     },
     /// Reset a dashboard login account's password (prompted, never an arg).
     SetPassword {
@@ -2587,8 +2595,8 @@ pub enum Commands {
         #[arg(long)]
         diagnostics: bool,
 
-        /// Output format (text, yaml, json)
-        #[arg(short, long, default_value = "text")]
+        /// Output format
+        #[arg(short, long, default_value = "text", value_parser = ["text", "yaml", "json"])]
         output: String,
     },
 
@@ -2615,7 +2623,8 @@ pub enum Commands {
         #[arg(long)]
         tls_key: Option<String>,
 
-        /// Authentication method (none, api-key, bearer, basic, oauth2, mtls)
+        /// Only `api-key` is implemented (the server always authenticates with
+        /// VEYRON_API_KEY / VEYRON_API_KEYS and dashboard login); other values are rejected
         #[arg(long)]
         auth: Option<String>,
 
@@ -2624,33 +2633,37 @@ pub enum Commands {
         rate_limit: Option<u32>,
     },
 
-    /// Show API server status
+    /// Check the API server at the configured host/port (GET /api/v1/health); non-zero if down
     ApiStatus {
-        /// Output format (text, yaml, json)
-        #[arg(short, long, default_value = "text")]
+        /// Output format
+        #[arg(short, long, default_value = "text", value_parser = ["text", "yaml", "json"])]
         output: String,
     },
 
-    /// List API routes
+    /// List the core API routes (a curated catalogue, not every route the server serves)
     ApiRoutes {
-        /// Filter by method (GET, POST, PUT, DELETE)
+        /// Filter by HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS; any case)
         #[arg(short, long)]
         method: Option<String>,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
+        /// Output format
+        #[arg(short, long, default_value = "table", value_parser = ["table", "yaml", "json"])]
         output: String,
     },
 
-    /// Generate OpenAPI specification
+    /// Generate an OpenAPI specification of the core API routes
     ApiSpec {
-        /// Output format (yaml, json)
-        #[arg(short, long, default_value = "yaml")]
+        /// Output format
+        #[arg(short, long, default_value = "yaml", value_parser = ["yaml", "json"])]
         format: String,
 
-        /// Output file (defaults to stdout)
+        /// Output file (defaults to stdout; an existing file is only replaced with --force)
         #[arg(short, long)]
         output: Option<String>,
+
+        /// Overwrite the output file if it exists
+        #[arg(long)]
+        force: bool,
     },
 
     /// List API keys: environment keys and the persistent key store (never the secret)
@@ -2659,8 +2672,8 @@ pub enum Commands {
         #[arg(long)]
         active_only: bool,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
+        /// Output format
+        #[arg(short, long, default_value = "table", value_parser = ["table", "yaml", "json"])]
         output: String,
     },
 
@@ -2696,18 +2709,27 @@ pub enum Commands {
         yes: bool,
     },
 
-    /// List webhook registrations
+    /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {
         /// Show only active webhooks
         #[arg(long)]
         active_only: bool,
 
-        /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
+        /// Output format
+        #[arg(short, long, default_value = "table", value_parser = ["table", "yaml", "json"])]
         output: String,
     },
 
-    /// Register a webhook
+    /// Register a webhook in the cluster (stored as a ConfigMap, plus a Secret for the signing key)
+    #[command(after_help = "\
+EVENTS: vm.created vm.deleted vm.started vm.stopped vm.restarted vm.failed vm.health_changed
+        snapshot.created snapshot.restored backup.completed backup.failed
+        migration.started migration.completed import.phase_changed alert.triggered alert.resolved
+        Also `*` (everything) or `<group>.*` such as `vm.*`. Unknown names are rejected.
+URL:    must be https:// (http is rejected) and must not point at a private address.
+SECRET: used for HMAC-SHA256 signing. If --secret is omitted one is generated and printed once.
+EXAMPLE:
+  veyron webhook-create ci-notify --url https://hooks.example.com/veyron --events vm.created,vm.failed")]
     WebhookCreate {
         /// Webhook name
         name: String,
@@ -2716,11 +2738,11 @@ pub enum Commands {
         #[arg(short, long)]
         url: String,
 
-        /// Events to subscribe to (comma-separated)
+        /// Events to subscribe to, comma-separated (see the list below)
         #[arg(short, long)]
         events: String,
 
-        /// Webhook secret for signing
+        /// HMAC signing secret (generated and printed once if omitted)
         #[arg(short, long)]
         secret: Option<String>,
     },
@@ -2735,7 +2757,7 @@ pub enum Commands {
         yes: bool,
     },
 
-    /// List activity events
+    /// List Kubernetes events (newest first; the cluster keeps them for about an hour)
     EventList {
         /// Filter by VM name
         #[arg(long)]
@@ -2745,19 +2767,19 @@ pub enum Commands {
         #[arg(short, long, default_value = "20")]
         limit: usize,
 
-        /// Output format (text, yaml, json)
-        #[arg(short, long, default_value = "text")]
+        /// Output format (`text` is the same as `table`)
+        #[arg(short, long, default_value = "table", value_parser = ["table", "text", "yaml", "json"])]
         output: String,
     },
 
-    /// Show recent activity events
+    /// The latest Kubernetes events: the same as `event-list --limit 10` without the VM filter
     EventRecent {
         /// Maximum number of events to show
         #[arg(short, long, default_value = "10")]
         limit: usize,
 
-        /// Output format (text, yaml, json)
-        #[arg(short, long, default_value = "text")]
+        /// Output format (`text` is the same as `table`)
+        #[arg(short, long, default_value = "table", value_parser = ["table", "text", "yaml", "json"])]
         output: String,
     },
 

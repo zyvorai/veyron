@@ -133,6 +133,35 @@ pub enum WebhookEvent {
     Custom(String),
 }
 
+impl WebhookEvent {
+    /// Every event the platform emits, i.e. every variant except `Custom`.
+    pub fn known() -> Vec<WebhookEvent> {
+        vec![
+            WebhookEvent::VMCreated,
+            WebhookEvent::VMDeleted,
+            WebhookEvent::VMStarted,
+            WebhookEvent::VMStopped,
+            WebhookEvent::VMRestarted,
+            WebhookEvent::VMFailed,
+            WebhookEvent::VMHealthChanged,
+            WebhookEvent::SnapshotCreated,
+            WebhookEvent::SnapshotRestored,
+            WebhookEvent::BackupCompleted,
+            WebhookEvent::BackupFailed,
+            WebhookEvent::MigrationStarted,
+            WebhookEvent::MigrationCompleted,
+            WebhookEvent::ImportPhaseChanged,
+            WebhookEvent::AlertTriggered,
+            WebhookEvent::AlertResolved,
+        ]
+    }
+
+    /// The wire names of [`WebhookEvent::known`], e.g. `vm.created`.
+    pub fn known_names() -> Vec<String> {
+        Self::known().iter().map(|e| e.to_string()).collect()
+    }
+}
+
 impl std::fmt::Display for WebhookEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
