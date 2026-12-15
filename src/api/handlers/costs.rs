@@ -351,7 +351,7 @@ async fn list_budgets(
 }
 
 /// Monthly run-rate a budget covers: one namespace, or every namespace for `all`.
-fn budget_spend(entries: &[CostEntry], namespace: &str) -> f64 {
+pub(crate) fn budget_spend(entries: &[CostEntry], namespace: &str) -> f64 {
     entries
         .iter()
         .filter(|e| namespace == "all" || e.namespace == namespace)
