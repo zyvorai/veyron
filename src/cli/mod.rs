@@ -1876,7 +1876,7 @@ pub enum Commands {
     },
 
     // ========== AUTOMATION & ORCHESTRATION ==========
-    /// List automation rules
+    /// List automation rules (local file only)
     AutomationList {
         /// Show only enabled rules
         #[arg(long)]
@@ -1887,7 +1887,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Create automation rule
+    /// Create automation rule (local file only; nothing executes it yet)
     AutomationCreate {
         /// Rule name
         name: String,
@@ -1896,9 +1896,17 @@ pub enum Commands {
         #[arg(short, long)]
         description: Option<String>,
 
-        /// Trigger type (manual, schedule, event, metric)
+        /// Trigger type (manual, schedule, event)
         #[arg(short, long, default_value = "manual")]
         trigger: String,
+
+        /// Cron expression, 5 fields (required with --trigger schedule)
+        #[arg(long)]
+        cron: Option<String>,
+
+        /// Event type (required with --trigger event)
+        #[arg(long)]
+        event_type: Option<String>,
 
         /// Enable immediately
         #[arg(long)]
@@ -1919,10 +1927,6 @@ pub enum Commands {
     AutomationRun {
         /// Rule ID or name
         rule: String,
-
-        /// Dry run - show what would be done
-        #[arg(long)]
-        dry_run: bool,
     },
 
     /// List the built-in workflow templates (fixed, not user-defined)
@@ -1960,10 +1964,6 @@ pub enum Commands {
     WorkflowRun {
         /// Workflow ID or name
         workflow: String,
-
-        /// Show execution progress
-        #[arg(short, long)]
-        watch: bool,
     },
 
     /// List workflow executions (not supported: fails, none are recorded)

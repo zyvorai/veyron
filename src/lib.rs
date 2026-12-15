@@ -1064,14 +1064,21 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             name,
             description,
             trigger,
+            cron,
+            event_type,
             enable,
-        } => handlers::automation::handle_automation_create(name, description, trigger, enable)?,
+        } => handlers::automation::handle_automation_create(
+            name,
+            description,
+            trigger,
+            cron,
+            event_type,
+            enable,
+        )?,
         Commands::AutomationGet { rule, output } => {
             handlers::automation::handle_automation_get(rule, output)?
         }
-        Commands::AutomationRun { rule, dry_run } => {
-            handlers::automation::handle_automation_run(rule, dry_run)?
-        }
+        Commands::AutomationRun { rule } => handlers::automation::handle_automation_run(rule)?,
         Commands::WorkflowList { output } => handlers::automation::handle_workflow_list(output)?,
         Commands::WorkflowCreate {
             name,
@@ -1081,9 +1088,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::WorkflowGet { workflow, output } => {
             handlers::automation::handle_workflow_get(workflow, output)?
         }
-        Commands::WorkflowRun { workflow, watch } => {
-            handlers::automation::handle_workflow_run(workflow, watch)?
-        }
+        Commands::WorkflowRun { workflow } => handlers::automation::handle_workflow_run(workflow)?,
         Commands::WorkflowExecutions {
             workflow,
             limit,
