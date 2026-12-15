@@ -1156,8 +1156,9 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::LogsPatterns { min_count } => {
             handlers::observability::handle_logs_patterns(min_count)?
         }
-        Commands::MetricsCollect { vm } => {
-            handlers::observability::handle_metrics_collect(vm).await?
+        Commands::MetricsCollect { vm, output } => {
+            handlers::observability::handle_metrics_collect(vm, cli.namespace.clone(), output)
+                .await?
         }
         Commands::MetricsQuery {
             name,
@@ -1168,8 +1169,16 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::MetricsSnapshot {
             vm,
             cpu_threshold,
-            memory_threshold,
-        } => handlers::observability::handle_metrics_snapshot(vm, cpu_threshold, memory_threshold)?,
+            output,
+        } => {
+            handlers::observability::handle_metrics_snapshot(
+                vm,
+                cpu_threshold,
+                cli.namespace.clone(),
+                output,
+            )
+            .await?
+        }
         Commands::AlertsList {
             enabled_only,
             severity,
@@ -1189,7 +1198,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::observability::handle_alerts_active(severity, output)?
         }
         Commands::AlertsResolve { alert_id } => {
-            handlers::observability::handle_alerts_resolve(alert_id)?
+            handlers::observability::handle_alerts_resolve(alert_id, cli.namespace.clone()).await?
         }
         Commands::InsightsGenerate {
             vm,
@@ -1201,19 +1210,24 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             min_priority,
             with_savings,
             output,
-        } => handlers::observability::handle_recommendations(
-            category,
-            min_priority,
-            with_savings,
-            output,
-        )?,
+        } => {
+            handlers::observability::handle_recommendations(
+                category,
+                min_priority,
+                with_savings,
+                output,
+                cli.namespace.clone(),
+            )
+            .await?
+        }
         Commands::TrendsAnalyze {
             metric,
             window,
             threshold,
         } => handlers::observability::handle_trends_analyze(metric, window, threshold)?,
         Commands::HealthCheck { component, output } => {
-            handlers::observability::handle_health_check(component, output).await?
+            handlers::observability::handle_health_check(component, output, cli.namespace.clone())
+                .await?
         }
 
         // ========== MULTI-TENANCY & RBAC ==========

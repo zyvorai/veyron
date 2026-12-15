@@ -2079,7 +2079,8 @@ pub enum Commands {
     },
 
     // ========== OBSERVABILITY & ANALYTICS ==========
-    /// Query logs
+    /// Query logs (not implemented: fails)
+    #[command(after_help = crate::handlers::observability::LOGS_HELP)]
     LogsQuery {
         /// Start time (RFC3339 format)
         #[arg(long)]
@@ -2106,27 +2107,35 @@ pub enum Commands {
         limit: usize,
     },
 
-    /// Show log statistics
+    /// Show log statistics (not implemented: fails)
+    #[command(after_help = crate::handlers::observability::LOGS_HELP)]
     LogsStats {
         /// Group by (level, source)
         #[arg(long, default_value = "level")]
         group_by: String,
     },
 
-    /// Analyze log patterns
+    /// Analyze log patterns (not implemented: fails)
+    #[command(after_help = crate::handlers::observability::LOGS_HELP)]
     LogsPatterns {
         /// Minimum pattern count
         #[arg(long, default_value = "2")]
         min_count: usize,
     },
 
-    /// Collect VM metrics
+    /// Collect a VM's current metrics from Kairon (uses --namespace)
+    #[command(after_help = crate::handlers::observability::METRICS_COLLECT_HELP)]
     MetricsCollect {
         /// VM name
         vm: String,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
-    /// Query metrics
+    /// Query metrics (not implemented: fails)
+    #[command(after_help = crate::handlers::observability::METRICS_QUERY_HELP)]
     MetricsQuery {
         /// Metric name
         name: String,
@@ -2144,7 +2153,8 @@ pub enum Commands {
         aggregation: String,
     },
 
-    /// Show metrics snapshot
+    /// Show current CPU per Machine from Kairon (uses --namespace)
+    #[command(after_help = crate::handlers::observability::METRICS_SNAPSHOT_HELP)]
     MetricsSnapshot {
         /// Filter by VM
         #[arg(long)]
@@ -2154,12 +2164,13 @@ pub enum Commands {
         #[arg(long, default_value = "80")]
         cpu_threshold: f64,
 
-        /// Memory threshold for highlighting
-        #[arg(long, default_value = "80")]
-        memory_threshold: f64,
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
-    /// List alert rules
+    /// List alert rules (local file, not evaluated)
+    #[command(after_help = crate::handlers::observability::ALERT_RULES_HELP)]
     AlertsList {
         /// Show only enabled rules
         #[arg(long)]
@@ -2174,7 +2185,8 @@ pub enum Commands {
         output: String,
     },
 
-    /// Create alert rule
+    /// Create alert rule (local file only, not evaluated)
+    #[command(after_help = crate::handlers::observability::ALERT_RULES_HELP)]
     AlertsCreate {
         /// Rule name
         name: String,
@@ -2211,13 +2223,15 @@ pub enum Commands {
         output: String,
     },
 
-    /// Resolve alert (not supported: fails with a pointer to Alertmanager)
+    /// Resolve an alert the way the console does (uses --namespace)
+    #[command(after_help = crate::handlers::observability::ALERTS_RESOLVE_HELP)]
     AlertsResolve {
         /// Alert ID
         alert_id: String,
     },
 
-    /// Generate insights
+    /// Generate insights (not implemented: fails)
+    #[command(after_help = crate::handlers::observability::INSIGHTS_HELP)]
     InsightsGenerate {
         /// VM name (optional, analyzes all VMs if not provided)
         vm: Option<String>,
@@ -2231,7 +2245,8 @@ pub enum Commands {
         min_severity: String,
     },
 
-    /// Show recommendations
+    /// Show recommendations derived from Machine specs (uses --namespace)
+    #[command(after_help = crate::handlers::observability::RECOMMENDATIONS_HELP)]
     Recommendations {
         /// Category (cost, performance, security, reliability, sustainability)
         #[arg(long)]
@@ -2250,7 +2265,8 @@ pub enum Commands {
         output: String,
     },
 
-    /// Analyze trends
+    /// Analyze trends (not implemented: fails)
+    #[command(after_help = crate::handlers::observability::TRENDS_HELP)]
     TrendsAnalyze {
         /// Metric name
         metric: String,
@@ -2264,7 +2280,8 @@ pub enum Commands {
         threshold: f64,
     },
 
-    /// Check system health
+    /// Check system health (non-zero exit unless Healthy)
+    #[command(after_help = crate::handlers::observability::HEALTH_HELP)]
     HealthCheck {
         /// Component filter (optional)
         component: Option<String>,
