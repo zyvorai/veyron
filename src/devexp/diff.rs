@@ -135,9 +135,11 @@ impl ConfigDiffer {
         source: &str,
         target_name: &str,
         target: &str,
-    ) -> ConfigDiff {
-        let source_map = Self::flatten_yaml(source);
-        let target_map = Self::flatten_yaml(target);
+    ) -> anyhow::Result<ConfigDiff> {
+        let source_map = Self::flatten_yaml(source)
+            .map_err(|e| anyhow::anyhow!("Failed to parse '{}' as YAML: {}", source_name, e))?;
+        let target_map = Self::flatten_yaml(target)
+            .map_err(|e| anyhow::anyhow!("Failed to parse '{}' as YAML: {}", target_name, e))?;
 
         let mut entries = Vec::new();
 
@@ -187,34 +189,59 @@ impl ConfigDiffer {
                 .count(),
         };
 
-        ConfigDiff {
+        Ok(ConfigDiff {
             source_name: source_name.to_string(),
             target_name: target_name.to_string(),
             entries,
             summary,
-        }
+        })
     }
 
-    /// Flatten a YAML string into key-value pairs with dotted paths
-    fn flatten_yaml(yaml_str: &str) -> HashMap<String, String> {
+    /// Flatten a YAML document into dotted paths (`a.b`, `list[0]`) with scalar values.
+    fn flatten_yaml(yaml_str: &str) -> Result<HashMap<String, String>, serde_yml::Error> {
+        let value: serde_yml::Value = serde_yml::from_str(yaml_str)?;
         let mut map = HashMap::new();
+        Self::flatten_value("", &value, &mut map);
+        Ok(map)
+    }
 
-        for line in yaml_str.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-
-            if let Some((key, value)) = trimmed.split_once(':') {
-                let key = key.trim().to_string();
-                let value = value.trim().to_string();
-                if !value.is_empty() {
-                    map.insert(key, value);
+    fn flatten_value(path: &str, value: &serde_yml::Value, out: &mut HashMap<String, String>) {
+        use serde_yml::Value;
+        let leaf = |out: &mut HashMap<String, String>, v: String| {
+            let key = if path.is_empty() { "(root)" } else { path };
+            out.insert(key.to_string(), v);
+        };
+        match value {
+            Value::Mapping(m) if !m.is_empty() => {
+                for (k, v) in m {
+                    let k = match k {
+                        Value::String(s) => s.clone(),
+                        other => serde_yml::to_string(other)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string(),
+                    };
+                    let child = if path.is_empty() {
+                        k
+                    } else {
+                        format!("{}.{}", path, k)
+                    };
+                    Self::flatten_value(&child, v, out);
                 }
             }
+            Value::Sequence(s) if !s.is_empty() => {
+                for (i, v) in s.iter().enumerate() {
+                    Self::flatten_value(&format!("{}[{}]", path, i), v, out);
+                }
+            }
+            Value::Mapping(_) => leaf(out, "{}".to_string()),
+            Value::Sequence(_) => leaf(out, "[]".to_string()),
+            Value::Null => leaf(out, "null".to_string()),
+            Value::String(s) => leaf(out, s.clone()),
+            Value::Bool(b) => leaf(out, b.to_string()),
+            Value::Number(n) => leaf(out, n.to_string()),
+            Value::Tagged(t) => Self::flatten_value(path, &t.value, out),
         }
-
-        map
     }
 
     /// Generate a formatted diff output
@@ -383,7 +410,7 @@ mod tests {
     #[test]
     fn test_diff_yaml_identical() {
         let yaml = "name: test-vm\ncpu: 2\nmemory: 4Gi";
-        let diff = ConfigDiffer::diff_yaml("a.yaml", yaml, "b.yaml", yaml);
+        let diff = ConfigDiffer::diff_yaml("a.yaml", yaml, "b.yaml", yaml).unwrap();
 
         assert!(!diff.summary.has_changes());
         assert_eq!(diff.summary.unchanged, 3);
@@ -393,7 +420,7 @@ mod tests {
     fn test_diff_yaml_modified() {
         let source = "name: test-vm\ncpu: 2\nmemory: 4Gi";
         let target = "name: test-vm\ncpu: 4\nmemory: 8Gi";
-        let diff = ConfigDiffer::diff_yaml("a.yaml", source, "b.yaml", target);
+        let diff = ConfigDiffer::diff_yaml("a.yaml", source, "b.yaml", target).unwrap();
 
         assert!(diff.summary.has_changes());
         assert_eq!(diff.summary.modified, 2);
@@ -404,7 +431,7 @@ mod tests {
     fn test_diff_yaml_added() {
         let source = "name: test-vm\ncpu: 2";
         let target = "name: test-vm\ncpu: 2\nmemory: 4Gi";
-        let diff = ConfigDiffer::diff_yaml("a.yaml", source, "b.yaml", target);
+        let diff = ConfigDiffer::diff_yaml("a.yaml", source, "b.yaml", target).unwrap();
 
         assert_eq!(diff.summary.added, 1);
         assert_eq!(diff.summary.unchanged, 2);
@@ -414,7 +441,7 @@ mod tests {
     fn test_diff_yaml_removed() {
         let source = "name: test-vm\ncpu: 2\nmemory: 4Gi";
         let target = "name: test-vm\ncpu: 2";
-        let diff = ConfigDiffer::diff_yaml("a.yaml", source, "b.yaml", target);
+        let diff = ConfigDiffer::diff_yaml("a.yaml", source, "b.yaml", target).unwrap();
 
         assert_eq!(diff.summary.removed, 1);
         assert_eq!(diff.summary.unchanged, 2);
@@ -424,7 +451,7 @@ mod tests {
     fn test_format_diff_changes_only() {
         let source = "name: test-vm\ncpu: 2\nmemory: 4Gi";
         let target = "name: test-vm\ncpu: 4\nmemory: 4Gi";
-        let diff = ConfigDiffer::diff_yaml("a.yaml", source, "b.yaml", target);
+        let diff = ConfigDiffer::diff_yaml("a.yaml", source, "b.yaml", target).unwrap();
 
         let output = ConfigDiffer::format_diff(&diff, false);
         assert!(output.contains("~ cpu:"));
@@ -435,7 +462,7 @@ mod tests {
     fn test_format_diff_with_unchanged() {
         let source = "name: test-vm\ncpu: 2";
         let target = "name: test-vm\ncpu: 4";
-        let diff = ConfigDiffer::diff_yaml("a.yaml", source, "b.yaml", target);
+        let diff = ConfigDiffer::diff_yaml("a.yaml", source, "b.yaml", target).unwrap();
 
         let output = ConfigDiffer::format_diff(&diff, true);
         assert!(output.contains("~ cpu:"));
@@ -444,9 +471,52 @@ mod tests {
 
     #[test]
     fn test_format_diff_header() {
-        let diff = ConfigDiffer::diff_yaml("old.yaml", "cpu: 2", "new.yaml", "cpu: 4");
+        let diff = ConfigDiffer::diff_yaml("old.yaml", "cpu: 2", "new.yaml", "cpu: 4").unwrap();
         let output = ConfigDiffer::format_diff(&diff, false);
         assert!(output.contains("--- old.yaml"));
         assert!(output.contains("+++ new.yaml"));
+    }
+
+    #[test]
+    fn test_diff_nested_keys_do_not_collide() {
+        let a = "cpu:\n  size: 2\nmemory:\n  size: 4Gi\n";
+        let b = "cpu:\n  size: 2\nmemory:\n  size: 8Gi\n";
+        let d = ConfigDiffer::diff_yaml("a", a, "b", b).unwrap();
+        assert!(d.summary.has_changes());
+        let m = d.entries.iter().find(|e| e.is_changed()).unwrap();
+        assert_eq!(m.path, "memory.size");
+        assert_eq!(d.summary.modified, 1);
+        assert_eq!(d.summary.unchanged, 1);
+    }
+
+    #[test]
+    fn test_diff_list_items_compared() {
+        let a = "disks:\n  - name: a\n  - name: b\n";
+        let b = "disks:\n  - name: a\n  - name: c\n";
+        let d = ConfigDiffer::diff_yaml("a", a, "b", b).unwrap();
+        assert_eq!(d.summary.modified, 1);
+        assert!(
+            d.entries
+                .iter()
+                .any(|e| e.path == "disks[1].name" && e.is_changed())
+        );
+    }
+
+    #[test]
+    fn test_diff_value_with_colon() {
+        let a = "image: \"registry:5000/app:1\"\n";
+        let b = "image: \"registry:5000/app:2\"\n";
+        let d = ConfigDiffer::diff_yaml("a", a, "b", b).unwrap();
+        assert_eq!(d.summary.modified, 1);
+        assert_eq!(
+            d.entries[0].new_value.as_deref(),
+            Some("registry:5000/app:2")
+        );
+    }
+
+    #[test]
+    fn test_diff_invalid_yaml_errors() {
+        let err = ConfigDiffer::diff_yaml("a.yaml", "a: [1", "b", "a: 1").unwrap_err();
+        assert!(err.to_string().contains("a.yaml"));
     }
 }

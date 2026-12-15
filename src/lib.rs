@@ -1325,7 +1325,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             target,
             show_unchanged,
             output,
-        } => handlers::devexp::handle_diff(source, target, show_unchanged, output)?,
+            exit_code,
+        } => {
+            let differs = handlers::devexp::handle_diff(source, target, show_unchanged, output)?;
+            if differs && exit_code {
+                std::process::exit(1);
+            }
+        }
 
         Commands::Init {
             name,
@@ -1335,6 +1341,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             no_examples,
             ci,
             no_git,
+            force,
         } => handlers::devexp::handle_init(
             name,
             project_type,
@@ -1343,6 +1350,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             no_examples,
             ci,
             no_git,
+            force,
         )?,
 
         Commands::Version => println!("veyron {}", env!("CARGO_PKG_VERSION")),
@@ -1487,15 +1495,10 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             let config_path = AppConfig::default_path()?;
 
             if config_path.exists() && !force {
-                println!(
-                    "{}",
-                    color::warning(&format!(
-                        "Config file already exists: {}",
-                        config_path.display()
-                    ))
+                anyhow::bail!(
+                    "Config file already exists: {} (use --force to overwrite)",
+                    config_path.display()
                 );
-                println!("  Use --force to overwrite");
-                return Ok(());
             }
 
             AppConfig::default().save()?;

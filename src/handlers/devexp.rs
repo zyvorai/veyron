@@ -43,6 +43,11 @@ pub fn handle_completions(shell: String, output: Option<String>, install: bool) 
     })?;
 
     if install {
+        if output.is_some() {
+            return Err(anyhow!(
+                "--install only prints instructions and cannot be combined with --output"
+            ));
+        }
         println!(
             "{}",
             color::header(&format!("Install Instructions for {}", shell_type))
@@ -56,7 +61,8 @@ pub fn handle_completions(shell: String, output: Option<String>, install: bool) 
     let completions = generator.generate();
 
     if let Some(output_file) = output {
-        std::fs::write(&output_file, &completions)?;
+        std::fs::write(&output_file, &completions)
+            .map_err(|e| anyhow!("Failed to write '{}': {}", output_file, e))?;
         println!(
             "{}",
             color::success(&format!("Shell completions written to {}", output_file))
@@ -70,6 +76,14 @@ pub fn handle_completions(shell: String, output: Option<String>, install: bool) 
     Ok(())
 }
 
+/// Directory holding saved configuration templates.
+fn templates_dir() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from(".config"))
+        .join("veyron")
+        .join("templates")
+}
+
 pub fn handle_config_save(
     name: String,
     file: String,
@@ -77,142 +91,109 @@ pub fn handle_config_save(
     category: String,
     tags: Option<String>,
 ) -> Result<()> {
-    use crate::devexp::config_templates::{ConfigCategory, ConfigTemplate, ConfigTemplateManager};
+    config_save_in(
+        &crate::devexp::config_templates::TemplateStore::new(templates_dir()),
+        &name,
+        &file,
+        description,
+        &category,
+        tags,
+    )
+}
 
-    println!(
-        "{}",
-        color::header(&format!("Saving Configuration: {}", name))
-    );
-    println!();
+fn config_save_in(
+    store: &crate::devexp::config_templates::TemplateStore,
+    name: &str,
+    file: &str,
+    description: Option<String>,
+    category: &str,
+    tags: Option<String>,
+) -> Result<()> {
+    use crate::devexp::config_templates::ConfigCategory;
 
-    let config_data = std::fs::read_to_string(&file)
+    let cat = ConfigCategory::parse_strict(category).ok_or_else(|| {
+        anyhow!(
+            "Unknown category '{}'. Supported: dev, test, staging, prod, db, web, cicd, ml",
+            category
+        )
+    })?;
+    let config_data = std::fs::read_to_string(file)
         .map_err(|e| anyhow!("Failed to read file '{}': {}", file, e))?;
+    serde_yml::from_str::<serde_yml::Value>(&config_data)
+        .map_err(|e| anyhow!("'{}' is not valid YAML/JSON: {}", file, e))?;
 
     let desc = description.unwrap_or_else(|| format!("Configuration saved from {}", file));
-    let mut template = ConfigTemplate::new(&name, &desc, &config_data)
-        .with_category(ConfigCategory::parse(&category));
+    let tag_list: Vec<String> = tags
+        .map(|t| {
+            t.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
 
-    if let Some(tag_str) = tags {
-        for tag in tag_str.split(',') {
-            template.add_tag(tag.trim());
-        }
-    }
-
-    let mut manager = ConfigTemplateManager::new();
-    let id = manager.save_template(template);
-
-    println!("  Name:       {}", color::value(&name));
-    println!("  Category:   {}", category);
-    println!("  Source:     {}", file);
-    println!("  ID:         {}", color::muted(&id));
-    println!();
-    println!("{}", color::success("Configuration saved as template"));
+    let (path, replaced) = store.save(name, &config_data, &desc, &cat, &tag_list)?;
+    println!(
+        "{}",
+        color::success(&format!(
+            "Configuration {} as template '{}': {}",
+            if replaced { "replaced" } else { "saved" },
+            name,
+            path.display()
+        ))
+    );
     Ok(())
 }
 
 pub fn handle_config_load(name: String, output: Option<String>, format: String) -> Result<()> {
-    println!(
-        "{}",
-        color::header(&format!("Loading Configuration: {}", name))
-    );
-    println!();
+    config_load_in(
+        &crate::devexp::config_templates::TemplateStore::new(templates_dir()),
+        &name,
+        output,
+        &format,
+    )
+}
 
-    // Load template from ~/.config/veyron/templates/ directory
-    let templates_dir = dirs::config_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from(".config"))
-        .join("veyron")
-        .join("templates");
-
-    // Reject path traversal attempts
-    if !is_valid_template_name(&name) {
+fn config_load_in(
+    store: &crate::devexp::config_templates::TemplateStore,
+    name: &str,
+    output: Option<String>,
+    format: &str,
+) -> Result<()> {
+    if !is_valid_template_name(name) {
         return Err(anyhow!(
             "Invalid template name: must not contain path traversal components"
         ));
     }
-
-    // Try loading with the exact name, then with common extensions
-    let candidates = build_template_candidates(&templates_dir, &name);
-
-    let mut content = None;
-    let mut found_path = None;
-
-    for path in &candidates {
-        if !path.exists() {
-            continue;
-        }
-        // Verify the resolved path stays within the templates directory.
-        // Use the canonicalized path for the actual read to prevent
-        // TOCTOU symlink attacks.
-        let canonical = match path.canonicalize() {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        if let Ok(canonical_dir) = templates_dir.canonicalize() {
-            if !canonical.starts_with(&canonical_dir) {
-                continue;
-            }
-        }
-        {
-            match std::fs::read_to_string(&canonical) {
-                Ok(data) => {
-                    content = Some(data);
-                    found_path = Some(path.clone());
-                    break;
-                }
-                Err(e) => {
-                    return Err(anyhow!(
-                        "Failed to read template file '{}': {}",
-                        path.display(),
-                        e
-                    ));
-                }
-            }
-        }
+    if !matches!(format, "yaml" | "json") {
+        return Err(anyhow!(
+            "Unknown format '{}'. Supported: yaml, json",
+            format
+        ));
     }
 
-    let content = match content {
-        Some(c) => c,
-        None => {
-            println!(
-                "{}",
-                color::warning(&format!(
-                    "Template '{}' not found in {}",
-                    name,
-                    templates_dir.display()
-                ))
-            );
-            println!();
-            println!(
-                "{}",
-                color::info("Save a template first with 'veyron config-save'")
-            );
-            println!(
-                "  {}",
-                color::muted(&format!("Templates directory: {}", templates_dir.display()))
-            );
-            return Ok(());
-        }
-    };
+    let path = store.find(name).ok_or_else(|| {
+        anyhow!(
+            "Template '{}' not found in {}; run `veyron config-save {} --file <path>` first",
+            name,
+            store.dir().display(),
+            name
+        )
+    })?;
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| anyhow!("Failed to read template file '{}': {}", path.display(), e))?;
 
-    let display_path = found_path
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| name.clone());
-    println!("  Template: {}", color::value(&display_path));
-    println!("  Format:   {}", format);
-    println!();
-
-    // Convert format if requested
-    let output_content = match format.as_str() {
-        "json" => {
-            // Try to parse as YAML and convert to JSON
-            match serde_yml::from_str::<serde_json::Value>(&content) {
-                Ok(value) => {
-                    serde_json::to_string_pretty(&value).unwrap_or_else(|_| content.clone())
-                }
-                Err(_) => content.clone(),
-            }
-        }
-        _ => content.clone(),
+    let output_content = if format == "json" {
+        let value = serde_yml::from_str::<serde_json::Value>(&content).map_err(|e| {
+            anyhow!(
+                "Template '{}' cannot be converted to JSON: {}",
+                path.display(),
+                e
+            )
+        })?;
+        serde_json::to_string_pretty(&value)?
+    } else {
+        content
     };
 
     if let Some(out_file) = output {
@@ -223,9 +204,11 @@ pub fn handle_config_load(name: String, output: Option<String>, format: String) 
             color::success(&format!("Configuration written to {}", out_file))
         );
     } else {
-        println!("{}", output_content);
-        println!();
-        println!("{}", color::success("Configuration loaded"));
+        // Content only on stdout so `config-load x > file` is clean.
+        println!("{}", output_content.trim_end_matches('\n'));
+    }
+    if let Err(e) = store.record_usage(&path) {
+        eprintln!("warning: could not update usage count: {}", e);
     }
     Ok(())
 }
@@ -236,44 +219,121 @@ pub fn handle_config_list(
     sort_by: String,
     output: String,
 ) -> Result<()> {
-    use crate::devexp::config_templates::ConfigTemplateManager;
+    config_list_in(
+        &crate::devexp::config_templates::TemplateStore::new(templates_dir()),
+        category,
+        tag,
+        &sort_by,
+        &output,
+    )
+}
 
-    println!("{}", color::header("Saved Configurations"));
-    println!();
+fn config_list_in(
+    store: &crate::devexp::config_templates::TemplateStore,
+    category: Option<String>,
+    tag: Option<String>,
+    sort_by: &str,
+    output: &str,
+) -> Result<()> {
+    use crate::devexp::config_templates::ConfigCategory;
 
-    let manager = ConfigTemplateManager::new();
-    let templates = manager.list_templates();
-
-    println!("  Total templates: {}", templates.len());
-    if let Some(ref cat) = category {
-        println!("  Category filter: {}", color::value(cat));
+    if !matches!(sort_by, "name" | "usage" | "created") {
+        return Err(anyhow!(
+            "Unknown --sort-by '{}'. Supported: name, usage, created",
+            sort_by
+        ));
     }
-    if let Some(ref t) = tag {
-        println!("  Tag filter:      {}", color::value(t));
+    if !matches!(output, "table" | "yaml" | "json") {
+        return Err(anyhow!(
+            "Unknown output format '{}'. Supported: table, yaml, json",
+            output
+        ));
     }
-    println!("  Sort by:         {}", sort_by);
-    println!("  Format:          {}", output);
-    println!();
+    let cat_filter = match category {
+        Some(c) => Some(
+            ConfigCategory::parse_strict(&c)
+                .ok_or_else(|| {
+                    anyhow!(
+                        "Unknown category '{}'. Supported: dev, test, staging, prod, db, web, cicd, ml",
+                        c
+                    )
+                })?
+                .to_string(),
+        ),
+        None => None,
+    };
 
-    if templates.is_empty() {
-        println!("  {}", color::muted("No saved configurations found"));
-        println!(
-            "  {}",
-            color::muted("Use 'veyron config-save' to save a configuration")
-        );
+    let mut templates = store.list()?;
+    templates.retain(|t| {
+        cat_filter.as_ref().is_none_or(|c| &t.category == c)
+            && tag.as_ref().is_none_or(|g| t.tags.iter().any(|x| x == g))
+    });
+    match sort_by {
+        "usage" => templates.sort_by(|a, b| {
+            b.usage_count
+                .cmp(&a.usage_count)
+                .then_with(|| a.name.cmp(&b.name))
+        }),
+        "created" => templates.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| a.name.cmp(&b.name))
+        }),
+        _ => templates.sort_by(|a, b| a.name.cmp(&b.name)),
     }
 
-    println!();
-    println!("{}", color::success("Configurations listed"));
+    match output {
+        "json" => println!("{}", serde_json::to_string_pretty(&templates)?),
+        "yaml" => print!("{}", serde_yml::to_string(&templates)?),
+        _ => {
+            if templates.is_empty() {
+                println!("No saved configurations found in {}", store.dir().display());
+            } else {
+                println!(
+                    "{:<24} {:<18} {:<20} {:>5}  TAGS",
+                    "NAME", "CATEGORY", "CREATED", "USED"
+                );
+                for t in &templates {
+                    println!(
+                        "{:<24} {:<18} {:<20} {:>5}  {}",
+                        t.name,
+                        t.category,
+                        t.created_at.format("%Y-%m-%d %H:%M:%S"),
+                        t.usage_count,
+                        t.tags.join(",")
+                    );
+                }
+            }
+        }
+    }
     Ok(())
 }
 
 pub fn handle_config_delete(name: String, yes: bool) -> Result<()> {
-    println!(
-        "{}",
-        color::header(&format!("Deleting Configuration: {}", name))
-    );
-    println!();
+    config_delete_in(
+        &crate::devexp::config_templates::TemplateStore::new(templates_dir()),
+        &name,
+        yes,
+    )
+}
+
+fn config_delete_in(
+    store: &crate::devexp::config_templates::TemplateStore,
+    name: &str,
+    yes: bool,
+) -> Result<()> {
+    if !is_valid_template_name(name) {
+        return Err(anyhow!(
+            "Invalid template name: must not contain path traversal components"
+        ));
+    }
+    if store.find(name).is_none() {
+        return Err(anyhow!(
+            "Template '{}' not found in {}",
+            name,
+            store.dir().display()
+        ));
+    }
 
     if !yes {
         let confirmed =
@@ -284,7 +344,10 @@ pub fn handle_config_delete(name: String, yes: bool) -> Result<()> {
         }
     }
 
-    println!();
+    let removed = store.delete(name)?;
+    if removed.is_empty() {
+        return Err(anyhow!("Template '{}' was not deleted", name));
+    }
     println!(
         "{}",
         color::success(&format!("Configuration '{}' deleted", name))
@@ -292,23 +355,30 @@ pub fn handle_config_delete(name: String, yes: bool) -> Result<()> {
     Ok(())
 }
 
+/// Returns true when the two files differ.
 pub fn handle_diff(
     source: String,
     target: String,
     show_unchanged: bool,
     output: String,
-) -> Result<()> {
+) -> Result<bool> {
     use crate::devexp::diff::ConfigDiffer;
 
-    println!("{}", color::header("Configuration Diff"));
-    println!();
+    if !matches!(output.as_str(), "text" | "yaml" | "json") {
+        return Err(anyhow!(
+            "Unknown output format '{}'. Supported: text, yaml, json",
+            output
+        ));
+    }
+    // Banner on stderr so `-o json | jq` stays clean.
+    eprintln!("{}", color::header("Configuration Diff"));
 
     let source_content = std::fs::read_to_string(&source)
         .map_err(|e| anyhow!("Failed to read source file '{}': {}", source, e))?;
     let target_content = std::fs::read_to_string(&target)
         .map_err(|e| anyhow!("Failed to read target file '{}': {}", target, e))?;
 
-    let diff = ConfigDiffer::diff_yaml(&source, &source_content, &target, &target_content);
+    let diff = ConfigDiffer::diff_yaml(&source, &source_content, &target, &target_content)?;
 
     match output.as_str() {
         "json" => {
@@ -340,9 +410,10 @@ pub fn handle_diff(
             }
         }
     }
-    Ok(())
+    Ok(diff.summary.has_changes())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn handle_init(
     name: String,
     project_type: String,
@@ -351,20 +422,25 @@ pub fn handle_init(
     no_examples: bool,
     ci: bool,
     no_git: bool,
+    force: bool,
 ) -> Result<()> {
-    use crate::devexp::init::{ProjectInit, ProjectType};
+    use crate::devexp::init::{ProjectInit, ProjectType, validate_project_name};
 
-    println!(
-        "{}",
-        color::header(&format!("Initializing Project: {}", name))
-    );
-    println!();
-
-    let pt = ProjectType::parse(&project_type).unwrap_or(ProjectType::Basic);
+    validate_project_name(&name)?;
+    let pt = ProjectType::parse(&project_type).ok_or_else(|| {
+        anyhow!(
+            "Unknown project type '{}'. Supported: basic, development (dev), production (prod), microservices (micro), data-pipeline",
+            project_type
+        )
+    })?;
+    if ci {
+        return Err(anyhow!(
+            "--ci is not implemented: no CI workflow template exists yet"
+        ));
+    }
 
     let mut init = ProjectInit::new(&name, pt.clone())
         .with_examples(!no_examples)
-        .with_ci(ci)
         .with_git(!no_git);
 
     if let Some(dir) = directory {
@@ -374,35 +450,23 @@ pub fn handle_init(
         init = init.with_namespace(ns);
     }
 
-    println!("  Project:   {}", color::value(&name));
-    println!("  Type:      {}", color::value(&pt.to_string()));
-    println!("  Directory: {}", init.directory);
-    println!("  Namespace: {}", init.namespace);
-    println!();
-    println!("  {}", pt.description());
-    println!();
-
-    println!("Files to create:");
-    for file in init.file_list() {
-        println!("  {}", color::value(&file));
-    }
-
-    println!();
-    println!("Default VM configuration:");
-    println!("{}", color::muted("---"));
-    for line in init.generate_default_config().lines() {
-        println!("  {}", color::muted(line));
-    }
-
-    println!();
+    let written = init.write_files(force)?;
     println!(
         "{}",
         color::success(&format!(
-            "Project '{}' initialized ({} files)",
+            "Project '{}' ({}) initialized in {} ({} files)",
             name,
-            init.file_count()
+            pt,
+            init.directory,
+            written.len()
         ))
     );
+    for p in &written {
+        println!("  {}", p.display());
+    }
+    if init.git_init {
+        println!("  git repository initialized");
+    }
     Ok(())
 }
 
@@ -1014,5 +1078,132 @@ mod tests {
     #[test]
     fn test_detect_shell_empty() {
         assert!(detect_shell("").is_none());
+    }
+
+    // ===== config template command tests =====
+
+    use crate::devexp::config_templates::TemplateStore;
+
+    fn tmp_store(tmp: &tempfile::TempDir) -> TemplateStore {
+        TemplateStore::new(tmp.path().join("templates"))
+    }
+
+    fn write_src(tmp: &tempfile::TempDir, body: &str) -> String {
+        let p = tmp.path().join("src.yaml");
+        std::fs::write(&p, body).unwrap();
+        p.display().to_string()
+    }
+
+    #[test]
+    fn test_config_save_load_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp_store(&tmp);
+        let src = write_src(&tmp, "cpu:\n  cores: 2\n");
+        config_save_in(&store, "web", &src, None, "web", Some("a, b".into())).unwrap();
+        let out = tmp.path().join("out.yaml").display().to_string();
+        config_load_in(&store, "web", Some(out.clone()), "yaml").unwrap();
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "cpu:\n  cores: 2\n");
+        let outj = tmp.path().join("out.json").display().to_string();
+        config_load_in(&store, "web", Some(outj.clone()), "json").unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&outj).unwrap()).unwrap();
+        assert_eq!(v["cpu"]["cores"], 2);
+        assert_eq!(store.list().unwrap()[0].usage_count, 2);
+    }
+
+    #[test]
+    fn test_config_save_rejects_bad_category_and_yaml() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp_store(&tmp);
+        let good = write_src(&tmp, "a: 1\n");
+        let e = config_save_in(&store, "x", &good, None, "bogus", None).unwrap_err();
+        assert!(e.to_string().contains("category"));
+        let bad = write_src(&tmp, "a: [1\n");
+        assert!(config_save_in(&store, "x", &bad, None, "dev", None).is_err());
+        assert!(config_save_in(&store, "x", "/nonexistent/f.yaml", None, "dev", None).is_err());
+        assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_config_load_missing_is_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp_store(&tmp);
+        let e = config_load_in(&store, "nope", None, "yaml")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not found") && e.contains("config-save"));
+    }
+
+    #[test]
+    fn test_config_load_rejects_format_and_bad_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp_store(&tmp);
+        config_save_in(&store, "t", &write_src(&tmp, "a: 1\n"), None, "dev", None).unwrap();
+        assert!(config_load_in(&store, "t", None, "toml").is_err());
+        // Hand-placed non-YAML file: --format json must fail, not echo raw content.
+        std::fs::write(store.dir().join("raw.yaml"), "a: [1\n").unwrap();
+        assert!(config_load_in(&store, "raw", None, "json").is_err());
+    }
+
+    #[test]
+    fn test_config_list_filters_and_validation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp_store(&tmp);
+        let src = write_src(&tmp, "a: 1\n");
+        config_save_in(&store, "one", &src, None, "prod", Some("x".into())).unwrap();
+        config_save_in(&store, "two", &src, None, "db", None).unwrap();
+        assert!(config_list_in(&store, Some("prod".into()), None, "name", "json").is_ok());
+        assert!(config_list_in(&store, Some("zzz".into()), None, "name", "json").is_err());
+        assert!(config_list_in(&store, None, None, "bogus", "json").is_err());
+        assert!(config_list_in(&store, None, None, "name", "xml").is_err());
+        assert!(config_list_in(&store, None, Some("x".into()), "usage", "table").is_ok());
+        assert!(config_list_in(&store, None, None, "created", "yaml").is_ok());
+    }
+
+    #[test]
+    fn test_config_delete_actually_removes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp_store(&tmp);
+        config_save_in(&store, "d", &write_src(&tmp, "a: 1\n"), None, "dev", None).unwrap();
+        config_delete_in(&store, "d", true).unwrap();
+        assert!(store.find("d").is_none());
+        assert!(store.list().unwrap().is_empty());
+        assert!(config_load_in(&store, "d", None, "yaml").is_err());
+    }
+
+    #[test]
+    fn test_config_delete_missing_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp_store(&tmp);
+        assert!(config_delete_in(&store, "ghost", true).is_err());
+        assert!(config_delete_in(&store, "../x", true).is_err());
+    }
+
+    #[test]
+    fn test_diff_reports_changes_and_rejects_bad_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = write_src(&tmp, "a:\n  x: 1\nb:\n  x: 2\n");
+        let p = tmp.path().join("b.yaml");
+        std::fs::write(&p, "a:\n  x: 1\nb:\n  x: 3\n").unwrap();
+        let b = p.display().to_string();
+        assert!(handle_diff(a.clone(), b.clone(), false, "json".into()).unwrap());
+        assert!(!handle_diff(a.clone(), a.clone(), false, "json".into()).unwrap());
+        assert!(handle_diff(a, b, false, "xml".into()).is_err());
+    }
+
+    #[test]
+    fn test_init_rejects_unknown_type_ci_and_bad_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = Some(tmp.path().join("p").display().to_string());
+        let f = |n: &str, t: &str, ci: bool| {
+            handle_init(n.into(), t.into(), d.clone(), None, false, ci, true, false)
+        };
+        assert!(f("p", "bogus", false).is_err());
+        assert!(f("p", "basic", true).is_err());
+        assert!(f("Bad Name", "basic", false).is_err());
+        assert!(!tmp.path().join("p").exists());
+        f("p", "dev", false).unwrap();
+        assert!(tmp.path().join("p/veyron.yaml").is_file());
+        assert!(f("p", "dev", false).is_err());
     }
 }
