@@ -1593,7 +1593,7 @@ pub enum Commands {
     },
 
     // ========== SECURITY & COMPLIANCE ==========
-    /// Scan VM for security vulnerabilities
+    /// Scan VM for security vulnerabilities (needs VEYRON_TRIVY_URL pointing at a scan API; exits non-zero when not scanned)
     SecurityScan {
         /// VM name
         vm: String,
@@ -1611,7 +1611,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Show security assessment for a VM
+    /// Score a VM from scanner findings (VEYRON_TRIVY_URL) or from files in <config dir>/veyron/vulnerabilities; the files are not tied to a VM
     SecurityAssess {
         /// VM name
         vm: String,
@@ -1621,33 +1621,37 @@ pub enum Commands {
         output: String,
     },
 
-    /// Apply security hardening profile
+    /// Show the hardening checklist (does not apply anything to the VM)
     SecurityHarden {
-        /// VM name
+        /// VM name (label only; the VM is not contacted)
         vm: String,
 
-        /// Hardening profile (cis, stig, pci-dss, nist, custom)
+        /// Hardening profile (cis, stig)
         #[arg(short, long, default_value = "cis")]
         profile: String,
 
-        /// Verify only, don't apply changes
-        #[arg(long)]
-        verify_only: bool,
+        /// Output format (table, json, yaml)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
-    /// List hardening profiles
+    /// List hardening profiles (cis, stig)
     SecurityProfiles {
         /// Show detailed information
         #[arg(short, long)]
         details: bool,
+
+        /// Output format (table, json, yaml)
+        #[arg(short, long, default_value = "table")]
+        output: String,
     },
 
-    /// Run compliance check
+    /// Run compliance check (exits non-zero when the VM is not compliant)
     ComplianceCheck {
         /// VM name
         vm: String,
 
-        /// Compliance framework (pci-dss, hipaa, soc2, iso27001, gdpr, nist, cis)
+        /// Compliance framework (pci-dss, hipaa, soc2)
         #[arg(short, long, default_value = "pci-dss")]
         framework: String,
 
@@ -1656,12 +1660,16 @@ pub enum Commands {
         output: String,
     },
 
-    /// Show compliance report
+    /// Generate a compliance report now (reports are not stored)
     ComplianceReport {
         /// VM name
         vm: String,
 
-        /// Report ID (optional, shows latest if not provided)
+        /// Compliance framework (pci-dss, hipaa, soc2)
+        #[arg(short, long, default_value = "pci-dss")]
+        framework: String,
+
+        /// Not supported: stored reports are not implemented, so any value is an error
         #[arg(short, long)]
         report_id: Option<String>,
 
@@ -1670,12 +1678,12 @@ pub enum Commands {
         output: String,
     },
 
-    /// List audit events
+    /// List audit events from local audit files in <config dir>/veyron/audit (not the cluster audit trail)
     AuditList {
         /// VM name (optional, shows all if not provided)
         vm: Option<String>,
 
-        /// Event type filter
+        /// Event type filter (e.g. authentication, vm-operation)
         #[arg(long)]
         event_type: Option<String>,
 
@@ -1692,9 +1700,9 @@ pub enum Commands {
         output: String,
     },
 
-    /// Show audit log details
+    /// Show a stored audit log or event by ID from local audit files
     AuditGet {
-        /// Log ID
+        /// Log ID or event ID
         log_id: String,
 
         /// Output format (yaml, json)
@@ -1702,7 +1710,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Show audit statistics
+    /// Show audit statistics computed from local audit files
     AuditStats {
         /// VM name (optional, shows all if not provided)
         vm: Option<String>,

@@ -946,13 +946,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::SecurityHarden {
             vm,
             profile,
-            verify_only,
+            output,
         } => {
-            handlers::security::handle_security_harden(vm, profile, verify_only, &cli.namespace)?;
+            handlers::security::handle_security_harden(vm, profile, output, &cli.namespace)?;
         }
 
-        Commands::SecurityProfiles { details } => {
-            handlers::security::handle_security_profiles(details)?;
+        Commands::SecurityProfiles { details, output } => {
+            handlers::security::handle_security_profiles(details, output)?;
         }
 
         Commands::ComplianceCheck {
@@ -966,11 +966,18 @@ pub async fn run(mut cli: Cli) -> Result<()> {
 
         Commands::ComplianceReport {
             vm,
+            framework,
             report_id,
             output,
         } => {
-            handlers::security::handle_compliance_report(vm, report_id, output, &cli.namespace)
-                .await?;
+            handlers::security::handle_compliance_report(
+                vm,
+                framework,
+                report_id,
+                output,
+                &cli.namespace,
+            )
+            .await?;
         }
 
         Commands::AuditList {
