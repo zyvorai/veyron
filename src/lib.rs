@@ -1883,8 +1883,11 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::gitops::handle_gitops_export(directory, &cli.namespace).await?;
         }
 
-        Commands::GitopsDiff { directory } => {
-            handlers::gitops::handle_gitops_diff(directory, &cli.namespace).await?;
+        Commands::GitopsDiff {
+            directory,
+            exit_code,
+        } => {
+            handlers::gitops::handle_gitops_diff(directory, &cli.namespace, exit_code).await?;
         }
 
         Commands::GitopsStatus => {
@@ -2008,29 +2011,29 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             }
             handlers::crds::handle_vrvm_delete(&cli.namespace, &name).await?;
         }
-        Commands::VrbpList => {
-            handlers::crds::handle_vrbp_list(&cli.namespace).await?;
+        Commands::VrbpList { output } => {
+            handlers::crds::handle_vrbp_list(&cli.namespace, &output).await?;
         }
-        Commands::VrbpGet { name } => {
-            handlers::crds::handle_vrbp_get(&cli.namespace, &name).await?;
+        Commands::VrbpGet { name, output } => {
+            handlers::crds::handle_vrbp_get(&cli.namespace, &name, &output).await?;
         }
         Commands::VrbpDelete { name, yes, dry_run } => {
             handlers::crds::handle_vrbp_delete(&cli.namespace, &name, yes, dry_run).await?;
         }
-        Commands::VrpolList => {
-            handlers::crds::handle_vrpol_list(&cli.namespace).await?;
+        Commands::VrpolList { output } => {
+            handlers::crds::handle_vrpol_list(&cli.namespace, &output).await?;
         }
-        Commands::VrpolGet { name } => {
-            handlers::crds::handle_vrpol_get(&cli.namespace, &name).await?;
+        Commands::VrpolGet { name, output } => {
+            handlers::crds::handle_vrpol_get(&cli.namespace, &name, &output).await?;
         }
         Commands::VrpolDelete { name, yes, dry_run } => {
             handlers::crds::handle_vrpol_delete(&cli.namespace, &name, yes, dry_run).await?;
         }
-        Commands::VrinList => {
-            handlers::crds::handle_vrin_list(&cli.namespace).await?;
+        Commands::VrinList { output } => {
+            handlers::crds::handle_vrin_list(&cli.namespace, &output).await?;
         }
-        Commands::VractList => {
-            handlers::crds::handle_vract_list(&cli.namespace).await?;
+        Commands::VractList { output } => {
+            handlers::crds::handle_vract_list(&cli.namespace, &output).await?;
         }
         Commands::VractApprove { name } => {
             handlers::crds::handle_vract_approve(&cli.namespace, &name).await?;

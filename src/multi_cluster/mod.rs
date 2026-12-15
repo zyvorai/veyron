@@ -108,6 +108,34 @@ impl MultiClusterManager {
         }
     }
 
+    /// Where `clusters-discover` saves and `clusters-list` reads the known clusters.
+    pub fn state_path() -> anyhow::Result<std::path::PathBuf> {
+        let dir = dirs::config_dir()
+            .ok_or_else(|| anyhow::anyhow!("cannot determine the user config directory"))?;
+        Ok(dir.join("veyron").join("clusters.json"))
+    }
+
+    /// Load saved clusters; a missing file is an empty manager, a corrupt one is an error.
+    pub fn load_from(path: &std::path::Path) -> anyhow::Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|e| anyhow::anyhow!("cannot parse {}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::new()),
+            Err(e) => Err(anyhow::anyhow!("cannot read {}: {e}", path.display())),
+        }
+    }
+
+    /// Save atomically (write a sibling temp file, then rename).
+    pub fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
     pub fn add_cluster(&mut self, cluster: ClusterInfo) {
         self.clusters.push(cluster);
         self.update_aggregated_metrics();
@@ -215,7 +243,7 @@ impl MultiClusterManager {
     }
 
     /// Resolve the kubeconfig file path from `KUBECONFIG` env or default location.
-    fn kubeconfig_path() -> String {
+    pub(crate) fn kubeconfig_path() -> String {
         std::env::var("KUBECONFIG").unwrap_or_else(|_| {
             dirs::home_dir()
                 .map(|h| h.join(".kube/config").to_string_lossy().into_owned())
@@ -379,5 +407,56 @@ impl MultiClusterManager {
 impl Default for MultiClusterManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    fn cluster(name: &str) -> ClusterInfo {
+        ClusterInfo {
+            name: name.into(),
+            context: name.into(),
+            environment: ClusterEnvironment::Development,
+            region: "unknown".into(),
+            health: ClusterHealth::Unknown,
+            vm_count: 0,
+            node_count: 0,
+            cpu_usage_percent: 0.0,
+            memory_usage_percent: 0.0,
+            last_synced: Utc::now(),
+            is_primary: false,
+        }
+    }
+
+    #[test]
+    fn save_then_load_round_trips() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("sub").join("clusters.json");
+        let mut m = MultiClusterManager::new();
+        m.add_cluster(cluster("dev-1"));
+        m.save_to(&path).unwrap();
+        let back = MultiClusterManager::load_from(&path).unwrap();
+        assert_eq!(back.clusters.len(), 1);
+        assert_eq!(back.clusters[0].name, "dev-1");
+        assert_eq!(back.aggregated_metrics.total_clusters, 1);
+    }
+
+    #[test]
+    fn missing_state_is_empty_and_corrupt_is_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("clusters.json");
+        assert!(
+            MultiClusterManager::load_from(&path)
+                .unwrap()
+                .clusters
+                .is_empty()
+        );
+        std::fs::write(&path, "not json").unwrap();
+        let e = MultiClusterManager::load_from(&path)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("cannot parse"), "{e}");
     }
 }
