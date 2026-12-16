@@ -9,6 +9,8 @@ pub mod qradar;
 pub mod sentinel;
 #[cfg(feature = "web")]
 pub mod splunk;
+#[cfg(feature = "web")]
+pub mod syslog;
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +30,7 @@ pub fn export_status_all() -> Vec<SocExportStatus> {
         splunk::status(),
         sentinel::status(),
         qradar::status(),
+        syslog::status(),
     ]
 }
 
@@ -40,6 +43,7 @@ pub async fn push_events_batch(events: &[super::event::SecurityEvent]) {
     let _ = splunk::push_events(events).await;
     let _ = sentinel::push_events(events).await;
     let _ = qradar::push_events(events).await;
+    let _ = syslog::push_events(events).await;
 }
 
 /// Returns the events whose ids have not been exported yet (oldest first, at

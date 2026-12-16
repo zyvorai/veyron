@@ -63,6 +63,7 @@ pub fn router(state: SharedState) -> Router {
     Router::new()
         .route("/soc/events", get(list_soc_events).post(sync_soc_events))
         .route("/soc/audit", get(query_soc_audit))
+        .route("/soc/audit/verify", get(verify_soc_audit))
         .route("/soc/detections", get(list_soc_detections))
         .route("/soc/detections/:id", get(get_soc_detection))
         .route("/soc/detections/:id/ack", post(ack_soc_detection))
@@ -257,6 +258,17 @@ async fn ack_soc_detection(
     let ev = detections::detection_to_event(&out);
     store::append_events(&k8s, &ns, vec![ev]).await;
     Ok(Json(out))
+}
+
+/// `GET /soc/audit/verify`: recompute the hash chain over the stored audit log.
+#[cfg(feature = "web")]
+async fn verify_soc_audit(
+    State(state): State<SharedState>,
+) -> Json<crate::soc::chain::ChainReport> {
+    let (ns, k8s) = soc_namespace(&state, None).await;
+    Json(crate::soc::chain::verify(
+        &store::load_events(&k8s, &ns).await,
+    ))
 }
 
 #[cfg(feature = "web")]

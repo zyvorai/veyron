@@ -2806,12 +2806,24 @@ pub enum Commands {
         rate_limit: Option<u32>,
 
         /// Expire the key after this many days (default: never)
-        #[arg(long)]
+        #[arg(long, visible_alias = "expires")]
         expires_in_days: Option<u32>,
 
         /// Restrict the key to these namespaces (comma-separated; default: unrestricted)
-        #[arg(long)]
+        #[arg(long, visible_alias = "namespace-scope")]
         scopes: Option<String>,
+
+        /// Restrict the key to these route groups (comma-separated: vms:read, vms:write,
+        /// backups, network, storage, costs; default: unrestricted)
+        #[arg(long, visible_alias = "scope")]
+        route_groups: Option<String>,
+    },
+
+    /// Verify the tamper-evident hash chain of the stored audit log (exits non-zero if broken)
+    AuditVerify {
+        /// Output format
+        #[arg(short, long, default_value = "table", value_parser = ["table", "json"])]
+        output: String,
     },
 
     /// Revoke a persistent API key

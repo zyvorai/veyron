@@ -1476,6 +1476,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             rate_limit,
             expires_in_days,
             scopes,
+            route_groups,
         } => {
             handlers::api::handle_api_key_create(
                 name,
@@ -1483,9 +1484,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 rate_limit,
                 expires_in_days,
                 scopes,
+                route_groups,
                 &cli.namespace,
             )
             .await?
+        }
+        Commands::AuditVerify { output } => {
+            handlers::audit_verify::handle_audit_verify(output, &cli.namespace).await?
         }
         Commands::ApiKeyDelete { key, yes } => {
             handlers::api::handle_api_key_delete(key, yes, &cli.namespace).await?
