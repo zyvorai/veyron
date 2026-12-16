@@ -161,7 +161,7 @@ fn orphan_claims(
 /// The orphans in `scope`, without deleting. Any failed lookup is an error: a missing
 /// list of users would make claims that are in use look orphaned.
 #[cfg(feature = "web")]
-async fn find_orphan_pvcs(
+pub(crate) async fn find_orphan_pvcs(
     kube: &crate::kube::KubeClient,
     scope: &str,
 ) -> anyhow::Result<Vec<k8s_openapi::api::core::v1::PersistentVolumeClaim>> {

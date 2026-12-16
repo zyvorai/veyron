@@ -13,6 +13,9 @@ import { askConfirm, askText } from './Dialogs.jsx';
 import { statText, anyPending, applicableAverage } from './loadingState.js';
 import { percentText, budgetText, burnText, machinesText, scopeNote, worstBurn, breachedCount } from './sloView.js';
 import { useCanMutate } from './roles.js';
+import {
+  GROUPS, SCOPES, groupBy, budgetBody, findingRows, chargebackRows, utilisationNotice, thresholdsText, scopeLabel,
+} from './costOps.js';
 
 /** Loads every source independently so one slow or failing endpoint never blanks the page. */
 export function useSources(sources) {
@@ -157,17 +160,135 @@ export async function run(showToast, fn, done) {
 
 /* ───────────────────────── Operations ───────────────────────── */
 
+/** Monthly run-rate by namespace, tenant or machine label. Loads on its own so changing the grouping never reloads the page. */
+function ChargebackBand() {
+  const [kind, setKind] = useState('namespace');
+  const [key, setKey] = useState('');
+  const [state, setState] = useState({ loading: true });
+  const g = groupBy(kind, key);
+  useEffect(() => {
+    if (g.error) {
+      setState({ hint: g.error });
+      return undefined;
+    }
+    let live = true;
+    setState({ loading: true });
+    api
+      .chargeback(g.value)
+      .then((report) => live && setState({ report }))
+      .catch((e) => live && setState({ error: e.message || String(e) }));
+    return () => {
+      live = false;
+    };
+  }, [g.value, g.error]);
+  const report = state.report;
+  const cur = report?.currency || 'USD';
+  return (
+    <Band
+      wide
+      kicker="Chargeback"
+      title="Who the run-rate belongs to"
+      lede="Monthly run-rate of running machines plus bound volumes, grouped for charging back."
+    >
+      <div className="insight-form">
+        <label>
+          Group by
+          <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            {GROUPS.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        {kind === 'label' && (
+          <label>
+            Label key
+            <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="team" />
+          </label>
+        )}
+      </div>
+      <DataTable
+        cols={[
+          ['group', 'Group'],
+          ['machines', 'Machines', 'm'],
+          ['cpu', 'CPU', 'n'],
+          ['memory', 'Memory', 'n'],
+          ['storage', 'Storage', 'n'],
+          ['total', 'Total', 'n'],
+          ['share', 'Share', 'n'],
+        ]}
+        rows={chargebackRows(report, (v) => money(v, cur))}
+        loading={state.loading}
+        error={state.error}
+        empty={state.hint || 'Nothing to charge: no priced machines or bound volumes.'}
+      />
+      {report && (
+        <Note>
+          {report.notes?.join(' ')} Basis: {report.basis}. Unit prices: {report.pricing?.source === 'configured' ? 'configured' : 'reference defaults'}.
+        </Note>
+      )}
+    </Band>
+  );
+}
+
+/** Idle machines, oversized machines and orphaned volumes, each with the evidence it rests on. */
+function WasteBand({ waste }) {
+  const cur = waste.get('waste')?.currency || 'USD';
+  const fmt = (v) => money(v, cur);
+  const cols = [
+    ['kind', 'Finding'],
+    ['name', 'Resource'],
+    ['ns', 'Namespace', 'm'],
+    ['now', 'Now', 'm'],
+    ['suggested', 'Suggested', 'm'],
+    ['saves', 'Saves / month', 'n'],
+    ['confidence', 'Confidence', 'm'],
+  ];
+  const w = waste.get('waste');
+  const r = waste.get('rightsizing');
+  const notice = utilisationNotice(w?.utilisation);
+  return (
+    <>
+      <Band wide kicker="Waste" title="Idle machines and orphaned volumes">
+        <DataTable
+          cols={cols}
+          rows={findingRows(w?.findings, fmt)}
+          loading={!waste.loaded('waste')}
+          error={waste.err('waste')}
+          empty="Nothing wasteful found."
+        />
+        {notice && <Note warn>{notice}</Note>}
+        {w && <Note>Savings are estimates from configured unit prices, not billing.</Note>}
+      </Band>
+      <Band wide kicker="Rightsizing" title="Machines bigger than they need to be">
+        <DataTable
+          cols={cols}
+          rows={findingRows((r?.findings || []).filter((f) => f.kind !== 'idle_vm'), fmt)}
+          loading={!waste.loaded('rightsizing') && !waste.err('rightsizing')}
+          error={waste.err('rightsizing')}
+          empty="No machine is clearly oversized over the measured window."
+        />
+        {r && (r.notes || []).map((n) => <Note key={n}>{n}</Note>)}
+      </Band>
+    </>
+  );
+}
+
 export function CostsPage({ user, showToast }) {
   const s = useSources({
     summary: api.costSummary,
     costs: api.costs,
     budgets: api.listBudgets,
     namespaces: api.listNamespaces,
+    waste: api.costWaste,
+    rightsizing: api.costRightsizing,
   });
   const summary = s.get('summary') || {};
   const cur = summary.currency || 'USD';
-  const [form, setForm] = useState({ name: '', namespace: 'default', limit: '500', threshold: '80' });
-  const canWrite = user?.role === 'admin' || user?.role === 'write';
+  const [form, setForm] = useState({ name: '', type: 'namespace', value: 'default', limit: '500', thresholds: '80, 100' });
+  // Budgets set limits and fire alerts: the API makes every change Admin-only.
+  const canWrite = user?.role === 'admin';
 
   const byType = Object.entries(summary.by_resource_type || {}).sort((a, b) => b[1] - a[1]);
   const vmRows = (s.get('costs') || []).map((c, i) => ({
@@ -185,11 +306,11 @@ export function CostsPage({ user, showToast }) {
     return {
       id: b.name,
       name: b.name,
-      ns: b.namespace,
+      scope: scopeLabel(b.scope || (b.namespace ? `namespace:${b.namespace}` : 'all')),
       status: b.status || '—',
       spend: `${money(b.current_spend, cur)} of ${money(b.monthly_limit, cur)}`,
       used: Math.round(used),
-      threshold: `${b.alert_threshold_percent ?? 80}%`,
+      threshold: thresholdsText(b),
       act: canWrite ? (
         <button
           type="button"
@@ -208,27 +329,12 @@ export function CostsPage({ user, showToast }) {
 
   const create = async (e) => {
     e.preventDefault();
-    const name = form.name.trim();
-    const limit = Number(form.limit);
-    if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(name)) {
-      showToast('Budget name: lowercase letters, digits and dashes', true);
+    const { body, error } = budgetBody(form);
+    if (error) {
+      showToast(error, true);
       return;
     }
-    if (!(limit > 0)) {
-      showToast('Monthly limit must be more than zero', true);
-      return;
-    }
-    const ok = await run(
-      showToast,
-      () =>
-        api.createBudget({
-          name,
-          namespace: form.namespace,
-          monthly_limit: limit,
-          alert_threshold_percent: Number(form.threshold) || 80,
-        }),
-      `Budget ${name} created`,
-    );
+    const ok = await run(showToast, () => api.createBudget(body), `Budget ${body.name} created`);
     if (ok) {
       setForm((f) => ({ ...f, name: '' }));
       s.reload();
@@ -283,22 +389,45 @@ export function CostsPage({ user, showToast }) {
               <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="team-dev" required />
             </label>
             <label>
-              Namespace
-              <select value={form.namespace} onChange={(e) => setForm({ ...form, namespace: e.target.value })}>
-                {['all', ...(s.get('namespaces') || ['default'])].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
+              Covers
+              <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, value: '' })}>
+                {SCOPES.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
                   </option>
                 ))}
               </select>
             </label>
+            {form.type === 'namespace' && (
+              <label>
+                Namespace
+                <select value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })}>
+                  <option value="">Choose…</option>
+                  {(s.get('namespaces') || []).map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {(form.type === 'label' || form.type === 'tenant') && (
+              <label>
+                {form.type === 'label' ? 'Label (key=value)' : 'Tenant id'}
+                <input
+                  value={form.value}
+                  onChange={(e) => setForm({ ...form, value: e.target.value })}
+                  placeholder={form.type === 'label' ? 'team=red' : 'acme'}
+                />
+              </label>
+            )}
             <label>
               Monthly limit ({cur})
               <input type="number" min="1" value={form.limit} onChange={(e) => setForm({ ...form, limit: e.target.value })} />
             </label>
             <label>
-              Alert at %
-              <input type="number" min="1" max="100" value={form.threshold} onChange={(e) => setForm({ ...form, threshold: e.target.value })} />
+              Alert at % (once each per month)
+              <input value={form.thresholds} onChange={(e) => setForm({ ...form, thresholds: e.target.value })} placeholder="80, 100" />
             </label>
             <button type="submit" className="btn primary sm">
               <Plus size={13} /> Add budget
@@ -309,9 +438,10 @@ export function CostsPage({ user, showToast }) {
           cols={[
             ['name', 'Budget'],
             ['status', 'Status', 'st'],
-            ['ns', 'Namespace', 'm'],
+            ['scope', 'Covers', 'm'],
             ['spend', 'Run-rate of limit', 'n'],
             ['used', 'Used', 'meter'],
+            ['threshold', 'Alerts at', 'm'],
             ['act', '', 'act'],
           ]}
           rows={budgetRows}
@@ -319,7 +449,14 @@ export function CostsPage({ user, showToast }) {
           error={s.err('budgets')}
           empty="No budgets yet. Add one to get warned before a namespace overspends."
         />
+        <Note>
+          Budgets compare the projected monthly run-rate with the limit; no spend history is kept. Each threshold alerts once a
+          month. Alerts are recorded when the budgets are evaluated (veyron budget-evaluate) and go to the server log until
+          notification channels are wired in.
+        </Note>
       </Band>
+      <ChargebackBand />
+      <WasteBand waste={s} />
       <Band wide kicker="Per machine" title="Monthly cost by VM">
         <DataTable
           cols={[

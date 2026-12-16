@@ -62,26 +62,6 @@ pub struct CostForecast {
     pub currency: String,
 }
 
-/// Budget entry for cost anomaly detection & budget alerts
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Budget {
-    pub name: String,
-    pub namespace: String,
-    pub monthly_limit: f64,
-    pub current_spend: f64,
-    pub alert_threshold_percent: f64,
-    pub status: String,
-}
-
-/// Request body for creating a budget
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateBudgetRequest {
-    pub name: String,
-    pub namespace: String,
-    pub monthly_limit: f64,
-    pub alert_threshold_percent: Option<f64>,
-}
-
 const CPU_RATE: f64 = 0.048;
 const MEMORY_RATE: f64 = 0.006;
 const STORAGE_RATE: f64 = 0.0001;
@@ -95,8 +75,6 @@ pub fn router(state: SharedState) -> Router {
         .route("/costs", get(list_costs))
         .route("/costs/summary", get(get_cost_summary))
         .route("/costs/forecast", get(get_cost_forecast))
-        .route("/costs/budgets", get(list_budgets).post(create_budget))
-        .route("/costs/budgets/:name", axum::routing::delete(delete_budget))
         .with_state(state)
 }
 
@@ -286,191 +264,6 @@ async fn get_cost_forecast(State(state): State<SharedState>) -> Json<CostForecas
     })
 }
 
-#[cfg(feature = "web")]
-async fn list_budgets(
-    State(state): State<SharedState>,
-) -> Result<Json<Vec<Budget>>, (axum::http::StatusCode, Json<serde_json::Value>)> {
-    use k8s_openapi::api::core::v1::ConfigMap;
-    use kube::api::{Api, ListParams};
-
-    let s = state.read().await;
-    let client = s.client().client();
-
-    // List ConfigMaps with label veyron.io/type=budget in veyron-system namespace
-    let cms: Api<ConfigMap> = Api::namespaced(client.clone(), "veyron-system");
-    let lp = ListParams::default().labels("veyron.io/type=budget");
-    let cm_list = cms
-        .list(&lp)
-        .await
-        .map_err(crate::api::handlers::kube_list_error("budgets"))?;
-
-    // `current_spend` is the monthly run-rate of the Machines in the budget's namespace.
-    let (machines, types) = list_machines_for_cost(s.client(), "all").await;
-    let entries = cost_entries_from_machines(&machines, &types);
-
-    let budgets: Vec<Budget> = cm_list
-        .items
-        .iter()
-        .filter_map(|cm| {
-            let data = cm.data.as_ref()?;
-            let name = data.get("name")?.clone();
-            let namespace = data.get("namespace")?.clone();
-            let monthly_limit: f64 = data.get("monthly_limit")?.parse().ok()?;
-            let alert_threshold_percent: f64 = data
-                .get("alert_threshold_percent")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(80.0);
-
-            let current_spend = budget_spend(&entries, &namespace);
-            let utilization = if monthly_limit > 0.0 {
-                (current_spend / monthly_limit) * 100.0
-            } else {
-                0.0
-            };
-
-            let status = if utilization >= 100.0 {
-                "exceeded".to_string()
-            } else if utilization >= alert_threshold_percent {
-                "warning".to_string()
-            } else {
-                "healthy".to_string()
-            };
-
-            Some(Budget {
-                name,
-                namespace,
-                monthly_limit: round2(monthly_limit),
-                current_spend: round2(current_spend),
-                alert_threshold_percent,
-                status,
-            })
-        })
-        .collect();
-
-    Ok(Json(budgets))
-}
-
-/// Monthly run-rate a budget covers: one namespace, or every namespace for `all`.
-pub(crate) fn budget_spend(entries: &[CostEntry], namespace: &str) -> f64 {
-    entries
-        .iter()
-        .filter(|e| namespace == "all" || e.namespace == namespace)
-        .map(|e| e.total_cost)
-        .sum()
-}
-
-#[cfg(feature = "web")]
-async fn create_budget(
-    State(state): State<SharedState>,
-    Json(req): Json<CreateBudgetRequest>,
-) -> (axum::http::StatusCode, Json<serde_json::Value>) {
-    use k8s_openapi::api::core::v1::ConfigMap;
-    use kube::api::{Api, PostParams};
-    use std::collections::BTreeMap;
-
-    let s = state.read().await;
-    let client = s.client().client();
-
-    let alert_threshold = req.alert_threshold_percent.unwrap_or(80.0);
-
-    // Ensure veyron-system namespace exists
-    {
-        use k8s_openapi::api::core::v1::Namespace;
-        let ns_api: kube::Api<Namespace> = kube::Api::all(client.clone());
-        if ns_api.get("veyron-system").await.is_err() {
-            let ns = Namespace {
-                metadata: k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta {
-                    name: Some("veyron-system".to_string()),
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let _ = ns_api.create(&kube::api::PostParams::default(), &ns).await;
-        }
-    }
-
-    // Build ConfigMap data
-    let mut data = BTreeMap::new();
-    data.insert("name".to_string(), req.name.clone());
-    data.insert("namespace".to_string(), req.namespace.clone());
-    data.insert("monthly_limit".to_string(), req.monthly_limit.to_string());
-    data.insert(
-        "alert_threshold_percent".to_string(),
-        alert_threshold.to_string(),
-    );
-
-    // Build labels
-    let mut labels = BTreeMap::new();
-    labels.insert("veyron.io/type".to_string(), "budget".to_string());
-    labels.insert("veyron.io/budget-name".to_string(), req.name.clone());
-    labels.insert(
-        "veyron.io/budget-namespace".to_string(),
-        req.namespace.clone(),
-    );
-
-    let cm_name = format!("veyron-budget-{}", req.name);
-
-    let cm = ConfigMap {
-        metadata: k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta {
-            name: Some(cm_name.clone()),
-            namespace: Some("veyron-system".to_string()),
-            labels: Some(labels),
-            ..Default::default()
-        },
-        data: Some(data),
-        ..Default::default()
-    };
-
-    let cms: Api<ConfigMap> = Api::namespaced(client, "veyron-system");
-    match cms.create(&PostParams::default(), &cm).await {
-        Ok(_) => (
-            axum::http::StatusCode::CREATED,
-            Json(serde_json::json!({
-                "status": "created",
-                "name": req.name,
-                "namespace": req.namespace,
-                "monthly_limit": req.monthly_limit,
-                "alert_threshold_percent": alert_threshold,
-            })),
-        ),
-        Err(e) => (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({
-                "error": "BUDGET_CREATE_FAILED",
-                "message": format!("Failed to create budget ConfigMap: {}", e),
-            })),
-        ),
-    }
-}
-
-#[cfg(feature = "web")]
-async fn delete_budget(
-    State(state): State<SharedState>,
-    axum::extract::Path(name): axum::extract::Path<String>,
-) -> (axum::http::StatusCode, Json<serde_json::Value>) {
-    use k8s_openapi::api::core::v1::ConfigMap;
-    use kube::api::{Api, DeleteParams};
-
-    let s = state.read().await;
-    let client = s.client().client();
-    let cms: Api<ConfigMap> = Api::namespaced(client, "veyron-system");
-    let cm_name = format!("veyron-budget-{}", name);
-
-    match cms.delete(&cm_name, &DeleteParams::default()).await {
-        Ok(_) => (
-            axum::http::StatusCode::OK,
-            Json(serde_json::json!({"status": "deleted", "name": name})),
-        ),
-        Err(e) => (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({
-                "error": "BUDGET_DELETE_FAILED",
-                "message": format!("Failed to delete budget: {}", e),
-            })),
-        ),
-    }
-}
-
 fn parse_memory_gib(s: &str) -> f64 {
     crate::utils::parse_memory_gib(s)
 }
@@ -543,18 +336,6 @@ mod tests {
             e[1].memory_cost,
             round2(32.0 * MEMORY_RATE * HOURS_PER_MONTH)
         );
-    }
-
-    #[test]
-    fn budgets_count_each_machine_once_and_all_means_every_namespace() {
-        let ms = vec![
-            machine("a", "default", res("1", "1Gi"), None),
-            machine("b", "team", res("1", "1Gi"), None),
-        ];
-        let e = cost_entries_from_machines(&ms, &[]);
-        assert_eq!(budget_spend(&e, "default"), e[0].total_cost);
-        assert_eq!(budget_spend(&e, "all"), e[0].total_cost + e[1].total_cost);
-        assert_eq!(budget_spend(&e, "nobody"), 0.0);
     }
 
     #[test]
