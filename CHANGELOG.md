@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (state backup)
+
+- Veyron configuration backup and restore: `GET/POST /state-backup`, `POST /state-backup/preview`, `POST /state-backup/restore`, CLI
+  `state-backup` and `state-restore` (passphrase from an environment variable or a prompt, never an argument), and Settings > Backup and
+  restore. An allow-list of ConfigMaps; Secrets (channel secrets, API key records, users) only with a passphrase, sealed with AES-256-GCM
+  and Argon2id. Per-object SHA-256 in a manifest (a changed bundle is refused). Restore needs the preview hash and a confirmation,
+  creates and updates only, skips objects changed since the backup unless `overwrite`, never replaces an existing API key, and writes a
+  SOC audit event with counts. `ring` is now a regular dependency (already in the lock file). See docs/state-backup.md.
+
 ### Added (fleet reports)
 
 - Failover check: `GET /failover/headroom`, `veyron failover-check`, console page. Says whether each running machine

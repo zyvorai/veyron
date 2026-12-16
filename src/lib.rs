@@ -72,6 +72,7 @@ pub mod profiles;
 pub mod security;
 pub mod snapshots;
 pub mod soc;
+pub mod state_backup;
 
 // AI platform: tool registry, agent loop, proposals, MCP, sandboxes
 #[cfg(feature = "web")]
@@ -1589,6 +1590,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Autoscale(cmd) => handlers::autoscale::run(cmd, &cli.namespace).await?,
         Commands::Mgroup(cmd) => handlers::mgroup::run(cmd, &cli.namespace).await?,
         Commands::MigrateBatch(cmd) => handlers::migrate_batch::run(cmd, &cli.namespace).await?,
+        Commands::StateBackup(cmd) => handlers::state_backup::run(cmd).await?,
         Commands::WebhookList {
             active_only,
             output,

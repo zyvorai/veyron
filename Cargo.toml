@@ -54,8 +54,9 @@ argon2 = "0.5"
 base64 = "0.22"
 http = "1.1"
 # Ed25519 keygen for src/bin/trial-tool.rs (verification goes through jsonwebtoken,
-# which already depends on ring internally — this just exposes keygen directly).
-ring = { version = "0.17", optional = true }
+# which already depends on ring internally — this just exposes keygen directly). Also the AES-256-GCM
+# that seals an encrypted state backup (src/state_backup), so it is not optional.
+ring = "0.17"
 guestkit-agent-protocol = { path = "guestkit/crates/guestkit-agent-protocol" }
 once_cell = "1.19"
 include_dir = "0.7"
@@ -103,7 +104,7 @@ web = [
 # 30-day evaluation build for the standalone client tarball (package-binary-remote.sh
 # --trial). Never enabled for in-cluster Helm/deploy-remote.sh builds. See src/trial.rs
 # and src/bin/trial-tool.rs (keygen/issue — requires this feature to build/run).
-trial = ["web", "dep:ring"]
+trial = ["web"]
 
 [dev-dependencies]
 tempfile = "3.8"

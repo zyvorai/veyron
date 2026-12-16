@@ -3,6 +3,7 @@ import { SnapshotCreateNotice } from './SnapshotBanner.jsx';
 import { IntentPanel } from './IntentPanel.jsx';
 import { ForecastBand } from './ForecastBand.jsx';
 import { McpServersBox } from './McpServersBox.jsx';
+import { StateBackupBox } from './StateBackupBox.jsx';
 import { useFocusTrap } from './a11y.js';
 import {
   ChevronRight, ArrowRight, Monitor, Terminal, Archive, Plus, X, Copy, RefreshCw,
@@ -319,7 +320,7 @@ function headroomLine(h) {
   );
 }
 
-export function SettingsPage({ theme, setTheme }) {
+export function SettingsPage({ theme, setTheme, showToast }) {
   const canWrite = useCanMutate();
   const [policy, setPolicy] = useState({ enabled: false, cooldown_secs: 600 });
   const [policyBusy, setPolicyBusy] = useState(false);
@@ -528,6 +529,10 @@ export function SettingsPage({ theme, setTheme }) {
           <div className="sgroup">
             <h3>AI tools from MCP servers</h3>
             <McpServersBox />
+          </div>
+          <div className="sgroup">
+            <h3>Backup and restore</h3>
+            <StateBackupBox onToast={showToast} />
           </div>
           <div className="sgroup">
             <h3>About</h3>

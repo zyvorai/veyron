@@ -10,6 +10,7 @@ pub mod lease;
 pub mod mgroup;
 pub mod migrate_batch;
 pub mod notify;
+pub mod state_backup;
 
 /// `-o` for list commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -3010,6 +3011,9 @@ pub enum Commands {
     /// Batch live migration: dry run, plan-hash confirmation, concurrency limit, abort
     #[command(flatten)]
     MigrateBatch(migrate_batch::MigrateBatchCommands),
+    /// Export and restore Veyron configuration (encrypted when it includes Secrets)
+    #[command(flatten)]
+    StateBackup(state_backup::StateBackupCommands),
 
     /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {

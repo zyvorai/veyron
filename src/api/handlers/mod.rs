@@ -123,6 +123,7 @@ pub mod snapshot_policy;
 pub mod snapshots;
 pub mod soc;
 pub mod state_api;
+pub mod state_backup;
 pub mod storage;
 pub mod templates;
 pub mod tenants;
@@ -187,6 +188,7 @@ pub fn all_routes(
         .merge(logs::router(state.clone()))
         .merge(gpus::router(state.clone()))
         .merge(batch_migration::router(state.clone()))
+        .merge(state_backup::router(state.clone()))
         .merge(migrations::router(state.clone()))
         .merge(storage::router(state.clone()))
         .merge(disks::router(state.clone()))

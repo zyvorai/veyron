@@ -862,6 +862,9 @@ export const api = {
   evaluateAutoscalerPolicy: (name) => request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}/evaluate`),
   pauseAutoscalerPolicy: (name, paused) =>
     request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}/pause`, { method: 'POST', body: JSON.stringify({ paused }) }),
+  stateBackupInfo: () => request('/api/v1/state-backup'),
+  createStateBackup: (body) => request('/api/v1/state-backup', { method: 'POST', body: JSON.stringify(body), timeout: 60000 }),
+  previewStateRestore: (body) => request('/api/v1/state-backup/preview', { method: 'POST', body: JSON.stringify(body), timeout: 60000 }),
   listBatchMigrations: () => request('/api/v1/migrations/batch').then(asArray),
   planBatchMigration: (body) => request('/api/v1/migrations/batch/plan', { method: 'POST', body: JSON.stringify(body) }),
   listChannels: () => request('/api/v1/notification-channels').then(asArray),
@@ -1844,6 +1847,7 @@ export const healthApi = {
  * (a test enforces it), so no screen can reach one of these without a confirmation dialog.
  */
 export const destructiveApi = {
+  restoreState: (body) => request('/api/v1/state-backup/restore', { method: 'POST', body: JSON.stringify(body), timeout: 120000 }),
   deleteVm: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteSnapshot: (ns, name) =>

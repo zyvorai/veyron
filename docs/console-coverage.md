@@ -692,6 +692,9 @@ Has UI: GET `/soc/attack-surface`, GET `/soc/detections`, POST `/soc/detections/
 | GET `/soc/detections/:id` | safe to add, not built | read-only; not shown |
 | POST `/soc/events` | not applicable | called by other software (sign-in, node, collector, CLI) |
 
+### state-backup
+Has UI (Settings > Backup and restore; admin only, including reads): GET `/state-backup`, POST `/state-backup`, POST `/state-backup/preview`, POST `/state-backup/restore`. Verification level: unit tests with an in-memory cluster; the Kubernetes calls are not run against a live cluster. See [state backup](state-backup.md).
+
 ### storage
 Has UI: GET `/storage/classes`, DELETE `/storage/orphans`, GET `/storage/orphans`, GET `/storage/pools`, GET `/storage/pvcs`, POST `/storage/pvcs`, DELETE `/storage/pvcs/:ns/:name`, PATCH `/storage/pvcs/:ns/:name`, GET `/storage/snapshot-capabilities`, GET `/storage/usage`.
 
