@@ -457,8 +457,14 @@ mod tests {
             assert_eq!(role(Method::GET, "/patch-center/status"), ApiRole::ReadOnly);
             assert_eq!(role(Method::GET, "/upgrade-check"), ApiRole::ReadOnly);
             assert_eq!(role(Method::POST, "/patch-center/plan"), ApiRole::Write);
-            assert_eq!(role(Method::POST, "/patch-center/machines/prod/web/plan"), ApiRole::Write);
-            assert_eq!(role(Method::POST, "/patch-center/machines/prod/web/check"), ApiRole::Write);
+            assert_eq!(
+                role(Method::POST, "/patch-center/machines/prod/web/plan"),
+                ApiRole::Write
+            );
+            assert_eq!(
+                role(Method::POST, "/patch-center/machines/prod/web/check"),
+                ApiRole::Write
+            );
             assert_eq!(role(Method::POST, "/patch-center/apply"), ApiRole::Admin);
         }
     }

@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Added (Patch Center and upgrade pre-check)
+
+- Patch Center, plan-only: `GET /patch-center/status` (what is patchable per Machine, why a Machine is gated, last guest read; a
+  guest that was never read is `unknown`), `POST /patch-center/machines/:ns/:name/check` (read-only read of pending updates through
+  the guest-exec relay: apt, dnf, yum, zypper; kept in the ConfigMap `veyron-patch-state`), `POST /patch-center/plan` and
+  `POST /patch-center/machines/:ns/:name/plan` (waves, rollback snapshot first, maintenance-window hint, plan hash).
+  `POST /patch-center/apply` is Admin and answers 501: nothing patches a guest. Windows guests are gated.
+- Upgrade pre-check: `GET /upgrade-check?component=k3s|kairon|veyron` runs read-only checks (node readiness, version skew, capacity to
+  drain a node, recent backups, PodDisruptionBudgets and MachineDisruptionBudgets, CRD versions, pending migrations), each pass, fail
+  or unknown with a reason and numbers, and a go / no-go verdict. `veyron patch-status|patch-check|patch-plan|upgrade-check` and an
+  Operations > Patch Center console page. New RBAC: get and list on `policy/poddisruptionbudgets`. Tested with fixtures; not verified on
+  hardware. See docs/patch-center.md.
 ## [Unreleased]
 
 ### Added (state backup)

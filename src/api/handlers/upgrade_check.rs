@@ -110,7 +110,9 @@ impl Component {
             "k3s" => Ok(Self::K3s),
             "kairon" => Ok(Self::Kairon),
             "veyron" => Ok(Self::Veyron),
-            other => Err(format!("component '{other}' is not one of k3s, kairon, veyron")),
+            other => Err(format!(
+                "component '{other}' is not one of k3s, kairon, veyron"
+            )),
         }
     }
     fn label(self) -> &'static str {
@@ -166,8 +168,20 @@ pub struct Report {
     pub verification: &'static str,
 }
 
-fn check(id: &'static str, title: &'static str, status: Status, reason: impl Into<String>, numbers: Value) -> Check {
-    Check { id, title, status, reason: reason.into(), numbers }
+fn check(
+    id: &'static str,
+    title: &'static str,
+    status: Status,
+    reason: impl Into<String>,
+    numbers: Value,
+) -> Check {
+    Check {
+        id,
+        title,
+        status,
+        reason: reason.into(),
+        numbers,
+    }
 }
 
 fn unknown(id: &'static str, title: &'static str, why: impl Into<String>) -> Check {
@@ -199,14 +213,43 @@ fn nodes_ready(f: &Facts) -> Check {
     if nodes.is_empty() {
         return unknown(ID, T, "the cluster reports no nodes");
     }
-    let not_ready: Vec<&str> = nodes.iter().filter(|n| !n.ready).map(|n| n.name.as_str()).collect();
-    let cordoned: Vec<&str> = nodes.iter().filter(|n| n.ready && !n.schedulable).map(|n| n.name.as_str()).collect();
+    let not_ready: Vec<&str> = nodes
+        .iter()
+        .filter(|n| !n.ready)
+        .map(|n| n.name.as_str())
+        .collect();
+    let cordoned: Vec<&str> = nodes
+        .iter()
+        .filter(|n| n.ready && !n.schedulable)
+        .map(|n| n.name.as_str())
+        .collect();
     let numbers = json!({"nodes": nodes.len(), "ready": nodes.len() - not_ready.len(), "not_ready": not_ready, "cordoned": cordoned});
     if not_ready.is_empty() {
-        let extra = if cordoned.is_empty() { String::new() } else { format!("; {} cordoned: {}", cordoned.len(), cordoned.join(", ")) };
-        check(ID, T, Status::Pass, format!("all {} node(s) are Ready{extra}", nodes.len()), numbers)
+        let extra = if cordoned.is_empty() {
+            String::new()
+        } else {
+            format!("; {} cordoned: {}", cordoned.len(), cordoned.join(", "))
+        };
+        check(
+            ID,
+            T,
+            Status::Pass,
+            format!("all {} node(s) are Ready{extra}", nodes.len()),
+            numbers,
+        )
     } else {
-        check(ID, T, Status::Fail, format!("{} of {} node(s) are not Ready: {}", not_ready.len(), nodes.len(), not_ready.join(", ")), numbers)
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "{} of {} node(s) are not Ready: {}",
+                not_ready.len(),
+                nodes.len(),
+                not_ready.join(", ")
+            ),
+            numbers,
+        )
     }
 }
 
@@ -221,10 +264,22 @@ fn skew_k3s(f: &Facts, target: Option<&str>) -> Check {
     for n in nodes {
         match parse_version(&n.kubelet_version) {
             Some(v) => parsed.push((n.name.as_str(), v)),
-            None => return unknown(ID, T, format!("node {} reports a kubelet version Veyron cannot read: '{}'", n.name, n.kubelet_version)),
+            None => {
+                return unknown(
+                    ID,
+                    T,
+                    format!(
+                        "node {} reports a kubelet version Veyron cannot read: '{}'",
+                        n.name, n.kubelet_version
+                    ),
+                );
+            }
         }
     }
-    let (Some(lo), Some(hi)) = (parsed.iter().map(|p| p.1).min(), parsed.iter().map(|p| p.1).max()) else {
+    let (Some(lo), Some(hi)) = (
+        parsed.iter().map(|p| p.1).min(),
+        parsed.iter().map(|p| p.1).max(),
+    ) else {
         return unknown(ID, T, "no nodes to compare");
     };
     let spread = hi.1.abs_diff(lo.1);
@@ -234,21 +289,71 @@ fn skew_k3s(f: &Facts, target: Option<&str>) -> Check {
         "minor_spread": spread,
     });
     if lo.0 != hi.0 || spread > 1 {
-        return check(ID, T, Status::Fail, format!("the nodes run versions {} minor releases apart (v{}.{}.{} to v{}.{}.{}); bring them within one minor release before upgrading", spread, lo.0, lo.1, lo.2, hi.0, hi.1, hi.2), numbers);
+        return check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "the nodes run versions {} minor releases apart (v{}.{}.{} to v{}.{}.{}); bring them within one minor release before upgrading",
+                spread, lo.0, lo.1, lo.2, hi.0, hi.1, hi.2
+            ),
+            numbers,
+        );
     }
     let Some(t) = target else {
-        return check(ID, T, Status::Pass, format!("the nodes are within {spread} minor release(s) of each other; no target was given, so the target step was not checked"), numbers);
+        return check(
+            ID,
+            T,
+            Status::Pass,
+            format!(
+                "the nodes are within {spread} minor release(s) of each other; no target was given, so the target step was not checked"
+            ),
+            numbers,
+        );
     };
     let Some(tv) = parse_version(t) else {
-        return check(ID, T, Status::Fail, format!("the target '{t}' is not a version Veyron can read (such as v1.32.1+k3s1)"), numbers);
+        return check(
+            ID,
+            T,
+            Status::Fail,
+            format!("the target '{t}' is not a version Veyron can read (such as v1.32.1+k3s1)"),
+            numbers,
+        );
     };
     numbers["target"] = json!(format!("{}.{}.{}", tv.0, tv.1, tv.2));
     if tv < lo {
-        check(ID, T, Status::Fail, format!("the target v{}.{}.{} is older than the oldest node (v{}.{}.{}): a downgrade", tv.0, tv.1, tv.2, lo.0, lo.1, lo.2), numbers)
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "the target v{}.{}.{} is older than the oldest node (v{}.{}.{}): a downgrade",
+                tv.0, tv.1, tv.2, lo.0, lo.1, lo.2
+            ),
+            numbers,
+        )
     } else if tv.0 != hi.0 || tv.1 > hi.1 + 1 {
-        check(ID, T, Status::Fail, format!("the target skips minor releases (highest node v{}.{}.{}, target v{}.{}.{}); upgrade one minor release at a time", hi.0, hi.1, hi.2, tv.0, tv.1, tv.2), numbers)
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "the target skips minor releases (highest node v{}.{}.{}, target v{}.{}.{}); upgrade one minor release at a time",
+                hi.0, hi.1, hi.2, tv.0, tv.1, tv.2
+            ),
+            numbers,
+        )
     } else {
-        check(ID, T, Status::Pass, format!("v{}.{}.{} is at most one minor release above the highest node (v{}.{}.{})", tv.0, tv.1, tv.2, hi.0, hi.1, hi.2), numbers)
+        check(
+            ID,
+            T,
+            Status::Pass,
+            format!(
+                "v{}.{}.{} is at most one minor release above the highest node (v{}.{}.{})",
+                tv.0, tv.1, tv.2, hi.0, hi.1, hi.2
+            ),
+            numbers,
+        )
     }
 }
 
@@ -256,24 +361,68 @@ fn skew_semver(current: Option<&str>, target: Option<&str>, who: &'static str) -
     const ID: &str = "version_skew";
     const T: &str = "Version skew";
     let Some(cur) = current else {
-        return unknown(ID, T, format!("the installed {who} version could not be read"));
+        return unknown(
+            ID,
+            T,
+            format!("the installed {who} version could not be read"),
+        );
     };
     let Some(c) = parse_version(cur) else {
-        return unknown(ID, T, format!("the installed {who} version '{cur}' is not one Veyron can read (a digest or a branch tag?)"));
+        return unknown(
+            ID,
+            T,
+            format!(
+                "the installed {who} version '{cur}' is not one Veyron can read (a digest or a branch tag?)"
+            ),
+        );
     };
     let numbers = json!({"current": cur, "target": target});
     let Some(t) = target else {
-        return check(ID, T, Status::Pass, format!("{who} {cur} is installed; no target was given, so the target step was not checked"), numbers);
+        return check(
+            ID,
+            T,
+            Status::Pass,
+            format!(
+                "{who} {cur} is installed; no target was given, so the target step was not checked"
+            ),
+            numbers,
+        );
     };
     let Some(tv) = parse_version(t) else {
-        return check(ID, T, Status::Fail, format!("the target '{t}' is not a version Veyron can read"), numbers);
+        return check(
+            ID,
+            T,
+            Status::Fail,
+            format!("the target '{t}' is not a version Veyron can read"),
+            numbers,
+        );
     };
     if tv < c {
-        check(ID, T, Status::Fail, format!("the target {t} is older than the installed {cur}: a downgrade"), numbers)
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!("the target {t} is older than the installed {cur}: a downgrade"),
+            numbers,
+        )
     } else if tv.0 != c.0 {
-        check(ID, T, Status::Fail, format!("{cur} to {t} is a major version change; read the release notes and run it as a planned change"), numbers)
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "{cur} to {t} is a major version change; read the release notes and run it as a planned change"
+            ),
+            numbers,
+        )
     } else {
-        check(ID, T, Status::Pass, format!("{cur} to {t} stays within major version {}", c.0), numbers)
+        check(
+            ID,
+            T,
+            Status::Pass,
+            format!("{cur} to {t} stays within major version {}", c.0),
+            numbers,
+        )
     }
 }
 
@@ -282,14 +431,32 @@ fn skew_kairon(f: &Facts, target: Option<&str>) -> Check {
     const T: &str = "Version skew";
     let k = match &f.kairon {
         Ok(k) => k,
-        Err(e) => return unknown(ID, T, format!("the Kairon deployments could not be read: {e}")),
+        Err(e) => {
+            return unknown(
+                ID,
+                T,
+                format!("the Kairon deployments could not be read: {e}"),
+            );
+        }
     };
     if let (Some(c), Some(n)) = (&k.controller, &k.node)
         && c != n
     {
-        return check(ID, T, Status::Fail, format!("kairon-controller runs {c} but kairon-node runs {n}; they must match before an upgrade"), json!({"controller": c, "node": n}));
+        return check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "kairon-controller runs {c} but kairon-node runs {n}; they must match before an upgrade"
+            ),
+            json!({"controller": c, "node": n}),
+        );
     }
-    skew_semver(k.controller.as_deref().or(k.node.as_deref()), target, "Kairon")
+    skew_semver(
+        k.controller.as_deref().or(k.node.as_deref()),
+        target,
+        "Kairon",
+    )
 }
 
 fn drain_capacity(f: &Facts) -> Check {
@@ -308,13 +475,47 @@ fn drain_capacity(f: &Facts) -> Check {
         "at_risk_nodes": h.at_risk_nodes,
     });
     if h.running_machines == 0 {
-        check(ID, T, Status::Pass, "no machine is running, so draining a node moves nothing", numbers)
+        check(
+            ID,
+            T,
+            Status::Pass,
+            "no machine is running, so draining a node moves nothing",
+            numbers,
+        )
     } else if h.n_plus_1 {
-        check(ID, T, Status::Pass, format!("every running machine could restart elsewhere if any one node is drained ({:.1} CPU cores and {:.1} GiB free across {} node(s))", h.free_cpu_cores, h.free_memory_gib, h.nodes), numbers)
+        check(
+            ID,
+            T,
+            Status::Pass,
+            format!(
+                "every running machine could restart elsewhere if any one node is drained ({:.1} CPU cores and {:.1} GiB free across {} node(s))",
+                h.free_cpu_cores, h.free_memory_gib, h.nodes
+            ),
+            numbers,
+        )
     } else if h.nodes <= 1 || h.ready_nodes <= 1 {
-        check(ID, T, Status::Fail, format!("there is no other node: draining the only node stops its {} running machine(s); the upgrade is an outage", h.running_machines), numbers)
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "there is no other node: draining the only node stops its {} running machine(s); the upgrade is an outage",
+                h.running_machines
+            ),
+            numbers,
+        )
     } else {
-        check(ID, T, Status::Fail, format!("draining {} would strand machines: {}", h.at_risk_nodes.join(", "), h.summary), numbers)
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "draining {} would strand machines: {}",
+                h.at_risk_nodes.join(", "),
+                h.summary
+            ),
+            numbers,
+        )
     }
 }
 
@@ -326,7 +527,13 @@ fn backups_recent(f: &Facts, max_hours: i64, now: DateTime<Utc>) -> Check {
         Err(e) => return unknown(ID, T, format!("machines or backups could not be read: {e}")),
     };
     if b.running.is_empty() {
-        return check(ID, T, Status::Pass, "no machine is running, so nothing needs a backup first", json!({"running": 0, "max_age_hours": max_hours}));
+        return check(
+            ID,
+            T,
+            Status::Pass,
+            "no machine is running, so nothing needs a backup first",
+            json!({"running": 0, "max_age_hours": max_hours}),
+        );
     }
     let mut missing = Vec::new();
     let mut ok = 0usize;
@@ -348,16 +555,44 @@ fn backups_recent(f: &Facts, max_hours: i64, now: DateTime<Utc>) -> Check {
     }
     let numbers = json!({"running": b.running.len(), "backed_up_within_window": ok, "max_age_hours": max_hours, "oldest_backup_hours": oldest_hours, "without_recent_backup": missing.len()});
     if missing.is_empty() {
-        check(ID, T, Status::Pass, format!("all {} running machine(s) have a successful backup from the last {max_hours} h (the oldest is {oldest_hours} h old)", b.running.len()), numbers)
+        check(
+            ID,
+            T,
+            Status::Pass,
+            format!(
+                "all {} running machine(s) have a successful backup from the last {max_hours} h (the oldest is {oldest_hours} h old)",
+                b.running.len()
+            ),
+            numbers,
+        )
     } else {
         let shown: Vec<&str> = missing.iter().take(10).map(String::as_str).collect();
-        let more = if missing.len() > 10 { format!(" and {} more", missing.len() - 10) } else { String::new() };
-        check(ID, T, Status::Fail, format!("{} of {} running machine(s) have no successful backup from the last {max_hours} h: {}{more}. Only MachineBackups count, not snapshots", missing.len(), b.running.len(), shown.join(", ")), numbers)
+        let more = if missing.len() > 10 {
+            format!(" and {} more", missing.len() - 10)
+        } else {
+            String::new()
+        };
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "{} of {} running machine(s) have no successful backup from the last {max_hours} h: {}{more}. Only MachineBackups count, not snapshots",
+                missing.len(),
+                b.running.len(),
+                shown.join(", ")
+            ),
+            numbers,
+        )
     }
 }
 
 fn datastore_backup() -> Check {
-    unknown("datastore_backup", "k3s datastore backup", "Veyron cannot see k3s etcd or SQLite snapshots. Take one before upgrading (k3s etcd-snapshot save on an etcd cluster, or copy the SQLite file) and check it yourself")
+    unknown(
+        "datastore_backup",
+        "k3s datastore backup",
+        "Veyron cannot see k3s etcd or SQLite snapshots. Take one before upgrading (k3s etcd-snapshot save on an etcd cluster, or copy the SQLite file) and check it yourself",
+    )
 }
 
 fn budgets(f: &Facts) -> Check {
@@ -365,19 +600,58 @@ fn budgets(f: &Facts) -> Check {
     const T: &str = "Disruption budgets";
     let (pdbs, mdbs) = match (&f.pdbs, &f.mdbs) {
         (Ok(p), Ok(m)) => (p, m),
-        (Err(e), _) => return unknown(ID, T, format!("PodDisruptionBudgets could not be read: {e}")),
-        (_, Err(e)) => return unknown(ID, T, format!("MachineDisruptionBudgets could not be read: {e}")),
+        (Err(e), _) => {
+            return unknown(
+                ID,
+                T,
+                format!("PodDisruptionBudgets could not be read: {e}"),
+            );
+        }
+        (_, Err(e)) => {
+            return unknown(
+                ID,
+                T,
+                format!("MachineDisruptionBudgets could not be read: {e}"),
+            );
+        }
     };
     let blocking = |v: &[BudgetFact]| -> Vec<String> {
-        v.iter().filter(|b| b.expected > 0 && b.allowed == 0).map(|b| format!("{}/{}", b.namespace, b.name)).collect()
+        v.iter()
+            .filter(|b| b.expected > 0 && b.allowed == 0)
+            .map(|b| format!("{}/{}", b.namespace, b.name))
+            .collect()
     };
     let (bp, bm) = (blocking(pdbs), blocking(mdbs));
     let numbers = json!({"pod_budgets": pdbs.len(), "pod_budgets_blocking": bp, "machine_budgets": mdbs.len(), "machine_budgets_blocking": bm});
     if bp.is_empty() && bm.is_empty() {
-        check(ID, T, Status::Pass, format!("{} PodDisruptionBudget(s) and {} MachineDisruptionBudget(s); none allows zero disruptions", pdbs.len(), mdbs.len()), numbers)
+        check(
+            ID,
+            T,
+            Status::Pass,
+            format!(
+                "{} PodDisruptionBudget(s) and {} MachineDisruptionBudget(s); none allows zero disruptions",
+                pdbs.len(),
+                mdbs.len()
+            ),
+            numbers,
+        )
     } else {
-        let all: Vec<String> = bp.iter().map(|b| format!("PDB {b}")).chain(bm.iter().map(|b| format!("MDB {b}"))).collect();
-        check(ID, T, Status::Fail, format!("{} budget(s) allow no disruption right now, so a drain would stall: {}", all.len(), all.join(", ")), numbers)
+        let all: Vec<String> = bp
+            .iter()
+            .map(|b| format!("PDB {b}"))
+            .chain(bm.iter().map(|b| format!("MDB {b}")))
+            .collect();
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "{} budget(s) allow no disruption right now, so a drain would stall: {}",
+                all.len(),
+                all.join(", ")
+            ),
+            numbers,
+        )
     }
 }
 
@@ -386,7 +660,13 @@ fn crd_versions(f: &Facts) -> Check {
     const T: &str = "CRD versions";
     let crds = match &f.crds {
         Ok(c) => c,
-        Err(e) => return unknown(ID, T, format!("CustomResourceDefinitions could not be read: {e}")),
+        Err(e) => {
+            return unknown(
+                ID,
+                T,
+                format!("CustomResourceDefinitions could not be read: {e}"),
+            );
+        }
     };
     let broken: Vec<String> = crds
         .iter()
@@ -395,17 +675,43 @@ fn crd_versions(f: &Facts) -> Check {
         .collect();
     let numbers = json!({"crds_checked": crds.len(), "stored_version_not_served": broken});
     if crds.is_empty() {
-        return unknown(ID, T, "no Kairon or Veyron CRDs were found, so there is nothing to compare");
+        return unknown(
+            ID,
+            T,
+            "no Kairon or Veyron CRDs were found, so there is nothing to compare",
+        );
     }
     if broken.is_empty() {
-        check(ID, T, Status::Pass, format!("{} Kairon and Veyron CRD(s); every stored version is still served", crds.len()), numbers)
+        check(
+            ID,
+            T,
+            Status::Pass,
+            format!(
+                "{} Kairon and Veyron CRD(s); every stored version is still served",
+                crds.len()
+            ),
+            numbers,
+        )
     } else {
-        check(ID, T, Status::Fail, format!("{} CRD(s) store objects in a version that is no longer served: {}", broken.len(), broken.join(", ")), numbers)
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "{} CRD(s) store objects in a version that is no longer served: {}",
+                broken.len(),
+                broken.join(", ")
+            ),
+            numbers,
+        )
     }
 }
 
 fn is_finished(phase: &str) -> bool {
-    matches!(phase, "Succeeded" | "Completed" | "Failed" | "Cancelled" | "Canceled" | "Aborted")
+    matches!(
+        phase,
+        "Succeeded" | "Completed" | "Failed" | "Cancelled" | "Canceled" | "Aborted"
+    )
 }
 
 fn migrations(f: &Facts) -> Check {
@@ -415,20 +721,57 @@ fn migrations(f: &Facts) -> Check {
         Ok(m) => m,
         Err(e) => return unknown(ID, T, format!("MachineMigrations could not be read: {e}")),
     };
-    let active: Vec<String> = m.iter().filter(|x| !is_finished(&x.phase)).map(|x| format!("{}/{} ({})", x.namespace, x.name, x.phase)).collect();
+    let active: Vec<String> = m
+        .iter()
+        .filter(|x| !is_finished(&x.phase))
+        .map(|x| format!("{}/{} ({})", x.namespace, x.name, x.phase))
+        .collect();
     let multi: Vec<String> = f
         .crds
         .as_ref()
-        .map(|c| c.iter().filter(|c| c.stored.len() > 1).map(|c| c.name.clone()).collect())
+        .map(|c| {
+            c.iter()
+                .filter(|c| c.stored.len() > 1)
+                .map(|c| c.name.clone())
+                .collect()
+        })
         .unwrap_or_default();
     let numbers = json!({"machine_migrations": m.len(), "in_flight": active.len(), "crds_with_several_stored_versions": multi});
     if !active.is_empty() {
         let shown: Vec<&str> = active.iter().take(10).map(String::as_str).collect();
-        check(ID, T, Status::Fail, format!("{} live migration(s) are still in flight: {}; let them finish first", active.len(), shown.join(", ")), numbers)
+        check(
+            ID,
+            T,
+            Status::Fail,
+            format!(
+                "{} live migration(s) are still in flight: {}; let them finish first",
+                active.len(),
+                shown.join(", ")
+            ),
+            numbers,
+        )
     } else if !multi.is_empty() {
-        unknown_with(ID, T, format!("no migration is in flight, but {} CRD(s) hold more than one stored version ({}); whether the target release drops the old one cannot be told from here", multi.len(), multi.join(", ")), numbers)
+        unknown_with(
+            ID,
+            T,
+            format!(
+                "no migration is in flight, but {} CRD(s) hold more than one stored version ({}); whether the target release drops the old one cannot be told from here",
+                multi.len(),
+                multi.join(", ")
+            ),
+            numbers,
+        )
     } else {
-        check(ID, T, Status::Pass, format!("no migration is in flight ({} finished) and every CRD has one stored version", m.len()), numbers)
+        check(
+            ID,
+            T,
+            Status::Pass,
+            format!(
+                "no migration is in flight ({} finished) and every CRD has one stored version",
+                m.len()
+            ),
+            numbers,
+        )
     }
 }
 
@@ -444,7 +787,11 @@ pub fn evaluate(f: &Facts, req: &Request, now: DateTime<Utc>) -> Report {
     let current = match req.component {
         Component::K3s => {
             checks.push(skew_k3s(f, target));
-            let versions: Vec<String> = f.nodes.as_ref().map(|n| n.iter().map(|x| x.kubelet_version.clone()).collect()).unwrap_or_default();
+            let versions: Vec<String> = f
+                .nodes
+                .as_ref()
+                .map(|n| n.iter().map(|x| x.kubelet_version.clone()).collect())
+                .unwrap_or_default();
             json!({"node_versions": versions})
         }
         Component::Kairon => {
@@ -461,8 +808,14 @@ pub fn evaluate(f: &Facts, req: &Request, now: DateTime<Utc>) -> Report {
         checks.push(budgets(f));
     } else {
         let why = format!("a {} upgrade does not drain nodes", req.component.label());
-        skipped.push(Skipped { id: "drain_capacity", reason: why.clone() });
-        skipped.push(Skipped { id: "disruption_budgets", reason: why });
+        skipped.push(Skipped {
+            id: "drain_capacity",
+            reason: why.clone(),
+        });
+        skipped.push(Skipped {
+            id: "disruption_budgets",
+            reason: why,
+        });
     }
     checks.push(backups_recent(f, req.backup_max_age_hours, now));
     if req.component == Component::K3s {
@@ -472,7 +825,11 @@ pub fn evaluate(f: &Facts, req: &Request, now: DateTime<Utc>) -> Report {
     checks.push(migrations(f));
 
     let count = |s: Status| checks.iter().filter(|c| c.status == s).count();
-    let (fail, unk, pass) = (count(Status::Fail), count(Status::Unknown), count(Status::Pass));
+    let (fail, unk, pass) = (
+        count(Status::Fail),
+        count(Status::Unknown),
+        count(Status::Pass),
+    );
     let verdict = if fail > 0 {
         "no-go"
     } else if unk > 0 {
@@ -482,14 +839,30 @@ pub fn evaluate(f: &Facts, req: &Request, now: DateTime<Utc>) -> Report {
     };
     let summary = match verdict {
         "no-go" => {
-            let ids: Vec<&str> = checks.iter().filter(|c| c.status == Status::Fail).map(|c| c.id).collect();
-            format!("No-go: {fail} check(s) failed ({}), {unk} unknown, {pass} passed.", ids.join(", "))
+            let ids: Vec<&str> = checks
+                .iter()
+                .filter(|c| c.status == Status::Fail)
+                .map(|c| c.id)
+                .collect();
+            format!(
+                "No-go: {fail} check(s) failed ({}), {unk} unknown, {pass} passed.",
+                ids.join(", ")
+            )
         }
         "incomplete" => {
-            let ids: Vec<&str> = checks.iter().filter(|c| c.status == Status::Unknown).map(|c| c.id).collect();
-            format!("Not a go yet: nothing failed, but {unk} check(s) could not be answered ({}); {pass} passed. Settle the unknowns yourself.", ids.join(", "))
+            let ids: Vec<&str> = checks
+                .iter()
+                .filter(|c| c.status == Status::Unknown)
+                .map(|c| c.id)
+                .collect();
+            format!(
+                "Not a go yet: nothing failed, but {unk} check(s) could not be answered ({}); {pass} passed. Settle the unknowns yourself.",
+                ids.join(", ")
+            )
         }
-        _ => format!("Go: all {pass} check(s) passed. These are read-only checks, not a guarantee."),
+        _ => {
+            format!("Go: all {pass} check(s) passed. These are read-only checks, not a guarantee.")
+        }
     };
     Report {
         generated_at: now,
@@ -526,7 +899,9 @@ use crate::api::http_server::web::SharedState;
 use crate::kairon::MachineMigration;
 
 pub fn router(state: SharedState) -> Router {
-    Router::new().route("/upgrade-check", get(handler)).with_state(state)
+    Router::new()
+        .route("/upgrade-check", get(handler))
+        .with_state(state)
 }
 
 fn image_tag(image: &str) -> Option<String> {
@@ -536,7 +911,9 @@ fn image_tag(image: &str) -> Option<String> {
 }
 
 fn first_tag(c: Option<&Vec<k8s_openapi::api::core::v1::Container>>) -> Option<String> {
-    c.and_then(|c| c.first()).and_then(|c| c.image.as_deref()).and_then(image_tag)
+    c.and_then(|c| c.first())
+        .and_then(|c| c.image.as_deref())
+        .and_then(image_tag)
 }
 
 fn node_fact(n: &Node) -> NodeFact {
@@ -548,8 +925,17 @@ fn node_fact(n: &Node) -> NodeFact {
     NodeFact {
         name: n.metadata.name.clone().unwrap_or_default(),
         ready,
-        schedulable: !n.spec.as_ref().and_then(|s| s.unschedulable).unwrap_or(false),
-        kubelet_version: n.status.as_ref().and_then(|s| s.node_info.as_ref()).map(|i| i.kubelet_version.clone()).unwrap_or_default(),
+        schedulable: !n
+            .spec
+            .as_ref()
+            .and_then(|s| s.unschedulable)
+            .unwrap_or(false),
+        kubelet_version: n
+            .status
+            .as_ref()
+            .and_then(|s| s.node_info.as_ref())
+            .map(|i| i.kubelet_version.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -566,8 +952,14 @@ fn dyn_budget(o: &DynamicObject, expected_key: &str) -> Option<BudgetFact> {
 pub async fn gather(kube: &crate::kube::KubeClient) -> Facts {
     let client = kube.client();
     let lp = ListParams::default();
-    let nodes_raw = Api::<Node>::all(client.clone()).list(&lp).await.map_err(|e| e.to_string());
-    let nodes = nodes_raw.as_ref().map(|l| l.items.iter().map(node_fact).collect()).map_err(Clone::clone);
+    let nodes_raw = Api::<Node>::all(client.clone())
+        .list(&lp)
+        .await
+        .map_err(|e| e.to_string());
+    let nodes = nodes_raw
+        .as_ref()
+        .map(|l| l.items.iter().map(node_fact).collect())
+        .map_err(Clone::clone);
     let headroom = failover_headroom::build(&client, None)
         .await
         .map(|(r, _)| r.fleet)
@@ -575,19 +967,40 @@ pub async fn gather(kube: &crate::kube::KubeClient) -> Facts {
             failover_headroom::Error::NoSuchNode(n) => format!("node {n} not found"),
             failover_headroom::Error::Kube(m) => m,
         });
-    let machines = kube.list_machines_strict("all").await.map_err(|e| e.to_string());
-    let backups = match (&machines, crate::api::kairon_ops::list_backups(kube, "all").await) {
+    let machines = kube
+        .list_machines_strict("all")
+        .await
+        .map_err(|e| e.to_string());
+    let backups = match (
+        &machines,
+        crate::api::kairon_ops::list_backups(kube, "all").await,
+    ) {
         (Ok(ms), Ok(list)) => Ok(BackupFacts {
-            running: ms.iter().filter(|m| m.is_running()).map(|m| RunningMachine { namespace: m.namespace().to_string(), name: m.name().to_string() }).collect(),
+            running: ms
+                .iter()
+                .filter(|m| m.is_running())
+                .map(|m| RunningMachine {
+                    namespace: m.namespace().to_string(),
+                    name: m.name().to_string(),
+                })
+                .collect(),
             backups: list
                 .iter()
                 .filter_map(|v| {
                     let status = v.get("status")?.as_str()?.to_ascii_lowercase();
-                    let at = |k: &str| v.get(k).and_then(Value::as_str).and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|t| t.with_timezone(&Utc));
+                    let at = |k: &str| {
+                        v.get(k)
+                            .and_then(Value::as_str)
+                            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                            .map(|t| t.with_timezone(&Utc))
+                    };
                     Some(BackupFact {
                         namespace: v.get("namespace")?.as_str()?.to_string(),
                         machine: v.get("vm_name")?.as_str()?.to_string(),
-                        succeeded: matches!(status.as_str(), "succeeded" | "completed" | "complete" | "ready"),
+                        succeeded: matches!(
+                            status.as_str(),
+                            "succeeded" | "completed" | "complete" | "ready"
+                        ),
                         at: at("completed_at").or_else(|| at("created_at")),
                     })
                 })
@@ -614,11 +1027,20 @@ pub async fn gather(kube: &crate::kube::KubeClient) -> Facts {
                 .collect()
         })
         .map_err(|e| e.to_string());
-    let mdb_ar = ApiResource::from_gvk(&GroupVersionKind::gvk("kairon.zyvor.dev", "v1beta1", "MachineDisruptionBudget"));
+    let mdb_ar = ApiResource::from_gvk(&GroupVersionKind::gvk(
+        "kairon.zyvor.dev",
+        "v1beta1",
+        "MachineDisruptionBudget",
+    ));
     let mdbs = Api::<DynamicObject>::all_with(client.clone(), &mdb_ar)
         .list(&lp)
         .await
-        .map(|l| l.items.iter().filter_map(|o| dyn_budget(o, "expectedMachines")).collect())
+        .map(|l| {
+            l.items
+                .iter()
+                .filter_map(|o| dyn_budget(o, "expectedMachines"))
+                .collect()
+        })
         .map_err(|e| e.to_string());
     let crds = Api::<CustomResourceDefinition>::all(client.clone())
         .list(&lp)
@@ -629,8 +1051,18 @@ pub async fn gather(kube: &crate::kube::KubeClient) -> Facts {
                 .filter(|c| c.spec.group == "kairon.zyvor.dev" || c.spec.group == "veyron.io")
                 .map(|c| CrdFact {
                     name: c.metadata.name.clone().unwrap_or_default(),
-                    served: c.spec.versions.iter().filter(|v| v.served).map(|v| v.name.clone()).collect(),
-                    stored: c.status.as_ref().and_then(|s| s.stored_versions.clone()).unwrap_or_default(),
+                    served: c
+                        .spec
+                        .versions
+                        .iter()
+                        .filter(|v| v.served)
+                        .map(|v| v.name.clone())
+                        .collect(),
+                    stored: c
+                        .status
+                        .as_ref()
+                        .and_then(|s| s.stored_versions.clone())
+                        .unwrap_or_default(),
                 })
                 .collect()
         })
@@ -644,7 +1076,11 @@ pub async fn gather(kube: &crate::kube::KubeClient) -> Facts {
                 .map(|m| MigrationFact {
                     namespace: m.metadata.namespace.clone().unwrap_or_default(),
                     name: m.metadata.name.clone().unwrap_or_default(),
-                    phase: m.status.as_ref().and_then(|s| s.phase.clone()).unwrap_or_else(|| "Pending".to_string()),
+                    phase: m
+                        .status
+                        .as_ref()
+                        .and_then(|s| s.phase.clone())
+                        .unwrap_or_else(|| "Pending".to_string()),
                 })
                 .collect()
         })
@@ -657,18 +1093,56 @@ pub async fn gather(kube: &crate::kube::KubeClient) -> Facts {
                 controller: d
                     .items
                     .iter()
-                    .find(|x| x.metadata.name.as_deref().is_some_and(|n| n.contains("kairon-controller")))
-                    .and_then(|x| first_tag(x.spec.as_ref()?.template.spec.as_ref().map(|s| &s.containers))),
+                    .find(|x| {
+                        x.metadata
+                            .name
+                            .as_deref()
+                            .is_some_and(|n| n.contains("kairon-controller"))
+                    })
+                    .and_then(|x| {
+                        first_tag(
+                            x.spec
+                                .as_ref()?
+                                .template
+                                .spec
+                                .as_ref()
+                                .map(|s| &s.containers),
+                        )
+                    }),
                 node: ds
                     .items
                     .iter()
-                    .find(|x| x.metadata.name.as_deref().is_some_and(|n| n.contains("kairon-node")))
-                    .and_then(|x| first_tag(x.spec.as_ref()?.template.spec.as_ref().map(|s| &s.containers))),
+                    .find(|x| {
+                        x.metadata
+                            .name
+                            .as_deref()
+                            .is_some_and(|n| n.contains("kairon-node"))
+                    })
+                    .and_then(|x| {
+                        first_tag(
+                            x.spec
+                                .as_ref()?
+                                .template
+                                .spec
+                                .as_ref()
+                                .map(|s| &s.containers),
+                        )
+                    }),
             }),
             (Err(e), _) | (_, Err(e)) => Err(e.to_string()),
         }
     };
-    Facts { nodes, headroom, backups, pdbs, mdbs, crds, migrations, kairon, veyron_version: env!("CARGO_PKG_VERSION").to_string() }
+    Facts {
+        nodes,
+        headroom,
+        backups,
+        pdbs,
+        mdbs,
+        crds,
+        migrations,
+        kairon,
+        veyron_version: env!("CARGO_PKG_VERSION").to_string(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -678,11 +1152,21 @@ struct Q {
     backup_max_age_hours: Option<i64>,
 }
 
-pub fn request_from(component: Option<&str>, target: Option<&str>, backup_hours: Option<i64>) -> Result<Request, String> {
+pub fn request_from(
+    component: Option<&str>,
+    target: Option<&str>,
+    backup_hours: Option<i64>,
+) -> Result<Request, String> {
     let component = Component::parse(component.unwrap_or("k3s"))?;
-    let target = target.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    let target = target
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
     if let Some(t) = &target
-        && (t.len() > 64 || !t.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c)))
+        && (t.len() > 64
+            || !t
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c)))
     {
         return Err("target must be a short version such as v1.32.1+k3s1".to_string());
     }
@@ -690,17 +1174,31 @@ pub fn request_from(component: Option<&str>, target: Option<&str>, backup_hours:
     if !(1..=8760).contains(&hours) {
         return Err("backup_max_age_hours must be between 1 and 8760".to_string());
     }
-    Ok(Request { component, target, backup_max_age_hours: hours })
+    Ok(Request {
+        component,
+        target,
+        backup_max_age_hours: hours,
+    })
 }
 
-async fn handler(State(state): State<SharedState>, Query(q): Query<Q>) -> (StatusCode, Json<Value>) {
-    let req = match request_from(q.component.as_deref(), q.target.as_deref(), q.backup_max_age_hours) {
+async fn handler(
+    State(state): State<SharedState>,
+    Query(q): Query<Q>,
+) -> (StatusCode, Json<Value>) {
+    let req = match request_from(
+        q.component.as_deref(),
+        q.target.as_deref(),
+        q.backup_max_age_hours,
+    ) {
         Ok(r) => r,
         Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))),
     };
     let kube = { state.read().await.kube_client.clone() };
     let facts = gather(&kube).await;
-    (StatusCode::OK, Json(serde_json::to_value(evaluate(&facts, &req, Utc::now())).unwrap_or_default()))
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(evaluate(&facts, &req, Utc::now())).unwrap_or_default()),
+    )
 }
 
 #[cfg(test)]
@@ -708,11 +1206,18 @@ mod tests {
     use super::*;
 
     fn now() -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339("2026-12-17T10:00:00Z").unwrap().with_timezone(&Utc)
+        DateTime::parse_from_rfc3339("2026-12-17T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     fn node(name: &str, ready: bool, v: &str) -> NodeFact {
-        NodeFact { name: name.into(), ready, schedulable: true, kubelet_version: v.into() }
+        NodeFact {
+            name: name.into(),
+            ready,
+            schedulable: true,
+            kubelet_version: v.into(),
+        }
     }
 
     fn fleet(nodes: usize, running: usize, n_plus_1: bool) -> Fleet {
@@ -730,27 +1235,61 @@ mod tests {
 
     fn good() -> Facts {
         Facts {
-            nodes: Ok(vec![node("a", true, "v1.31.2+k3s1"), node("b", true, "v1.31.2+k3s1")]),
+            nodes: Ok(vec![
+                node("a", true, "v1.31.2+k3s1"),
+                node("b", true, "v1.31.2+k3s1"),
+            ]),
             headroom: Ok(fleet(2, 2, true)),
             backups: Ok(BackupFacts {
-                running: vec![RunningMachine { namespace: "p".into(), name: "web".into() }],
-                backups: vec![BackupFact { namespace: "p".into(), machine: "web".into(), succeeded: true, at: Some(now() - chrono::Duration::hours(3)) }],
+                running: vec![RunningMachine {
+                    namespace: "p".into(),
+                    name: "web".into(),
+                }],
+                backups: vec![BackupFact {
+                    namespace: "p".into(),
+                    machine: "web".into(),
+                    succeeded: true,
+                    at: Some(now() - chrono::Duration::hours(3)),
+                }],
             }),
-            pdbs: Ok(vec![BudgetFact { namespace: "p".into(), name: "db".into(), expected: 3, allowed: 1 }]),
+            pdbs: Ok(vec![BudgetFact {
+                namespace: "p".into(),
+                name: "db".into(),
+                expected: 3,
+                allowed: 1,
+            }]),
             mdbs: Ok(vec![]),
-            crds: Ok(vec![CrdFact { name: "machines.kairon.zyvor.dev".into(), served: vec!["v1beta1".into()], stored: vec!["v1beta1".into()] }]),
-            migrations: Ok(vec![MigrationFact { namespace: "p".into(), name: "m1".into(), phase: "Succeeded".into() }]),
-            kairon: Ok(KaironVersions { controller: Some("v0.9.1".into()), node: Some("v0.9.1".into()) }),
+            crds: Ok(vec![CrdFact {
+                name: "machines.kairon.zyvor.dev".into(),
+                served: vec!["v1beta1".into()],
+                stored: vec!["v1beta1".into()],
+            }]),
+            migrations: Ok(vec![MigrationFact {
+                namespace: "p".into(),
+                name: "m1".into(),
+                phase: "Succeeded".into(),
+            }]),
+            kairon: Ok(KaironVersions {
+                controller: Some("v0.9.1".into()),
+                node: Some("v0.9.1".into()),
+            }),
             veyron_version: "0.7.0".into(),
         }
     }
 
     fn req(c: Component, target: Option<&str>) -> Request {
-        Request { component: c, target: target.map(str::to_string), backup_max_age_hours: 24 }
+        Request {
+            component: c,
+            target: target.map(str::to_string),
+            backup_max_age_hours: 24,
+        }
     }
 
     fn get<'a>(r: &'a Report, id: &str) -> &'a Check {
-        r.checks.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("no check {id}"))
+        r.checks
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("no check {id}"))
     }
 
     #[test]
@@ -782,7 +1321,11 @@ mod tests {
         let r = evaluate(&good(), &req(Component::Kairon, Some("v0.10.0")), now());
         assert_eq!(r.verdict, "go", "{}", r.summary);
         assert!(r.skipped.iter().any(|s| s.id == "drain_capacity"));
-        assert!(r.checks.iter().all(|c| c.id != "datastore_backup" && c.id != "drain_capacity"));
+        assert!(
+            r.checks
+                .iter()
+                .all(|c| c.id != "datastore_backup" && c.id != "drain_capacity")
+        );
         let v = evaluate(&good(), &req(Component::Veyron, Some("0.8.0")), now());
         assert_eq!(v.verdict, "go");
     }
@@ -790,7 +1333,10 @@ mod tests {
     #[test]
     fn a_not_ready_node_fails_with_names_and_numbers() {
         let mut f = good();
-        f.nodes = Ok(vec![node("a", true, "v1.31.2"), node("b", false, "v1.31.2")]);
+        f.nodes = Ok(vec![
+            node("a", true, "v1.31.2"),
+            node("b", false, "v1.31.2"),
+        ]);
         let r = evaluate(&f, &req(Component::K3s, None), now());
         let c = get(&r, "nodes_ready");
         assert_eq!(c.status, Status::Fail);
@@ -803,11 +1349,26 @@ mod tests {
     fn skew_catches_spread_downgrade_and_skipped_minors() {
         let mut f = good();
         f.nodes = Ok(vec![node("a", true, "v1.29.1"), node("b", true, "v1.31.2")]);
-        assert_eq!(get(&evaluate(&f, &req(Component::K3s, None), now()), "version_skew").status, Status::Fail);
+        assert_eq!(
+            get(
+                &evaluate(&f, &req(Component::K3s, None), now()),
+                "version_skew"
+            )
+            .status,
+            Status::Fail
+        );
         let f = good();
         let skew = |t: &str| evaluate(&f, &req(Component::K3s, Some(t)), now());
-        assert!(get(&skew("v1.30.0"), "version_skew").reason.contains("downgrade"));
-        assert!(get(&skew("v1.33.0"), "version_skew").reason.contains("skips"));
+        assert!(
+            get(&skew("v1.30.0"), "version_skew")
+                .reason
+                .contains("downgrade")
+        );
+        assert!(
+            get(&skew("v1.33.0"), "version_skew")
+                .reason
+                .contains("skips")
+        );
         assert_eq!(get(&skew("v1.31.9"), "version_skew").status, Status::Pass);
         assert_eq!(get(&skew("banana"), "version_skew").status, Status::Fail);
     }
@@ -815,14 +1376,51 @@ mod tests {
     #[test]
     fn mismatched_kairon_parts_and_unreadable_tags() {
         let mut f = good();
-        f.kairon = Ok(KaironVersions { controller: Some("v0.9.1".into()), node: Some("v0.9.0".into()) });
-        assert_eq!(get(&evaluate(&f, &req(Component::Kairon, None), now()), "version_skew").status, Status::Fail);
-        f.kairon = Ok(KaironVersions { controller: Some("main-abc123".into()), node: None });
-        assert_eq!(get(&evaluate(&f, &req(Component::Kairon, None), now()), "version_skew").status, Status::Unknown);
+        f.kairon = Ok(KaironVersions {
+            controller: Some("v0.9.1".into()),
+            node: Some("v0.9.0".into()),
+        });
+        assert_eq!(
+            get(
+                &evaluate(&f, &req(Component::Kairon, None), now()),
+                "version_skew"
+            )
+            .status,
+            Status::Fail
+        );
+        f.kairon = Ok(KaironVersions {
+            controller: Some("main-abc123".into()),
+            node: None,
+        });
+        assert_eq!(
+            get(
+                &evaluate(&f, &req(Component::Kairon, None), now()),
+                "version_skew"
+            )
+            .status,
+            Status::Unknown
+        );
         f.kairon = Ok(KaironVersions::default());
-        assert_eq!(get(&evaluate(&f, &req(Component::Kairon, None), now()), "version_skew").status, Status::Unknown);
-        f.kairon = Ok(KaironVersions { controller: Some("v0.9.1".into()), node: Some("v0.9.1".into()) });
-        assert!(get(&evaluate(&f, &req(Component::Kairon, Some("v1.0.0")), now()), "version_skew").reason.contains("major"));
+        assert_eq!(
+            get(
+                &evaluate(&f, &req(Component::Kairon, None), now()),
+                "version_skew"
+            )
+            .status,
+            Status::Unknown
+        );
+        f.kairon = Ok(KaironVersions {
+            controller: Some("v0.9.1".into()),
+            node: Some("v0.9.1".into()),
+        });
+        assert!(
+            get(
+                &evaluate(&f, &req(Component::Kairon, Some("v1.0.0")), now()),
+                "version_skew"
+            )
+            .reason
+            .contains("major")
+        );
     }
 
     #[test]
@@ -836,22 +1434,55 @@ mod tests {
         assert!(d.reason.contains("no other node") && d.reason.contains("4 running"));
         assert_eq!(d.numbers["running_machines"], 4);
         f.headroom = Ok(fleet(1, 0, false));
-        assert_eq!(get(&evaluate(&f, &req(Component::K3s, None), now()), "drain_capacity").status, Status::Pass);
+        assert_eq!(
+            get(
+                &evaluate(&f, &req(Component::K3s, None), now()),
+                "drain_capacity"
+            )
+            .status,
+            Status::Pass
+        );
     }
 
     #[test]
     fn missing_old_and_failed_backups_fail_a_running_machine() {
         let mut f = good();
         let b = f.backups.as_mut().unwrap();
-        b.running.push(RunningMachine { namespace: "p".into(), name: "db".into() });
-        b.running.push(RunningMachine { namespace: "p".into(), name: "old".into() });
-        b.running.push(RunningMachine { namespace: "p".into(), name: "bad".into() });
-        b.backups.push(BackupFact { namespace: "p".into(), machine: "old".into(), succeeded: true, at: Some(now() - chrono::Duration::hours(50)) });
-        b.backups.push(BackupFact { namespace: "p".into(), machine: "bad".into(), succeeded: false, at: Some(now()) });
+        b.running.push(RunningMachine {
+            namespace: "p".into(),
+            name: "db".into(),
+        });
+        b.running.push(RunningMachine {
+            namespace: "p".into(),
+            name: "old".into(),
+        });
+        b.running.push(RunningMachine {
+            namespace: "p".into(),
+            name: "bad".into(),
+        });
+        b.backups.push(BackupFact {
+            namespace: "p".into(),
+            machine: "old".into(),
+            succeeded: true,
+            at: Some(now() - chrono::Duration::hours(50)),
+        });
+        b.backups.push(BackupFact {
+            namespace: "p".into(),
+            machine: "bad".into(),
+            succeeded: false,
+            at: Some(now()),
+        });
         let r = evaluate(&f, &req(Component::K3s, None), now());
         let c = get(&r, "backups_recent");
         assert_eq!(c.status, Status::Fail);
-        assert!(c.reason.contains("3 of 4") && c.reason.contains("p/db") && c.reason.contains("p/old") && c.reason.contains("p/bad"), "{}", c.reason);
+        assert!(
+            c.reason.contains("3 of 4")
+                && c.reason.contains("p/db")
+                && c.reason.contains("p/old")
+                && c.reason.contains("p/bad"),
+            "{}",
+            c.reason
+        );
         assert_eq!(c.numbers["backed_up_within_window"], 1);
     }
 
@@ -864,7 +1495,14 @@ mod tests {
         f.migrations = Err("not found".into());
         f.nodes = Err("timeout".into());
         let r = evaluate(&f, &req(Component::K3s, Some("v1.32.0")), now());
-        for id in ["nodes_ready", "version_skew", "backups_recent", "disruption_budgets", "crd_versions", "pending_migrations"] {
+        for id in [
+            "nodes_ready",
+            "version_skew",
+            "backups_recent",
+            "disruption_budgets",
+            "crd_versions",
+            "pending_migrations",
+        ] {
             assert_eq!(get(&r, id).status, Status::Unknown, "{id}");
         }
         assert_ne!(r.verdict, "go");
@@ -873,34 +1511,82 @@ mod tests {
     #[test]
     fn budgets_that_allow_nothing_block_a_drain() {
         let mut f = good();
-        f.pdbs = Ok(vec![BudgetFact { namespace: "p".into(), name: "db".into(), expected: 3, allowed: 0 }, BudgetFact { namespace: "p".into(), name: "empty".into(), expected: 0, allowed: 0 }]);
-        f.mdbs = Ok(vec![BudgetFact { namespace: "p".into(), name: "web".into(), expected: 2, allowed: 0 }]);
+        f.pdbs = Ok(vec![
+            BudgetFact {
+                namespace: "p".into(),
+                name: "db".into(),
+                expected: 3,
+                allowed: 0,
+            },
+            BudgetFact {
+                namespace: "p".into(),
+                name: "empty".into(),
+                expected: 0,
+                allowed: 0,
+            },
+        ]);
+        f.mdbs = Ok(vec![BudgetFact {
+            namespace: "p".into(),
+            name: "web".into(),
+            expected: 2,
+            allowed: 0,
+        }]);
         let r = evaluate(&f, &req(Component::K3s, None), now());
         let c = get(&r, "disruption_budgets");
         assert_eq!(c.status, Status::Fail);
-        assert!(c.reason.contains("PDB p/db") && c.reason.contains("MDB p/web") && !c.reason.contains("empty"));
+        assert!(
+            c.reason.contains("PDB p/db")
+                && c.reason.contains("MDB p/web")
+                && !c.reason.contains("empty")
+        );
     }
 
     #[test]
     fn crds_storing_an_unserved_version_fail_and_several_stored_versions_are_unknown() {
         let mut f = good();
-        f.crds = Ok(vec![CrdFact { name: "machines.kairon.zyvor.dev".into(), served: vec!["v1beta1".into()], stored: vec!["v1alpha1".into(), "v1beta1".into()] }]);
+        f.crds = Ok(vec![CrdFact {
+            name: "machines.kairon.zyvor.dev".into(),
+            served: vec!["v1beta1".into()],
+            stored: vec!["v1alpha1".into(), "v1beta1".into()],
+        }]);
         let r = evaluate(&f, &req(Component::Kairon, None), now());
         assert_eq!(get(&r, "crd_versions").status, Status::Fail);
-        f.crds = Ok(vec![CrdFact { name: "machines.kairon.zyvor.dev".into(), served: vec!["v1alpha1".into(), "v1beta1".into()], stored: vec!["v1alpha1".into(), "v1beta1".into()] }]);
+        f.crds = Ok(vec![CrdFact {
+            name: "machines.kairon.zyvor.dev".into(),
+            served: vec!["v1alpha1".into(), "v1beta1".into()],
+            stored: vec!["v1alpha1".into(), "v1beta1".into()],
+        }]);
         let r = evaluate(&f, &req(Component::Kairon, None), now());
         assert_eq!(get(&r, "crd_versions").status, Status::Pass);
         let m = get(&r, "pending_migrations");
         assert_eq!(m.status, Status::Unknown);
         assert!(m.reason.contains("more than one stored version"));
         f.crds = Ok(vec![]);
-        assert_eq!(get(&evaluate(&f, &req(Component::Kairon, None), now()), "crd_versions").status, Status::Unknown);
+        assert_eq!(
+            get(
+                &evaluate(&f, &req(Component::Kairon, None), now()),
+                "crd_versions"
+            )
+            .status,
+            Status::Unknown
+        );
     }
 
     #[test]
     fn a_migration_in_flight_fails() {
         let mut f = good();
-        f.migrations = Ok(vec![MigrationFact { namespace: "p".into(), name: "m2".into(), phase: "Migrating".into() }, MigrationFact { namespace: "p".into(), name: "m3".into(), phase: "Failed".into() }]);
+        f.migrations = Ok(vec![
+            MigrationFact {
+                namespace: "p".into(),
+                name: "m2".into(),
+                phase: "Migrating".into(),
+            },
+            MigrationFact {
+                namespace: "p".into(),
+                name: "m3".into(),
+                phase: "Failed".into(),
+            },
+        ]);
         let r = evaluate(&f, &req(Component::Veyron, None), now());
         let c = get(&r, "pending_migrations");
         assert_eq!(c.status, Status::Fail);
@@ -914,13 +1600,19 @@ mod tests {
         assert!(request_from(None, Some("v1; rm -rf /"), None).is_err());
         assert!(request_from(None, None, Some(0)).is_err());
         let r = request_from(Some("K3S"), Some(" v1.32.1+k3s1 "), Some(48)).unwrap();
-        assert_eq!((r.component, r.target.as_deref(), r.backup_max_age_hours), (Component::K3s, Some("v1.32.1+k3s1"), 48));
+        assert_eq!(
+            (r.component, r.target.as_deref(), r.backup_max_age_hours),
+            (Component::K3s, Some("v1.32.1+k3s1"), 48)
+        );
         assert_eq!(request_from(None, Some(""), None).unwrap().target, None);
     }
 
     #[test]
     fn image_tags_are_read_and_digests_are_not_versions() {
-        assert_eq!(image_tag("ghcr.io/zyvorai/kairon-controller:v0.9.1").as_deref(), Some("v0.9.1"));
+        assert_eq!(
+            image_tag("ghcr.io/zyvorai/kairon-controller:v0.9.1").as_deref(),
+            Some("v0.9.1")
+        );
         assert_eq!(image_tag("registry:5000/kairon@sha256:abc"), None);
         assert_eq!(image_tag("kairon"), None);
     }

@@ -33,6 +33,7 @@ pub mod migrate_batch;
 pub mod multitenancy;
 pub mod notify;
 pub mod observability;
+pub mod patch;
 pub mod profiles;
 pub mod restore_guide;
 pub mod security;

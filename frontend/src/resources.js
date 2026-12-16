@@ -4,7 +4,7 @@ import {
   Lightbulb, ListTree, Siren, ShieldAlert, ScrollText, Boxes, Ship, Gauge, Puzzle, Layers,
   Unlink, CalendarClock, Route, Wallet, Target, ClipboardCheck, Crosshair, Users,
   GitBranch, Globe, HeartPulse, Shuffle, Sparkles, ClipboardList, SearchCheck, Container, BrainCircuit,
-  ShieldCheck, Wrench, History as HistoryIcon,
+  ShieldCheck, Wrench, History as HistoryIcon, PackageCheck,
 } from 'lucide-react';
 
 /** Schema only — rows come from the API. */
@@ -962,6 +962,7 @@ export const NAV = [
     items: [
       ['enterprise', 'Workflow center', 'Readiness assessments and durable VM power requests.'],
       ['health', 'Health', 'Is everything working? Plain-English checks with one-click fixes.'],
+      ['patchcenter', 'Patch Center', 'What is patchable, a patch plan with a rollback snapshot first, and read-only upgrade checks. Plan-only.'],
       ['mhealth', 'Machine health', 'A 0 to 100 score per machine, why, and what to try.'],
       ['costs', 'Costs', 'Estimated monthly run-rate and budgets.'],
       ['recommendations', null, 'Machines whose configuration is worth a change.'],
@@ -1032,11 +1033,11 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
-  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
+  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
 ]);
 
 export const CHAPTER_ICONS = {
@@ -1053,6 +1054,7 @@ export const CHAPTER_ICONS = {
   fencing: ShieldAlert,
   protectionreport: ShieldCheck,
   drplans: ShieldCheck,
+  patchcenter: PackageCheck,
   gryvia: Cpu,
   costs: Wallet,
   slo: Target,

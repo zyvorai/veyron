@@ -103,7 +103,12 @@ pub struct GuestPatchState {
 }
 
 fn clean(v: &str) -> String {
-    v.chars().filter(|c| !c.is_control()).take(120).collect::<String>().trim().to_string()
+    v.chars()
+        .filter(|c| !c.is_control())
+        .take(120)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Turns the script's output into a state. An answer that is not in the expected shape is an error, never a guess.
@@ -120,7 +125,9 @@ pub fn parse_check_output(out: &str, now: DateTime<Utc>) -> Result<GuestPatchSta
         packages: vec![],
     };
     for line in out.lines() {
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         let v = clean(v);
         match k.trim() {
             "PKGMGR" => s.package_manager = v,
@@ -147,7 +154,9 @@ pub fn parse_check_output(out: &str, now: DateTime<Utc>) -> Result<GuestPatchSta
         return Ok(s);
     }
     if !PKG_MANAGERS.contains(&s.package_manager.as_str()) {
-        return Err("the guest did not report a package manager in the expected format".to_string());
+        return Err(
+            "the guest did not report a package manager in the expected format".to_string(),
+        );
     }
     let Some(updates) = s.updates else {
         return Err("the guest did not report how many updates are pending".to_string());
@@ -263,7 +272,8 @@ pub fn row(m: &MachineIn, state: Option<&GuestPatchState>, now: DateTime<Utc>) -
         ),
         Some(s) if s.updates.is_none() => (
             "unknown",
-            "The guest has no supported package manager, so its patch state is unknown.".to_string(),
+            "The guest has no supported package manager, so its patch state is unknown."
+                .to_string(),
         ),
         Some(s) => {
             let n = s.updates.unwrap_or(0);
@@ -311,7 +321,10 @@ pub fn status_body(
     scope: &str,
     now: DateTime<Utc>,
 ) -> Value {
-    let rows: Vec<Row> = machines.iter().map(|(m, s)| row(m, s.as_ref(), now)).collect();
+    let rows: Vec<Row> = machines
+        .iter()
+        .map(|(m, s)| row(m, s.as_ref(), now))
+        .collect();
     let count = |f: &dyn Fn(&Row) -> bool| rows.iter().filter(|r| f(r)).count();
     json!({
         "generated_at": now,
@@ -380,7 +393,8 @@ const DAYS: &[&str] = &["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 fn dns_label(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 63
-        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && !s.starts_with('-')
         && !s.ends_with('-')
 }
@@ -436,9 +450,19 @@ pub fn validate(req: &PlanRequest) -> Result<PlanOptions, String> {
             if !(15..=1440).contains(&w.duration_minutes) {
                 return Err("window duration_minutes must be between 15 and 1440".to_string());
             }
-            let tz = if w.timezone.trim().is_empty() { "UTC" } else { w.timezone.trim() };
-            if tz.len() > 40 || !tz.chars().all(|c| c.is_ascii_alphanumeric() || "/_+-:".contains(c)) {
-                return Err("window timezone must be a short name such as UTC or Europe/Berlin".to_string());
+            let tz = if w.timezone.trim().is_empty() {
+                "UTC"
+            } else {
+                w.timezone.trim()
+            };
+            if tz.len() > 40
+                || !tz
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/_+-:".contains(c))
+            {
+                return Err(
+                    "window timezone must be a short name such as UTC or Europe/Berlin".to_string(),
+                );
             }
             Some(WindowHint {
                 days,
@@ -459,8 +483,15 @@ pub fn validate(req: &PlanRequest) -> Result<PlanOptions, String> {
 }
 
 pub fn window_text(w: &WindowHint) -> String {
-    let days = if w.days.is_empty() { "any day".to_string() } else { w.days.join(", ") };
-    format!("{days} from {} for {} min ({})", w.start, w.duration_minutes, w.timezone)
+    let days = if w.days.is_empty() {
+        "any day".to_string()
+    } else {
+        w.days.join(", ")
+    };
+    format!(
+        "{days} from {} for {} min ({})",
+        w.start, w.duration_minutes, w.timezone
+    )
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -541,9 +572,15 @@ fn steps_for(m: &MachineIn, s: &GuestPatchState, security_only: bool) -> Vec<Ste
         format!("all {updates} pending update(s)")
     };
     let reboot = match s.reboot_required {
-        Some(true) => "The guest reports a reboot is required: reboot it and wait for the guest agent to answer.",
-        Some(false) => "The guest does not report a reboot as required now; check again after the update, kernel and libc updates often need one.",
-        None => "Whether a reboot is required is unknown: check after the update and reboot if it says so.",
+        Some(true) => {
+            "The guest reports a reboot is required: reboot it and wait for the guest agent to answer."
+        }
+        Some(false) => {
+            "The guest does not report a reboot as required now; check again after the update, kernel and libc updates often need one."
+        }
+        None => {
+            "Whether a reboot is required is unknown: check after the update and reboot if it says so."
+        }
     };
     let raw = [
         (
@@ -562,7 +599,12 @@ fn steps_for(m: &MachineIn, s: &GuestPatchState, security_only: bool) -> Vec<Ste
     ];
     raw.into_iter()
         .enumerate()
-        .map(|(i, (title, detail))| Step { n: i + 1, title, detail, executed: false })
+        .map(|(i, (title, detail))| Step {
+            n: i + 1,
+            title,
+            detail,
+            executed: false,
+        })
         .collect()
 }
 
@@ -573,12 +615,25 @@ fn hash_plan(opts: &PlanOptions, waves: &[Wave], left: &[Left]) -> String {
             Value::Array(
                 w.machines
                     .iter()
-                    .map(|m| json!([m.namespace, m.name, m.uid, m.updates, m.security_updates, m.reboot_required, m.rollback]))
+                    .map(|m| {
+                        json!([
+                            m.namespace,
+                            m.name,
+                            m.uid,
+                            m.updates,
+                            m.security_updates,
+                            m.reboot_required,
+                            m.rollback
+                        ])
+                    })
                     .collect(),
             )
         })
         .collect();
-    let l: Vec<Value> = left.iter().map(|x| json!([x.namespace, x.name, x.code])).collect();
+    let l: Vec<Value> = left
+        .iter()
+        .map(|x| json!([x.namespace, x.name, x.code]))
+        .collect();
     let canonical = json!([
         opts.namespace,
         opts.security_only,
@@ -608,7 +663,10 @@ pub fn build_plan(
     } else {
         let mut v = Vec::new();
         for (ns, name) in &opts.machines {
-            match machines.iter().find(|(m, _)| &m.namespace == ns && &m.name == name) {
+            match machines
+                .iter()
+                .find(|(m, _)| &m.namespace == ns && &m.name == name)
+            {
                 Some(x) => v.push(x),
                 None => left.push(Left {
                     namespace: ns.clone(),
@@ -623,7 +681,12 @@ pub fn build_plan(
 
     for (m, state) in selected {
         let mut push = |code: &'static str, reason: String| {
-            left.push(Left { namespace: m.namespace.clone(), name: m.name.clone(), code, reason })
+            left.push(Left {
+                namespace: m.namespace.clone(),
+                name: m.name.clone(),
+                code,
+                reason,
+            })
         };
         let gates = gate_reasons(m, state.as_ref());
         if !gates.is_empty() {
@@ -638,7 +701,13 @@ pub fn build_plan(
         if opts.security_only {
             match s.security_updates {
                 None => {
-                    push("security_unknown", format!("the {} guest cannot say which of its {n} update(s) are security updates", s.package_manager));
+                    push(
+                        "security_unknown",
+                        format!(
+                            "the {} guest cannot say which of its {n} update(s) are security updates",
+                            s.package_manager
+                        ),
+                    );
                     continue;
                 }
                 Some(0) => {
@@ -648,11 +717,20 @@ pub fn build_plan(
                 Some(_) => {}
             }
         } else if n == 0 {
-            push("current", "no updates are pending as of the last read".to_string());
+            push(
+                "current",
+                "no updates are pending as of the last read".to_string(),
+            );
             continue;
         }
         if m.rollback.mechanism == Mechanism::None && !opts.allow_without_snapshot {
-            push("no_snapshot", format!("no rollback point can be taken ({}); set allow_without_snapshot to plan it anyway", m.rollback.reason));
+            push(
+                "no_snapshot",
+                format!(
+                    "no rollback point can be taken ({}); set allow_without_snapshot to plan it anyway",
+                    m.rollback.reason
+                ),
+            );
             continue;
         }
         candidates.push((m, s));
@@ -662,7 +740,10 @@ pub fn build_plan(
     let mut queues: BTreeMap<String, VecDeque<(&MachineIn, &GuestPatchState)>> = BTreeMap::new();
     candidates.sort_by(|a, b| (&a.0.namespace, &a.0.name).cmp(&(&b.0.namespace, &b.0.name)));
     for c in candidates {
-        queues.entry(c.0.node.clone().unwrap_or_default()).or_default().push_back(c);
+        queues
+            .entry(c.0.node.clone().unwrap_or_default())
+            .or_default()
+            .push_back(c);
     }
     let cap = opts.max_concurrency as usize;
     let mut waves: Vec<Wave> = Vec::new();
@@ -724,9 +805,16 @@ pub fn build_plan(
         let gate = if index == 1 {
             "Start here.".to_string()
         } else {
-            format!("Start only when every machine of wave {} is Running, answers on its guest agent and shows no pending updates in a new check.", index - 1)
+            format!(
+                "Start only when every machine of wave {} is Running, answers on its guest agent and shows no pending updates in a new check.",
+                index - 1
+            )
         };
-        waves.push(Wave { index, machines, gate });
+        waves.push(Wave {
+            index,
+            machines,
+            gate,
+        });
     }
 
     let planned: usize = waves.iter().map(|w| w.machines.len()).sum();
@@ -793,7 +881,7 @@ use crate::api::snapshot_caps as caps;
 use crate::kairon::Machine;
 use crate::kube::KubeClient;
 
-type Reply = (StatusCode, Json<Value>);
+pub type Reply = (StatusCode, Json<Value>);
 
 pub fn router(state: SharedState) -> Router {
     Router::new()
@@ -811,7 +899,10 @@ fn err(code: StatusCode, msg: impl Into<String>) -> Reply {
 
 fn bad_gateway(what: &str, e: impl std::fmt::Display) -> Reply {
     log::error!("patch center: {what}: {e}");
-    err(StatusCode::BAD_GATEWAY, format!("{what}; see the Veyron server log"))
+    err(
+        StatusCode::BAD_GATEWAY,
+        format!("{what}; see the Veyron server log"),
+    )
 }
 
 async fn context(state: &SharedState) -> (KubeClient, String) {
@@ -819,7 +910,10 @@ async fn context(state: &SharedState) -> (KubeClient, String) {
     (s.kube_client.clone(), s.namespace.clone())
 }
 
-async fn read_states(client: &kube::Client, ns: &str) -> Result<BTreeMap<String, GuestPatchState>, kube::Error> {
+async fn read_states(
+    client: &kube::Client,
+    ns: &str,
+) -> Result<BTreeMap<String, GuestPatchState>, kube::Error> {
     let cms: Api<ConfigMap> = Api::namespaced(client.clone(), ns);
     Ok(cms
         .get_opt(STATE_CM)
@@ -829,21 +923,35 @@ async fn read_states(client: &kube::Client, ns: &str) -> Result<BTreeMap<String,
         .unwrap_or_default())
 }
 
-async fn save_state(client: &kube::Client, ns: &str, key: &str, s: &GuestPatchState) -> Result<(), kube::Error> {
+async fn save_state(
+    client: &kube::Client,
+    ns: &str,
+    key: &str,
+    s: &GuestPatchState,
+) -> Result<(), kube::Error> {
     let cms: Api<ConfigMap> = Api::namespaced(client.clone(), ns);
     let value = serde_json::to_string(s).unwrap_or_default();
     let patch = json!({ "data": { key: value } });
-    match cms.patch(STATE_CM, &PatchParams::default(), &Patch::Merge(&patch)).await {
+    match cms
+        .patch(STATE_CM, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+    {
         Ok(_) => Ok(()),
         Err(kube::Error::Api(e)) if e.code == 404 => {
             let cm = ConfigMap {
                 metadata: ObjectMeta {
                     name: Some(STATE_CM.to_string()),
                     namespace: Some(ns.to_string()),
-                    labels: Some(BTreeMap::from([(STATE_LABEL.to_string(), STATE_LABEL_VALUE.to_string())])),
+                    labels: Some(BTreeMap::from([(
+                        STATE_LABEL.to_string(),
+                        STATE_LABEL_VALUE.to_string(),
+                    )])),
                     ..Default::default()
                 },
-                data: Some(BTreeMap::from([(key.to_string(), serde_json::to_string(s).unwrap_or_default())])),
+                data: Some(BTreeMap::from([(
+                    key.to_string(),
+                    serde_json::to_string(s).unwrap_or_default(),
+                )])),
                 ..Default::default()
             };
             match cms.create(&PostParams::default(), &cm).await {
@@ -880,7 +988,7 @@ fn machine_in(m: &Machine, rollback: RollbackIn) -> MachineIn {
     }
 }
 
-async fn load(
+pub async fn load(
     kube: &KubeClient,
     veyron_ns: &str,
     scope: Option<&str>,
@@ -892,11 +1000,17 @@ async fn load(
         .map_err(|e| bad_gateway("the machines could not be listed", e))?;
     let cluster = super::snapshot_capabilities::gather_cluster(&client).await;
     let mut classes: BTreeMap<(String, String), String> = BTreeMap::new();
-    if let Ok(list) = Api::<PersistentVolumeClaim>::all(client.clone()).list(&ListParams::default()).await {
+    if let Ok(list) = Api::<PersistentVolumeClaim>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+    {
         for p in list.items {
             if let Some(class) = p.spec.and_then(|s| s.storage_class_name) {
                 classes.insert(
-                    (p.metadata.namespace.unwrap_or_default(), p.metadata.name.unwrap_or_default()),
+                    (
+                        p.metadata.namespace.unwrap_or_default(),
+                        p.metadata.name.unwrap_or_default(),
+                    ),
                     class,
                 );
             }
@@ -909,11 +1023,16 @@ async fn load(
         .iter()
         .map(|m| {
             let ns = m.namespace().to_string();
-            let facts = caps::machine_facts(m, &|claim| classes.get(&(ns.clone(), claim.to_string())).cloned());
+            let facts = caps::machine_facts(m, &|claim| {
+                classes.get(&(ns.clone(), claim.to_string())).cloned()
+            });
             let csi = caps::csi_machine(&cluster, &facts);
             let ckpt = caps::checkpoint_machine(&facts);
             let mechanism = caps::choose(&csi, &ckpt);
-            let reason = format!("disk snapshots: {}; checkpoints: {}", csi.reason, ckpt.reason);
+            let reason = format!(
+                "disk snapshots: {}; checkpoints: {}",
+                csi.reason, ckpt.reason
+            );
             let state = states.get(&state_key(&ns, m.name())).cloned();
             (machine_in(m, RollbackIn { mechanism, reason }), state)
         })
@@ -927,14 +1046,23 @@ struct StatusQuery {
 
 async fn status(State(state): State<SharedState>, Query(q): Query<StatusQuery>) -> Reply {
     let (kube, ns) = context(&state).await;
-    let scope = q.namespace.as_deref().filter(|n| !n.is_empty() && *n != "all");
+    let scope = q
+        .namespace
+        .as_deref()
+        .filter(|n| !n.is_empty() && *n != "all");
     if let Some(n) = scope
         && !dns_label(n)
     {
-        return err(StatusCode::BAD_REQUEST, format!("namespace '{n}' is not a valid namespace name"));
+        return err(
+            StatusCode::BAD_REQUEST,
+            format!("namespace '{n}' is not a valid namespace name"),
+        );
     }
     match load(&kube, &ns, scope).await {
-        Ok(m) => (StatusCode::OK, Json(status_body(&m, scope.unwrap_or("all"), Utc::now()))),
+        Ok(m) => (
+            StatusCode::OK,
+            Json(status_body(&m, scope.unwrap_or("all"), Utc::now())),
+        ),
         Err(r) => r,
     }
 }
@@ -953,7 +1081,10 @@ async fn machine_plan(
     Json(mut req): Json<PlanRequest>,
 ) -> Reply {
     if req.namespace.is_some() || !req.machines.is_empty() {
-        return err(StatusCode::BAD_REQUEST, "this route plans the Machine in the path; leave namespace and machines out");
+        return err(
+            StatusCode::BAD_REQUEST,
+            "this route plans the Machine in the path; leave namespace and machines out",
+        );
     }
     req.machines = vec![format!("{mns}/{name}")];
     let opts = match validate(&req) {
@@ -966,9 +1097,16 @@ async fn machine_plan(
 async fn plan_reply(state: &SharedState, opts: PlanOptions) -> Reply {
     let (kube, ns) = context(state).await;
     // Named machines may sit in several namespaces; read them all and pick.
-    let scope = if opts.machines.is_empty() { opts.namespace.as_deref() } else { None };
+    let scope = if opts.machines.is_empty() {
+        opts.namespace.as_deref()
+    } else {
+        None
+    };
     match load(&kube, &ns, scope).await {
-        Ok(m) => (StatusCode::OK, Json(serde_json::to_value(build_plan(&opts, &m, Utc::now())).unwrap_or_default())),
+        Ok(m) => (
+            StatusCode::OK,
+            Json(serde_json::to_value(build_plan(&opts, &m, Utc::now())).unwrap_or_default()),
+        ),
         Err(r) => r,
     }
 }
@@ -980,7 +1118,14 @@ fn exit_failure(result: &Value) -> Option<String> {
         return None;
     }
     let stderr = result.get("stderr").and_then(Value::as_str).unwrap_or("");
-    let tail: String = stderr.trim().lines().next_back().unwrap_or("").chars().take(300).collect();
+    let tail: String = stderr
+        .trim()
+        .lines()
+        .next_back()
+        .unwrap_or("")
+        .chars()
+        .take(300)
+        .collect();
     let code = code.map_or_else(|| "unknown".to_string(), |c| c.to_string());
     Some(if tail.is_empty() {
         format!("the read script exited with code {code}")
@@ -989,48 +1134,80 @@ fn exit_failure(result: &Value) -> Option<String> {
     })
 }
 
-async fn check(State(state): State<SharedState>, Path((mns, name)): Path<(String, String)>) -> Reply {
-    let (kube, ns) = context(&state).await;
+/// Reads one guest and stores the result. The Err side is a ready-to-send reply.
+pub async fn run_check(kube: &KubeClient, ns: &str, mns: &str, name: &str) -> Result<Row, Reply> {
     let client = kube.client();
-    let m = match Api::<Machine>::namespaced(client.clone(), &mns).get_opt(&name).await {
+    let m = match Api::<Machine>::namespaced(client.clone(), mns)
+        .get_opt(name)
+        .await
+    {
         Ok(Some(m)) => m,
-        Ok(None) => return err(StatusCode::NOT_FOUND, format!("Machine '{mns}/{name}' was not found")),
-        Err(e) => return bad_gateway("the machine could not be read", e),
+        Ok(None) => {
+            return Err(err(
+                StatusCode::NOT_FOUND,
+                format!("Machine '{mns}/{name}' was not found"),
+            ));
+        }
+        Err(e) => return Err(bad_gateway("the machine could not be read", e)),
     };
-    let min = machine_in(&m, RollbackIn { mechanism: Mechanism::None, reason: String::new() });
+    let min = machine_in(
+        &m,
+        RollbackIn {
+            mechanism: Mechanism::None,
+            reason: String::new(),
+        },
+    );
     let gates = gate_reasons(&min, None);
     if !gates.is_empty() {
-        return (
+        return Err((
             StatusCode::CONFLICT,
-            Json(json!({ "error": format!("Machine '{mns}/{name}' cannot be read: {}", gates.join("; ")), "gated_by": gates })),
-        );
+            Json(
+                json!({ "error": format!("Machine '{mns}/{name}' cannot be read: {}", gates.join("; ")), "gated_by": gates }),
+            ),
+        ));
     }
     let params = json!({ "command": CHECK_SCRIPT, "timeout_seconds": 120 });
-    let result = match crate::api::kairon_ops::guest_exec(&kube, &mns, &name, &params).await {
-        Ok(r) => r,
-        Err(e) => {
-            return err(
+    let result = crate::api::kairon_ops::guest_exec(kube, mns, name, &params)
+        .await
+        .map_err(|e| {
+            err(
                 StatusCode::BAD_GATEWAY,
-                format!("the guest could not be reached, so its patch state stays as it was: {e:#}"),
-            );
-        }
-    };
+                format!(
+                    "the guest could not be reached, so its patch state stays as it was: {e:#}"
+                ),
+            )
+        })?;
     if let Some(why) = exit_failure(&result) {
-        return err(StatusCode::BAD_GATEWAY, format!("{why}; the stored patch state is unchanged"));
+        return Err(err(
+            StatusCode::BAD_GATEWAY,
+            format!("{why}; the stored patch state is unchanged"),
+        ));
     }
     let out = result.get("stdout").and_then(Value::as_str).unwrap_or("");
-    let parsed = match parse_check_output(out, Utc::now()) {
-        Ok(s) => s,
-        Err(e) => return err(StatusCode::BAD_GATEWAY, format!("{e}; the stored patch state is unchanged")),
-    };
-    if let Err(e) = save_state(&client, &ns, &state_key(&mns, &name), &parsed).await {
-        return bad_gateway("the result could not be stored", e);
+    let parsed = parse_check_output(out, Utc::now()).map_err(|e| {
+        err(
+            StatusCode::BAD_GATEWAY,
+            format!("{e}; the stored patch state is unchanged"),
+        )
+    })?;
+    save_state(&client, ns, &state_key(mns, name), &parsed)
+        .await
+        .map_err(|e| bad_gateway("the result could not be stored", e))?;
+    Ok(row(&min, Some(&parsed), Utc::now()))
+}
+
+async fn check(
+    State(state): State<SharedState>,
+    Path((mns, name)): Path<(String, String)>,
+) -> Reply {
+    let (kube, ns) = context(&state).await;
+    match run_check(&kube, &ns, &mns, &name).await {
+        Ok(row) => (
+            StatusCode::OK,
+            Json(json!({ "machine": row, "note": READ_NOTE, "verification": VERIFICATION })),
+        ),
+        Err(r) => r,
     }
-    let row = row(&min, Some(&parsed), Utc::now());
-    (
-        StatusCode::OK,
-        Json(json!({ "machine": row, "note": READ_NOTE, "verification": VERIFICATION })),
-    )
 }
 
 /// Always refuses: see [`APPLY_UNAVAILABLE`]. Admin-only, so only an admin learns this from the route itself.
@@ -1051,7 +1228,9 @@ mod tests {
     use super::*;
 
     fn now() -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339("2026-12-17T10:00:00Z").unwrap().with_timezone(&Utc)
+        DateTime::parse_from_rfc3339("2026-12-17T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     fn machine(name: &str, node: &str) -> MachineIn {
@@ -1064,7 +1243,10 @@ mod tests {
             agent_enabled: true,
             control_lost: false,
             guest_os: Some("ubuntu-22.04".into()),
-            rollback: RollbackIn { mechanism: Mechanism::Disk, reason: String::new() },
+            rollback: RollbackIn {
+                mechanism: Mechanism::Disk,
+                reason: String::new(),
+            },
         }
     }
 
@@ -1133,7 +1315,10 @@ mod tests {
         assert!(g[2].contains("Windows"));
         let mut none = state(0, None);
         none.package_manager = "none".into();
-        assert!(gate_reasons(&machine("b", "n1"), Some(&none))[0].contains("no supported package manager"));
+        assert!(
+            gate_reasons(&machine("b", "n1"), Some(&none))[0]
+                .contains("no supported package manager")
+        );
         assert!(gate_reasons(&machine("c", "n1"), Some(&state(1, None))).is_empty());
     }
 
@@ -1159,7 +1344,10 @@ mod tests {
         let mut stopped = machine("stopped", "n1");
         stopped.phase = "Stopped".into();
         let mut nosnap = machine("nosnap", "n1");
-        nosnap.rollback = RollbackIn { mechanism: Mechanism::None, reason: "no CSI".into() };
+        nosnap.rollback = RollbackIn {
+            mechanism: Mechanism::None,
+            reason: "no CSI".into(),
+        };
         let inputs = vec![
             (machine("ok", "n1"), Some(state(3, Some(1)))),
             (machine("unread", "n1"), None),
@@ -1168,7 +1356,11 @@ mod tests {
             (nosnap, Some(state(3, Some(1)))),
         ];
         let p = build_plan(&opts(), &inputs, now());
-        let planned: Vec<&str> = p.waves.iter().flat_map(|w| w.machines.iter().map(|m| m.name.as_str())).collect();
+        let planned: Vec<&str> = p
+            .waves
+            .iter()
+            .flat_map(|w| w.machines.iter().map(|m| m.name.as_str()))
+            .collect();
         assert_eq!(planned, vec!["ok"]);
         let code = |n: &str| p.left_out.iter().find(|l| l.name == n).unwrap().code;
         assert_eq!(code("unread"), "unread");
@@ -1178,17 +1370,27 @@ mod tests {
         assert!(!p.executable && p.plan_only);
         assert!(p.verification.contains("Not verified on hardware"));
         assert!(p.waves[0].machines[0].steps.iter().all(|s| !s.executed));
-        assert!(p.waves[0].machines[0].steps[0].title.contains("rollback snapshot"));
+        assert!(
+            p.waves[0].machines[0].steps[0]
+                .title
+                .contains("rollback snapshot")
+        );
     }
 
     #[test]
     fn allow_without_snapshot_plans_it_with_a_warning() {
         let mut nosnap = machine("nosnap", "n1");
-        nosnap.rollback = RollbackIn { mechanism: Mechanism::None, reason: "no CSI".into() };
+        nosnap.rollback = RollbackIn {
+            mechanism: Mechanism::None,
+            reason: "no CSI".into(),
+        };
         let mut o = opts();
         o.allow_without_snapshot = true;
         let p = build_plan(&o, &[(nosnap, Some(state(3, None)))], now());
-        assert_eq!(p.waves[0].machines[0].warnings, vec!["planned without a rollback point"]);
+        assert_eq!(
+            p.waves[0].machines[0].warnings,
+            vec!["planned without a rollback point"]
+        );
     }
 
     #[test]
@@ -1210,16 +1412,27 @@ mod tests {
 
     #[test]
     fn waves_respect_the_cap_and_spread_over_nodes() {
-        let inputs: Vec<_> = [("a1", "n1"), ("a2", "n1"), ("b1", "n2"), ("b2", "n2"), ("c1", "n3")]
-            .iter()
-            .map(|(n, node)| (machine(n, node), Some(state(2, None))))
-            .collect();
+        let inputs: Vec<_> = [
+            ("a1", "n1"),
+            ("a2", "n1"),
+            ("b1", "n2"),
+            ("b2", "n2"),
+            ("c1", "n3"),
+        ]
+        .iter()
+        .map(|(n, node)| (machine(n, node), Some(state(2, None))))
+        .collect();
         let mut o = opts();
         o.max_concurrency = 2;
         let p = build_plan(&o, &inputs, now());
         assert_eq!(p.waves.len(), 3);
         assert!(p.waves.iter().all(|w| w.machines.len() <= 2));
-        let nodes = |w: &Wave| w.machines.iter().map(|m| m.node.clone().unwrap()).collect::<Vec<_>>();
+        let nodes = |w: &Wave| {
+            w.machines
+                .iter()
+                .map(|m| m.node.clone().unwrap())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(nodes(&p.waves[0]), vec!["n1", "n2"]);
         assert_eq!(p.waves.iter().map(|w| w.machines.len()).sum::<usize>(), 5);
         assert!(p.waves[1].gate.contains("wave 1"));
@@ -1243,7 +1456,11 @@ mod tests {
     #[test]
     fn named_machines_that_do_not_exist_are_reported() {
         let inputs = vec![(machine("a", "n1"), Some(state(2, None)))];
-        let o = validate(&PlanRequest { machines: vec!["prod/a".into(), "prod/ghost".into()], ..Default::default() }).unwrap();
+        let o = validate(&PlanRequest {
+            machines: vec!["prod/a".into(), "prod/ghost".into()],
+            ..Default::default()
+        })
+        .unwrap();
         let p = build_plan(&o, &inputs, now());
         assert_eq!(p.waves[0].machines[0].name, "a");
         assert_eq!(p.left_out[0].code, "not_found");
@@ -1256,25 +1473,62 @@ mod tests {
         s.index_age_hours = Some(72);
         let p = build_plan(&opts(), &[(machine("a", "n1"), Some(s))], now());
         let w = &p.waves[0].machines[0].warnings;
-        assert!(w[0].contains("30 h ago") && w[1].contains("72 h old"), "{w:?}");
+        assert!(
+            w[0].contains("30 h ago") && w[1].contains("72 h old"),
+            "{w:?}"
+        );
     }
 
     #[test]
     fn validation_refuses_bad_input() {
         let bad = |r: PlanRequest| validate(&r).unwrap_err();
-        assert!(bad(PlanRequest { namespace: Some("Bad_NS".into()), ..Default::default() }).contains("namespace"));
-        assert!(bad(PlanRequest { machines: vec!["justaname".into()], ..Default::default() }).contains("namespace/name"));
-        assert!(bad(PlanRequest { max_concurrency: Some(0), ..Default::default() }).contains("max_concurrency"));
+        assert!(
+            bad(PlanRequest {
+                namespace: Some("Bad_NS".into()),
+                ..Default::default()
+            })
+            .contains("namespace")
+        );
+        assert!(
+            bad(PlanRequest {
+                machines: vec!["justaname".into()],
+                ..Default::default()
+            })
+            .contains("namespace/name")
+        );
+        assert!(
+            bad(PlanRequest {
+                max_concurrency: Some(0),
+                ..Default::default()
+            })
+            .contains("max_concurrency")
+        );
         let w = |days: &[&str], start: &str, dur: u32| PlanRequest {
-            window: Some(WindowHint { days: days.iter().map(|d| d.to_string()).collect(), start: start.into(), duration_minutes: dur, timezone: String::new() }),
+            window: Some(WindowHint {
+                days: days.iter().map(|d| d.to_string()).collect(),
+                start: start.into(),
+                duration_minutes: dur,
+                timezone: String::new(),
+            }),
             ..Default::default()
         };
         assert!(bad(w(&["funday"], "02:00", 60)).contains("weekday"));
         assert!(bad(w(&[], "2:00", 60)).contains("HH:MM"));
         assert!(bad(w(&[], "02:00", 5)).contains("duration"));
         let ok = validate(&w(&["Sat", "saturday", "sun"], "02:00", 120)).unwrap();
-        assert_eq!(window_text(ok.window.as_ref().unwrap()), "sat, sun from 02:00 for 120 min (UTC)");
-        assert_eq!(validate(&PlanRequest { namespace: Some("all".into()), ..Default::default() }).unwrap().namespace, None);
+        assert_eq!(
+            window_text(ok.window.as_ref().unwrap()),
+            "sat, sun from 02:00 for 120 min (UTC)"
+        );
+        assert_eq!(
+            validate(&PlanRequest {
+                namespace: Some("all".into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .namespace,
+            None
+        );
     }
 
     #[test]
@@ -1286,12 +1540,20 @@ mod tests {
     #[test]
     fn the_window_is_a_hint_in_the_plan() {
         let o = validate(&PlanRequest {
-            window: Some(WindowHint { days: vec!["sat".into()], start: "02:00".into(), duration_minutes: 120, timezone: "UTC".into() }),
+            window: Some(WindowHint {
+                days: vec!["sat".into()],
+                start: "02:00".into(),
+                duration_minutes: 120,
+                timezone: "UTC".into(),
+            }),
             ..Default::default()
         })
         .unwrap();
         let p = build_plan(&o, &[], now());
-        assert_eq!(p.window.as_deref(), Some("sat from 02:00 for 120 min (UTC)"));
+        assert_eq!(
+            p.window.as_deref(),
+            Some("sat from 02:00 for 120 min (UTC)")
+        );
         assert!(p.window_note.unwrap().contains("does not schedule"));
         assert!(p.waves.is_empty());
     }
@@ -1325,7 +1587,10 @@ mod tests {
     fn exit_failures_name_the_cause() {
         assert_eq!(exit_failure(&json!({"exit_code": 0})), None);
         let why = exit_failure(&json!({"exit_code": 126, "stderr": "a\ncapability denied: shell exec disabled by policy\n"})).unwrap();
-        assert!(why.contains("126") && why.ends_with("disabled by policy"), "{why}");
+        assert!(
+            why.contains("126") && why.ends_with("disabled by policy"),
+            "{why}"
+        );
     }
 
     #[test]

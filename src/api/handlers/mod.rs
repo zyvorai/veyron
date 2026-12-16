@@ -105,9 +105,9 @@ pub mod observability;
 pub mod operators;
 #[cfg(feature = "web")]
 pub mod paqtra;
-pub mod performance;
 #[cfg(feature = "web")]
 pub mod patch_center;
+pub mod performance;
 pub mod pods;
 pub mod power_schedules;
 #[cfg(feature = "web")]

@@ -918,6 +918,10 @@ export const api = {
   /** What a restore test would do. Nothing is created. */
   previewDrTest: async (name) =>
     unwrap(await request(`/api/v1/dr/plans/${encodeURIComponent(name)}/test`, { method: 'POST', body: JSON.stringify({ dryRun: true }), timeout: 60000 })),
+  patchStatus: async (ns) => unwrap(await request(`/api/v1/patch-center/status${ns ? `?namespace=${encodeURIComponent(ns)}` : ''}`, { timeout: 30000 })),
+  patchCheck: async (ns, name) => unwrap(await request(`/api/v1/patch-center/machines/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/check`, { method: 'POST', body: '{}', timeout: 150000 })),
+  patchPlan: async (body) => unwrap(await request('/api/v1/patch-center/plan', { method: 'POST', body: JSON.stringify(body), timeout: 30000 })),
+  upgradeCheck: async (query) => unwrap(await request(`/api/v1/upgrade-check?${query}`, { timeout: 60000 })),
   failoverHeadroom: async (node) => unwrap(await request(`/api/v1/failover/headroom${node ? `?node=${encodeURIComponent(node)}` : ''}`, { timeout: 30000 })),
   timelineFrames: async (from, to) => unwrap(await request(`/api/v1/timeline/frames?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { timeout: 30000 })),
   timelineAt: async (time) => unwrap(await request(`/api/v1/timeline/at?time=${encodeURIComponent(time)}`, { timeout: 30000 })),

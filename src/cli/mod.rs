@@ -12,6 +12,7 @@ pub mod lease;
 pub mod mgroup;
 pub mod migrate_batch;
 pub mod notify;
+pub mod patch;
 pub mod restore_guide;
 pub mod state_backup;
 pub mod timeline;
@@ -2993,6 +2994,10 @@ pub enum Commands {
     /// Machine groups: bulk start, stop, restart, snapshot, delete; machine compare
     #[command(flatten)]
     Mgroup(mgroup::MgroupCommands),
+
+    /// Patch Center (plan-only) and the upgrade pre-check
+    #[command(flatten)]
+    Patch(patch::PatchCommands),
 
     /// Disaster recovery plans: RPO/RTO targets, readiness, restore tests, runbooks
     #[command(flatten)]
