@@ -192,6 +192,10 @@ const MUTATING: &[(&str, &str)] = &[
     ("PUT", "/api/v1/machines/:ns/:name/lease"),
     ("DELETE", "/api/v1/machines/:ns/:name/lease"),
     ("POST", "/api/v1/machines/:ns/:name/lease/extend"),
+    ("POST", "/api/v1/dr/plans"),
+    ("PUT", "/api/v1/dr/plans/:name"),
+    ("DELETE", "/api/v1/dr/plans/:name"),
+    ("POST", "/api/v1/dr/plans/:name/test"),
     ("POST", "/api/v1/machine-groups"),
     ("PUT", "/api/v1/machine-groups/:name"),
     ("DELETE", "/api/v1/machine-groups/:name"),
@@ -348,6 +352,8 @@ const OPEN_TO_VIEWERS: &[&str] = &[
 
 /// Routes an operator (write) must be refused.
 const ADMIN_ONLY: &[(&str, &str)] = &[
+    ("POST", "/api/v1/dr/plans/x/test"),
+    ("DELETE", "/api/v1/dr/plans/x"),
     ("POST", "/api/v1/machine-groups/x/actions/delete"),
     ("POST", "/api/v1/auth/users/x/role"),
     ("POST", "/api/v1/groups"),
@@ -528,6 +534,10 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
             "/api/v1/timeline/at?time=1h",
             "/api/v1/timeline/diff?from=2h&to=now",
             "/api/v1/timeline/machines/default/web-1",
+            "/api/v1/dr/plans",
+            "/api/v1/dr/plans/x/readiness",
+            "/api/v1/dr/plans/x/runbook",
+            "/api/v1/dr/plans/x/runs",
         ] {
             let (status, _) = call(&app, "GET", path, viewer, Value::Null).await;
             assert!(

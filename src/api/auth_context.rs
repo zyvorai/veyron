@@ -200,8 +200,16 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path.starts_with("/api/v1/automation/") {
         return ApiRole::Admin;
     }
-    if path.starts_with("/api/v1/dr/") {
-        return ApiRole::Admin;
+    // DR plans are metadata (create and edit are Write); a restore test creates and deletes machines
+    // and everything else under /dr (failover, restore) is Admin.
+    if let Some(rest) = path.strip_prefix("/api/v1/dr/") {
+        let plan_write = matches!(
+            (rest.split('/').collect::<Vec<_>>().as_slice(), method),
+            (["plans"], &Method::POST) | (["plans", _], &Method::PUT)
+        );
+        if !plan_write {
+            return ApiRole::Admin;
+        }
     }
     // Node maintenance (cordon/uncordon/drain/reboot) affects cluster-wide scheduling.
     if path.starts_with("/api/v1/nodes/")
@@ -393,6 +401,26 @@ mod tests {
             );
             assert_eq!(role(Method::GET, "/machines/leases"), ApiRole::ReadOnly);
             assert_eq!(role(Method::GET, "/machines/health"), ApiRole::ReadOnly);
+        }
+    }
+
+    #[test]
+    fn dr_plans_are_write_to_edit_and_admin_to_test_or_delete() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
+            assert_eq!(role(Method::POST, "/dr/plans"), ApiRole::Write);
+            assert_eq!(role(Method::PUT, "/dr/plans/web"), ApiRole::Write);
+            assert_eq!(role(Method::DELETE, "/dr/plans/web"), ApiRole::Admin);
+            assert_eq!(role(Method::POST, "/dr/plans/web/test"), ApiRole::Admin);
+            assert_eq!(role(Method::POST, "/dr/failover"), ApiRole::Admin);
+            for p in [
+                "/dr/plans",
+                "/dr/plans/web/readiness",
+                "/dr/plans/web/runbook",
+                "/dr/plans/web/runs",
+            ] {
+                assert_eq!(role(Method::GET, p), ApiRole::ReadOnly, "{p}");
+            }
         }
     }
 

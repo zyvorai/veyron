@@ -905,6 +905,7 @@ export const NAV = [
       ['schedules', null, 'Recurring VM snapshots on a cron.'],
       ['backups', null, 'Copies of a machine’s disks, now or on a schedule.'],
       ['protectionreport', 'Protection report', 'Which machines are protected, at risk or unprotected, and why.'],
+      ['drplans', 'DR plans', 'RPO and RTO targets, readiness, restore tests and a generated failover runbook.'],
       ['storagehealth', 'Storage health', 'Usage per volume and per pool.'],
       ['orphans', null, 'Bound claims that no machine or pod uses, and reclaim.'],
       ['atlas', null, 'Ceph snapshots and S3 backups via Atlas.'],
@@ -1008,11 +1009,11 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
-  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
+  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
 ]);
 
 export const CHAPTER_ICONS = {
@@ -1028,6 +1029,7 @@ export const CHAPTER_ICONS = {
   timeline: HistoryIcon,
   fencing: ShieldAlert,
   protectionreport: ShieldCheck,
+  drplans: ShieldCheck,
   gryvia: Cpu,
   costs: Wallet,
   slo: Target,

@@ -57,7 +57,6 @@ pub mod compliance;
 pub mod cost;
 pub mod devexp;
 pub mod disk;
-pub mod dr;
 pub mod enterprise;
 pub mod finops;
 pub mod gitops;
@@ -1592,6 +1591,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Balancer(cmd) => handlers::balancer::run(cmd, &cli.namespace).await?,
         Commands::Autoscale(cmd) => handlers::autoscale::run(cmd, &cli.namespace).await?,
         Commands::Mgroup(cmd) => handlers::mgroup::run(cmd, &cli.namespace).await?,
+        Commands::Dr(cmd) => handlers::dr::run(cmd, &cli.namespace).await?,
         Commands::MigrateBatch(cmd) => handlers::migrate_batch::run(cmd, &cli.namespace).await?,
         Commands::StateBackup(cmd) => handlers::state_backup::run(cmd).await?,
         Commands::Fencing(cmd) => handlers::fencing::run(cmd, &cli.namespace).await?,

@@ -1027,24 +1027,6 @@ fn test_snapshot_config_creation() {
 }
 
 #[test]
-fn test_dr_config_creation() {
-    use veyron::dr::{DRConfig, DRStrategy, RPO, RTO};
-
-    let config = DRConfig::new("test-dr", "site-a", "site-b")
-        .with_strategy(DRStrategy::ActivePassive)
-        .with_rpo(RPO::minutes(15))
-        .with_rto(RTO::hours(1))
-        .with_auto_failover(false);
-
-    assert_eq!(config.name, "test-dr");
-    assert_eq!(config.primary_site, "site-a");
-    assert_eq!(config.secondary_site, "site-b");
-    assert_eq!(config.rpo.as_minutes(), 15);
-    assert_eq!(config.rto.as_hours(), 1);
-    assert!(!config.auto_failover);
-}
-
-#[test]
 fn test_multi_cluster_manager() {
     use chrono::Utc;
     use veyron::multi_cluster::{

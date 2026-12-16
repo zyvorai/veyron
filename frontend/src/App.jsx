@@ -82,6 +82,7 @@ import { MachineHealth } from './MachineHealth.jsx';
 import { FailoverPage, ProtectionReportPage } from './FleetReports.jsx';
 import { TimelinePage } from './Timeline.jsx';
 import { NodeFencingPage } from './NodeFencing.jsx';
+import { DrPlansPage } from './DrPlans.jsx';
 import { Balancer } from './Balancer.jsx';
 import { Autoscaler } from './Autoscaler.jsx';
 import { MachineGroups } from './MachineGroups.jsx';
@@ -1344,6 +1345,8 @@ export default function App() {
           <NodeFencingPage role={role} onToast={showToast} />
         ) : page === 'protectionreport' ? (
           <ProtectionReportPage />
+        ) : page === 'drplans' ? (
+          <DrPlansPage role={role} onToast={showToast} />
         ) : page === 'gryvia' ? (
           <GryviaPage />
         ) : AI_PAGE_COMPONENTS[page] ? (

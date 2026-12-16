@@ -1589,6 +1589,7 @@ pub mod web {
             };
             crate::notifications::worker::spawn(kube.clone(), ns.clone());
             crate::api::handlers::balancer::spawn(kube.clone(), ns.clone());
+            crate::api::handlers::dr_watch::spawn(kube.clone(), ns.clone());
             crate::autoscaler::worker::spawn(kube.clone(), ns.clone());
             crate::migration::fleet_kube::spawn(kube.clone(), ns.clone());
             crate::timeline::worker::spawn(kube.clone(), ns.clone());
