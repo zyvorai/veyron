@@ -54,6 +54,7 @@ pub mod blueprints;
 pub mod capacity;
 pub mod catalog;
 pub mod compliance;
+pub mod compliance_fw;
 pub mod cost;
 pub mod devexp;
 pub mod disk;
@@ -995,22 +996,6 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 .await?;
         }
 
-        Commands::ComplianceReport {
-            vm,
-            framework,
-            report_id,
-            output,
-        } => {
-            handlers::security::handle_compliance_report(
-                vm,
-                framework,
-                report_id,
-                output,
-                &cli.namespace,
-            )
-            .await?;
-        }
-
         Commands::AuditList {
             vm,
             event_type,
@@ -1607,6 +1592,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Mgroup(cmd) => handlers::mgroup::run(cmd, &cli.namespace).await?,
         Commands::Dr(cmd) => handlers::dr::run(cmd, &cli.namespace).await?,
         Commands::Patch(cmd) => handlers::patch::run(cmd, &cli.namespace).await?,
+        Commands::ComplianceFw(cmd) => handlers::compliance_fw::run(cmd, &cli.namespace).await?,
         Commands::MigrateBatch(cmd) => handlers::migrate_batch::run(cmd, &cli.namespace).await?,
         Commands::StateBackup(cmd) => handlers::state_backup::run(cmd).await?,
         Commands::Change(cmd) => handlers::change::run(cmd, &cli.namespace).await?,

@@ -105,3 +105,95 @@ fn workflow_run_does_not_claim_execution() {
     assert!(!text.contains("Success Rate"), "{text}");
     assert!(text.contains("no step was run"), "{text}");
 }
+
+/// PCI DSS, HIPAA and SOC 2 are implemented; anything else must say it is not, and a run without a
+/// cluster must not print a score.
+#[test]
+fn compliance_run_does_not_invent_results() {
+    for fw in ["iso27001", "gdpr", "nist"] {
+        let (out, text) = veyron(
+            &[
+                "--namespace",
+                "veyron-system",
+                "compliance-run",
+                "--framework",
+                fw,
+            ],
+            None,
+        );
+        assert!(!out.status.success(), "{text}");
+        assert!(text.contains("not implemented"), "{text}");
+        assert!(text.contains("pci-dss, hipaa, soc2"), "{text}");
+        assert!(!text.contains("Score:"), "{text}");
+    }
+    for fw in ["pci-dss", "hipaa", "soc2"] {
+        let (out, text) = veyron(
+            &[
+                "--namespace",
+                "veyron-system",
+                "compliance-run",
+                "--framework",
+                fw,
+            ],
+            None,
+        );
+        assert!(!out.status.success(), "{text}");
+        assert!(text.contains("connect to cluster"), "{text}");
+        assert!(!text.contains("Score:") && !text.contains("PASS"), "{text}");
+        assert!(!text.contains("panicked"), "{text}");
+    }
+}
+
+#[test]
+fn compliance_report_needs_a_cluster_and_a_known_framework() {
+    let ns = ["--namespace", "veyron-system"];
+    let run = |rest: &[&str]| {
+        let args: Vec<&str> = ns.iter().chain(rest.iter()).copied().collect();
+        veyron(&args, None)
+    };
+    let (out, text) = run(&["compliance-report", "--framework", "pci-dss"]);
+    assert!(!out.status.success(), "{text}");
+    assert!(text.contains("connect to cluster"), "{text}");
+    assert!(!text.contains("Score:"), "{text}");
+
+    let (out, text) = run(&["compliance-report", "--framework", "iso27001"]);
+    assert!(
+        !out.status.success() && text.contains("not implemented"),
+        "{text}"
+    );
+}
+
+/// A waiver is checked before anything is written, and the dry run needs no cluster.
+#[test]
+fn compliance_waive_checks_the_request_and_records_nothing_without_apply() {
+    let base = [
+        "--namespace",
+        "veyron-system",
+        "compliance-waive",
+        "--framework",
+        "soc2",
+        "--reason",
+        "Egress filtered at the perimeter firewall",
+        "--approver",
+        "ciso",
+        "--expires",
+        "2099-01-01",
+    ];
+    let with = |control: &'static str| {
+        let mut a = base.to_vec();
+        a.extend(["--control", control]);
+        veyron(&a, None)
+    };
+    // A manual control has no result to waive.
+    let (out, text) = with("CC1.1");
+    assert!(
+        !out.status.success() && text.contains("manual control"),
+        "{text}"
+    );
+    // Too far away.
+    let (out, text) = with("CC6.6");
+    assert!(
+        !out.status.success() && text.contains("at most 365 days"),
+        "{text}"
+    );
+}

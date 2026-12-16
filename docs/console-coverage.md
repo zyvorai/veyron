@@ -86,6 +86,7 @@ them back.
 | api key list/create/delete | has UI | added here, on Users and roles |
 | lease-set/show/extend/clear, machine-health | has UI | Compute > Machine leases and Operations > Machine health; see [machine leases and health](machine-leases-health.md) |
 | patch-status, patch-check, patch-plan, upgrade-check | has UI | Operations > Patch Center (Inventory, Plan, Upgrade pre-check); plan-only, apply answers 501; not verified on hardware; see [Patch Center](patch-center.md) |
+| compliance-run, compliance-report, compliance-waive, compliance-frameworks | has UI | Security > Compliance frameworks; `compliance-waive` shows what it would do unless `--apply`; see [Compliance frameworks](compliance-frameworks.md) |
 | dr-plan-list/show/create/update/delete, dr-readiness, dr-test, dr-runs, dr-runbook | has UI | Storage and network > DR plans; `dr-test` is a dry run unless `--apply --confirm <plan>`; failover and failback are plan-only; see [DR plans](dr-plans.md) |
 | mgroup-list/show/create/update/delete/run, machine-compare | has UI | Compute > Machine groups; `mgroup-run` is a dry run unless `--apply`; see [machine groups](machine-groups.md) |
 | tenants-*, groups-*, users-*, roles-*, automation-*, workflow-*, quotas-delete | has UI | Security, Tenants and groups; kept in the cluster, not on the CLI host. Roles are the three the server enforces (no custom roles); automation and workflows are plan-only (stored, never executed: `…-run` fails and the API answers 501) |
@@ -270,6 +271,7 @@ Has UI: GET `/clusters`.
 
 ### compliance
 Has UI: GET `/compliance/reports`, GET `/compliance/status`.
+Has UI (Security > Compliance frameworks): GET `/compliance/frameworks`, GET `/compliance/frameworks/:id`, POST `/compliance/runs` (write), GET `/compliance/runs`, GET `/compliance/runs/:id` (`?format=csv`), GET `/compliance/waivers`, POST `/compliance/waivers` (admin), DELETE `/compliance/waivers/:id` (admin). PCI DSS, HIPAA and SOC 2 technical-controls checks; not an audit or a certification. Verification level: unit tests against fake clusters and an in-memory store, role matrix test; not run against a live cluster. See [Compliance frameworks](compliance-frameworks.md).
 
 ### console
 | Route | Status | Why |

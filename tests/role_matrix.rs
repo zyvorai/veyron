@@ -216,6 +216,9 @@ const MUTATING: &[(&str, &str)] = &[
     ("PUT", "/api/v1/machines/:ns/:name/lease"),
     ("DELETE", "/api/v1/machines/:ns/:name/lease"),
     ("POST", "/api/v1/machines/:ns/:name/lease/extend"),
+    ("POST", "/api/v1/compliance/runs"),
+    ("POST", "/api/v1/compliance/waivers"),
+    ("DELETE", "/api/v1/compliance/waivers/:id"),
     ("POST", "/api/v1/dr/plans"),
     ("PUT", "/api/v1/dr/plans/:name"),
     ("DELETE", "/api/v1/dr/plans/:name"),
@@ -392,6 +395,8 @@ const OPEN_TO_VIEWERS: &[&str] = &[
 
 /// Routes an operator (write) must be refused.
 const ADMIN_ONLY: &[(&str, &str)] = &[
+    ("POST", "/api/v1/compliance/waivers"),
+    ("DELETE", "/api/v1/compliance/waivers/x"),
     ("POST", "/api/v1/dr/plans/x/test"),
     ("POST", "/api/v1/patch-center/apply"),
     ("DELETE", "/api/v1/dr/plans/x"),
@@ -628,6 +633,10 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
             "/api/v1/timeline/at?time=1h",
             "/api/v1/timeline/diff?from=2h&to=now",
             "/api/v1/timeline/machines/default/web-1",
+            "/api/v1/compliance/frameworks",
+            "/api/v1/compliance/frameworks/pci-dss",
+            "/api/v1/compliance/runs",
+            "/api/v1/compliance/waivers",
             "/api/v1/dr/plans",
             "/api/v1/dr/plans/x/readiness",
             "/api/v1/dr/plans/x/runbook",

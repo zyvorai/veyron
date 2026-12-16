@@ -470,38 +470,6 @@ fn print_compliance_table(vm: &str, fw: &ComplianceFramework, report: &Complianc
     }
 }
 
-pub async fn handle_compliance_report(
-    vm: String,
-    framework: String,
-    report_id: Option<String>,
-    output: String,
-    namespace: &str,
-) -> Result<()> {
-    log::debug!("Using namespace: {}", namespace);
-    check_output(&output, JSON_YAML)?;
-    let fw = parse_framework(&framework)?;
-    if let Some(id) = report_id {
-        anyhow::bail!(
-            "cannot show report '{id}': stored compliance reports are not implemented; omit --report-id to generate a fresh report"
-        );
-    }
-
-    let client = crate::kube::KubeClient::new()
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to connect to Kubernetes: {}", e))?;
-    let vm_obj = client
-        .get_vm(namespace, &vm)
-        .await
-        .map_err(|e| e.context(format!("Failed to get VM '{vm}'")))?;
-
-    let report = run_framework_check(&fw, &vm, &vm_obj)?;
-    eprintln!(
-        "Compliance report for {vm} ({fw}), generated now: {}",
-        report.report_id
-    );
-    print_structured(&report, &output)
-}
-
 // ---------- audit ----------
 
 fn audit_dir() -> PathBuf {
@@ -1092,31 +1060,6 @@ mod tests {
         assert!(skipped[0].contains("bad.yaml"));
         let (f, l, s) = load_vulnerability_files(&d.path().join("missing"));
         assert!(f.is_empty() && !l && s.is_empty());
-    }
-
-    #[tokio::test]
-    async fn compliance_report_rejects_report_id_and_bad_framework_before_cluster() {
-        let e = handle_compliance_report(
-            "vm".into(),
-            "pci-dss".into(),
-            Some("r-1".into()),
-            "yaml".into(),
-            "ns",
-        )
-        .await
-        .unwrap_err()
-        .to_string();
-        assert!(e.contains("not implemented") && e.contains("r-1"), "{e}");
-        let e = handle_compliance_report("vm".into(), "gdpr".into(), None, "yaml".into(), "ns")
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("gdpr"), "{e}");
-        let e = handle_compliance_report("vm".into(), "pci-dss".into(), None, "table".into(), "ns")
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("unknown output format"), "{e}");
     }
 
     #[test]

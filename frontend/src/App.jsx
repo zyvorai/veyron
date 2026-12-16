@@ -87,6 +87,7 @@ import { DrPlansPage } from './DrPlans.jsx';
 import { PatchCenterPage } from './PatchCenter.jsx';
 import { ChangeApprovalsPage } from './ChangeApprovals.jsx';
 import { MaintenanceWindowsPage } from './MaintenanceWindows.jsx';
+import { ComplianceFrameworksPage } from './ComplianceFrameworks.jsx';
 import { Balancer } from './Balancer.jsx';
 import { Autoscaler } from './Autoscaler.jsx';
 import { MachineGroups } from './MachineGroups.jsx';
@@ -1362,6 +1363,8 @@ export default function App() {
           <ChangeApprovalsPage role={role} me={user?.username} onToast={showToast} />
         ) : page === 'mwindows' ? (
           <MaintenanceWindowsPage role={role} onToast={showToast} />
+        ) : page === 'compliancefw' ? (
+          <ComplianceFrameworksPage role={role} onToast={showToast} />
         ) : page === 'gryvia' ? (
           <GryviaPage />
         ) : AI_PAGE_COMPONENTS[page] ? (
