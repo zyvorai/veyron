@@ -73,6 +73,7 @@ pub mod security;
 pub mod snapshots;
 pub mod soc;
 pub mod state_backup;
+pub mod timeline;
 
 // AI platform: tool registry, agent loop, proposals, MCP, sandboxes
 #[cfg(feature = "web")]
@@ -1585,6 +1586,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         #[cfg(feature = "web")]
         Commands::Lease(cmd) => handlers::lease::run(cmd, &cli.namespace).await?,
         Commands::Failover(cmd) => handlers::failover::run(cmd, &cli.namespace).await?,
+        #[cfg(feature = "web")]
+        Commands::Timeline(cmd) => handlers::timeline::run(cmd, &cli.namespace).await?,
         #[cfg(feature = "web")]
         Commands::Balancer(cmd) => handlers::balancer::run(cmd, &cli.namespace).await?,
         Commands::Autoscale(cmd) => handlers::autoscale::run(cmd, &cli.namespace).await?,

@@ -228,6 +228,9 @@ Has UI: GET `/capacity/headroom`.
 ### failover
 Has UI (Compute > Failover check): GET `/failover/headroom`. Verification level: unit tests with fixtures, not run on a multi-node cluster; see [failover-protection](failover-protection.md).
 
+### timeline
+Has UI (Infrastructure > Time Machine): GET `/timeline/frames`, GET `/timeline/at`, GET `/timeline/diff`, GET `/timeline/machines/:ns/:name`. Verification level: unit tests with an in-memory store and fake clock; the Kubernetes reads and ConfigMap writes were not run against a live cluster; see [timeline](timeline.md).
+
 ### reports
 Has UI (Storage and network > Protection report, with CSV and JSON export): GET `/reports/protection`. Verification level: unit tests with fixtures; see [failover-protection](failover-protection.md).
 

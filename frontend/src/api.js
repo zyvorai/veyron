@@ -904,6 +904,10 @@ export const api = {
   scaleMachineSet: (ns, name, replicas) =>
     request(`/api/v1/machinesets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/scale`, { method: 'POST', body: JSON.stringify({ replicas }) }),
   failoverHeadroom: async (node) => unwrap(await request(`/api/v1/failover/headroom${node ? `?node=${encodeURIComponent(node)}` : ''}`, { timeout: 30000 })),
+  timelineFrames: async (from, to) => unwrap(await request(`/api/v1/timeline/frames?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { timeout: 30000 })),
+  timelineAt: async (time) => unwrap(await request(`/api/v1/timeline/at?time=${encodeURIComponent(time)}`, { timeout: 30000 })),
+  timelineDiff: async (from, to) => unwrap(await request(`/api/v1/timeline/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { timeout: 30000 })),
+  timelineMachine: async (ns, name, from, to) => unwrap(await request(`/api/v1/timeline/machines/${encodeURIComponent(ns)}/${encodeURIComponent(name)}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { timeout: 30000 })),
   protectionReport: async () => unwrap(await request('/api/v1/reports/protection?namespace=all', { timeout: 30000 })),
   capacityHeadroom: async () => unwrap(await request('/api/v1/capacity/headroom')) || {},
   topologyMap: async () => unwrap(await request('/api/v1/topology/map')) || {},

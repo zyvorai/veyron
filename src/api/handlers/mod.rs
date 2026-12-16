@@ -127,6 +127,8 @@ pub mod state_backup;
 pub mod storage;
 pub mod templates;
 pub mod tenants;
+#[cfg(feature = "web")]
+pub mod timeline;
 pub mod topology;
 pub mod traces;
 pub mod velero;
@@ -211,6 +213,7 @@ pub fn all_routes(
         .merge(guest_ops::router(state.clone()))
         .merge(capacity::router(state.clone()))
         .merge(failover_headroom::router(state.clone()))
+        .merge(timeline::router(state.clone()))
         .merge(protection_report::router(state.clone()))
         .merge(machine_leases::router(state.clone()))
         .merge(machine_health::router(state.clone()))

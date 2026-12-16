@@ -14,6 +14,14 @@ All notable changes to this project are documented here. The format follows
   and Argon2id. Per-object SHA-256 in a manifest (a changed bundle is refused). Restore needs the preview hash and a confirmation,
   creates and updates only, skips objects changed since the backup unless `overwrite`, never replaces an existing API key, and writes a
   SOC audit event with counts. `ring` is now a regular dependency (already in the lock file). See docs/state-backup.md.
+### Added (Time Machine)
+
+- Cluster flight recorder: a leader-guarded loop (`VEYRON_TIMELINE_INTERVAL_SECS`, default 300, 0 disables) stores
+  compact diff frames of machine phase, node, size, conditions, restarts, health score, node Ready state and events in
+  size-capped ConfigMap chunks (7 days, 8 MiB by default). `GET /timeline/frames`, `/timeline/at`, `/timeline/diff`,
+  `/timeline/machines/:ns/:name` (ReadOnly), `veyron timeline-diff|timeline-at|timeline-machine`, and an
+  Infrastructure > Time Machine console page. Gaps in the recording are shown, never interpolated. No new RBAC. Logic
+  unit-tested with a fake store and clock; not run against a live cluster. See docs/timeline.md.
 
 ### Added (fleet reports)
 
