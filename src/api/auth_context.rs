@@ -214,6 +214,8 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     }
     // Balancer settings and applying a suggested move (reading status and suggestions is not Admin).
     if *method != Method::GET && path.contains("/balancer/") {
+    // Starting or aborting a batch live migration moves many VMs; the dry run (…/plan) is Write.
+    if is_batch_migration_admin(method, path) {
         return ApiRole::Admin;
     }
     // Destructive orphan-volume reclaim (DELETE deletes PVCs).
@@ -245,6 +247,16 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
 }
 
 /// `/groups` under `/api/v1` or its `/api/v1/veyron` alias.
+fn is_batch_migration_admin(method: &Method, path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/api/v1/veyron")
+        .or_else(|| path.strip_prefix("/api/v1"))
+        .unwrap_or(path);
+    *method != Method::GET
+        && (rest == "/migrations/batch"
+            || (rest.starts_with("/migrations/batch/") && !rest.ends_with("/plan")))
+}
+
 fn is_groups_path(path: &str) -> bool {
     ["/api/v1/groups", "/api/v1/veyron/groups"]
         .iter()
@@ -394,6 +406,32 @@ mod tests {
             min_role_for_route(&Method::POST, "/api/v1/webhooks/x/test"),
             ApiRole::Write
         );
+    }
+    #[test]
+    fn batch_migration_run_and_abort_are_admin_the_plan_is_write() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let p = |s: &str| format!("{prefix}{s}");
+            assert_eq!(
+                min_role_for_route(&Method::POST, &p("/migrations/batch")),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                min_role_for_route(&Method::POST, &p("/migrations/batch/mb-1/abort")),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                min_role_for_route(&Method::POST, &p("/migrations/batch/plan")),
+                ApiRole::Write
+            );
+            assert_eq!(
+                min_role_for_route(&Method::GET, &p("/migrations/batch")),
+                ApiRole::ReadOnly
+            );
+            assert_eq!(
+                min_role_for_route(&Method::GET, &p("/migrations/batch/mb-1")),
+                ApiRole::ReadOnly
+            );
+        }
     }
     #[test]
     fn quota_and_limit_range_writes_are_admin_only() {

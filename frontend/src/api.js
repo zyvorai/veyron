@@ -862,6 +862,8 @@ export const api = {
   evaluateAutoscalerPolicy: (name) => request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}/evaluate`),
   pauseAutoscalerPolicy: (name, paused) =>
     request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}/pause`, { method: 'POST', body: JSON.stringify({ paused }) }),
+  listBatchMigrations: () => request('/api/v1/migrations/batch').then(asArray),
+  planBatchMigration: (body) => request('/api/v1/migrations/batch/plan', { method: 'POST', body: JSON.stringify(body) }),
   listChannels: () => request('/api/v1/notification-channels').then(asArray),
   createChannel: (body) => request('/api/v1/notification-channels', { method: 'POST', body: JSON.stringify(body) }),
   updateChannel: (name, body) =>
@@ -1923,6 +1925,9 @@ export const destructiveApi = {
       method: 'POST',
       body: JSON.stringify({ dryRun: false, confirm }),
     }),
+  startBatchMigration: (body) => request('/api/v1/migrations/batch', { method: 'POST', body: JSON.stringify(body) }),
+  abortBatchMigration: (id) =>
+    request(`/api/v1/migrations/batch/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),
   deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
