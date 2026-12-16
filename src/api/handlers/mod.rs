@@ -29,6 +29,9 @@ pub mod custom_dashboards;
 pub mod custom_resources;
 pub mod dependencies;
 pub mod disks;
+pub mod dr_plans;
+pub mod dr_tests;
+pub mod dr_watch;
 #[cfg(feature = "web")]
 pub mod enterprise;
 pub mod events;
@@ -223,6 +226,7 @@ pub fn all_routes(
         .merge(self_healing::router(state.clone()))
         .merge(power_schedules::router(state.clone()))
         .merge(machine_groups::router(state.clone()))
+        .merge(dr_plans::router(state.clone()))
         .merge(machine_compare::router(state.clone()))
         .merge(catalog::router(state.clone()))
         .merge(experience::router(state.clone()))

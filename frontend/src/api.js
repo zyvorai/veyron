@@ -907,6 +907,15 @@ export const api = {
   listMachineSets: () => request('/api/v1/machinesets').then(asArray),
   scaleMachineSet: (ns, name, replicas) =>
     request(`/api/v1/machinesets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/scale`, { method: 'POST', body: JSON.stringify({ replicas }) }),
+  listDrPlans: async () => unwrap(await request(/api/v1/dr/plans)) || {},
+  createDrPlan: (body) => request(/api/v1/dr/plans, { method: POST, body: JSON.stringify(body) }),
+  updateDrPlan: (name, body) => request(`/api/v1/dr/plans/${encodeURIComponent(name)}`, { method: PUT, body: JSON.stringify(body) }),
+  drReadiness: async (name) => unwrap(await request(`/api/v1/dr/plans/${encodeURIComponent(name)}/readiness`, { timeout: 60000 })),
+  drRunbook: async (name) => unwrap(await request(`/api/v1/dr/plans/${encodeURIComponent(name)}/runbook`)),
+  drRuns: async (name) => unwrap(await request(`/api/v1/dr/plans/${encodeURIComponent(name)}/runs`)),
+  /** What a restore test would do. Nothing is created. */
+  previewDrTest: async (name) =>
+    unwrap(await request(`/api/v1/dr/plans/${encodeURIComponent(name)}/test`, { method: POST, body: JSON.stringify({ dryRun: true }), timeout: 60000 })),
   failoverHeadroom: async (node) => unwrap(await request(`/api/v1/failover/headroom${node ? `?node=${encodeURIComponent(node)}` : ''}`, { timeout: 30000 })),
   timelineFrames: async (from, to) => unwrap(await request(`/api/v1/timeline/frames?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { timeout: 30000 })),
   timelineAt: async (time) => unwrap(await request(`/api/v1/timeline/at?time=${encodeURIComponent(time)}`, { timeout: 30000 })),
@@ -1944,6 +1953,10 @@ export const destructiveApi = {
   startBatchMigration: (body) => request('/api/v1/migrations/batch', { method: 'POST', body: JSON.stringify(body) }),
   abortBatchMigration: (id) =>
     request(`/api/v1/migrations/batch/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),
+  deleteDrPlan: (name) => request(`/api/v1/dr/plans/${encodeURIComponent(name)}`, { method: DELETE }),
+  /** Creates throwaway copies of the plan's machines and deletes them again; `confirm` is the plan name. */
+  runDrTest: (name, confirm) =>
+    request(`/api/v1/dr/plans/${encodeURIComponent(name)}/test`, { method: POST, body: JSON.stringify({ dryRun: false, confirm }) }),
   deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),

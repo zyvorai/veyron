@@ -31,6 +31,17 @@ All notable changes to this project are documented here. The format follows
 - Protection report: `GET /reports/protection` (JSON or CSV), `veyron protection-report`, console page.
   See docs/failover-protection.md.
 
+### Added (disaster recovery)
+
+- DR plans: a named set of machines with RPO and RTO targets, a start order (tiers, wait for ready, post-check lines)
+  and the backup source, kept in a ConfigMap. `GET/POST/PUT/DELETE /dr/plans`, `GET /dr/plans/:name/readiness`
+  (pass, fail or unknown per machine, with reasons and numbers), `POST /dr/plans/:name/test` (a restore test into
+  throwaway `drtest-<plan>-<n>` copies that measures the real time to ready and deletes them; dry run by default,
+  admin, plan name typed to confirm), `GET /dr/plans/:name/runs`, `GET /dr/plans/:name/runbook` (failover and failback
+  checklists; plan-only, nothing is executed). `veyron dr-plan-*`, `dr-readiness`, `dr-test`, `dr-runs`, `dr-runbook`,
+  a console page, and a notification when a plan's readiness turns failing. Not run on a live cluster yet. The unwired
+  in-memory `src/dr/` module was deleted. See docs/dr-plans.md.
+
 ### Added (fleet operations)
 
 - Machine groups (a label selector and/or machine names, kept in a ConfigMap) with bulk start, stop, restart, snapshot

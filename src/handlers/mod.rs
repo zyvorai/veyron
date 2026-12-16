@@ -16,6 +16,7 @@ pub mod copilot;
 pub mod cost;
 pub mod crds;
 pub mod devexp;
+pub mod dr;
 pub mod egress_cli;
 pub mod failover;
 pub mod fencing;

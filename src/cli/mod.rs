@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 
 pub mod autoscale;
 pub mod balancer;
+pub mod dr;
 pub mod failover;
 pub mod fencing;
 pub mod lease;
@@ -2991,6 +2992,10 @@ pub enum Commands {
     /// Machine groups: bulk start, stop, restart, snapshot, delete; machine compare
     #[command(flatten)]
     Mgroup(mgroup::MgroupCommands),
+
+    /// Disaster recovery plans: RPO/RTO targets, readiness, restore tests, runbooks
+    #[command(flatten)]
+    Dr(dr::DrCommands),
 
     /// Notification channels (SMTP, Slack, Teams, PagerDuty, webhook), alert tests
     #[command(flatten)]
