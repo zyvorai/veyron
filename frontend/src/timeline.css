@@ -1,0 +1,14 @@
+/* Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+   SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+
+   Time Machine page: console tokens, both themes. */
+.tl-controls { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; align-items: center; }
+.tl-strip { position: relative; height: 10px; border-radius: 99px; background: var(--fill-tertiary); overflow: hidden; }
+.tl-gap { position: absolute; top: 0; bottom: 0; background: var(--warning-text); opacity: 0.7; }
+.tl-gap.open { background: var(--danger); }
+.tl-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.tl-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100%); z-index: 60; overflow: auto; background: var(--bg-elevated); border-left: 1px solid var(--hairline-1); padding: 20px; display: grid; gap: 12px; align-content: start; }
+.tl-drawer-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.tl-drawer h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.tl-drawer h4 { margin: 4px 0 0; font-size: 13px; }
+.btn-link { background: none; border: 0; padding: 0; color: var(--apple-blue); cursor: pointer; font: inherit; text-align: left; }

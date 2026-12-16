@@ -516,7 +516,14 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
         );
 
         // The two fleet reports only read, so a viewer may call them.
-        for path in ["/api/v1/failover/headroom", "/api/v1/reports/protection"] {
+        for path in [
+            "/api/v1/failover/headroom",
+            "/api/v1/reports/protection",
+            "/api/v1/timeline/frames",
+            "/api/v1/timeline/at?time=1h",
+            "/api/v1/timeline/diff?from=2h&to=now",
+            "/api/v1/timeline/machines/default/web-1",
+        ] {
             let (status, _) = call(&app, "GET", path, viewer, Value::Null).await;
             assert!(
                 status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN,

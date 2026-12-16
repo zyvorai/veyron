@@ -21,6 +21,7 @@ Kubernetes API.
 | Serve the console at a hostname through the Setura gateway (optional) | [setura.md](setura.md) |
 | API keys, roles, routes | [api.md](api.md) |
 | Failover check and VM protection report (read-only) | [failover-protection.md](failover-protection.md) |
+| Time Machine: cluster flight recorder, what changed and when (read-only) | [timeline.md](timeline.md) |
 | What the web console can do, what it cannot yet, and decisions for the owner | [console-coverage.md](console-coverage.md) |
 | Node load, suggested VM moves and optional automatic balancing (fixture-verified) | [balancer.md](balancer.md) |
 | Single sign-on with Keycloak, Okta, Auth0 or Azure AD | [sso.md](sso.md) |

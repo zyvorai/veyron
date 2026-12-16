@@ -11,6 +11,7 @@ pub mod mgroup;
 pub mod migrate_batch;
 pub mod notify;
 pub mod state_backup;
+pub mod timeline;
 
 /// `-o` for list commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -2997,6 +2998,10 @@ pub enum Commands {
     /// Machine leases (stopped when the time runs out) and the machine health score
     #[command(flatten)]
     Lease(lease::LeaseCommands),
+
+    /// Time Machine: what the cluster looked like at a moment and what changed since
+    #[command(flatten)]
+    Timeline(timeline::TimelineCommands),
 
     /// Failover headroom (lose-a-node what-if) and the VM protection report
     #[command(flatten)]

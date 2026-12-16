@@ -328,6 +328,22 @@ mod tests {
     }
 
     #[test]
+    fn the_timeline_is_readable_by_a_viewer_and_has_nothing_to_write() {
+        for p in [
+            "/api/v1/timeline/frames",
+            "/api/v1/timeline/at",
+            "/api/v1/timeline/diff",
+            "/api/v1/veyron/timeline/machines/prod/web-1",
+        ] {
+            assert_eq!(
+                min_role_for_route(&Method::GET, p),
+                ApiRole::ReadOnly,
+                "{p}"
+            );
+        }
+    }
+
+    #[test]
     fn backup_schedules_are_admin_to_change_and_readable_by_all() {
         let role = |m: Method, p: &str| min_role_for_route(&m, p);
         assert_eq!(

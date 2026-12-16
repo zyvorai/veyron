@@ -80,6 +80,7 @@ import { Channels } from './Channels.jsx';
 import { Leases } from './Leases.jsx';
 import { MachineHealth } from './MachineHealth.jsx';
 import { FailoverPage, ProtectionReportPage } from './FleetReports.jsx';
+import { TimelinePage } from './Timeline.jsx';
 import { Balancer } from './Balancer.jsx';
 import { Autoscaler } from './Autoscaler.jsx';
 import { MachineGroups } from './MachineGroups.jsx';
@@ -1336,6 +1337,8 @@ export default function App() {
           <MaintenancePage user={user} showToast={showToast} />
         ) : page === 'failover' ? (
           <FailoverPage />
+        ) : page === 'timeline' ? (
+          <TimelinePage />
         ) : page === 'protectionreport' ? (
           <ProtectionReportPage />
         ) : page === 'gryvia' ? (
