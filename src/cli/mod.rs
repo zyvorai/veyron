@@ -3,6 +3,7 @@
 
 use clap::{Parser, Subcommand};
 
+pub mod autoscale;
 pub mod balancer;
 pub mod failover;
 pub mod notify;
@@ -2992,6 +2993,9 @@ pub enum Commands {
     /// DRS-style balancer: node load, suggested moves, optional automation
     #[command(flatten)]
     Balancer(balancer::BalancerCommands),
+    /// VM autoscaler policies for MachineSets and Machines (dry-run by default)
+    #[command(flatten)]
+    Autoscale(autoscale::AutoscaleCommands),
 
     /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {

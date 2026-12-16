@@ -825,6 +825,15 @@ export const api = {
   balancerApplyDryRun: (id) =>
     request(`/api/v1/balancer/suggestions/${encodeURIComponent(id)}/apply`, { method: 'POST', body: JSON.stringify({ dry_run: true }) }),
   balancerSettings: (body) => request('/api/v1/balancer/settings', { method: 'POST', body: JSON.stringify(body) }),
+  listAutoscalerPolicies: () => request('/api/v1/autoscaler/policies').then(asArray),
+  autoscalerStatus: () => request('/api/v1/autoscaler/status'),
+  autoscalerHistory: () => request('/api/v1/autoscaler/history?limit=50').then(asArray),
+  createAutoscalerPolicy: (body) => request('/api/v1/autoscaler/policies', { method: 'POST', body: JSON.stringify(body) }),
+  updateAutoscalerPolicy: (name, body) =>
+    request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  evaluateAutoscalerPolicy: (name) => request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}/evaluate`),
+  pauseAutoscalerPolicy: (name, paused) =>
+    request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}/pause`, { method: 'POST', body: JSON.stringify({ paused }) }),
   listChannels: () => request('/api/v1/notification-channels').then(asArray),
   createChannel: (body) => request('/api/v1/notification-channels', { method: 'POST', body: JSON.stringify(body) }),
   updateChannel: (name, body) =>
@@ -1877,6 +1886,7 @@ export const destructiveApi = {
   deleteWorkflow: (name) => request(`/api/v1/automation/workflows/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   applyBalancerMove: (id) =>
     request(`/api/v1/balancer/suggestions/${encodeURIComponent(id)}/apply`, { method: 'POST', body: JSON.stringify({ dry_run: false, confirm: id }) }),
+  deleteAutoscalerPolicy: (name) => request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),

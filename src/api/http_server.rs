@@ -1588,7 +1588,8 @@ pub mod web {
                 (s.kube_client.clone(), s.namespace.clone())
             };
             crate::notifications::worker::spawn(kube.clone(), ns.clone());
-            crate::api::handlers::balancer::spawn(kube, ns);
+            crate::api::handlers::balancer::spawn(kube.clone(), ns.clone());
+            crate::autoscaler::worker::spawn(kube, ns);
         }
         let schedule_state = state.clone();
         tokio::spawn(async move {

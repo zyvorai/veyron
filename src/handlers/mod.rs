@@ -7,6 +7,7 @@
 pub mod api;
 pub mod audit_verify;
 pub mod automation;
+pub mod autoscale;
 pub mod backup;
 #[cfg(feature = "web")]
 pub mod balancer;

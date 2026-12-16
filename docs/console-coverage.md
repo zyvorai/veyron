@@ -111,7 +111,7 @@ them back.
 | MachineImage, image, import | has UI | failed imports: added here |
 | MachineInstanceType | has UI | added here, on Templates |
 | MachineClusterInstanceType, MachinePreference, MachineClusterPreference | safe to add, not built | cluster-scoped ones need new RBAC if not already granted |
-| MachineSet, MachinePool, MachineClaim, scale | safe to add, not built | |
+| MachineSet, MachinePool, MachineClaim, scale | safe to add, not built | MachineSet list and scale have UI; autoscaling MachineSets and Machines: see [autoscaler](autoscaler.md) |
 | fork | has UI | the list of forks is added here |
 | volumes, disk, cdrom (eject) | has UI | attaching new media: not supported by the backend |
 | nic, mac, MacNetwork, VirtualNetwork, NetworkSecurityGroup | partly: networks and per-VM access | the rest safe to add, not built |
@@ -207,8 +207,11 @@ Has UI: GET `/auth/api-keys`, POST `/auth/api-keys`, DELETE `/auth/api-keys/:id`
 ### autoscaler
 | Route | Status | Why |
 |---|---|---|
-| GET `/autoscaler/policies` | safe to add, not built | rule and webhook editors (webhooks have no delete route, add that first) |
-| POST `/autoscaler/policies` | safe to add, not built | rule and webhook editors (webhooks have no delete route, add that first) |
+Has UI (Compute > VM autoscaler; writes are admin): GET `/autoscaler/status`, GET `/autoscaler/policies`, POST `/autoscaler/policies`, PUT `/autoscaler/policies/:name` (mode switch), DELETE `/autoscaler/policies/:name`, GET `/autoscaler/policies/:name/evaluate`, POST `/autoscaler/policies/:name/pause`, GET `/autoscaler/history`. Verification level: unit tests with a fake utilisation source and a mocked cluster; see [autoscaler](autoscaler.md).
+
+| Route | Status | Why |
+|---|---|---|
+| GET `/autoscaler/policies/:name` | safe to add, not built | the list already carries every field; `veyron autoscale-show` shows one |
 
 ### backup-schedules
 Has UI: GET `/backup-schedules`, POST `/backup-schedules`, DELETE `/backup-schedules/:ns/:name`, POST `/backup-schedules/credentials`.
