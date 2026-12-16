@@ -12,9 +12,9 @@ pub mod lease;
 pub mod mgroup;
 pub mod migrate_batch;
 pub mod notify;
+pub mod restore_guide;
 pub mod state_backup;
 pub mod timeline;
-pub mod restore_guide;
 
 /// `-o` for list commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

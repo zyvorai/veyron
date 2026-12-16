@@ -562,6 +562,8 @@ mod tests {
                 ApiRole::ReadOnly
             );
         }
+    }
+    #[test]
     fn guided_restore_preview_is_write_start_and_abort_are_admin() {
         for prefix in ["/api/v1", "/api/v1/veyron"] {
             let p = |s: &str| format!("{prefix}{s}");
