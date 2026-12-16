@@ -3,9 +3,9 @@
 
 use clap::{Parser, Subcommand};
 
+pub mod autoscale;
 pub mod balancer;
 pub mod failover;
-pub mod autoscale;
 pub mod notify;
 
 /// `-o` for list commands.
