@@ -747,8 +747,8 @@ pub enum Commands {
         #[arg(long)]
         by_family: bool,
 
-        /// List templates from cluster VMTemplate CRDs (requires operator CRDs)
-        #[arg(long)]
+        /// Template source: "builtin" (default) or "cluster" (VMTemplate CRDs; requires operator CRDs)
+        #[arg(long, value_name = "SOURCE")]
         source: Option<String>,
 
         /// Output format (table, yaml, json)
@@ -897,9 +897,9 @@ pub enum Commands {
         /// Profile name (lowercase alphanumeric with hyphens)
         name: String,
 
-        /// CPU cores
-        #[arg(long)]
-        cpus: u32,
+        /// CPU cores (required unless --from-file is given)
+        #[arg(long, required_unless_present = "from_file")]
+        cpus: Option<u32>,
 
         /// CPU sockets
         #[arg(long, default_value = "1")]
@@ -909,13 +909,13 @@ pub enum Commands {
         #[arg(long, default_value = "1")]
         threads: u32,
 
-        /// Memory (e.g., 4Gi, 512Mi, 16G)
-        #[arg(long)]
-        memory: String,
+        /// Memory (e.g., 4Gi, 512Mi, 16G); required unless --from-file is given
+        #[arg(long, required_unless_present = "from_file")]
+        memory: Option<String>,
 
-        /// Disk size (e.g., 10Gi, 500G)
-        #[arg(long)]
-        disk_size: String,
+        /// Disk size (e.g., 10Gi, 500G); required unless --from-file is given
+        #[arg(long, required_unless_present = "from_file")]
+        disk_size: Option<String>,
 
         /// Profile description
         #[arg(long)]
@@ -929,8 +929,10 @@ pub enum Commands {
         #[arg(long)]
         recommended_os: Option<String>,
 
-        /// Load profile from YAML file
-        #[arg(long, conflicts_with_all = &["cpus", "memory", "disk_size"])]
+        /// Load the whole profile from a YAML file (name, description, cpu_cores,
+        /// cpu_sockets, cpu_threads, memory, disk_size, use_cases, recommended_os).
+        /// The file's name must match NAME; the sizing flags cannot be combined with it.
+        #[arg(long, conflicts_with_all = &["cpus", "memory", "disk_size", "description", "use_cases", "recommended_os"])]
         from_file: Option<String>,
     },
 
@@ -3565,6 +3567,50 @@ mod tests {
                 source: None,
                 ..
             }
+        ));
+    }
+
+    #[test]
+    fn test_profile_create_from_file_needs_no_sizing_flags() {
+        let cli = parse(&["veyron", "profile-create", "p", "--from-file", "p.yaml"]).unwrap();
+        assert!(matches!(
+            *cli.command,
+            Commands::ProfileCreate {
+                cpus: None,
+                from_file: Some(_),
+                ..
+            }
+        ));
+        // Without a file the sizing flags are still required.
+        assert!(parse(&["veyron", "profile-create", "p"]).is_err());
+        // A file plus sizing flags is ambiguous.
+        assert!(
+            parse(&[
+                "veyron",
+                "profile-create",
+                "p",
+                "--from-file",
+                "f",
+                "--cpus",
+                "2"
+            ])
+            .is_err()
+        );
+        let cli = parse(&[
+            "veyron",
+            "profile-create",
+            "p",
+            "--cpus",
+            "2",
+            "--memory",
+            "4Gi",
+            "--disk-size",
+            "10Gi",
+        ])
+        .unwrap();
+        assert!(matches!(
+            *cli.command,
+            Commands::ProfileCreate { cpus: Some(2), .. }
         ));
     }
 

@@ -1378,10 +1378,34 @@ pub fn handle_generate(
     Ok(())
 }
 
+/// Where `veyron templates` reads from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TemplateSource {
+    Builtin,
+    Cluster,
+}
+
+/// Valid values for `veyron templates --source`.
+pub(crate) const TEMPLATE_SOURCES: &[&str] = &["builtin", "cluster"];
+
+/// Validate `--source`; an unknown value is an error naming the valid ones instead of silently
+/// falling back to the built-in list.
+pub(crate) fn parse_template_source(source: Option<&str>) -> Result<TemplateSource> {
+    match source.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("builtin") => Ok(TemplateSource::Builtin),
+        Some("cluster") => Ok(TemplateSource::Cluster),
+        Some(other) => Err(anyhow!(
+            "unknown template source '{other}'; valid values: {}",
+            TEMPLATE_SOURCES.join(", ")
+        )),
+    }
+}
+
 pub async fn handle_templates(by_family: bool, source: Option<&str>, output: String) -> Result<()> {
     use crate::output::format;
     let fmt = format::parse(&output)?;
-    if source == Some("cluster") {
+    let source = parse_template_source(source)?;
+    if source == TemplateSource::Cluster {
         let list = crate::catalog::list_cluster_templates().await?;
         if format::is_structured(fmt) {
             let rows: Vec<_> = list
@@ -3190,6 +3214,34 @@ pub async fn handle_list_json(namespace: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn template_source_accepts_known_values() {
+        use super::{TemplateSource, parse_template_source};
+        assert_eq!(
+            parse_template_source(None).unwrap(),
+            TemplateSource::Builtin
+        );
+        assert_eq!(
+            parse_template_source(Some("builtin")).unwrap(),
+            TemplateSource::Builtin
+        );
+        assert_eq!(
+            parse_template_source(Some("Cluster")).unwrap(),
+            TemplateSource::Cluster
+        );
+    }
+
+    #[test]
+    fn template_source_typo_is_rejected_with_valid_values() {
+        let e = super::parse_template_source(Some("clustr"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("clustr") && e.contains("builtin, cluster"),
+            "{e}"
+        );
+    }
+
     #[test]
     fn validate_names_the_file_it_could_not_read() {
         let err = handle_validate("/definitely/not/here.yaml".to_string()).unwrap_err();
