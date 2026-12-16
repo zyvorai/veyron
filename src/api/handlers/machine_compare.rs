@@ -424,13 +424,13 @@ mod tests {
         let mut b = a.clone();
         b.metadata.name = Some("b".into());
         let c = compare(&[a, b]);
-        // Only the boot volume claim differs, because it is named after the machine.
+        // A copy under another name differs in nothing else.
         let differing: Vec<_> = c
             .sections
             .iter()
             .flat_map(|s| s.rows.iter().filter(|r| !r.same).map(|r| r.field.as_str()))
             .collect();
-        assert_eq!(differing, ["Boot volumes"]);
+        assert!(differing.is_empty(), "{differing:?}");
         assert!(
             c.sections.iter().all(|s| s.title != "Labels"),
             "empty sections are left out"
