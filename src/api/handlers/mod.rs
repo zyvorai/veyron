@@ -10,6 +10,8 @@ pub mod audit;
 pub mod auth;
 pub mod autoscaler;
 pub mod backups;
+#[cfg(feature = "web")]
+pub mod balancer;
 pub mod capacity;
 pub mod catalog;
 pub mod chaos_engineering;
@@ -263,6 +265,7 @@ pub fn all_routes(
         .merge(kairon_ext::router(state.clone()))
         .merge(vm_resize::router(state.clone()))
         .merge(maintenance::router(state.clone()))
+        .merge(balancer::router(state.clone()))
         .merge(instance_types::router(state.clone()))
         .merge(snapshot_policy::router(state.clone()))
         .merge(snapshot_capabilities::router(state.clone()))

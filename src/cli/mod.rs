@@ -3,6 +3,7 @@
 
 use clap::{Parser, Subcommand};
 
+pub mod balancer;
 pub mod failover;
 pub mod notify;
 
@@ -2987,6 +2988,10 @@ pub enum Commands {
     /// Failover headroom (lose-a-node what-if) and the VM protection report
     #[command(flatten)]
     Failover(failover::FailoverCommands),
+
+    /// DRS-style balancer: node load, suggested moves, optional automation
+    #[command(flatten)]
+    Balancer(balancer::BalancerCommands),
 
     /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {

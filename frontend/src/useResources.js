@@ -12,6 +12,7 @@ import {
 } from './api.js';
 import { emptyData, RES_META } from './resources.js';
 import { mapChannel } from './channels.js';
+import { mapBalancerNode } from './balancer.js';
 
 export const REFRESH_MS = 30_000;
 
@@ -24,7 +25,7 @@ export const CORE_KEYS = ['vms', 'hosts', 'pvcs', 'alerts', 'templates'];
  */
 const LAZY_KEYS = new Set([
   'pods', 'recommendations', 'events', 'incidents', 'findings', 'audit',
-  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels',
+  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'balancer',
 ]);
 
 const VEYRON_CR_KINDS = ['veyronvms', 'blueprints', 'policies', 'insights', 'actions'];
@@ -127,6 +128,7 @@ const LOADERS = {
       throw e;
     })) || []).map(mapChannel),
   }),
+  balancer: async () => ({ rows: ((await api.balancerStatus()).nodes || []).map(mapBalancerNode) }),
   soc: async () => ({ rows: ((await api.listSocDetections()) || []).map(mapSoc) }),
   atlas: async () => {
     const status = await api.atlasStatus().catch(() => null);

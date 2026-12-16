@@ -17,6 +17,7 @@ pub mod relay;
 pub mod types;
 
 pub mod advisor;
+pub mod balancer;
 pub mod defaults;
 pub mod egress;
 pub mod instance_types;

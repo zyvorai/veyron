@@ -1582,6 +1582,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Notify(cmd) => handlers::notify::run(cmd, &cli.namespace).await?,
         #[cfg(feature = "web")]
         Commands::Failover(cmd) => handlers::failover::run(cmd, &cli.namespace).await?,
+        #[cfg(feature = "web")]
+        Commands::Balancer(cmd) => handlers::balancer::run(cmd, &cli.namespace).await?,
         Commands::WebhookList {
             active_only,
             output,
