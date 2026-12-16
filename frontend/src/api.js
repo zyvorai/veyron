@@ -865,6 +865,10 @@ export const api = {
   stateBackupInfo: () => request('/api/v1/state-backup'),
   createStateBackup: (body) => request('/api/v1/state-backup', { method: 'POST', body: JSON.stringify(body), timeout: 60000 }),
   previewStateRestore: (body) => request('/api/v1/state-backup/preview', { method: 'POST', body: JSON.stringify(body), timeout: 60000 }),
+  fenceOverview: async () => unwrap(await request('/api/v1/fencing/nodes', { timeout: 30000 })),
+  fenceRecord: async (node) => unwrap(await request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}`)),
+  planFence: async (node, body) =>
+    unwrap(await request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/plan`, { method: 'POST', body: JSON.stringify(body || {}), timeout: 30000 })),
   listBatchMigrations: () => request('/api/v1/migrations/batch').then(asArray),
   planBatchMigration: (body) => request('/api/v1/migrations/batch/plan', { method: 'POST', body: JSON.stringify(body) }),
   listChannels: () => request('/api/v1/notification-channels').then(asArray),
@@ -1933,6 +1937,10 @@ export const destructiveApi = {
       method: 'POST',
       body: JSON.stringify({ dryRun: false, confirm }),
     }),
+  fenceNode: (node, body) =>
+    request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/fence`, { method: 'POST', body: JSON.stringify(body) }),
+  unfenceNode: (node, body) =>
+    request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/unfence`, { method: 'POST', body: JSON.stringify(body) }),
   startBatchMigration: (body) => request('/api/v1/migrations/batch', { method: 'POST', body: JSON.stringify(body) }),
   abortBatchMigration: (id) =>
     request(`/api/v1/migrations/batch/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),

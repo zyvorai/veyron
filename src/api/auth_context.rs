@@ -223,6 +223,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if is_batch_migration_admin(method, path) {
         return ApiRole::Admin;
     }
+    // Fencing a node restarts its machines elsewhere; unfencing clears it. The dry run (…/plan) is Write.
+    if is_node_fencing_admin(method, path) {
+        return ApiRole::Admin;
+    }
     // Destructive orphan-volume reclaim (DELETE deletes PVCs).
     if path == "/api/v1/storage/orphans" {
         return ApiRole::Admin;
@@ -260,6 +264,17 @@ fn is_batch_migration_admin(method: &Method, path: &str) -> bool {
     *method != Method::GET
         && (rest == "/migrations/batch"
             || (rest.starts_with("/migrations/batch/") && !rest.ends_with("/plan")))
+}
+
+/// `POST /fencing/nodes/:node/fence` and `.../unfence`; the dry run (`.../plan`) and reads are not.
+fn is_node_fencing_admin(method: &Method, path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/api/v1/veyron")
+        .or_else(|| path.strip_prefix("/api/v1"))
+        .unwrap_or(path);
+    *method != Method::GET
+        && rest.starts_with("/fencing/nodes/")
+        && (rest.ends_with("/fence") || rest.ends_with("/unfence"))
 }
 
 /// `/groups` under `/api/v1` or its `/api/v1/veyron` alias.
@@ -469,6 +484,31 @@ mod tests {
             );
             assert_eq!(
                 min_role_for_route(&Method::GET, &p("/migrations/batch/mb-1")),
+                ApiRole::ReadOnly
+            );
+        }
+    }
+    #[test]
+    fn node_fence_and_unfence_are_admin_the_plan_is_write() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let p = |s: &str| format!("{prefix}{s}");
+            for admin in ["/fencing/nodes/n1/fence", "/fencing/nodes/n1/unfence"] {
+                assert_eq!(
+                    min_role_for_route(&Method::POST, &p(admin)),
+                    ApiRole::Admin,
+                    "{admin}"
+                );
+            }
+            assert_eq!(
+                min_role_for_route(&Method::POST, &p("/fencing/nodes/n1/plan")),
+                ApiRole::Write
+            );
+            assert_eq!(
+                min_role_for_route(&Method::GET, &p("/fencing/nodes")),
+                ApiRole::ReadOnly
+            );
+            assert_eq!(
+                min_role_for_route(&Method::GET, &p("/fencing/nodes/n1")),
                 ApiRole::ReadOnly
             );
         }

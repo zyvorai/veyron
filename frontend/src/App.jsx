@@ -81,6 +81,7 @@ import { Leases } from './Leases.jsx';
 import { MachineHealth } from './MachineHealth.jsx';
 import { FailoverPage, ProtectionReportPage } from './FleetReports.jsx';
 import { TimelinePage } from './Timeline.jsx';
+import { NodeFencingPage } from './NodeFencing.jsx';
 import { Balancer } from './Balancer.jsx';
 import { Autoscaler } from './Autoscaler.jsx';
 import { MachineGroups } from './MachineGroups.jsx';
@@ -1339,6 +1340,8 @@ export default function App() {
           <FailoverPage />
         ) : page === 'timeline' ? (
           <TimelinePage />
+        ) : page === 'fencing' ? (
+          <NodeFencingPage role={role} onToast={showToast} />
         ) : page === 'protectionreport' ? (
           <ProtectionReportPage />
         ) : page === 'gryvia' ? (

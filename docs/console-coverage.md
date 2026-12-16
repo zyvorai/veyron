@@ -77,6 +77,7 @@ them back.
 | backup create/list/get/delete/restore, schedules, schedule-create | has UI | `backup verify`: safe to add, not built |
 | migrate, migration status/list, evacuate-node, evacuate-status | has UI | Migrations and Maintenance |
 | migrate-batch-plan, migrate-batch-run, migrate-batch-status, migrate-batch-abort | has UI | Batch migration; mock-only, see [batch migration](migrate-batch.md) |
+| fence-status, fence-plan, fence-apply, unfence | has UI | Node fencing; mock-only, see [node fencing](node-fencing.md) |
 | health, monitor, metrics, alerts, insights, recommendations, trends, capacity, placement, troubleshoot, doctor | has UI (read) | alert rules are stored in the cluster (CLI/API) but not evaluated; channels: see [alerting](alerting.md) |
 | cost, budget, security, compliance, audit, quotas, users, auth-user, roles | has UI | |
 | api key list/create/delete | has UI | added here, on Users and roles |
@@ -109,7 +110,8 @@ them back.
 | backup, MachineBackup, MachineBackupRestore, MachineBackupPolicy | has UI | |
 | MachineExport, export, memory-dump | safe to add, not built | no Veyron API route yet; a memory dump contains guest secrets, so decide who may take one |
 | migrate, cancel-migration, evacuate, MachineMigration | has UI | |
-| recover, fence | owner decision | split-brain risk |
+| fence (node) | has UI | Node fencing; operator attestation and typed confirmation, mock-only, see [node fencing](node-fencing.md) |
+| recover | owner decision | split-brain risk |
 | MigrationPolicy, MachineDisruptionBudget, MachineProtectionPlan, drs, dr | safe to add, not built | no Veyron write route |
 | MachineImage, image, import | has UI | failed imports: added here |
 | MachineInstanceType | has UI | added here, on Templates |
@@ -230,6 +232,8 @@ Has UI (Compute > Failover check): GET `/failover/headroom`. Verification level:
 
 ### timeline
 Has UI (Infrastructure > Time Machine): GET `/timeline/frames`, GET `/timeline/at`, GET `/timeline/diff`, GET `/timeline/machines/:ns/:name`. Verification level: unit tests with an in-memory store and fake clock; the Kubernetes reads and ConfigMap writes were not run against a live cluster; see [timeline](timeline.md).
+### fencing
+Has UI (Compute > Node fencing): GET `/fencing/nodes`, GET `/fencing/nodes/:node`, POST `/fencing/nodes/:node/plan`, POST `/fencing/nodes/:node/fence` (typed `FENCE <node>`, plan hash and power-off attestation), POST `/fencing/nodes/:node/unfence`. Verification level: unit tests with a fake cluster, **not verified on hardware**; see [node fencing](node-fencing.md).
 
 ### reports
 Has UI (Storage and network > Protection report, with CSV and JSON export): GET `/reports/protection`. Verification level: unit tests with fixtures; see [failover-protection](failover-protection.md).
