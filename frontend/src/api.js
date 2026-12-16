@@ -1,5 +1,7 @@
 import { whileSaving } from './inFlight.js';
 import { assessmentPath, operationQuery } from './enterprise.js';
+import { completeSecondFactor, needsSecondFactor } from './mfa.js';
+import { askForm, notice } from './dialogCore.js';
 const TOKEN_STORAGE = 'veyron_auth_token';
 const USER_STORAGE = 'veyron_auth_user';
 const THEME_STORAGE = 'veyron_console_theme';
@@ -85,6 +87,7 @@ function httpError(message, status) {
 /** Netra-style sign-in errors: never show raw server or browser text. */
 export function loginErrorMessage(e) {
   if (!e) return '';
+  if (e.mfaMessage) return e.mfaMessage;
   if (e.status === 401 || e.status === 403) return 'Wrong username or password.';
   if (e.network || e.status >= 500 || e.status === 404) return 'Could not reach Veyron. Check the URL and try again.';
   return /invalid|wrong|unauthori[sz]ed|credential/i.test(e.message || '')
@@ -587,14 +590,36 @@ export function wsUrl(path) {
 const bulkVms = (namespace, names, action) =>
   request('/api/v1/vms/bulk', { method: 'POST', body: JSON.stringify({ namespace, names, action }) });
 
+const mfaPost = (path, body, auth = true) =>
+  request(`/api/v1/auth/mfa/${path}`, { method: 'POST', body: JSON.stringify(body ?? {}), skipAuth: !auth });
+/** The public steps of a sign-in that needs a second factor (they carry the signed mfa_token, not a session). */
+const mfaSteps = {
+  verify: (mfa_token, code) => mfaPost('verify', { mfa_token, code }, false),
+  enrolBegin: (mfa_token) => mfaPost('enrol/begin', { mfa_token }, false),
+  enrolConfirm: (mfa_token, code) => mfaPost('enrol/confirm', { mfa_token, code }, false),
+};
+
 export const api = {
+  mfaStatus: () => request('/api/v1/auth/mfa/status'),
+  mfaBegin: () => mfaPost('totp/begin'),
+  mfaConfirm: (code) => mfaPost('totp/confirm', { code }),
+  mfaTurnOff: (code) => mfaPost('disable', { code }),
+  mfaRegenerate: (code) => mfaPost('recovery/regenerate', { code }),
+  mfaPolicy: () => request('/api/v1/auth/mfa/admin/policy'),
+  mfaSetPolicy: (require_roles) =>
+    request('/api/v1/auth/mfa/admin/policy', { method: 'PUT', body: JSON.stringify({ require_roles }) }),
+  mfaUsers: () => request('/api/v1/auth/mfa/admin/users'),
+  /** Dry run: what a reset would remove. Nothing changes. */
+  mfaResetPreview: (user) => mfaPost(`admin/users/${encodeURIComponent(user)}/reset`, { dry_run: true }),
   login: async (username, password) => {
     const body = await request('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
       skipAuth: true,
     });
-    const data = unwrap(body) || body;
+    let data = unwrap(body) || body;
+    // A second factor is required: finish the sign-in with the code (or enrolment) first.
+    if (needsSecondFactor(data)) data = await completeSecondFactor(data, mfaSteps, { askForm, notice });
     if (!data?.token) throw new Error('Login response missing token');
     setToken(data.token);
     setAuthUser({
@@ -1929,6 +1954,11 @@ export const destructiveApi = {
   revokeUserSessions: (user) => request('/api/v1/auth/sessions/revoke-user', { method: 'POST', body: JSON.stringify({ user }) }),
   revokeAllSessions: (body) => request('/api/v1/auth/sessions/revoke-all', { method: 'POST', body: JSON.stringify(body) }),
   revokeScimToken: () => request('/api/v1/auth/scim-token', { method: 'DELETE' }),
+  mfaReset: (user) =>
+    request(`/api/v1/auth/mfa/admin/users/${encodeURIComponent(user)}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({ dry_run: false, confirm: user }),
+    }),
   restoreState: (body) => request('/api/v1/state-backup/restore', { method: 'POST', body: JSON.stringify(body), timeout: 120000 }),
   deleteVm: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),

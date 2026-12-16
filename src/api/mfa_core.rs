@@ -105,7 +105,8 @@ pub fn totp_code(key: &[u8], unix: i64) -> String {
 /// Equality that does not stop at the first differing byte.
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     // Length is not secret (codes and hashes have fixed length); content is folded without early exit.
-    a.len() == b.len() && std::hint::black_box(a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y))) == 0
+    a.len() == b.len()
+        && std::hint::black_box(a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y))) == 0
 }
 
 /// Checks `code` against the steps `now-1 .. now+1` (clock skew of one step) and returns the

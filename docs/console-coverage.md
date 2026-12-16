@@ -722,6 +722,9 @@ Has UI: GET `/snapshots`, POST `/snapshots/:ns/:name/delete`, POST `/snapshots/:
 | POST `/snapshots` | safe to add, not built | bulk or advanced import/create; the single-item forms cover the common case |
 | GET `/snapshots/export` | safe to add, not built | manifest download; GitOps export covers it |
 
+### auth/mfa
+Has UI (Settings > Security: two-step verification; the sign-in steps are in the login dialog): GET `/auth/mfa/status`, POST `/auth/mfa/totp/begin`, POST `/auth/mfa/totp/confirm`, POST `/auth/mfa/disable`, POST `/auth/mfa/recovery/regenerate`, POST `/auth/mfa/verify`, POST `/auth/mfa/enrol/begin`, POST `/auth/mfa/enrol/confirm`, GET `/auth/mfa/admin/policy`, PUT `/auth/mfa/admin/policy`, GET `/auth/mfa/admin/users`, POST `/auth/mfa/admin/users/:user/reset` (admin; dry run first, typed confirmation). Verification level: unit tests with RFC 6238 vectors and a router test against a mock Secret store; not run against a live cluster. GET/POST `/auth/mfa/webauthn` answer 501: WebAuthn is not built and not verified with a real authenticator. See [MFA](mfa.md).
+
 ### soc
 Has UI: GET `/soc/attack-surface`, GET `/soc/detections`, POST `/soc/detections/:id/ack`, GET `/soc/events`, GET `/soc/export/status`, GET `/soc/hunts`, POST `/soc/hunts/run`, GET `/soc/playbooks`, POST `/soc/playbooks/trigger`.
 

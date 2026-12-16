@@ -118,6 +118,15 @@ const MUTATING: &[(&str, &str)] = &[
     ("PUT", "/scim/v2/Groups/:id"),
     ("PATCH", "/scim/v2/Groups/:id"),
     ("DELETE", "/scim/v2/Groups/:id"),
+    ("POST", "/api/v1/auth/mfa/verify"),
+    ("POST", "/api/v1/auth/mfa/enrol/begin"),
+    ("POST", "/api/v1/auth/mfa/enrol/confirm"),
+    ("POST", "/api/v1/auth/mfa/totp/begin"),
+    ("POST", "/api/v1/auth/mfa/totp/confirm"),
+    ("POST", "/api/v1/auth/mfa/disable"),
+    ("POST", "/api/v1/auth/mfa/recovery/regenerate"),
+    ("PUT", "/api/v1/auth/mfa/admin/policy"),
+    ("POST", "/api/v1/auth/mfa/admin/users/:user/reset"),
     ("POST", "/api/v1/auth/users"),
     ("DELETE", "/api/v1/auth/users/:username"),
     ("POST", "/api/v1/auth/users/:username/password"),
@@ -393,6 +402,13 @@ const MUTATING: &[(&str, &str)] = &[
 /// POSTs a viewer may send: signing in, and requests that only read or draft.
 const OPEN_TO_VIEWERS: &[&str] = &[
     "/api/v1/auth/login",
+    // Second factor: the sign-in steps carry their own signed token; the rest is self-service
+    // for any console account (the admin/ routes below stay refused to viewers).
+    "/api/v1/auth/mfa/verify",
+    "/api/v1/auth/mfa/enrol/",
+    "/api/v1/auth/mfa/totp/",
+    "/api/v1/auth/mfa/disable",
+    "/api/v1/auth/mfa/recovery/",
     "/api/v1/auth/oidc/token",
     "/api/v1/enterprise/assess/",
     "/api/v1/enterprise/placement",
@@ -410,6 +426,8 @@ const OPEN_TO_VIEWERS: &[&str] = &[
 const ADMIN_ONLY: &[(&str, &str)] = &[
     ("POST", "/api/v1/compliance/waivers"),
     ("DELETE", "/api/v1/compliance/waivers/x"),
+    ("PUT", "/api/v1/auth/mfa/admin/policy"),
+    ("POST", "/api/v1/auth/mfa/admin/users/x/reset"),
     ("POST", "/api/v1/dr/plans/x/test"),
     ("POST", "/api/v1/patch-center/apply"),
     ("DELETE", "/api/v1/dr/plans/x"),

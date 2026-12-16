@@ -215,6 +215,22 @@ mod tests {
         }
         assert!(!is_auth_exempt_path("/api/v1/vms"));
         assert!(!is_auth_exempt_path("/api/v1/auth/users"));
+        // Only the three sign-in steps are public; policy, reset and self-service need a session.
+        for p in ["verify", "enrol/begin", "enrol/confirm"] {
+            assert!(is_auth_exempt_path(&format!("/api/v1/auth/mfa/{p}")), "{p}");
+        }
+        for p in [
+            "status",
+            "totp/begin",
+            "disable",
+            "admin/policy",
+            "admin/users/x/reset",
+        ] {
+            assert!(
+                !is_auth_exempt_path(&format!("/api/v1/auth/mfa/{p}")),
+                "{p}"
+            );
+        }
         assert!(is_auth_exempt_path("/dashboard"));
         assert!(is_auth_exempt_path("/dashboard/"));
     }
