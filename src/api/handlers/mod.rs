@@ -90,6 +90,8 @@ pub mod machine_yaml;
 pub mod maintenance;
 pub mod maintenance_windows;
 pub mod metrics;
+#[cfg(feature = "web")]
+pub mod mfa;
 pub mod migrations;
 pub mod monitoring;
 pub mod multus;
@@ -205,6 +207,7 @@ pub fn all_routes(
         .merge(auth::router(state.clone()))
         .merge(identity_admin::router(state.clone()))
         .merge(sso::router(state.clone()))
+        .merge(mfa::router(state.clone()))
         // Real K8s data handlers (wired to KubeClient via SharedState)
         // NOTE: pods, nodes, events, namespaces, snapshots, templates are served from
         // `http_server.rs` under `/api/v1/...` (ApiResponse envelope); do not merge here or routes duplicate after nest.

@@ -26,6 +26,7 @@ pub mod key_store;
 pub mod kryton;
 #[cfg(feature = "web")]
 pub mod loki;
+pub mod mfa_core;
 pub mod middleware;
 #[cfg(feature = "web")]
 pub mod oidc;

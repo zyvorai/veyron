@@ -26,6 +26,17 @@ pub fn is_setup_path(path: &str) -> bool {
     path.starts_with("/api/v1/setup/") || path.starts_with("/api/v1/veyron/setup/")
 }
 
+/// Second step of a password sign-in: these carry the signed `mfa_token` from `/auth/login`
+/// instead of a session, so they cannot require one.
+pub fn is_mfa_public_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/v1/auth/mfa/verify"
+            | "/api/v1/auth/mfa/enrol/begin"
+            | "/api/v1/auth/mfa/enrol/confirm"
+    )
+}
+
 pub fn is_auth_exempt_path_with(path: &str, setup_open: bool) -> bool {
     (setup_open && is_setup_path(path))
         || path == "/api/v1/health"
@@ -36,6 +47,7 @@ pub fn is_auth_exempt_path_with(path: &str, setup_open: bool) -> bool {
         || path == "/api/v1/auth/sso/config"
         || path == "/api/v1/auth/sso/login"
         || path == "/api/v1/auth/sso/callback"
+        || is_mfa_public_path(path)
         || path == "/"
         || path == "/console"
         || path == "/console/"

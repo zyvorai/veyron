@@ -7,6 +7,7 @@ pub mod guest_filesystem;
 pub mod guest_os;
 pub mod guestkit_client;
 pub mod kubevirt_subresources;
+pub mod mfa_store;
 pub mod migration_guard;
 pub mod session_key;
 pub mod status;

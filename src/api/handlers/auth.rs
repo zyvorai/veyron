@@ -30,7 +30,7 @@ use crate::kube::user_store;
 use crate::kube::user_store::UserAccount;
 
 /// Session token lifetime for username+password logins.
-const LOGIN_TOKEN_TTL_SECS: i64 = 24 * 60 * 60;
+pub(crate) const LOGIN_TOKEN_TTL_SECS: i64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct LoginRequest {
@@ -198,6 +198,13 @@ async fn login(
         }
     };
     let token = match state.read().await.issue_jwt_with(
+    // Second factor (TOTP) when enabled for this user or required for their role.
+    if let Some(resp) = crate::api::handlers::mfa::login_gate(&kube_client, &namespace, &user).await
+    {
+        return resp;
+    }
+
+    let token = match state.read().await.issue_jwt(
         &user.username,
         &user.role,
         LOGIN_TOKEN_TTL_SECS,

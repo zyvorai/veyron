@@ -43,6 +43,9 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         || path.starts_with("/api/v1/veyron/auth/api-keys")
         // Sessions, the SCIM token and the SCIM directory (and the SCIM API itself): identity administration.
         || is_identity_admin_path(path)
+        // MFA policy and resetting another user's second factor (self-service /auth/mfa/* stays ReadOnly).
+        || path.starts_with("/api/v1/auth/mfa/admin")
+        || path.starts_with("/api/v1/veyron/auth/mfa/admin")
         // Groups list usernames, so they are Admin to read as well as to change.
         || is_groups_path(path)
         // Notification channels name where alerts are sent (addresses, hook URLs) and send mail.
