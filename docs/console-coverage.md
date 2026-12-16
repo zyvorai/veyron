@@ -247,11 +247,15 @@ Has UI: GET `/compliance/reports`, GET `/compliance/status`.
 | GET `/containers/:ns/:name` | not applicable | containers are outside the VM console (Pods page covers viewing) |
 
 ### costs
-Has UI: GET `/costs`, GET `/costs/budgets`, POST `/costs/budgets`, DELETE `/costs/budgets/:name`, GET `/costs/summary`.
+Has UI: GET `/costs`, GET `/costs/summary`, GET `/costs/budgets`, POST `/costs/budgets`, DELETE `/costs/budgets/:name`, GET `/costs/chargeback`, GET `/costs/waste`, GET `/costs/rightsizing`.
 
 | Route | Status | Why |
 |---|---|---|
 | GET `/costs/forecast` | safe to add, not built | read-only; not shown |
+| GET `/costs/pricing` | safe to add, not built | read-only; the unit prices in use (also inside every chargeback, waste and rightsizing reply) |
+| GET `/costs/budgets/:name` | safe to add, not built | the Budgets table already shows every field; `veyron budget-status` reads it |
+| PUT `/costs/budgets/:name` | safe to add, not built | the console creates and deletes budgets; editing is by API or delete and re-create |
+| POST `/costs/budgets/evaluate` | safe to add, not built | fires due threshold alerts; run by `veyron budget-evaluate` or a scheduler, not by a page load |
 
 ### crds
 Has UI: GET `/crds/profiles`, GET `/crds/templates`, DELETE `/crds/templates/:name`.

@@ -1868,7 +1868,7 @@ pub enum Commands {
         output: Option<String>,
     },
 
-    /// List budgets stored in the cluster (the same store as /costs/budgets)
+    /// List budgets (server-side; set VEYRON_URL and VEYRON_API_KEY)
     ///
     /// Examples:
     ///   veyron budget-list -o json
@@ -1878,17 +1878,19 @@ pub enum Commands {
         output: String,
     },
 
-    /// Create a monthly budget in the cluster (the same store as /costs/budgets)
+    /// Create a monthly budget through the API (needs an Admin API key)
     ///
-    /// Delete one with DELETE /costs/budgets/NAME.
+    /// Scopes: all, namespace:NAME, label:KEY=VALUE (a machine label) or tenant:ID.
+    /// Each threshold alerts once per month; spend is the projected monthly run-rate.
     ///
     /// Examples:
-    ///   veyron budget-create dev-budget --amount 1000 --scope namespace:dev --alert-threshold 80
+    ///   veyron budget-create dev-budget --amount 1000 --scope namespace:dev --alert-threshold 50,80,100
+    ///   veyron budget-create red --amount 400 --scope label:team=red
     BudgetCreate {
         /// Budget name (lowercase letters, digits, '-')
         name: String,
 
-        /// Monthly limit in USD (must be above 0)
+        /// Monthly limit (in the configured currency, above 0)
         #[arg(short, long)]
         amount: f64,
 
@@ -1896,16 +1898,16 @@ pub enum Commands {
         #[arg(short, long, default_value = "monthly")]
         period: String,
 
-        /// Scope: global or namespace:NAME (team: and project: are not supported)
-        #[arg(short, long, default_value = "global")]
+        /// Scope: all, namespace:NAME, label:KEY=VALUE or tenant:ID
+        #[arg(short, long, default_value = "all")]
         scope: String,
 
-        /// Alert threshold percent, above 0 and at most 100 (default 80)
-        #[arg(long)]
-        alert_threshold: Option<f64>,
+        /// Alert thresholds in percent of the limit, comma separated (default 80,100)
+        #[arg(long, value_delimiter = ',')]
+        alert_threshold: Vec<f64>,
     },
 
-    /// Show a stored budget with its current estimated run-rate
+    /// Show a budget with its current projected run-rate
     ///
     /// Examples:
     ///   veyron budget-status dev-budget -o json
@@ -1914,33 +1916,86 @@ pub enum Commands {
         name: String,
 
         /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "yaml")]
+        #[arg(short, long, default_value = "table")]
         output: String,
     },
 
-    /// Not implemented: needs utilisation metrics veyron does not collect
-    CostOptimize {
-        /// VM name (accepted so the command can explain itself)
-        vm: Option<String>,
+    /// Delete a budget (asks for --yes)
+    BudgetDelete {
+        /// Budget name
+        name: String,
 
-        /// Show only high priority recommendations
+        /// Delete without the dry-run preview
         #[arg(long)]
-        high_priority_only: bool,
+        yes: bool,
+    },
+
+    /// Fire budget alerts for thresholds newly crossed this month (once per threshold)
+    ///
+    /// Alerts go to the server log until notification channels are wired in; run this from a scheduler.
+    BudgetEvaluate {
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
+
+    /// Monthly run-rate per namespace, tenant or machine label (estimate from configured unit prices)
+    ///
+    /// Examples:
+    ///   veyron chargeback
+    ///   veyron chargeback --group-by tenant
+    ///   veyron chargeback --group-by label:team -o json
+    Chargeback {
+        /// namespace, tenant or label:KEY
+        #[arg(long, default_value = "namespace")]
+        group_by: String,
+
+        /// Limit to one namespace (default: all)
+        #[arg(short, long)]
+        namespace: Option<String>,
 
         /// Output format (table, yaml, json)
         #[arg(short, long, default_value = "table")]
         output: String,
     },
 
-    /// Not implemented: needs utilisation and snapshot-age data veyron does not collect
+    /// Rightsizing findings from measured utilisation (needs VEYRON_PROMETHEUS_URL on the server)
+    ///
+    /// Examples:
+    ///   veyron cost-optimize
+    ///   veyron cost-optimize web-1 --window-hours 72 -o json
+    CostOptimize {
+        /// Only findings for this VM
+        vm: Option<String>,
+
+        /// Only findings with medium or high confidence (CPU findings are always low)
+        #[arg(long)]
+        high_priority_only: bool,
+
+        /// Utilisation window in hours
+        #[arg(long, default_value = "168")]
+        window_hours: u32,
+
+        /// Output format (table, yaml, json)
+        #[arg(short, long, default_value = "table")]
+        output: String,
+    },
+
+    /// Idle machines and orphaned volumes with their estimated monthly cost
+    ///
+    /// Orphaned volumes need no utilisation data; idle machines need VEYRON_PROMETHEUS_URL on the server.
     CostWaste {
-        /// Waste type filter (accepted so the command can explain itself)
+        /// Only this kind: idle_vm or orphaned_volume
         #[arg(long)]
         waste_type: Option<String>,
 
         /// Minimum monthly waste to show
-        #[arg(long, default_value = "10")]
+        #[arg(long, default_value = "0")]
         min_waste: f64,
+
+        /// Utilisation window in hours
+        #[arg(long, default_value = "168")]
+        window_hours: u32,
 
         /// Output format (table, yaml, json)
         #[arg(short, long, default_value = "table")]

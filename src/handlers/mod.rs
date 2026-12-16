@@ -13,6 +13,7 @@ pub mod cost;
 pub mod crds;
 pub mod devexp;
 pub mod egress_cli;
+pub mod finops_cli;
 pub mod gitops;
 pub mod guest_cli;
 pub mod infra;

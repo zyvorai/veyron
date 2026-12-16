@@ -77,7 +77,7 @@ pub fn router(state: SharedState) -> Router {
 }
 
 #[cfg(feature = "web")]
-async fn list_tenant_cms(
+pub(crate) async fn list_tenant_cms(
     client: kube::Client,
 ) -> Result<Vec<k8s_openapi::api::core::v1::ConfigMap>, kube::Error> {
     use k8s_openapi::api::core::v1::ConfigMap;
@@ -88,7 +88,7 @@ async fn list_tenant_cms(
 }
 
 #[cfg(feature = "web")]
-fn cm_to_tenant(cm: &k8s_openapi::api::core::v1::ConfigMap) -> Option<TenantRecord> {
+pub(crate) fn cm_to_tenant(cm: &k8s_openapi::api::core::v1::ConfigMap) -> Option<TenantRecord> {
     let raw = cm.data.as_ref()?.get(TENANT_DATA_KEY)?;
     serde_json::from_str(raw).ok()
 }

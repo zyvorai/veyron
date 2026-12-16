@@ -176,6 +176,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path.starts_with("/api/v1/tenants") {
         return ApiRole::Admin;
     }
+    // Budgets set spending limits and fire alerts for tenants and namespaces.
+    if path.starts_with("/api/v1/costs/budgets") {
+        return ApiRole::Admin;
+    }
     if path.starts_with("/api/v1/dr/") {
         return ApiRole::Admin;
     }

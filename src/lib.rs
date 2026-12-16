@@ -1070,7 +1070,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::cost::handle_cost_report(report_type, format, file).await?
         }
 
-        Commands::BudgetList { output } => handlers::cost::handle_budget_list(output).await?,
+        Commands::BudgetList { output } => handlers::finops_cli::handle_budget_list(output).await?,
 
         Commands::BudgetCreate {
             name,
@@ -1079,25 +1079,47 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             scope,
             alert_threshold,
         } => {
-            handlers::cost::handle_budget_create(name, amount, period, scope, alert_threshold)
+            handlers::finops_cli::handle_budget_create(name, amount, period, scope, alert_threshold)
                 .await?
         }
 
         Commands::BudgetStatus { name, output } => {
-            handlers::cost::handle_budget_status(name, output).await?
+            handlers::finops_cli::handle_budget_status(name, output).await?
         }
+
+        Commands::BudgetDelete { name, yes } => {
+            handlers::finops_cli::handle_budget_delete(name, yes).await?
+        }
+
+        Commands::BudgetEvaluate { output } => {
+            handlers::finops_cli::handle_budget_evaluate(output).await?
+        }
+
+        Commands::Chargeback {
+            group_by,
+            namespace,
+            output,
+        } => handlers::finops_cli::handle_chargeback(group_by, namespace, output).await?,
 
         Commands::CostOptimize {
             vm,
             high_priority_only,
+            window_hours,
             output,
-        } => handlers::cost::handle_cost_optimize(vm, high_priority_only, output)?,
+        } => {
+            handlers::finops_cli::handle_cost_optimize(vm, high_priority_only, window_hours, output)
+                .await?
+        }
 
         Commands::CostWaste {
             waste_type,
             min_waste,
+            window_hours,
             output,
-        } => handlers::cost::handle_cost_waste(waste_type, min_waste, output)?,
+        } => {
+            handlers::finops_cli::handle_cost_waste(waste_type, min_waste, window_hours, output)
+                .await?
+        }
 
         Commands::CostForecast {
             budget,

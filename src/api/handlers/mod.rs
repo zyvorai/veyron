@@ -20,6 +20,7 @@ pub mod compute;
 #[cfg(feature = "web")]
 pub mod containers;
 pub mod copilot;
+pub mod cost_ops;
 pub mod costs;
 pub mod custom_dashboards;
 pub mod custom_resources;
@@ -168,6 +169,7 @@ pub fn all_routes(
         .merge(search::router(state.clone()))
         .merge(metrics::router(state.clone()))
         .merge(costs::router(state.clone()))
+        .merge(cost_ops::router(state.clone()))
         .merge(crds::router(state.clone()))
         .merge(logs::router(state.clone()))
         .merge(gpus::router(state.clone()))

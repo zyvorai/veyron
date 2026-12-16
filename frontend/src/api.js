@@ -878,6 +878,10 @@ export const api = {
   costSummary: async () => unwrap(await request('/api/v1/costs/summary?namespace=all')) || {},
   listBudgets: async () => listOf(await request('/api/v1/costs/budgets'), 'budgets'),
   createBudget: (body) => request('/api/v1/costs/budgets', { method: 'POST', body: JSON.stringify(body) }),
+  chargeback: async (groupBy = 'namespace') =>
+    unwrap(await request(`/api/v1/costs/chargeback?group_by=${encodeURIComponent(groupBy)}`)) || {},
+  costWaste: async () => unwrap(await request('/api/v1/costs/waste')) || {},
+  costRightsizing: async () => unwrap(await request('/api/v1/costs/rightsizing')) || {},
   listRecommendations: async () => listOf(await request('/api/v1/recommendations?namespace=all'), 'recommendations'),
   sloObjectives: async () => listOf(await request('/api/v1/slo/objectives?namespace=all'), 'objectives'),
   sloBurnRate: async () => listOf(await request('/api/v1/slo/burn-rate?namespace=all'), 'burn_rates'),

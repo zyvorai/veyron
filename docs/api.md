@@ -162,6 +162,27 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
 
 `/slo/*` measures one moment: Veyron records no availability history. Only machines whose `spec.powerState` is `Running` (and that are not idle-suspended or being deleted) count. Budget fields are percentages of the error budget, `burn_rate` is `unavailability / (1 - target)`, and `burn_rate_1h`, `burn_rate_24h` and `projected_exhaustion_hours` are always `null`. A failed machine list returns `502`.
 
+### Costs, budgets, chargeback and waste
+
+Every figure is an estimate: the configured unit prices times what machines are sized at (and, for findings, what Prometheus measured). Nothing is billing data.
+
+| Route | |
+|---|---|
+| `GET /costs/pricing` | Unit prices in use. Set `VEYRON_PRICE_CPU_HOUR` (default 0.048), `VEYRON_PRICE_MEMORY_GIB_HOUR` (0.006), `VEYRON_PRICE_STORAGE_GIB_MONTH` (0.073) and `VEYRON_PRICE_CURRENCY` (USD). A value that is set but not a non-negative number is an error (`500 PRICING_CONFIG_INVALID`), never a silent default. |
+| `GET /costs/chargeback?group_by=namespace\|tenant\|label:KEY` | Monthly run-rate: Running machines at configured size, plus Bound volume capacity. Tenants come from `/tenants` (their `namespaces`); machines without the label, and volumes no machine uses, are `(unattributed)`. Network is not charged: nothing measures it. |
+| `GET /costs/rightsizing?window_hours=168` | Idle and oversized machines from measured utilisation. `503 UTILISATION_UNAVAILABLE` with `missing` when there is no source. |
+| `GET /costs/waste?window_hours=168` | Orphaned volumes (the `/storage/orphans` scan, priced) plus idle machines. Orphans need no utilisation; if there is none, `utilisation.available` is `false` with the reason and idle machines are not listed. |
+| `GET/POST /costs/budgets`, `GET/PUT/DELETE /costs/budgets/:name` | Server-side budgets in ConfigMaps (`veyron-system`, `veyron.io/type=budget`). Scope: `all`, `namespace:NAME`, `label:KEY=VALUE`, `tenant:ID`. `thresholds` are percents of `monthly_limit` (default `[80, 100]`). Writes are Admin. Older bodies with `namespace` and `alert_threshold_percent` still work. |
+| `POST /costs/budgets/evaluate` | Admin. Alerts each newly crossed threshold once per calendar month (UTC). A threshold is recorded only after its alert was delivered. |
+
+Utilisation source: Prometheus (`VEYRON_PROMETHEUS_URL`) scraping kairon-node's `kairon_machine_resource_usage`. metrics-server is not used because it reports Pods and Nodes and a Kairon machine is not a Pod. CPU is the average since the machine started, so bursts are invisible and CPU findings are `confidence: low`; memory is host memory held, which over-states what the guest uses. A machine needs at least 24 samples in the window to be judged.
+
+Budget spend is the projected monthly run-rate, not spend so far (no cost history is kept). Alert delivery: due alerts go to the `BudgetAlertSink` trait (`src/finops/budgets.rs`); the only sink today is the server log, and nothing runs the evaluation on a timer yet. The alerts slice is expected to implement the sink over notification channels and schedule `evaluate`.
+
+CLI: `veyron budget-list|budget-create|budget-status|budget-delete|budget-evaluate`, `chargeback`, `cost-optimize`, `cost-waste` call these routes with `VEYRON_URL`, `VEYRON_API_KEY` and, for a self-signed certificate, `VEYRON_INSECURE=1`.
+
+Verification: unit tests with a fake utilisation source and in-memory objects, and the role matrix through the real router. Not yet run against a live cluster or a real Prometheus.
+
 ### Images on Kairon
 
 Images come from Kairon's catalog. Upload a file into Veyron's image store, publish it as a
