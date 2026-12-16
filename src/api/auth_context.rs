@@ -46,6 +46,9 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         // Notification channels name where alerts are sent (addresses, hook URLs) and send mail.
         || path.starts_with("/api/v1/notification-channels")
         || path.starts_with("/api/v1/veyron/notification-channels")
+        // A state backup can carry Secrets and a restore rewrites Veyron's configuration: Admin, even to read.
+        || path.starts_with("/api/v1/state-backup")
+        || path.starts_with("/api/v1/veyron/state-backup")
     {
         return ApiRole::Admin;
     }
@@ -410,6 +413,24 @@ mod tests {
             ApiRole::Write
         );
     }
+    #[test]
+    fn state_backup_is_admin_even_to_read() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            for (m, p) in [
+                (Method::GET, "/state-backup"),
+                (Method::POST, "/state-backup"),
+                (Method::POST, "/state-backup/preview"),
+                (Method::POST, "/state-backup/restore"),
+            ] {
+                assert_eq!(
+                    min_role_for_route(&m, &format!("{prefix}{p}")),
+                    ApiRole::Admin,
+                    "{m} {p}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn batch_migration_run_and_abort_are_admin_the_plan_is_write() {
         for prefix in ["/api/v1", "/api/v1/veyron"] {

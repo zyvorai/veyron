@@ -1319,7 +1319,7 @@ export default function App() {
         ) : page === 'enterprise' ? (
           <EnterprisePage user={user} />
         ) : page === 'settings' ? (
-          <SettingsPage theme={theme} setTheme={setTheme} />
+          <SettingsPage theme={theme} setTheme={setTheme} showToast={showToast} />
         ) : page === 'monitoring' ? (
           <MonitoringPage />
         ) : page === 'topology' ? (

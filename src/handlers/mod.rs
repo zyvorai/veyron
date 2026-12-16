@@ -33,6 +33,7 @@ pub mod notify;
 pub mod observability;
 pub mod profiles;
 pub mod security;
+pub mod state_backup;
 pub mod state_cli;
 pub mod users;
 pub mod vm;
