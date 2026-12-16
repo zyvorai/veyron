@@ -767,6 +767,7 @@ export const NAV = [
       ['compliance', 'Compliance', 'CIS and framework scores with reports.'],
       ['audit', null, 'Changes made through Veyron and who made them. kubectl changes are not recorded here.'],
       ['users', 'Users and roles', 'Console accounts and Kubernetes RBAC.'],
+      ['tenancy', 'Tenants and groups', 'Tenants, groups of accounts, the three roles, and stored automation.'],
     ],
   },
   {
@@ -838,7 +839,7 @@ export function pageBlurb(id) {
 
 /** Dashboards served by insights.jsx rather than the resource table. */
 export const INSIGHT_PAGES = [
-  'costs', 'slo', 'compliance', 'hunting', 'users', 'gitops', 'clusters', 'storagehealth', 'cilium', 'health',
+  'costs', 'slo', 'compliance', 'hunting', 'users', 'tenancy', 'gitops', 'clusters', 'storagehealth', 'cilium', 'health',
 ];
 
 /** Veyron AI pages, served by aipages.jsx. */
@@ -866,6 +867,7 @@ export const CHAPTER_ICONS = {
   compliance: ClipboardCheck,
   hunting: Crosshair,
   users: Users,
+  tenancy: Users,
   gitops: GitBranch,
   clusters: Globe,
   storagehealth: HeartPulse,

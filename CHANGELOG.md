@@ -22,6 +22,25 @@ All notable changes to this project are documented here. The format follows
 - Commands that keep state in files on the CLI host (tenants, users, roles, groups, alerts, automation rules) say it is
   local to that host and not visible to the console or API.
 
+### Changed (state moves into the cluster)
+
+- `tenants-*`, `users-*`, `roles-*`, `groups-*`, `automation-*` and `workflow-*` no longer keep JSON on the CLI host.
+  Tenants use the API's tenant ConfigMaps (`tenants-create` now also creates namespace `tenant-<name>` and its
+  ResourceQuota, like `POST /tenants`; `--no-namespace` skips that), users are console accounts (`users-create` asks for
+  a password), groups, automation rules and workflows are ConfigMaps in `veyron-system`. The console has a Security,
+  Tenants and groups page, and the API has `/groups`, `/roles`, `/automation/rules`, `/automation/workflows` and
+  `POST /auth/users/:username/role`.
+- New delete commands: `users-delete`, `groups-delete`, `groups-remove-user`, `automation-delete`, `workflow-delete`,
+  `quotas-delete`.
+- Roles are the three the server enforces (readonly, write, admin); `roles-create` fails because a custom role would
+  grant nothing. A group's role is recorded, not applied.
+- Automation rules and workflows are plan-only: stored and shown with `engine: plan-only`, never executed. `…-run`
+  fails (HTTP 501). `workflow-create` copies a built-in template (`--template` is required). The test-only
+  `WorkflowExecutor::execute`, which reported every step as done without running it, is removed.
+- `veyron migrate-local-state [--dry-run]` uploads tenants, groups and rules from the old local files and renames the
+  files to `*.migrated-<time>`; accounts, custom roles and rules with actions cannot be held by the server and are
+  listed and kept in the renamed file.
+
 ## [0.7.0] - 2026-12-10
 
 ### Fixed (command line)

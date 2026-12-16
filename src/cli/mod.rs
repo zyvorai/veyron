@@ -2021,7 +2021,7 @@ pub enum Commands {
     },
 
     // ========== AUTOMATION & ORCHESTRATION ==========
-    /// List automation rules (local file only)
+    /// List automation rules (stored in the cluster; plan-only, nothing executes them)
     AutomationList {
         /// Show only enabled rules
         #[arg(long)]
@@ -2032,7 +2032,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Create automation rule (local file only; nothing executes it yet)
+    /// Create automation rule (stored in the cluster; plan-only, nothing executes it)
     AutomationCreate {
         /// Rule name
         name: String,
@@ -2058,7 +2058,7 @@ pub enum Commands {
         enable: bool,
     },
 
-    /// Show a stored automation rule (local file only)
+    /// Show a stored automation rule
     AutomationGet {
         /// Rule ID or name
         rule: String,
@@ -2074,14 +2074,24 @@ pub enum Commands {
         rule: String,
     },
 
-    /// List the built-in workflow templates (fixed, not user-defined)
+    /// Delete a stored automation rule
+    AutomationDelete {
+        /// Rule name
+        rule: String,
+
+        /// Skip confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
+
+    /// List the built-in workflow templates and the stored workflows (plan-only)
     WorkflowList {
         /// Output format (table, yaml, json)
         #[arg(short, long, default_value = "table")]
         output: String,
     },
 
-    /// Create workflow (not supported: fails, Veyron has no workflow store)
+    /// Store a workflow copied from a built-in template (plan-only, nothing runs it)
     WorkflowCreate {
         /// Workflow name
         name: String,
@@ -2090,12 +2100,12 @@ pub enum Commands {
         #[arg(short, long)]
         description: Option<String>,
 
-        /// Template (provisioning, disaster-recovery, maintenance)
+        /// Template (vm-provisioning, disaster-recovery, maintenance); required
         #[arg(short, long)]
         template: Option<String>,
     },
 
-    /// Show a built-in workflow template
+    /// Show a stored workflow, or a built-in template of that name
     WorkflowGet {
         /// Workflow ID or name
         workflow: String,
@@ -2109,6 +2119,16 @@ pub enum Commands {
     WorkflowRun {
         /// Workflow ID or name
         workflow: String,
+    },
+
+    /// Delete a stored workflow
+    WorkflowDelete {
+        /// Workflow name
+        workflow: String,
+
+        /// Skip confirmation
+        #[arg(short, long)]
+        yes: bool,
     },
 
     /// List workflow executions (not supported: fails, none are recorded)
@@ -2368,7 +2388,7 @@ pub enum Commands {
     },
 
     // ========== MULTI-TENANCY & RBAC ==========
-    /// List tenants (local file only, does not touch the cluster)
+    /// List tenants (stored in the cluster, shown in the console)
     TenantsList {
         /// Show only active tenants
         #[arg(long)]
@@ -2379,7 +2399,7 @@ pub enum Commands {
         output: ListFormat,
     },
 
-    /// Create tenant (local file only, does not touch the cluster)
+    /// Create a tenant: stores the record and, unless --no-namespace, creates namespace tenant-<name> with a ResourceQuota
     TenantsCreate {
         /// Tenant name
         name: String,
@@ -2396,12 +2416,28 @@ pub enum Commands {
         #[arg(short, long)]
         description: Option<String>,
 
-        /// Default namespace
+        /// Not supported: the namespace is always tenant-<name>
         #[arg(long)]
         namespace: Option<String>,
+
+        /// CPU limit for the tenant's ResourceQuota
+        #[arg(long, default_value = "20")]
+        cpu: String,
+
+        /// Memory limit for the tenant's ResourceQuota
+        #[arg(long, default_value = "64Gi")]
+        memory: String,
+
+        /// Machine count limit for the tenant's ResourceQuota
+        #[arg(long, default_value_t = 50)]
+        max_vms: u32,
+
+        /// Store the tenant record only: create no namespace and no quota
+        #[arg(long)]
+        no_namespace: bool,
     },
 
-    /// Show tenant details (local file only; not the cluster)
+    /// Show tenant details
     TenantsShow {
         /// Tenant ID or name
         tenant: String,
@@ -2411,7 +2447,7 @@ pub enum Commands {
         output: RecordFormat,
     },
 
-    /// Delete tenant (local file only; not the cluster)
+    /// Delete a tenant record (its namespace and quota are left in place)
     TenantsDelete {
         /// Tenant ID
         tenant: String,
@@ -2421,7 +2457,7 @@ pub enum Commands {
         yes: bool,
     },
 
-    /// List users (local file only, does not touch the cluster)
+    /// List console accounts (the ones the console's Users page manages; pass -n <namespace Veyron runs in>)
     UsersList {
         /// Show only active users
         #[arg(long)]
@@ -2436,16 +2472,16 @@ pub enum Commands {
         output: ListFormat,
     },
 
-    /// Create user (local file only, does not touch the cluster)
+    /// Create a console account (asks for the password)
     UsersCreate {
         /// Username
         username: String,
 
-        /// Email address
+        /// Display name (kept as the account's name)
         #[arg(short, long)]
-        email: String,
+        email: Option<String>,
 
-        /// Assign role (must be a built-in role or one created with roles-create)
+        /// Role: readonly (default), write or admin
         #[arg(short, long)]
         role: Option<String>,
 
@@ -2454,7 +2490,7 @@ pub enum Commands {
         group: Option<String>,
     },
 
-    /// Assign role to user (local file only, does not touch the cluster)
+    /// Change a console account's role (takes effect at its next sign-in)
     UsersAssignRole {
         /// User ID or username
         user: String,
@@ -2467,7 +2503,17 @@ pub enum Commands {
         scope: String,
     },
 
-    /// List built-in roles and custom roles (custom roles from a local file only, does not touch the cluster)
+    /// Delete a console account (refuses the last admin)
+    UsersDelete {
+        /// Username
+        user: String,
+
+        /// Skip confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
+
+    /// List the roles the server enforces (readonly, write, admin; there are no custom roles)
     RolesList {
         /// Show only built-in roles
         #[arg(long)]
@@ -2482,7 +2528,7 @@ pub enum Commands {
         output: ListFormat,
     },
 
-    /// Show role details (built-in roles or the local file)
+    /// Show one of the three roles
     RolesShow {
         /// Role name
         role: String,
@@ -2492,7 +2538,7 @@ pub enum Commands {
         output: RecordFormat,
     },
 
-    /// Create custom role (local file only, does not touch the cluster)
+    /// Create custom role (not supported: fails, the server has only three roles)
     RolesCreate {
         /// Role name
         name: String,
@@ -2549,14 +2595,28 @@ pub enum Commands {
         output: RecordFormat,
     },
 
-    /// List groups (local file only, does not touch the cluster)
+    /// Delete a Kubernetes ResourceQuota
+    QuotasDelete {
+        /// Quota name
+        quota: String,
+
+        /// Namespace
+        #[arg(short, long)]
+        namespace: String,
+
+        /// Skip confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
+
+    /// List groups of console accounts (stored in the cluster)
     GroupsList {
         /// Output format
         #[arg(short, long, value_enum, default_value_t = ListFormat::Table)]
         output: ListFormat,
     },
 
-    /// Create group (local file only, does not touch the cluster)
+    /// Create a group (its role is recorded, not applied to members' access)
     GroupsCreate {
         /// Group name
         name: String,
@@ -2565,18 +2625,44 @@ pub enum Commands {
         #[arg(short, long)]
         description: Option<String>,
 
-        /// Assign role to group (must be a built-in role or one created with roles-create)
+        /// Role to record on the group: readonly, write or admin
         #[arg(short, long)]
         role: Option<String>,
     },
 
-    /// Add user to group (local file only, does not touch the cluster)
+    /// Add a console account to a group
     GroupsAddUser {
         /// Group ID or name
         group: String,
 
         /// User ID or username
         user: String,
+    },
+
+    /// Remove a console account from a group
+    GroupsRemoveUser {
+        /// Group name
+        group: String,
+
+        /// Username
+        user: String,
+    },
+
+    /// Delete a group (its members' accounts are not touched)
+    GroupsDelete {
+        /// Group name
+        group: String,
+
+        /// Skip confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
+
+    /// Upload tenants, groups and automation rules that older versions kept in ~/.local/share/veyron to the cluster, then rename those files
+    MigrateLocalState {
+        /// Show what would be uploaded and kept; change nothing
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// Bridge a stdio MCP client (Claude Desktop, Cursor) to a Veyron API's /mcp endpoint

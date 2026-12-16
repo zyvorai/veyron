@@ -18,12 +18,14 @@ pub mod finops_cli;
 pub mod gitops;
 pub mod guest_cli;
 pub mod infra;
+pub mod local_state;
 pub mod machine_sets;
 pub mod machine_view;
 pub mod multitenancy;
 pub mod observability;
 pub mod profiles;
 pub mod security;
+pub mod state_cli;
 pub mod users;
 pub mod vm;
 

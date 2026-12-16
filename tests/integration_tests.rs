@@ -586,10 +586,10 @@ fn test_ha_priority_sorting_and_checks() {
     assert!(!manager.should_restart("nonexistent-vm", 0));
 }
 
-// ========== WORKFLOW EXECUTION ==========
+// ========== WORKFLOW DEFINITION ==========
 
 #[test]
-fn test_workflow_creation_and_execution() {
+fn test_workflow_creation_and_validation() {
     use veyron::automation::workflows::{Workflow, WorkflowExecutor, WorkflowStep};
     use veyron::automation::{Action, ActionType};
 
@@ -617,10 +617,8 @@ fn test_workflow_creation_and_execution() {
     assert_eq!(workflow.name, "deploy-workflow");
     assert_eq!(workflow.step_count(), 2);
 
-    // Execute the workflow
-    let execution = WorkflowExecutor::execute(&workflow);
-    assert!(execution.completed_at.is_some());
-    assert_eq!(execution.step_results.len(), 2);
+    // There is no executor: the definition is only checked.
+    assert!(WorkflowExecutor::validate(&workflow).is_empty());
 }
 
 // ========== MIGRATION STRATEGY ==========

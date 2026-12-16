@@ -79,7 +79,9 @@ them back.
 | health, monitor, metrics, alerts, insights, recommendations, trends, capacity, placement, troubleshoot, doctor | has UI (read) | creating alert rules: safe to add, not built |
 | cost, budget, security, compliance, audit, quotas, users, auth-user, roles | has UI | |
 | api key list/create/delete | has UI | added here, on Users and roles |
-| tenants, groups, webhooks, automation, workflow, schedule | safe to add, not built | some are read-only in the console |
+| tenants-*, groups-*, users-*, roles-*, automation-*, workflow-*, quotas-delete | has UI | Security, Tenants and groups; kept in the cluster, not on the CLI host. Roles are the three the server enforces (no custom roles); automation and workflows are plan-only (stored, never executed: `…-run` fails and the API answers 501) |
+| migrate-local-state | not applicable | one-time: uploads tenants, groups and rules from `~/.local/share/veyron`, renames those files, lists what the server cannot hold |
+| webhooks, schedule-* | safe to add, not built | some are read-only in the console; `schedule-*` fails and points at the real snapshot, backup and power schedules |
 | run-strategy, recovery-plan, recovery-execute, blueprint, profile | safe to add, not built | |
 | ai, mcp | has UI | assistant, proposals and MCP servers |
 | gitops export/diff/status | has UI (export and status) | |
@@ -673,12 +675,22 @@ Has UI: GET `/templates`.
 | GET `/templates/:name` | safe to add, not built | read-only; not shown |
 
 ### tenants
+Has UI: GET `/tenants`, POST `/tenants`, DELETE `/tenants/:id` (Tenants and groups; deleting removes the record, and says that the namespace and quota stay).
+
 | Route | Status | Why |
 |---|---|---|
-| GET `/tenants` | safe to add, not built | admin only; deleting a tenant needs a design for what it removes |
-| POST `/tenants` | safe to add, not built | admin only; deleting a tenant needs a design for what it removes |
-| DELETE `/tenants/:id` | safe to add, not built | admin only; deleting a tenant needs a design for what it removes |
-| GET `/tenants/:id` | safe to add, not built | admin only; deleting a tenant needs a design for what it removes |
+| GET `/tenants/:id` | safe to add, not built | admin only; the list shows the same fields |
+
+### groups, roles and automation
+Has UI: GET and POST `/groups`, DELETE `/groups/:name`, POST `/groups/:name/members`, DELETE `/groups/:name/members/:user`, GET `/roles`, GET and POST `/automation/rules`, DELETE `/automation/rules/:name`, GET and POST `/automation/workflows`, DELETE `/automation/workflows/:name`, POST `/auth/users/:username/role` (CLI `users-assign-role`).
+
+Groups hold console accounts; a group's role is recorded and not applied. Rules and workflows are stored definitions with `engine: plan-only`; POST `…/run` answers 501 because this build has no executor.
+
+| Route | Status | Why |
+|---|---|---|
+| GET `/groups/:name`, GET `/roles/:name`, GET `/automation`, GET `/automation/rules/:name`, GET `/automation/workflows/:name` | safe to add, not built | the lists show the same fields |
+| POST `/automation/rules/:name/enabled` | safe to add, not built | no CLI command either; rules are not executed, so the flag changes nothing yet |
+| POST `/automation/rules/:name/run`, POST `/automation/workflows/:name/run` | not applicable | always 501: nothing executes them |
 
 ### topology
 Has UI: GET `/topology/map`.

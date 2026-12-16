@@ -898,6 +898,17 @@ export const api = {
   securityPosture: async () => unwrap(await request('/api/v1/security/posture?namespace=all')) || {},
   listUsers: async () => listOf(await request('/api/v1/auth/users'), 'users'),
   createUser: (body) => request('/api/v1/auth/users', { method: 'POST', body: JSON.stringify(body) }),
+  listTenants: async () => asArray(await request('/api/v1/tenants')),
+  createTenant: (body) => request('/api/v1/tenants', { method: 'POST', body: JSON.stringify(body) }),
+  listRoles: async () => asArray(await request('/api/v1/roles')),
+  listGroups: async () => asArray(await request('/api/v1/groups')),
+  createGroup: (body) => request('/api/v1/groups', { method: 'POST', body: JSON.stringify(body) }),
+  addGroupMember: (name, user) =>
+    request(`/api/v1/groups/${encodeURIComponent(name)}/members`, { method: 'POST', body: JSON.stringify({ user }) }),
+  listAutomationRules: async () => asArray(await request('/api/v1/automation/rules')),
+  createAutomationRule: (body) => request('/api/v1/automation/rules', { method: 'POST', body: JSON.stringify(body) }),
+  listWorkflows: async () => asArray(await request('/api/v1/automation/workflows')),
+  createWorkflow: (body) => request('/api/v1/automation/workflows', { method: 'POST', body: JSON.stringify(body) }),
   setUserPassword: (username, password) =>
     request(`/api/v1/auth/users/${encodeURIComponent(username)}/password`, {
       method: 'POST',
@@ -1845,6 +1856,12 @@ export const destructiveApi = {
     ),
   deleteBudget: (name) => request(`/api/v1/costs/budgets/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteUser: (username) => request(`/api/v1/auth/users/${encodeURIComponent(username)}`, { method: 'DELETE' }),
+  deleteTenant: (id) => request(`/api/v1/tenants/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteGroup: (name) => request(`/api/v1/groups/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  removeGroupMember: (name, user) =>
+    request(`/api/v1/groups/${encodeURIComponent(name)}/members/${encodeURIComponent(user)}`, { method: 'DELETE' }),
+  deleteAutomationRule: (name) => request(`/api/v1/automation/rules/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteWorkflow: (name) => request(`/api/v1/automation/workflows/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   reclaimOrphans: async ({ namespace = 'all' } = {}) =>

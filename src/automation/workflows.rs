@@ -213,51 +213,11 @@ impl StepResult {
     }
 }
 
-/// Workflow executor
+/// Workflow checks. There is no executor in this build: nothing runs a workflow's steps, and
+/// the old `execute`, which reported every step as done without running it, was removed.
 pub struct WorkflowExecutor;
 
 impl WorkflowExecutor {
-    /// Execute a workflow
-    pub fn execute(workflow: &Workflow) -> WorkflowExecution {
-        let mut execution = WorkflowExecution::new(&workflow.id, &workflow.name);
-
-        let mut completed_steps: Vec<u32> = Vec::new();
-
-        for step in &workflow.steps {
-            execution.current_step = Some(step.step_number);
-
-            // Check if dependencies are met
-            if !step.can_execute(&completed_steps) {
-                let result =
-                    StepResult::new(step.step_number, &step.name, false, "Dependencies not met");
-                execution.add_step_result(result);
-                continue;
-            }
-
-            // Simulate step execution
-            let result = StepResult::new(
-                step.step_number,
-                &step.name,
-                true,
-                format!("Step {} executed successfully", step.step_number),
-            );
-
-            execution.add_step_result(result);
-            completed_steps.push(step.step_number);
-        }
-
-        let final_status = if execution.failed_steps().is_empty() {
-            ExecutionStatus::Completed
-        } else if !completed_steps.is_empty() {
-            ExecutionStatus::PartialSuccess
-        } else {
-            ExecutionStatus::Failed
-        };
-
-        execution.complete(final_status);
-        execution
-    }
-
     /// Validate workflow (check for circular dependencies, etc.)
     pub fn validate(workflow: &Workflow) -> Vec<String> {
         let mut errors = Vec::new();
@@ -447,33 +407,6 @@ mod tests {
         assert_eq!(execution.completed_steps(), vec![1]);
         assert_eq!(execution.failed_steps().len(), 1);
         assert_eq!(execution.success_rate(), 50.0);
-    }
-
-    #[test]
-    fn test_workflow_executor() {
-        let workflow = Workflow::new("Simple Workflow")
-            .add_step(WorkflowStep::new(
-                1,
-                "First",
-                Action::new(super::super::ActionType::StartVM {
-                    vm_name: "vm1".to_string(),
-                }),
-            ))
-            .add_step(
-                WorkflowStep::new(
-                    2,
-                    "Second",
-                    Action::new(super::super::ActionType::StopVM {
-                        vm_name: "vm1".to_string(),
-                    }),
-                )
-                .depends_on(1),
-            );
-
-        let execution = WorkflowExecutor::execute(&workflow);
-
-        assert_eq!(execution.status, ExecutionStatus::Completed);
-        assert_eq!(execution.step_results.len(), 2);
     }
 
     #[test]
