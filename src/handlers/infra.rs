@@ -224,6 +224,36 @@ pub async fn handle_snapshot_delete(name: String, yes: bool, namespace: &str) ->
     Ok(())
 }
 
+/// Print the restore's real phase; a failed restore is an error, not a success line.
+fn report_restore(restore: &crate::snapshots::RestoreInfo) -> Result<()> {
+    use crate::snapshots::RestoreStatus;
+    let phase = restore.status.to_string();
+    match restore.status {
+        RestoreStatus::Failed => {
+            return Err(anyhow!(
+                "Restore of snapshot '{}' failed: {}",
+                restore.snapshot_name,
+                restore.error.as_deref().unwrap_or("no reason reported")
+            ));
+        }
+        RestoreStatus::Succeeded => println!("{} Restore complete", color::ok_mark()),
+        RestoreStatus::InProgress => {
+            println!("{} Restore started, not finished yet", color::ok_mark())
+        }
+        RestoreStatus::Unknown => println!(
+            "{}",
+            color::warning("Restore requested, its outcome is not confirmed")
+        ),
+    }
+    println!("  Restore name: {}", restore.name);
+    println!("  Target VM:    {}", restore.target_vm_name);
+    println!("  Status:       {}", color::vm_status(&phase));
+    if let Some(note) = &restore.error {
+        println!("  Note:         {note}");
+    }
+    Ok(())
+}
+
 pub async fn handle_snapshot_restore(
     snapshot: String,
     target: Option<String>,
@@ -233,7 +263,7 @@ pub async fn handle_snapshot_restore(
     dry_run: bool,
     namespace: &str,
 ) -> Result<()> {
-    use crate::snapshots::RestoreManager;
+    use crate::snapshots::{RestoreManager, RestoreStatus};
 
     if in_place {
         let default_vm = derive_vm_name_from_snapshot(&snapshot);
@@ -283,11 +313,7 @@ pub async fn handle_snapshot_restore(
         println!();
 
         match manager.restore_in_place(vm_name, &snapshot, start).await {
-            Ok(restore) => {
-                println!("{} Restore started", color::ok_mark());
-                println!("  Restore name: {}", restore.name);
-                println!("  Status:       {}", color::vm_status("InProgress"));
-            }
+            Ok(restore) => report_restore(&restore)?,
             Err(e) => return Err(e.context("Failed to restore")),
         }
     } else {
@@ -308,11 +334,9 @@ pub async fn handle_snapshot_restore(
 
         match manager.restore_to_new_vm(&snapshot, target_vm, start).await {
             Ok(restore) => {
-                println!("{} Restore started", color::ok_mark());
-                println!("  Restore name: {}", restore.name);
-                println!("  Status:       {}", color::vm_status("InProgress"));
-                println!();
-                if start {
+                report_restore(&restore)?;
+                if start && restore.status != RestoreStatus::Failed {
+                    println!();
                     println!(
                         "{}",
                         color::info("VM will be started after restore completes")
