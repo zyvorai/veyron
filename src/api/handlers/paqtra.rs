@@ -317,9 +317,8 @@ async fn paqtra_get_json(
         }
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(PaqtraError::Upstream(format!(
-                "Paqtra returned {status}: {}",
-                body.trim().chars().take(200).collect::<String>()
+            return Err(PaqtraError::Upstream(super::upstream_failure(
+                "Paqtra", status, &body,
             )));
         }
         return resp

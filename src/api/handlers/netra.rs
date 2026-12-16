@@ -210,10 +210,7 @@ async fn proxy_netra_json(
         let body = resp.text().await.unwrap_or_default();
         return Err((
             StatusCode::BAD_GATEWAY,
-            format!(
-                "Netra returned {status}: {}",
-                body.trim().chars().take(200).collect::<String>()
-            ),
+            super::upstream_failure("Netra", status, &body),
         ));
     }
     resp.json()

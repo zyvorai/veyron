@@ -260,3 +260,67 @@ pub fn all_routes(
         .merge(agent_sessions::router(state.clone()))
         .merge(machine_sets::router(state.clone()))
 }
+
+/// One-line failure text for a non-2xx reply from an integration we proxy to
+/// (Netra, Paqtra). Those services answer `{"error":"..."}`; showing that
+/// JSON verbatim ("returned 502 Bad Gateway: {\"error\":...") reads like a
+/// Veyron bug, so use the message itself and keep the status for context.
+pub(crate) fn upstream_failure(
+    service: &str,
+    status: impl std::fmt::Display,
+    body: &str,
+) -> String {
+    let body = body.trim();
+    let message = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            ["error", "message"]
+                .iter()
+                .find_map(|k| v.get(*k).and_then(|m| m.as_str()).map(str::to_string))
+        })
+        .unwrap_or_else(|| body.to_string());
+    let message: String = message.trim().chars().take(200).collect();
+    if message.is_empty() {
+        format!("{service} returned {status}")
+    } else {
+        format!("{service} returned {status}: {message}")
+    }
+}
+
+#[cfg(test)]
+mod upstream_failure_tests {
+    use super::upstream_failure;
+
+    #[test]
+    fn unwraps_json_error_field() {
+        let got = upstream_failure(
+            "Netra",
+            "502 Bad Gateway",
+            r#"{"error":"Hubble integration is disabled; enable it in the Netra settings"}"#,
+        );
+        assert_eq!(
+            got,
+            "Netra returned 502 Bad Gateway: Hubble integration is disabled; enable it in the Netra settings"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_message_then_plain_text() {
+        assert_eq!(
+            upstream_failure("Paqtra", 500, r#"{"message":"db locked"}"#),
+            "Paqtra returned 500: db locked"
+        );
+        assert_eq!(
+            upstream_failure("Paqtra", 500, "  plain text body \n"),
+            "Paqtra returned 500: plain text body"
+        );
+        assert_eq!(upstream_failure("Netra", 503, ""), "Netra returned 503");
+    }
+
+    #[test]
+    fn truncates_long_messages() {
+        let long = "x".repeat(500);
+        let got = upstream_failure("Netra", 500, &long);
+        assert_eq!(got.len(), "Netra returned 500: ".len() + 200);
+    }
+}
