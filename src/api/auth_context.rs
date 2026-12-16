@@ -202,13 +202,11 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     }
     // DR plans are metadata (create and edit are Write); a restore test creates and deletes machines
     // and everything else under /dr (failover, restore) is Admin.
-    if path.starts_with("/api/v1/dr/") {
-        let rest = &path["/api/v1/dr/".len()..];
-        let plan_write = match (rest.split('/').collect::<Vec<_>>().as_slice(), method) {
-            (["plans"], &Method::POST) => true,
-            (["plans", _], &Method::PUT) => true,
-            _ => false,
-        };
+    if let Some(rest) = path.strip_prefix("/api/v1/dr/") {
+        let plan_write = matches!(
+            (rest.split('/').collect::<Vec<_>>().as_slice(), method),
+            (["plans"], &Method::POST) | (["plans", _], &Method::PUT)
+        );
         if !plan_write {
             return ApiRole::Admin;
         }

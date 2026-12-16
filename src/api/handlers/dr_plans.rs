@@ -814,10 +814,9 @@ fn steps(items: Vec<(String, String)>) -> Vec<Step> {
 }
 
 /// The ordered groups the runbook walks: the plan's tiers, then every other member last.
-fn ordered(
-    plan: &DrPlan,
-    members: &[Member],
-) -> Vec<(String, Vec<String>, bool, u64, Vec<String>)> {
+type Group = (String, Vec<String>, bool, u64, Vec<String>);
+
+fn ordered(plan: &DrPlan, members: &[Member]) -> Vec<Group> {
     let mut out: Vec<_> = plan
         .tiers
         .iter()
