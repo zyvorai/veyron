@@ -22,6 +22,13 @@ All notable changes to this project are documented here. The format follows
   `balancer-status/suggest/apply/settings` CLI commands and an Infrastructure > Balancer console page. Logic
   verified with fixtures, not on a multi-node cluster; on one node it reports nothing to balance. See docs/balancer.md.
 
+### Added (VM autoscaler)
+
+- Autoscaler policies for a MachineSet (replicas between bounds) or one Machine (hot-add CPU and memory, never shrink), driven by
+  Prometheus utilisation and UTC schedule windows, with cooldown and step limits. Dry-run by default; enforce mode applies, writes a
+  SOC audit event and notifies the channels. API `/autoscaler/*`, CLI `autoscale-*`, console page VM autoscaler, [docs/autoscaler.md](docs/autoscaler.md).
+  Replaces the unwired in-memory `autoscaler` module and the HPA-listing route. No trend/predictive scaling; with no utilisation source, evaluate says so.
+
 ### Added (alerting)
 
 - Notification channels (SMTP, Slack, Teams, PagerDuty, signed webhook) with a delivery worker that sends

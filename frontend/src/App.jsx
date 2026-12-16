@@ -79,6 +79,7 @@ import { BackupSchedules } from './BackupSchedules.jsx';
 import { Channels } from './Channels.jsx';
 import { FailoverPage, ProtectionReportPage } from './FleetReports.jsx';
 import { Balancer } from './Balancer.jsx';
+import { Autoscaler } from './Autoscaler.jsx';
 import { PowerSchedules } from './PowerSchedules.jsx';
 import { diagnose } from './remedies.js';
 import { runRemedy } from './remedyRun.js';
@@ -1516,6 +1517,7 @@ export default function App() {
               {page === 'atlas' && !atlasOff && <AtlasSnapshotsPanel onChanged={() => load()} />}
               {page === 'alerts' && <NotificationTest />}
               {page === 'balancer' && <Balancer role={role} onToast={showToast} onChanged={() => load()} />}
+              {page === 'autoscaler' && <Autoscaler role={role} onToast={showToast} onChanged={() => load()} />}
               {page === 'channels' && <Channels role={role} onToast={showToast} onChanged={() => load()} />}
 
               {page === 'pvcs' && res.meta?.roots?.length > 0 && (
