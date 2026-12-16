@@ -293,6 +293,10 @@ pub struct CreateApiKeyRequest {
     /// Namespaces the key may act in; empty or `["*"]` means no restriction.
     #[serde(default)]
     pub scopes: Vec<String>,
+    /// Route groups the key may use (`vms:read`, `vms:write`, `backups`, `network`, `storage`,
+    /// `costs`); empty means no restriction.
+    #[serde(default)]
+    pub route_groups: Vec<String>,
     pub expires_in_days: Option<u32>,
 }
 
@@ -397,6 +401,7 @@ async fn create_api_key(
         name: req.name,
         role: req.role.trim().to_lowercase(),
         scopes: req.scopes,
+        route_groups: req.route_groups,
         expires_in_days: req.expires_in_days,
     };
     match key_store_for(&client, &namespace)

@@ -658,6 +658,7 @@ Has UI: GET `/soc/attack-surface`, GET `/soc/detections`, POST `/soc/detections/
 | Route | Status | Why |
 |---|---|---|
 | GET `/soc/audit` | safe to add, not built | read-only; not shown |
+| GET `/soc/audit/verify` | safe to add, not built | read-only hash-chain check; CLI `veyron audit-verify` |
 | GET `/soc/detections/:id` | safe to add, not built | read-only; not shown |
 | POST `/soc/events` | not applicable | called by other software (sign-in, node, collector, CLI) |
 

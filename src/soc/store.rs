@@ -102,6 +102,8 @@ pub async fn append_events(client: &kube::Client, namespace: &str, new_events: V
             return;
         }
     };
+    let mut new_events = new_events;
+    super::chain::seal(&existing, &mut new_events);
     let mut events = existing;
     events.extend(new_events);
     save_events(client, namespace, &events).await;

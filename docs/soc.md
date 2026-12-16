@@ -92,7 +92,18 @@ When an exporter is configured, a background task pushes recent events every 30 
 | Splunk (HEC) | `VEYRON_SPLUNK_HEC_URL`, `VEYRON_SPLUNK_HEC_TOKEN`, optional `_INDEX`, `_SOURCETYPE` (default `veyron:security`). Hunts also need `VEYRON_SPLUNK_REST_URL` (the search endpoint; the same token is used) |
 | Microsoft Sentinel | `VEYRON_SENTINEL_DCE_URL`, `_DCR_RULE`, `_TENANT_ID`, `_CLIENT_ID`, `_CLIENT_SECRET`, optional `_STREAM` (default `Custom-VeyronSecurity`) |
 | QRadar (LEEF over UDP) | `VEYRON_QRADAR_HOST` (alias `_SYSLOG_HOST`), optional `VEYRON_QRADAR_PORT` (514, alias `_SYSLOG_PORT`), `_LEEF_VENDOR` (`Zyvor`), `_LEEF_PRODUCT` (`Veyron`) |
+| Syslog (RFC 5424, CEF or JSON) | `VEYRON_SYSLOG_HOST`, optional `VEYRON_SYSLOG_PORT` (514), `_PROTO` (`udp` or `tcp` newline-framed, default `udp`), `_FORMAT` (`cef` default, or `json`). A bad value shows as the exporter's error, not as silence |
 | SOAR | `VEYRON_SOAR_WEBHOOK_URL` |
+
+### Tamper-evident audit log
+
+Events are stored in a ConfigMap and every stored event carries a hash link to the one before it
+(`SHA-256` over the previous hash and the event). `veyron audit-verify` (or `GET /api/v1/soc/audit/verify`)
+recomputes the chain and reports the first event that was edited, inserted or removed from the middle; the CLI exits
+non-zero when it is broken. Limits, stated plainly: the log is capped, so dropping the oldest events is normal; the
+chain is not keyed, so someone who can rewrite the ConfigMap can recompute it; and a removed tail cannot be seen.
+The SIEM exporters above are the off-cluster copy to compare with. Events stored before this feature are counted as
+`unchained`. Not verified on a live cluster: covered by unit tests and the in-process router only.
 
 Set them on the API Deployment or in the `veyron-integrations` Secret
 (template: [`deploy/k8s/optional-integrations.env.example.yaml`](../deploy/k8s/optional-integrations.env.example.yaml)).

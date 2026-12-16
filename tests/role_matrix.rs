@@ -480,6 +480,81 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
             }
         }
 
+        // A stored key limited to route groups and a namespace: the role still applies, and
+        // anything outside its groups or namespaces is refused before the handler runs.
+        let make = |name: &'static str, role: &'static str, groups: Value, scopes: Value| {
+            let app = app.clone();
+            let admin_key = admin_key.clone();
+            async move {
+                let (status, body) = call(
+                    &app,
+                    "POST",
+                    "/api/v1/auth/api-keys",
+                    &admin_key,
+                    json!({"name": name, "role": role, "route_groups": groups.clone(),
+                           "scopes": scopes, "expires_in_days": 30}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::CREATED, "create key {name}: {body}");
+                assert_eq!(body["route_groups"], groups, "{body}");
+                body["key"].as_str().unwrap().to_string()
+            }
+        };
+        let costs_key = make("costs-only", "write", json!(["costs"]), json!([])).await;
+        let vm_reader = make("vm-reader", "write", json!(["vms:read"]), json!([])).await;
+        let ns_key = make("team-a", "write", json!([]), json!(["team-a"])).await;
+        let refused = |status: StatusCode| status == StatusCode::FORBIDDEN;
+        let (s, b) = call(&app, "GET", "/api/v1/vms/x/x", &costs_key, Value::Null).await;
+        assert!(refused(s), "costs key on vms: {s} {b}");
+        assert!(b.to_string().contains("route group"), "{b}");
+        let (s, _) = call(
+            &app,
+            "GET",
+            "/api/v1/costs/budgets",
+            &costs_key,
+            Value::Null,
+        )
+        .await;
+        assert!(
+            s != StatusCode::FORBIDDEN && s != StatusCode::UNAUTHORIZED,
+            "{s}"
+        );
+        let (s, _) = call(&app, "GET", "/api/v1/auth/users", &costs_key, Value::Null).await;
+        assert!(refused(s), "grouped key on users: {s}");
+        let (s, _) = call(&app, "GET", "/api/v1/vms/x/x", &vm_reader, Value::Null).await;
+        assert!(
+            s != StatusCode::FORBIDDEN && s != StatusCode::UNAUTHORIZED,
+            "{s}"
+        );
+        let (s, _) = call(&app, "POST", "/api/v1/vms/x/x/start", &vm_reader, json!({})).await;
+        assert!(refused(s), "vms:read key started a VM: {s}");
+        // The role still applies inside the group: a viewer-role key cannot write in vms:write.
+        let ro_writer = make("ro-writer", "readonly", json!(["vms:write"]), json!([])).await;
+        let (s, _) = call(&app, "POST", "/api/v1/vms/x/x/start", &ro_writer, json!({})).await;
+        assert!(refused(s), "readonly role in vms:write: {s}");
+        let (s, _) = call(&app, "GET", "/api/v1/vms/team-b/x", &ns_key, Value::Null).await;
+        assert!(refused(s), "namespace-scoped key in another namespace: {s}");
+        // A malformed group is a 4xx, not a silently unrestricted key.
+        let (s, _) = call(
+            &app,
+            "POST",
+            "/api/v1/auth/api-keys",
+            &admin_key,
+            json!({"name": "bad", "role": "write", "route_groups": ["everything"]}),
+        )
+        .await;
+        assert!(s.is_client_error(), "{s}");
+        // A stored key cannot mint keys, whatever its groups.
+        let (s, _) = call(
+            &app,
+            "POST",
+            "/api/v1/auth/api-keys",
+            &costs_key,
+            json!({"name":"x"}),
+        )
+        .await;
+        assert!(refused(s), "{s}");
+
         // Interactive consoles are GETs, and still not for viewers.
         for tail in ["vnc", "serial", "tunnel"] {
             let (status, _) = call(

@@ -38,6 +38,7 @@ pub mod pam_auth;
 pub mod power;
 #[cfg(feature = "web")]
 pub mod prometheus;
+pub mod route_groups;
 pub mod routes;
 pub mod server;
 pub mod snapshot_caps;

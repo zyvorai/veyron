@@ -2,6 +2,7 @@
 // Atlas snapshots, a notification test and a machine's forks.
 
 import { useCallback, useContext, useEffect, useState } from 'react';
+import { groupsError, keyRequest, keySummary } from './apiKeyForm.js';
 import { api, unwrap } from './api.js';
 import { confirmDestroy, deletePrompt } from './destructive.js';
 import { askForm, askText, notice } from './Dialogs.jsx';
@@ -217,15 +218,11 @@ export function ApiKeysPanel() {
         { name: 'role', label: 'Role', defaultValue: 'readonly', options: [{ value: 'readonly', label: 'Read only' }, { value: 'write', label: 'Write' }, { value: 'admin', label: 'Admin' }] },
         { name: 'days', label: 'Expires after (days)', defaultValue: '90', validate: (x) => (/^[1-9]\d{0,3}$/.test(x.trim()) ? null : 'A number of days') },
         { name: 'scopes', label: 'Namespaces (comma separated, empty for all)', required: false },
+        { name: 'groups', label: 'Route groups (comma separated: vms:read, vms:write, backups, network, storage, costs; empty for all)', required: false, validate: groupsError },
       ],
     });
     if (!v) return null;
-    const made = await api.createApiKey({
-      name: v.name.trim(),
-      role: v.role,
-      expires_in_days: Number(v.days),
-      scopes: String(v.scopes || '').split(',').map((s) => s.trim()).filter(Boolean),
-    });
+    const made = await api.createApiKey(keyRequest(v));
     setSecret({ name: made.name, key: made.key });
     return `Created ${made.name}`;
   };
@@ -252,7 +249,7 @@ export function ApiKeysPanel() {
         items={(list) => list.map((k) => ({
           key: k.id,
           title: k.name,
-          sub: [k.role, k.status, k.scopes?.length ? k.scopes.join(', ') : 'all namespaces', k.expires_at ? `expires ${k.expires_at.slice(0, 10)}` : 'no expiry', k.pepper_matches === false ? 'cannot be verified with the current server secret: revoke and recreate' : ''].filter(Boolean).join(' · '),
+          sub: keySummary(k),
           actions: k.status === 'revoked' ? [] : [{
             label: 'Revoke…',
             run: async () => ((await confirmDestroy(

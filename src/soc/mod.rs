@@ -5,6 +5,7 @@
 
 pub mod asm;
 pub mod audit_query;
+pub mod chain;
 pub mod collect;
 pub mod detections;
 pub mod event;

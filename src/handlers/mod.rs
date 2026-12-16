@@ -5,6 +5,7 @@
 // Each submodule handles a group of related CLI commands.
 
 pub mod api;
+pub mod audit_verify;
 pub mod automation;
 pub mod backup;
 pub mod catalog;

@@ -23,6 +23,16 @@ pub struct SecurityEvent {
     pub message: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<String, String>,
+    /// Hash-chain link, set when the event is stored (see `soc::chain`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain: Option<ChainLink>,
+}
+
+/// Position of an event in the tamper-evident chain: the previous event's hash and this one's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChainLink {
+    pub prev: String,
+    pub hash: String,
 }
 
 impl SecurityEvent {
@@ -48,6 +58,7 @@ impl SecurityEvent {
             outcome: "unknown".into(),
             message: message.into(),
             labels: BTreeMap::new(),
+            chain: None,
         }
     }
 

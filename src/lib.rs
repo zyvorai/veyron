@@ -47,7 +47,6 @@ pub mod tui;
 pub mod utils;
 
 // Innovative features
-pub mod aiml;
 pub mod api;
 pub mod automation;
 pub mod backup;
@@ -59,7 +58,6 @@ pub mod cost;
 pub mod devexp;
 pub mod disk;
 pub mod dr;
-pub mod edge;
 pub mod enterprise;
 pub mod finops;
 pub mod gitops;
@@ -67,13 +65,11 @@ pub mod handlers;
 pub mod health;
 pub mod migration;
 pub mod monitoring;
-pub mod multicloud;
 pub mod multitenancy;
 pub mod networking;
 pub mod observability;
 pub mod profiles;
 pub mod security;
-pub mod servicemesh;
 pub mod snapshots;
 pub mod soc;
 
@@ -109,7 +105,6 @@ pub mod notifications;
 pub mod placement;
 pub mod recommendation;
 pub mod search_history;
-pub mod session_sharing;
 pub mod state_persistence;
 pub mod topology;
 
@@ -1498,6 +1493,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             rate_limit,
             expires_in_days,
             scopes,
+            route_groups,
         } => {
             handlers::api::handle_api_key_create(
                 name,
@@ -1505,9 +1501,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 rate_limit,
                 expires_in_days,
                 scopes,
+                route_groups,
                 &cli.namespace,
             )
             .await?
+        }
+        Commands::AuditVerify { output } => {
+            handlers::audit_verify::handle_audit_verify(output, &cli.namespace).await?
         }
         Commands::ApiKeyDelete { key, yes } => {
             handlers::api::handle_api_key_delete(key, yes, &cli.namespace).await?

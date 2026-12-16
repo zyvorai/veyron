@@ -111,6 +111,12 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
   - `scopes` limits a key to namespaces. A scoped key works only on routes that name the namespace in the path
     (`/api/v1/vms/{ns}/{name}/...`); cluster-wide routes, key management and routes where the namespace is only a
     query parameter or body field get `403`. Empty scopes or `*` means no restriction. The role still applies on top.
+  - `route_groups` limits a key to route groups: `vms:read`, `vms:write` (includes read), `backups` (backups, backup
+    schedules, snapshots, snapshot schedules, Velero), `network`, `storage` and `costs`. The group is decided by the
+    first path segment. A key with groups gets `403` on every route that is in none of them (users, key management,
+    SOC, nodes, ...). Empty means no restriction. Groups, namespaces and the role must all allow a request.
+  - A key past its expiry (or revoked) gets `401` with `API key has expired; create a new one` (or `has been revoked`),
+    but only after its secret verified; unknown and malformed keys still get the generic `401`.
   - Revoked and expired records stay for audit and are dropped 90 days after they stop working. The store holds at most
     200 records.
   - Creation and revocation are written to the audit log (and the SOC event store) with the actor, key id and key name,
@@ -119,10 +125,10 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
   | Route (Admin only) | Does |
   |---|---|
   | `GET /api/v1/auth/api-keys[?include_inactive=true]` | List keys: id, name, role, scopes, status, created/expiry/revoked times. No salt, hash or key |
-  | `POST /api/v1/auth/api-keys` | Body `{"name","role","scopes":[...],"expires_in_days":N}`; `role` is `admin`, `write` or `readonly` (default). Returns `201` with the record plus `key` (shown once) |
+  | `POST /api/v1/auth/api-keys` | Body `{"name","role","scopes":[...],"route_groups":[...],"expires_in_days":N}`; `role` is `admin`, `write` or `readonly` (default). Returns `201` with the record plus `key` (shown once) |
   | `DELETE /api/v1/auth/api-keys/:id` | Revoke by id or name. `404` if no active key matches |
 
-  CLI: `veyron api-key-create NAME -p write --expires-in-days 90 --scopes team-a`, `veyron api-key-list [--active-only]`
+  CLI: `veyron api-key-create NAME -p write --expires 90 --namespace-scope team-a --scope vms:read,costs`, `veyron api-key-list [--active-only]`
   (environment and stored keys together, same JSON shape as before for environment keys), `veyron api-key-delete ID_OR_NAME`.
   `--rate-limit` is rejected: per-key rate limits are not implemented. Environment keys cannot be revoked here; remove
   them from `VEYRON_API_KEY` / `VEYRON_API_KEYS` (Helm: `auth.apiKey`) and restart.

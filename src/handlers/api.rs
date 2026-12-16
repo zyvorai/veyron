@@ -607,6 +607,8 @@ pub struct ConfiguredKey {
     pub expires_at: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scopes: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub route_groups: Vec<String>,
 }
 
 fn stored_key_row(k: crate::api::key_store::KeySummary) -> ConfiguredKey {
@@ -618,6 +620,7 @@ fn stored_key_row(k: crate::api::key_store::KeySummary) -> ConfiguredKey {
         status: Some(k.status),
         expires_at: k.expires_at.map(|t| t.to_rfc3339()),
         scopes: k.scopes,
+        route_groups: k.route_groups,
     }
 }
 
@@ -734,11 +737,15 @@ fn render_keys(keys: Vec<ConfiguredKey>, output: &str, _active_only: bool) -> Re
                         k.status.as_deref().unwrap_or("active"),
                         k.expires_at.as_deref().unwrap_or("-"),
                         k.source,
-                        if k.scopes.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" (namespaces: {})", k.scopes.join(","))
-                        }
+                        [
+                            (!k.scopes.is_empty())
+                                .then(|| format!(" (namespaces: {})", k.scopes.join(","))),
+                            (!k.route_groups.is_empty())
+                                .then(|| format!(" (routes: {})", k.route_groups.join(","))),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect::<String>()
                     );
                 }
             }
@@ -792,6 +799,7 @@ pub async fn handle_api_key_create(
     rate_limit: Option<u32>,
     expires_in_days: Option<u32>,
     scopes: Option<String>,
+    route_groups: Option<String>,
     namespace: &str,
 ) -> Result<()> {
     use crate::api::key_store::{CreateSpec, KeyStore, Pepper};
@@ -802,6 +810,14 @@ pub async fn handle_api_key_create(
     }
     let role = role_from_permissions(&permissions)?;
     let scopes: Vec<String> = scopes
+        .map(|s| {
+            s.split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let route_groups: Vec<String> = route_groups
         .map(|s| {
             s.split(',')
                 .map(|x| x.trim().to_string())
@@ -821,6 +837,7 @@ pub async fn handle_api_key_create(
                 name,
                 role,
                 scopes,
+                route_groups,
                 expires_in_days,
             },
             &actor,
@@ -843,6 +860,9 @@ pub async fn handle_api_key_create(
     println!("  Role:    {}", summary.role);
     if !summary.scopes.is_empty() {
         println!("  Scopes:  {}", summary.scopes.join(","));
+    }
+    if !summary.route_groups.is_empty() {
+        println!("  Routes:  {}", summary.route_groups.join(","));
     }
     if let Some(e) = summary.expires_at {
         println!("  Expires: {}", e.to_rfc3339());
@@ -1492,6 +1512,7 @@ mod tests {
             name: "ci".into(),
             role: "write".into(),
             scopes: vec!["team-a".into()],
+            route_groups: vec!["costs".into()],
             status: "active".into(),
             created_at: chrono::Utc::now(),
             created_by: "x".into(),
@@ -1500,7 +1521,7 @@ mod tests {
             pepper_matches: true,
         });
         let j = serde_json::to_string(&row).unwrap();
-        assert!(j.contains("api-key-store") && j.contains("team-a"));
+        assert!(j.contains("api-key-store") && j.contains("team-a") && j.contains("costs"));
         // Env rows keep their original JSON shape (no extra fields).
         let env = serde_json::to_value(&super::configured_api_keys(Some("k"), None)[0]).unwrap();
         assert_eq!(env.as_object().unwrap().len(), 4);

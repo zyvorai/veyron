@@ -115,6 +115,9 @@ pub struct StoredKey {
     /// Namespaces the key may act in, or `*`/empty for no restriction. See [`scopes_allow_path`].
     #[serde(default)]
     pub scopes: Vec<String>,
+    /// Route groups the key may use (see `api::route_groups`), or empty for no restriction.
+    #[serde(default)]
+    pub route_groups: Vec<String>,
     pub salt: String,
     pub hash: String,
     #[serde(default)]
@@ -155,6 +158,7 @@ pub struct KeySummary {
     pub name: String,
     pub role: String,
     pub scopes: Vec<String>,
+    pub route_groups: Vec<String>,
     pub status: String,
     pub created_at: DateTime<Utc>,
     pub created_by: String,
@@ -170,6 +174,7 @@ pub struct Verified {
     pub name: String,
     pub role: String,
     pub scopes: Vec<String>,
+    pub route_groups: Vec<String>,
 }
 
 impl Verified {
@@ -183,6 +188,7 @@ pub struct CreateSpec {
     pub name: String,
     pub role: String,
     pub scopes: Vec<String>,
+    pub route_groups: Vec<String>,
     pub expires_in_days: Option<u32>,
 }
 
@@ -321,6 +327,7 @@ fn summarize(k: &StoredKey, pepper: Option<&Pepper>, now: DateTime<Utc>) -> KeyS
         name: k.name.clone(),
         role: k.role.clone(),
         scopes: k.scopes.clone(),
+        route_groups: k.route_groups.clone(),
         status: k.status(now).to_string(),
         created_at: k.created_at,
         created_by: k.created_by.clone(),
@@ -372,6 +379,7 @@ pub fn verify_token(
         name: k.name.clone(),
         role: k.role.clone(),
         scopes: k.scopes.clone(),
+        route_groups: k.route_groups.clone(),
     })
 }
 
@@ -412,6 +420,22 @@ impl<B: KeyBackend> KeyStore<B> {
         }
         scopes.sort();
         scopes.dedup();
+        let mut route_groups: Vec<String> = spec
+            .route_groups
+            .iter()
+            .map(|s| s.trim().to_string())
+            .collect();
+        if let Some(bad) = route_groups
+            .iter()
+            .find(|g| !crate::api::route_groups::valid_group(g))
+        {
+            return Err(KeyError::Invalid(format!(
+                "invalid route group '{bad}' (one of: {})",
+                crate::api::route_groups::ROUTE_GROUPS.join(", ")
+            )));
+        }
+        route_groups.sort();
+        route_groups.dedup();
         if let Some(days) = spec.expires_in_days
             && (days == 0 || days > MAX_EXPIRY_DAYS)
         {
@@ -445,6 +469,7 @@ impl<B: KeyBackend> KeyStore<B> {
             name,
             role: spec.role,
             scopes,
+            route_groups,
             salt: hex::encode(salt),
             hash: hex::encode(hash_token(pepper, &salt, &token)),
             pepper_id: pepper.id(),
@@ -562,6 +587,7 @@ mod tests {
             name: name.into(),
             role: role.into(),
             scopes: vec![],
+            route_groups: vec![],
             expires_in_days: None,
         }
     }
@@ -846,6 +872,29 @@ mod tests {
             scoped_vm_list_namespace(&[], "/api/v1/vms", Some("namespace=team-a")),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn route_groups_are_validated_stored_and_carried() {
+        let b = FakeBackend::default();
+        let store = KeyStore::new(&b, pepper());
+        let now = Utc::now();
+        let mut bad = spec("g1", "write");
+        bad.route_groups = vec!["everything".into()];
+        assert!(matches!(
+            store.create(bad, "a", now).await,
+            Err(KeyError::Invalid(_))
+        ));
+        let mut s = spec("g2", "write");
+        s.route_groups = vec!["costs".into(), "vms:read".into(), "costs".into()];
+        let (sum, token) = store.create(s, "a", now).await.unwrap();
+        assert_eq!(sum.route_groups, vec!["costs", "vms:read"]);
+        let v = store.verify(&token, now).await.unwrap();
+        assert_eq!(v.route_groups, vec!["costs", "vms:read"]);
+        // Records written before groups existed deserialize as unrestricted.
+        let old = r#"{"id":"i","name":"n","role":"write","salt":"","hash":"","created_at":"2026-01-01T00:00:00Z","created_by":"x","expires_at":null,"revoked_at":null,"revoked_by":null}"#;
+        let k: StoredKey = serde_json::from_str(old).unwrap();
+        assert!(k.route_groups.is_empty());
     }
 
     #[tokio::test]

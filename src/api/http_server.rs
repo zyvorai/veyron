@@ -809,26 +809,33 @@ pub mod web {
     async fn resolve_store_key(
         state: &SharedState,
         token: &str,
-    ) -> Option<(ApiRole, String, Vec<String>)> {
-        let pepper = crate::api::key_store::Pepper::from_env()?;
+    ) -> Result<(ApiRole, String, Vec<String>, Vec<String>), &'static str> {
+        const INVALID: &str = "Invalid or missing API key";
+        let pepper = crate::api::key_store::Pepper::from_env().ok_or(INVALID)?;
         let (client, namespace) = {
             let s = state.read().await;
             (s.kube_client.clone(), s.namespace.clone())
         };
-        let keys = client
-            .cached_api_keys(&namespace)
-            .await
-            .map_err(|e| log::warn!("api key store unavailable, denying stored key: {e}"))
-            .ok()?;
-        let v =
-            crate::api::key_store::verify_token(&keys, &pepper, token, chrono::Utc::now()).ok()?;
+        let keys = client.cached_api_keys(&namespace).await.map_err(|e| {
+            log::warn!("api key store unavailable, denying stored key: {e}");
+            INVALID
+        })?;
+        // Expired and revoked are only reported once the secret itself verified.
+        let v = crate::api::key_store::verify_token(&keys, &pepper, token, chrono::Utc::now())
+            .map_err(|e| match e {
+                crate::api::key_store::VerifyError::Expired => {
+                    "API key has expired; create a new one"
+                }
+                crate::api::key_store::VerifyError::Revoked => "API key has been revoked",
+                _ => INVALID,
+            })?;
         let role = match v.role.as_str() {
             "admin" => ApiRole::Admin,
             "write" => ApiRole::Write,
             _ => ApiRole::ReadOnly,
         };
         // Prefixed so a stored key's name can never match an env key or a tenant-scope subject.
-        Some((role, format!("key:{}", v.name), v.scopes))
+        Ok((role, format!("key:{}", v.name), v.scopes, v.route_groups))
     }
 
     /// Best-effort caller identity for audit and AI proposals. The role was already
@@ -982,8 +989,10 @@ pub mod web {
         let path_ns = crate::api::key_store::path_namespace(path).map(str::to_string);
 
         match provided_key {
-            Some(_) if store_auth.is_some() => match store_auth.flatten() {
-                Some((role, subject, scopes)) => {
+            Some(_) if store_auth.is_some() => match store_auth
+                .unwrap_or(Err("Invalid or missing API key"))
+            {
+                Ok((role, subject, scopes, route_groups)) => {
                     // A scoped key may list the VMs of one of its own namespaces. The query
                     // is rewritten to just that namespace, so nothing else can be read.
                     let list_ns = (method == axum::http::Method::GET)
@@ -1002,6 +1011,14 @@ pub mod web {
                             403,
                             "FORBIDDEN",
                             "API key is not scoped to this namespace or route",
+                        );
+                        return (status, json).into_response();
+                    }
+                    if !crate::api::route_groups::groups_allow(&route_groups, &method, path) {
+                        let (status, json) = err_json(
+                            403,
+                            "FORBIDDEN",
+                            "API key is not allowed to use this route group",
                         );
                         return (status, json).into_response();
                     }
@@ -1030,9 +1047,8 @@ pub mod web {
                         Err(resp) => resp.into_response(),
                     }
                 }
-                None => {
-                    let (status, json) =
-                        err_json(401, "UNAUTHORIZED", "Invalid or missing API key");
+                Err(msg) => {
+                    let (status, json) = err_json(401, "UNAUTHORIZED", msg);
                     (status, json).into_response()
                 }
             },
