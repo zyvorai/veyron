@@ -102,27 +102,55 @@ pub fn handle_profile(name: String, output: String) -> Result<()> {
     Ok(())
 }
 
+/// Read and parse a profile YAML file for `profile-create --from-file`. The profile's own
+/// `name` must match the NAME argument so the file cannot silently create a different profile.
+/// Field values are validated by `create_custom` afterwards.
+fn load_profile_file(path: &str, expected_name: &str) -> Result<crate::profiles::Profile> {
+    use anyhow::Context;
+
+    let content = std::fs::read_to_string(path)
+        .with_context(|| format!("cannot read the profile file '{path}'"))?;
+    if content.trim().is_empty() {
+        anyhow::bail!("the profile file '{path}' is empty");
+    }
+    let profile: crate::profiles::Profile = serde_yml::from_str(&content).with_context(|| {
+        format!(
+            "the profile file '{path}' is not a valid profile (expected YAML with name, description, \
+cpu_cores, cpu_sockets, cpu_threads, memory, disk_size, use_cases, recommended_os)"
+        )
+    })?;
+    if profile.name != expected_name {
+        anyhow::bail!(
+            "the profile file '{path}' defines profile '{}' but NAME is '{expected_name}'; make them match",
+            profile.name
+        );
+    }
+    Ok(profile)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn handle_profile_create(
     name: String,
-    cpus: u32,
+    cpus: Option<u32>,
     sockets: u32,
     threads: u32,
-    memory: String,
-    disk_size: String,
+    memory: Option<String>,
+    disk_size: Option<String>,
     description: Option<String>,
     use_cases: Option<String>,
     recommended_os: Option<String>,
     from_file: Option<String>,
 ) -> Result<()> {
     use crate::profiles::{PROFILES, Profile};
-    use anyhow::Context;
 
     let profile = if let Some(file_path) = from_file {
-        // Load from file
-        let content = std::fs::read_to_string(file_path).context("Failed to read profile file")?;
-        serde_yml::from_str::<Profile>(&content).context("Failed to parse profile YAML")?
+        load_profile_file(&file_path, &name)?
     } else {
+        let cpus = cpus.ok_or_else(|| anyhow!("--cpus is required unless --from-file is given"))?;
+        let memory =
+            memory.ok_or_else(|| anyhow!("--memory is required unless --from-file is given"))?;
+        let disk_size = disk_size
+            .ok_or_else(|| anyhow!("--disk-size is required unless --from-file is given"))?;
         // Build from arguments
         Profile {
             name: name.clone(),
@@ -132,8 +160,8 @@ pub fn handle_profile_create(
             cpu_cores: cpus,
             cpu_sockets: sockets,
             cpu_threads: threads,
-            memory: memory.clone(),
-            disk_size: disk_size.clone(),
+            memory,
+            disk_size,
             use_cases: use_cases
                 .as_ref()
                 .map(|s| s.split(',').map(|s| s.trim().to_string()).collect())
@@ -1200,5 +1228,62 @@ mod deploy_tests {
         let plan = build_deploy_plan(&bp(vec![s]), "p", "ns", true, tmpl, no_profile).unwrap();
         assert_eq!(plan[0].config.cpu.cores, 6);
         assert_eq!(plan[0].config.memory.size, "9Gi");
+    }
+}
+
+#[cfg(test)]
+mod from_file_tests {
+    use super::load_profile_file;
+
+    const GOOD: &str = "name: my-prof\ndescription: d\ncpu_cores: 2\ncpu_sockets: 1\ncpu_threads: 1\nmemory: 4Gi\ndisk_size: 20Gi\nuse_cases: [a]\nrecommended_os: [ubuntu]\n";
+
+    fn write(content: &str) -> (tempfile::TempDir, String) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("p.yaml");
+        std::fs::write(&p, content).unwrap();
+        let s = p.to_string_lossy().into_owned();
+        (d, s)
+    }
+
+    #[test]
+    fn reads_a_valid_file() {
+        let (_d, p) = write(GOOD);
+        let prof = load_profile_file(&p, "my-prof").unwrap();
+        assert_eq!((prof.cpu_cores, prof.memory.as_str()), (2, "4Gi"));
+    }
+
+    #[test]
+    fn missing_file_names_the_path() {
+        let e = format!(
+            "{:#}",
+            load_profile_file("/nonexistent/p.yaml", "x").unwrap_err()
+        );
+        assert!(
+            e.contains("cannot read the profile file") && e.contains("/nonexistent/p.yaml"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn malformed_and_empty_files_are_rejected() {
+        let (_d, p) = write("name: [oops");
+        let e = format!("{:#}", load_profile_file(&p, "x").unwrap_err());
+        assert!(e.contains("not a valid profile"), "{e}");
+        let (_d2, p2) = write("name: my-prof\n");
+        assert!(load_profile_file(&p2, "my-prof").is_err());
+        let (_d3, p3) = write("  \n");
+        assert!(
+            load_profile_file(&p3, "x")
+                .unwrap_err()
+                .to_string()
+                .contains("empty")
+        );
+    }
+
+    #[test]
+    fn name_mismatch_is_rejected() {
+        let (_d, p) = write(GOOD);
+        let e = load_profile_file(&p, "other").unwrap_err().to_string();
+        assert!(e.contains("my-prof") && e.contains("other"), "{e}");
     }
 }
