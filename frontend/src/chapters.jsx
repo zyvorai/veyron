@@ -6,6 +6,7 @@ import { Status } from './status.jsx';
 import { PageHero } from './PageHero.jsx';
 import { askText } from './Dialogs.jsx';
 import { useCanMutate, useIsAdmin } from './roles.js';
+import { hubbleOffNotice, recentFlowsEmpty } from './networkNotice.js';
 
 function ChapterShell({ kicker, title, lede, children, onRefresh, busy }) {
   return (
@@ -371,7 +372,7 @@ export function NetraPage() {
       onRefresh={load}
       busy={busy}
     >
-      {err && <div className="ops-err page-err">{err}</div>}
+      {err && (hubbleOffNotice(err) ? <div className="ops-info page-err" role="status">{hubbleOffNotice(err)}</div> : <div className="ops-err page-err">{err}</div>)}
       {status && !status.api_authorized && <SetupSteps name="netra" page />}
       <section className="apple-band">
         <div className="apple-chapter">
@@ -431,7 +432,7 @@ export function NetraPage() {
       {ok && (
         <section className="apple-band">
           <div className="apple-chapter">
-            <div className="kicker">Traffic · {flows ? `last ${fmtCount(flows.total)} flows` : 'loading'}</div>
+            <div className="kicker">Traffic · {flows ? `last ${fmtCount(flows.total)} flows` : busy ? 'loading' : 'unavailable'}</div>
             <div className="rows">
               {verdicts.map(([v, n]) => (
                 <button type="button" key={`v-${v}`} disabled>
@@ -450,7 +451,7 @@ export function NetraPage() {
                 <button type="button" disabled>
                   <b>{flows ? 'No flows sampled' : busy ? 'Sampling flows…' : 'Flow summary unavailable'}</b>
                   <span className="why">
-                    {flows ? 'Netra returned an empty window.' : busy ? 'Asking Netra for recent flows.' : 'See the error above.'}
+                    {flows ? 'Netra returned an empty window.' : busy ? 'Asking Netra for recent flows.' : hubbleOffNotice(err) ? 'Hubble flow data is off in Netra; enable it in the Netra settings to see a summary.' : 'See the error above.'}
                   </span>
                 </button>
               )}
@@ -575,7 +576,7 @@ export function PaqtraPage() {
       onRefresh={() => load(onlyDropped)}
       busy={busy}
     >
-      {err && <div className="ops-err page-err">{err}</div>}
+      {err && (hubbleOffNotice(err) ? <div className="ops-info page-err" role="status">{hubbleOffNotice(err)}</div> : <div className="ops-err page-err">{err}</div>)}
       {status && !status.api_authorized && <SetupSteps name="paqtra" page />}
       <section className="apple-band">
         <div className="apple-chapter">
@@ -721,7 +722,7 @@ export function PaqtraPage() {
               {!flows.length && (
                 <button type="button" disabled>
                   <b>No flows</b>
-                  <span className="why">{onlyDropped ? 'No dropped flows in the store.' : 'Paqtra returned no flows.'}</span>
+                  <span className="why">{recentFlowsEmpty({ status, onlyDropped })}</span>
                 </button>
               )}
             </div>

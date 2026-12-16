@@ -346,7 +346,7 @@
 .res-metrics b { font-family: var(--font-display); font-size: 18px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .res-metrics span { font-size: 13px; color: var(--text-secondary); }
 .res-metrics [data-warn] b { color: var(--accent-amber-text); }
-.table-card { border-radius: 18px; border: 1px solid var(--hairline-1); background: var(--bg-elevated); overflow: auto; box-shadow: var(--card-shadow); }
+.table-card { max-width: 100%; border-radius: 18px; border: 1px solid var(--hairline-1); background: var(--bg-elevated); overflow: auto; box-shadow: var(--card-shadow); }
 .table-card .vt thead th { background: var(--bg-elevated); }
 .table-card .vt tbody tr:last-child td { border-bottom: 0; }
 .vt tbody tr { cursor: default; }
@@ -487,10 +487,11 @@
 @media (max-width: 720px) {
   .vy .table-card { -webkit-overflow-scrolling: touch; }
   .vy .table-card .vt { min-width: 640px; }
+  .vy .table-card .vt.dense { min-width: 880px; }
   .vy .load-error { flex-direction: column; align-items: flex-start; }
 }
 
-.vy .ops-err.page-err { margin: 0 32px 16px; }
+.vy .ops-err.page-err, .vy .ops-info.page-err { margin: 0 32px 16px; }
 :where(.vy) button:disabled { cursor: default; }
 
 /* —— Veyron AI —— */

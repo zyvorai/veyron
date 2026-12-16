@@ -69,12 +69,16 @@ export function vmActions(phase, flags = {}) {
   return out;
 }
 
-/** Why a Machine has no screen to open right now, or '' when Console can be tried. Only a stopped or deleting
- *  Machine is certain to fail; one that is starting or in an error state may still be worth a try. */
+/** Why a Machine has no screen to open right now, or '' when Console can be tried. A stopped, deleting or
+ *  not-yet-started (Pending) Machine has none; one that is booting or in an error state may still be worth a try. */
 export function consoleBlock(phase, flags = {}) {
   if (flags.pending) return `${flags.pending} wait for it to finish`;
   const kind = phaseKind(phase, flags);
   if (kind === 'halted') return 'The machine is stopped; start it to open its screen';
   if (kind === 'deleting') return 'The machine is being deleted';
+  // Not running yet: there is no screen to attach to until the guest has started.
+  if (/^(pending|provisioning|scheduling|scheduled|waitingforvolume)/.test(String(phase || '').replace(/[\s…._-]/g, '').toLowerCase())) {
+    return 'The machine is still starting; the console opens once it is running';
+  }
   return '';
 }
