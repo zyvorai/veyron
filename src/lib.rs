@@ -1588,6 +1588,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Balancer(cmd) => handlers::balancer::run(cmd, &cli.namespace).await?,
         Commands::Autoscale(cmd) => handlers::autoscale::run(cmd, &cli.namespace).await?,
         Commands::Mgroup(cmd) => handlers::mgroup::run(cmd, &cli.namespace).await?,
+        Commands::MigrateBatch(cmd) => handlers::migrate_batch::run(cmd, &cli.namespace).await?,
         Commands::WebhookList {
             active_only,
             output,

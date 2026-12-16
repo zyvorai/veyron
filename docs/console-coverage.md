@@ -76,6 +76,7 @@ them back.
 | snapshot create/list/get/delete/restore | has UI | |
 | backup create/list/get/delete/restore, schedules, schedule-create | has UI | `backup verify`: safe to add, not built |
 | migrate, migration status/list, evacuate-node, evacuate-status | has UI | Migrations and Maintenance |
+| migrate-batch-plan, migrate-batch-run, migrate-batch-status, migrate-batch-abort | has UI | Batch migration; mock-only, see [batch migration](migrate-batch.md) |
 | health, monitor, metrics, alerts, insights, recommendations, trends, capacity, placement, troubleshoot, doctor | has UI (read) | alert rules are stored in the cluster (CLI/API) but not evaluated; channels: see [alerting](alerting.md) |
 | cost, budget, security, compliance, audit, quotas, users, auth-user, roles | has UI | |
 | api key list/create/delete | has UI | added here, on Users and roles |
@@ -530,7 +531,7 @@ Has UI: GET `/metrics/:vm`.
 | GET `/metrics/timeline` | safe to add, not built | read-only; not shown |
 
 ### migrations
-Has UI: GET `/migrations`.
+Has UI: GET `/migrations`, GET `/migrations/batch`, POST `/migrations/batch`, POST `/migrations/batch/plan`, GET `/migrations/batch/:id`, POST `/migrations/batch/:id/abort` (Compute > Batch migration). Verification level: unit tests with a fake cluster, **not verified on hardware**; see [batch migration](migrate-batch.md).
 
 ### monitoring
 | Route | Status | Why |

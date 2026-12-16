@@ -8,6 +8,7 @@ pub mod balancer;
 pub mod failover;
 pub mod lease;
 pub mod mgroup;
+pub mod migrate_batch;
 pub mod notify;
 
 /// `-o` for list commands.
@@ -3006,6 +3007,9 @@ pub enum Commands {
     /// VM autoscaler policies for MachineSets and Machines (dry-run by default)
     #[command(flatten)]
     Autoscale(autoscale::AutoscaleCommands),
+    /// Batch live migration: dry run, plan-hash confirmation, concurrency limit, abort
+    #[command(flatten)]
+    MigrateBatch(migrate_batch::MigrateBatchCommands),
 
     /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {

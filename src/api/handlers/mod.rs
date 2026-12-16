@@ -12,6 +12,7 @@ pub mod autoscaler;
 pub mod backups;
 #[cfg(feature = "web")]
 pub mod balancer;
+pub mod batch_migration;
 pub mod capacity;
 pub mod catalog;
 pub mod chaos_engineering;
@@ -185,6 +186,7 @@ pub fn all_routes(
         .merge(crds::router(state.clone()))
         .merge(logs::router(state.clone()))
         .merge(gpus::router(state.clone()))
+        .merge(batch_migration::router(state.clone()))
         .merge(migrations::router(state.clone()))
         .merge(storage::router(state.clone()))
         .merge(disks::router(state.clone()))

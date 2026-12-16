@@ -27,6 +27,7 @@ pub mod local_state;
 pub mod machine_sets;
 pub mod machine_view;
 pub mod mgroup;
+pub mod migrate_batch;
 pub mod multitenancy;
 pub mod notify;
 pub mod observability;

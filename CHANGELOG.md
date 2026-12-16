@@ -45,6 +45,12 @@ All notable changes to this project are documented here. The format follows
   `POST .../lease/extend`, `veyron lease-set/show/extend/clear`, a console page and a Lease ends column.
 - Machine health score 0 to 100 with reasons and repair suggestions that only point at existing actions:
   `GET /machines/health`, `veyron machine-health`, console page. See docs/machine-leases-health.md.
+### Added (batch migration)
+
+- Batch live migration: dry run with per-Machine verdicts and target capacity, a plan hash that must be confirmed (409 when the
+  fleet changed), a concurrency limit, abort, a record in the cluster that a restarted veyron-api resumes, and a rollback record
+  per Machine. API `/migrations/batch`, CLI `migrate-batch-plan|run|status|abort`, console Compute > Batch migration. Tested against a
+  fake cluster only; not verified on hardware (see docs/migrate-batch.md).
 
 ### Added (alerting)
 

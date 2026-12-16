@@ -17,6 +17,7 @@ import { mapPolicy } from './autoscaler.js';
 
 import { mapLease, mapHealth } from './leases.js';
 import { mapGroup } from './machineGroups.js';
+import { mapBatch } from './batchMigration.js';
 
 export const REFRESH_MS = 30_000;
 
@@ -31,6 +32,7 @@ const LAZY_KEYS = new Set([
   'pods', 'recommendations', 'events', 'incidents', 'findings', 'audit',
   'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'balancer', 'autoscaler', 'leases', 'mhealth',
   'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'mgroups',
+  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'batchmigration',
 ]);
 
 const VEYRON_CR_KINDS = ['veyronvms', 'blueprints', 'policies', 'insights', 'actions'];
@@ -117,6 +119,7 @@ const LOADERS = {
     });
     return { rows: (raw || []).map(mapMigration) };
   },
+  batchmigration: async () => ({ rows: ((await api.listBatchMigrations()) || []).map(mapBatch) }),
   // Kairon MachineSets across all namespaces; a cluster without the CRD just has none.
   machinesets: async () => {
     const raw = await api.listMachineSets().catch((e) => {

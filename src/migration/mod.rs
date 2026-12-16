@@ -6,6 +6,10 @@
 pub mod assistant;
 pub mod batch;
 pub mod dryrun;
+#[cfg(feature = "web")]
+pub mod fleet;
+#[cfg(feature = "web")]
+pub mod fleet_kube;
 pub mod history;
 pub mod rollback;
 
