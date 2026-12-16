@@ -14,6 +14,7 @@ pub mod migrate_batch;
 pub mod notify;
 pub mod state_backup;
 pub mod timeline;
+pub mod restore_guide;
 
 /// `-o` for list commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -3028,6 +3029,9 @@ pub enum Commands {
     /// Manual node fencing: ordered restart plan, plan hash, typed confirmation, unfence
     #[command(flatten)]
     Fencing(fencing::FencingCommands),
+    /// Guided restore into a new Machine: preview, confirm with the hash, follow, abort
+    #[command(flatten)]
+    RestoreGuide(restore_guide::RestoreGuideCommands),
 
     /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {

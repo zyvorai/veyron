@@ -869,6 +869,8 @@ export const api = {
   fenceRecord: async (node) => unwrap(await request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}`)),
   planFence: async (node, body) =>
     unwrap(await request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/plan`, { method: 'POST', body: JSON.stringify(body || {}), timeout: 30000 })),
+  listRestoreRuns: () => request('/api/v1/restore/runs').then(asArray),
+  previewRestore: (body) => request('/api/v1/restore/preview', { method: 'POST', body: JSON.stringify(body) }),
   listBatchMigrations: () => request('/api/v1/migrations/batch').then(asArray),
   planBatchMigration: (body) => request('/api/v1/migrations/batch/plan', { method: 'POST', body: JSON.stringify(body) }),
   listChannels: () => request('/api/v1/notification-channels').then(asArray),
@@ -1950,6 +1952,9 @@ export const destructiveApi = {
     request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/fence`, { method: 'POST', body: JSON.stringify(body) }),
   unfenceNode: (node, body) =>
     request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/unfence`, { method: 'POST', body: JSON.stringify(body) }),
+  startRestore: (body) => request('/api/v1/restore/start', { method: 'POST', body: JSON.stringify(body) }),
+  abortRestore: (id) =>
+    request(`/api/v1/restore/runs/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),
   startBatchMigration: (body) => request('/api/v1/migrations/batch', { method: 'POST', body: JSON.stringify(body) }),
   abortBatchMigration: (id) =>
     request(`/api/v1/migrations/batch/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),

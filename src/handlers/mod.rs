@@ -34,6 +34,7 @@ pub mod multitenancy;
 pub mod notify;
 pub mod observability;
 pub mod profiles;
+pub mod restore_guide;
 pub mod security;
 pub mod state_backup;
 pub mod state_cli;

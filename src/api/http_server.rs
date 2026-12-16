@@ -1594,6 +1594,7 @@ pub mod web {
             crate::migration::fleet_kube::spawn(kube.clone(), ns.clone());
             crate::timeline::worker::spawn(kube.clone(), ns.clone());
             crate::api::handlers::node_fencing_kube::spawn(kube, ns);
+            crate::api::handlers::guided_restore::spawn(kube, ns);
         }
         let schedule_state = state.clone();
         tokio::spawn(async move {

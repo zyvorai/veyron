@@ -22,6 +22,14 @@ All notable changes to this project are documented here. The format follows
   `/timeline/machines/:ns/:name` (ReadOnly), `veyron timeline-diff|timeline-at|timeline-machine`, and an
   Infrastructure > Time Machine console page. Gaps in the recording are shown, never interpolated. No new RBAC. Logic
   unit-tested with a fake store and clock; not run against a live cluster. See docs/timeline.md.
+### Added (guided restore)
+
+- Guided restore into a NEW Machine from a Complete backup or a ready disk snapshot: `POST /restore/preview` (what is created,
+  what exists, blockers, warnings, a preview hash), `POST /restore/start` (needs the hash, re-runs the preview on the server and
+  answers 409 with the fresh preview on any blocker or a changed hash), `GET /restore/runs[/:id]` with phases and timestamps,
+  best-effort abort, SOC audit events and a notification through the notification channels when it ends. CLI `restore-preview`,
+  `restore-start --preview-hash`, `restore-status`, `restore-abort`; console Storage and network > Guided restore. Never in place,
+  never unattended. Tested with fakes; not verified on hardware (see docs/guided-restore.md).
 
 ### Added (fleet reports)
 
