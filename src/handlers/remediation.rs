@@ -29,14 +29,24 @@ fn print_decisions(ds: &[rem::Decision]) {
         println!("(none)");
         return;
     }
-    let mut t = CliTable::new(vec!["AT", "OUTCOME", "WHY", "RULE", "MACHINE", "ACTION", "DETAIL"]);
+    let mut t = CliTable::new(vec![
+        "AT", "OUTCOME", "WHY", "RULE", "MACHINE", "ACTION", "DETAIL",
+    ]);
     for d in ds {
         t.add_row(vec![
             d.at.clone(),
             d.outcome_word().to_string(),
             d.code.clone(),
-            if d.rule.is_empty() { "-".into() } else { d.rule.clone() },
-            if d.name.is_empty() { "-".into() } else { format!("{}/{}", d.namespace, d.name) },
+            if d.rule.is_empty() {
+                "-".into()
+            } else {
+                d.rule.clone()
+            },
+            if d.name.is_empty() {
+                "-".into()
+            } else {
+                format!("{}/{}", d.namespace, d.name)
+            },
             d.action.clone(),
             d.detail.clone(),
         ]);
@@ -49,7 +59,14 @@ fn print_rules(rules: &[rem::Rule]) {
         println!("(no rules)");
         return;
     }
-    let mut t = CliTable::new(vec!["RULE", "ENABLED", "TRIGGER", "ACTION", "APPROVAL", "NAMESPACES"]);
+    let mut t = CliTable::new(vec![
+        "RULE",
+        "ENABLED",
+        "TRIGGER",
+        "ACTION",
+        "APPROVAL",
+        "NAMESPACES",
+    ]);
     for r in rules {
         t.add_row(vec![
             r.name.clone(),
@@ -57,7 +74,11 @@ fn print_rules(rules: &[rem::Rule]) {
             r.trigger.summary(),
             r.action.word().to_string(),
             if r.approval_required { "required" } else { "-" }.into(),
-            if r.namespaces.is_empty() { "all".into() } else { r.namespaces.join(",") },
+            if r.namespaces.is_empty() {
+                "all".into()
+            } else {
+                r.namespaces.join(",")
+            },
         ]);
     }
     t.print();
@@ -65,15 +86,24 @@ fn print_rules(rules: &[rem::Rule]) {
 
 pub async fn run(cmd: RemediationCommands, namespace: &str) -> Result<()> {
     if namespace == "all" {
-        bail!("remediation needs one namespace; pass --namespace <ns> (the namespace veyron-api runs in)");
+        bail!(
+            "remediation needs one namespace; pass --namespace <ns> (the namespace veyron-api runs in)"
+        );
     }
-    let kube = crate::kube::KubeClient::new().await.context("connect to cluster")?;
+    let kube = crate::kube::KubeClient::new()
+        .await
+        .context("connect to cluster")?;
     let env = KubeEnv::new(kube, namespace.to_string());
     let now = chrono::Utc::now();
-    let by = format!("cli:{}", std::env::var("USER").unwrap_or_else(|_| "cli".into()));
+    let by = format!(
+        "cli:{}",
+        std::env::var("USER").unwrap_or_else(|_| "cli".into())
+    );
     match cmd {
         RemediationCommands::RemediationStatus { decisions, output } => {
-            let mut v = rem::status(&env, now).await.map_err(|e| anyhow::anyhow!(e))?;
+            let mut v = rem::status(&env, now)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
             if let Some(a) = v["decisions"].as_array_mut() {
                 a.truncate(decisions);
             }
@@ -82,7 +112,10 @@ pub async fn run(cmd: RemediationCommands, namespace: &str) -> Result<()> {
                 return Ok(());
             }
             let e = &v["engine"];
-            println!("Remediation engine: {}", e["state"].as_str().unwrap_or("?").to_uppercase());
+            println!(
+                "Remediation engine: {}",
+                e["state"].as_str().unwrap_or("?").to_uppercase()
+            );
             if let Some(t) = e["tripped"].as_object() {
                 println!(
                     "  Circuit breaker tripped at {}: {} ({} failures). Fix the cause, then remediation-enable.",
@@ -107,19 +140,34 @@ pub async fn run(cmd: RemediationCommands, namespace: &str) -> Result<()> {
                 l["cooldown_secs"],
                 l["breaker_failures"]
             );
-            println!("  never touches: protected machines, namespaces {}", l["protected_namespaces"]);
+            println!(
+                "  never touches: protected machines, namespaces {}",
+                l["protected_namespaces"]
+            );
             let rules: Vec<rem::Rule> = v["rules"]
                 .as_array()
-                .map(|a| a.iter().filter_map(|r| serde_json::from_value(r["rule"].clone()).ok()).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|r| serde_json::from_value(r["rule"].clone()).ok())
+                        .collect()
+                })
                 .unwrap_or_default();
             println!("\nRules:");
             print_rules(&rules);
             println!("\nLatest decisions:");
-            let ds: Vec<rem::Decision> = serde_json::from_value(v["decisions"].clone()).unwrap_or_default();
+            let ds: Vec<rem::Decision> =
+                serde_json::from_value(v["decisions"].clone()).unwrap_or_default();
             print_decisions(&ds);
             println!("\nNOTE: {MOCK_ONLY}");
         }
-        RemediationCommands::RemediationRules { name, apply, enable, disable, delete, output } => {
+        RemediationCommands::RemediationRules {
+            name,
+            apply,
+            enable,
+            disable,
+            delete,
+            output,
+        } => {
             if let Some(file) = apply {
                 let raw = std::fs::read_to_string(&file).with_context(|| format!("read {file}"))?;
                 let rule: rem::Rule = if file.ends_with(".json") {
@@ -128,7 +176,11 @@ pub async fn run(cmd: RemediationCommands, namespace: &str) -> Result<()> {
                     serde_yml::from_str(&raw)?
                 };
                 let r = rem::put_rule(&env, &by, rule, now).await.map_err(explain)?;
-                println!("Rule {} saved ({}).", r.name, if r.enabled { "enabled" } else { "disabled" });
+                println!(
+                    "Rule {} saved ({}).",
+                    r.name,
+                    if r.enabled { "enabled" } else { "disabled" }
+                );
                 return Ok(());
             }
             if let Some(n) = delete {
@@ -161,7 +213,9 @@ pub async fn run(cmd: RemediationCommands, namespace: &str) -> Result<()> {
             }
         }
         RemediationCommands::RemediationDryrun { output } => {
-            let r = rem::tick(&env, now, Mode::Preview).await.map_err(|e| anyhow::anyhow!(e))?;
+            let r = rem::tick(&env, now, Mode::Preview)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
             if let Some(t) = render(&r, &output)? {
                 println!("{t}");
                 return Ok(());
@@ -174,14 +228,24 @@ pub async fn run(cmd: RemediationCommands, namespace: &str) -> Result<()> {
             if !r.waiting.is_empty() {
                 println!("\nMatching, but not for long enough yet:");
                 for w in &r.waiting {
-                    println!("  {} on {}: about {} more minute(s)", w["rule"].as_str().unwrap_or("?"), w["machine"].as_str().unwrap_or("?"), w["waiting_minutes"]);
+                    println!(
+                        "  {} on {}: about {} more minute(s)",
+                        w["rule"].as_str().unwrap_or("?"),
+                        w["machine"].as_str().unwrap_or("?"),
+                        w["waiting_minutes"]
+                    );
                 }
             }
             println!("\nNOTE: {MOCK_ONLY}");
         }
         RemediationCommands::RemediationEnable { mode, confirm } => {
-            let c = rem::enable(&env, &by, &mode, confirm.as_deref(), now).await.map_err(explain)?;
-            println!("Remediation engine is now {}. {MOCK_ONLY}", c.state().to_uppercase());
+            let c = rem::enable(&env, &by, &mode, confirm.as_deref(), now)
+                .await
+                .map_err(explain)?;
+            println!(
+                "Remediation engine is now {}. {MOCK_ONLY}",
+                c.state().to_uppercase()
+            );
         }
         RemediationCommands::RemediationKill { reason } => {
             let c = rem::kill(&env, &by, &reason, now).await.map_err(explain)?;

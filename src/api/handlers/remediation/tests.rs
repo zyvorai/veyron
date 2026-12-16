@@ -551,6 +551,11 @@ async fn disabled_rules_do_not_run_but_the_preview_shows_them() {
     f.with(|w| w.rules[0].enabled = false);
     run(&f, 0).await;
     assert!(run(&f, 6).await.decisions.is_empty());
+    f.with(|w| {
+        w.state
+            .first_seen
+            .insert("heal|dev/web".to_string(), stamp(mins(-30)))
+    });
     let p = tick(&f, mins(6), Mode::Preview).await.unwrap();
     assert_eq!(p.engine, "preview");
     assert_eq!(codes(&p), vec!["would_do:preview"]);
