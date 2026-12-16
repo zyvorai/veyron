@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
   Needs read access to PersistentVolumes (added to the manifests, chart and deploy script).
 - Protection report: `GET /reports/protection` (JSON or CSV), `veyron protection-report`, console page.
   See docs/failover-protection.md.
+
 ### Added (fleet operations)
 
 - Machine groups (a label selector and/or machine names, kept in a ConfigMap) with bulk start, stop, restart, snapshot
