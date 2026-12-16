@@ -110,6 +110,12 @@ pub fn build_webhook_objects(
     use k8s_openapi::api::core::v1::{ConfigMap, Secret};
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 
+    #[cfg(feature = "web")]
+    crate::notifications::channels::parse_target_url(
+        url,
+        crate::notifications::channels::NetPolicy::from_env(),
+    )?;
+    #[cfg(not(feature = "web"))]
     if !url.starts_with("https://") {
         anyhow::bail!("webhook URL must use https:// (plain http is rejected)");
     }
@@ -267,6 +273,7 @@ pub fn router(state: SharedState) -> Router {
     Router::new()
         .route("/webhooks", get(list_webhooks).post(create_webhook))
         .route("/webhooks/:id", delete(delete_webhook))
+        .route("/webhooks/:id/test", axum::routing::post(test_webhook))
         .with_state(state)
 }
 
@@ -307,6 +314,79 @@ pub fn secret_to_delete(
 ) -> Option<String> {
     let derived = format!("{cm_name}-hmac");
     (data.get("secret_ref").map(String::as_str) == Some(derived.as_str())).then_some(derived)
+}
+
+/// The registered webhook that `key` (id, webhook name or object name) refers to.
+#[cfg(feature = "web")]
+pub fn find_webhook<'a>(
+    hooks: &'a [crate::notifications::channels::Record],
+    key: &str,
+) -> anyhow::Result<&'a crate::notifications::channels::Record> {
+    let matches: Vec<_> = hooks
+        .iter()
+        .filter(|h| {
+            let c = &h.channel.config;
+            c.get("id").map(String::as_str) == Some(key)
+                || c.get("object").map(String::as_str) == Some(key)
+                || h.channel.name == key
+        })
+        .collect();
+    match matches.as_slice() {
+        [] => anyhow::bail!("no webhook named {key}"),
+        [one] => Ok(one),
+        many => anyhow::bail!(
+            "'{key}' matches {} webhooks; use the id from webhook-list",
+            many.len()
+        ),
+    }
+}
+
+/// Send a signed test event to a registered webhook, from this server.
+#[cfg(feature = "web")]
+async fn test_webhook(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    Query(query): Query<WebhookQuery>,
+) -> (axum::http::StatusCode, Json<serde_json::Value>) {
+    use axum::http::StatusCode;
+    let (client, namespace) = {
+        let s = state.read().await;
+        (
+            s.client().client(),
+            query.namespace.unwrap_or_else(|| s.namespace.clone()),
+        )
+    };
+    let hooks = match crate::notifications::channel_store::list_webhooks(client.clone(), &namespace)
+        .await
+    {
+        Ok(h) => h,
+        Err(e) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({"error": "WEBHOOK_LIST_FAILED", "message": e.to_string()})),
+            );
+        }
+    };
+    let rec = match find_webhook(&hooks, &id) {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"error": "WEBHOOK_NOT_FOUND", "message": e.to_string()})),
+            );
+        }
+    };
+    let r = super::notification_channels::run_test(
+        client,
+        &namespace,
+        rec,
+        crate::notifications::channels::NetPolicy::from_env(),
+    )
+    .await;
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(r).unwrap_or_default()),
+    )
 }
 
 /// Delete a webhook by the `id` that `GET /webhooks` returned, with its signing Secret.
@@ -463,6 +543,44 @@ mod delete_tests {
     #[test]
     fn a_webhook_without_a_secret_has_nothing_extra_to_remove() {
         assert_eq!(secret_to_delete("webhook-ci", &data(None)), None);
+    }
+}
+
+#[cfg(all(test, feature = "web"))]
+mod channel_test_tests {
+    use super::*;
+    use crate::notifications::channels::{Channel, Record};
+
+    fn hook(name: &str, id: &str, object: &str) -> Record {
+        let mut c = Channel {
+            name: name.into(),
+            kind: "webhook".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        c.config.insert("id".into(), id.into());
+        c.config.insert("object".into(), object.into());
+        Record {
+            channel: c,
+            secrets: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_webhook_is_found_by_id_name_or_object_and_unknown_ones_are_not_found() {
+        let hooks = vec![hook("a", "u1", "webhook-a"), hook("b", "u2", "webhook-b")];
+        assert_eq!(find_webhook(&hooks, "u2").unwrap().channel.name, "b");
+        assert_eq!(find_webhook(&hooks, "a").unwrap().channel.name, "a");
+        assert_eq!(find_webhook(&hooks, "webhook-b").unwrap().channel.name, "b");
+        let e = find_webhook(&hooks, "zzz").unwrap_err().to_string();
+        assert_eq!(e, "no webhook named zzz");
+        let dup = vec![hook("x", "u1", "webhook-x"), hook("x", "u2", "webhook-x2")];
+        assert!(
+            find_webhook(&dup, "x")
+                .unwrap_err()
+                .to_string()
+                .contains("matches 2")
+        );
     }
 }
 

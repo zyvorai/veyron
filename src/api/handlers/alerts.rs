@@ -249,6 +249,19 @@ async fn list_alerts(
         (s.kube_client.clone(), s.namespace.clone())
     };
     let scope = namespace_scope::resolve_opt(query.namespace.clone(), &default_ns);
+    Json(collect_alerts(&kube_client, &default_ns, &scope).await)
+}
+
+/// The alerts `GET /alerts` returns: live Warning events, minus resolved ones. Shared with the
+/// notification worker and `veyron alerts-active`. `scope` is a namespace or `all`;
+/// `default_ns` is where resolved markers are kept.
+pub async fn collect_alerts(
+    kube_client: &crate::kube::KubeClient,
+    default_ns: &str,
+    scope: &str,
+) -> Vec<AlertResponse> {
+    let default_ns = default_ns.to_string();
+    let scope = scope.to_string();
     let events = kube_client.list_events_for_scope(&scope).await;
     // Events linger about an hour after their pod is gone; only count the ones still true. When
     // pods cannot be listed, keep every event rather than hide real alerts.
@@ -341,7 +354,7 @@ async fn list_alerts(
         .collect();
     results.retain(|a| !still_resolved(resolved.get(&a.id), &a.fired_at));
 
-    Json(results)
+    results
 }
 
 #[cfg(feature = "web")]

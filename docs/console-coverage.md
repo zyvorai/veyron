@@ -76,7 +76,7 @@ them back.
 | snapshot create/list/get/delete/restore | has UI | |
 | backup create/list/get/delete/restore, schedules, schedule-create | has UI | `backup verify`: safe to add, not built |
 | migrate, migration status/list, evacuate-node, evacuate-status | has UI | Migrations and Maintenance |
-| health, monitor, metrics, alerts, insights, recommendations, trends, capacity, placement, troubleshoot, doctor | has UI (read) | creating alert rules: safe to add, not built |
+| health, monitor, metrics, alerts, insights, recommendations, trends, capacity, placement, troubleshoot, doctor | has UI (read) | alert rules are stored in the cluster (CLI/API) but not evaluated; channels: see [alerting](alerting.md) |
 | cost, budget, security, compliance, audit, quotas, users, auth-user, roles | has UI | |
 | api key list/create/delete | has UI | added here, on Users and roles |
 | tenants-*, groups-*, users-*, roles-*, automation-*, workflow-*, quotas-delete | has UI | Security, Tenants and groups; kept in the cluster, not on the CLI host. Roles are the three the server enforces (no custom roles); automation and workflows are plan-only (stored, never executed: `…-run` fails and the API answers 501) |
@@ -165,7 +165,12 @@ Has UI: GET `/alerts`, PUT `/alerts/:id/resolve`.
 
 | Route | Status | Why |
 |---|---|---|
-| POST `/alerts` | safe to add, not built | rule and webhook editors (webhooks have no delete route, add that first) |
+| POST `/alerts` | safe to add, not built | a rule editor: rules are stored but nothing evaluates a metric against them yet |
+| GET `/alert-rules` | safe to add, not built | read-only; the CLI (`alerts-list`) shows them |
+| DELETE `/alert-rules/:name` | safe to add, not built | rules are not evaluated, so there is little to manage |
+
+### notification-channels
+Has UI (Security > Notification channels, admin): GET `/notification-channels`, POST `/notification-channels`, PUT `/notification-channels/:name` (enable/disable), DELETE `/notification-channels/:name`, POST `/notification-channels/:name/test`. Verification level: unit tests and a mocked cluster; see [alerting](alerting.md).
 
 ### atlas
 Has UI: GET `/atlas/snapshots`, DELETE `/atlas/snapshots/:id`, POST `/atlas/snapshots/:id/clone`, POST `/atlas/snapshots/:id/restore`, GET `/atlas/status`, POST `/atlas/vms/:ns/:name/ceph-snapshot`, GET `/atlas/volumes`.
@@ -738,8 +743,10 @@ Has UI: GET `/vms`, POST `/vms`, DELETE `/vms/:ns/:name`, GET `/vms/:ns/:name`, 
 ### webhooks
 | Route | Status | Why |
 |---|---|---|
-| GET `/webhooks` | safe to add, not built | rule and webhook editors (webhooks have no delete route, add that first) |
-| POST `/webhooks` | safe to add, not built | rule and webhook editors (webhooks have no delete route, add that first) |
+| GET `/webhooks` | safe to add, not built | channels cover where alerts go; `veyron webhook-list` shows these |
+| POST `/webhooks` | safe to add, not built | channels cover where alerts go; `veyron webhook-create` makes these |
+| DELETE `/webhooks/:id` | safe to add, not built | `veyron webhook-delete` removes them |
+| POST `/webhooks/:id/test` | safe to add, not built | `veyron webhook-test` sends a signed test event |
 
 ### windows
 | Route | Status | Why |

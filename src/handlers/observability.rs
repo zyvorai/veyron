@@ -5,10 +5,10 @@ use crate::api::handlers::alerts::valid_alert_id;
 use crate::output::OutputFormat;
 use crate::tui::colors::cli as color;
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// Help for `alerts-create` and `alerts-list`: what these rules are.
-pub const ALERT_RULES_HELP: &str = "Rules are saved in a local file (alerts.json in Veyron's data directory) and are NOT evaluated: nothing watches metrics and fires them.\nExamples:\n  veyron alerts-create high-cpu --severity warning --metric cpu_usage --operator gt --threshold 90 --duration 5\n  veyron alerts-list --severity warning -o json";
+pub const ALERT_RULES_HELP: &str = "Rules are stored in the cluster (a ConfigMap in --namespace, visible to the console and API) but are NOT evaluated: nothing watches metrics against them yet. To be told about the alerts that do fire (cluster warnings), add a channel: veyron channel-create.\nExamples:\n  veyron alerts-create high-cpu --severity warning --metric cpu_usage --operator gt --threshold 90 --duration 5\n  veyron alerts-list --severity warning -o json";
 
 pub const ALERTS_RESOLVE_HELP: &str = "Marks an alert resolved the way the console does (PUT /alerts/:id/resolve): a ConfigMap in --namespace. Use the alert ID from the console Alerts page. It stays resolved until the alert fires again.\nExample:\n  veyron alerts-resolve 3f2a9c1e-0000-4000-8000-000000000000";
 
@@ -47,48 +47,6 @@ fn emit<T: Serialize>(format: &OutputFormat, value: &T) -> Result<()> {
 
 fn is_table(format: &OutputFormat) -> bool {
     matches!(format, OutputFormat::Table)
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct AlertStore {
-    rules: Vec<serde_json::Value>,
-}
-
-impl AlertStore {
-    fn path() -> Result<std::path::PathBuf> {
-        Ok(crate::utils::data_dir()?.join("alerts.json"))
-    }
-
-    fn load() -> Result<Self> {
-        Self::load_from(&Self::path()?)
-    }
-
-    /// A missing file is an empty store; an unreadable or corrupt one is an error, so a
-    /// following save cannot overwrite the rules in it.
-    fn load_from(path: &std::path::Path) -> Result<Self> {
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        let content = std::fs::read_to_string(path)
-            .with_context(|| format!("cannot read {}", path.display()))?;
-        serde_json::from_str(&content).with_context(|| {
-            format!(
-                "{} is not a valid alert store; fix or remove it",
-                path.display()
-            )
-        })
-    }
-
-    fn save_to(&self, path: &std::path::Path) -> Result<()> {
-        crate::utils::atomic_write(path, self)
-            .with_context(|| format!("cannot save alert rules to {}", path.display()))
-    }
-
-    fn has_rule(&self, name: &str) -> bool {
-        self.rules
-            .iter()
-            .any(|r| r.get("name").and_then(|n| n.as_str()) == Some(name))
-    }
 }
 
 /// Parse a log level string. Supported (case-insensitive): debug, info, warning, error, critical.
@@ -347,176 +305,46 @@ pub async fn handle_metrics_snapshot(
     Ok(())
 }
 
-fn rule_condition(rule: &crate::observability::alerts::AlertRule) -> String {
-    use crate::observability::alerts::{AlertCondition, ThresholdOperator};
-    match &rule.condition {
-        AlertCondition::MetricThreshold {
-            metric_name,
-            operator,
-            threshold,
-        } => {
-            let op_str = match operator {
-                ThresholdOperator::GreaterThan => ">",
-                ThresholdOperator::LessThan => "<",
-                ThresholdOperator::Equal => "==",
-                ThresholdOperator::GreaterThanOrEqual => ">=",
-                ThresholdOperator::LessThanOrEqual => "<=",
-            };
-            format!("{} {} {}", metric_name, op_str, threshold)
-        }
-        AlertCondition::VMState { vm_name, state } => {
-            format!("vm:{} state:{}", vm_name, state)
-        }
-        AlertCondition::ResourceUsage {
-            resource,
-            percentage,
-        } => format!("{} > {}%", resource, percentage),
-        _ => "custom".to_string(),
-    }
-}
-
-/// Rules from the store that pass the filters. Entries that are not valid rules are an error,
-/// not silently dropped.
-fn filter_rules(
-    store: &AlertStore,
-    enabled_only: bool,
-    severity: Option<&str>,
-) -> Result<Vec<crate::observability::alerts::AlertRule>> {
-    use crate::observability::alerts::AlertRule;
-
-    let wanted = severity.map(parse_alert_severity).transpose()?;
-    let mut out = Vec::new();
-    for (i, v) in store.rules.iter().enumerate() {
-        let rule: AlertRule = serde_json::from_value(v.clone())
-            .with_context(|| format!("alert store entry {} is not a valid rule", i + 1))?;
-        if (!enabled_only || rule.enabled) && wanted.as_ref().is_none_or(|w| rule.severity == *w) {
-            out.push(rule);
-        }
-    }
-    Ok(out)
-}
-
-pub fn handle_alerts_list(
+pub async fn handle_alerts_list(
     enabled_only: bool,
     severity: Option<String>,
     output: String,
+    namespace: &str,
 ) -> Result<()> {
-    let format = parse_output(&output)?;
-    let store = AlertStore::load()?;
-    let filtered = filter_rules(&store, enabled_only, severity.as_deref())?;
-
-    if !is_table(&format) {
-        return emit(&format, &filtered);
+    // Stored rules have no enabled flag: every stored rule is enabled.
+    let _ = enabled_only;
+    if let Some(s) = &severity {
+        parse_alert_severity(s)?;
     }
-    println!("{}", color::header("Alert Rules"));
-    println!();
-    if filtered.is_empty() {
-        println!("  {}", color::muted("No alert rules found"));
-        return Ok(());
-    }
-    println!(
-        "{:<30} {:<12} {:<10} {}",
-        color::label("NAME"),
-        color::label("SEVERITY"),
-        color::label("STATUS"),
-        color::label("CONDITION")
-    );
-    println!("{}", "-".repeat(75));
-    for rule in &filtered {
-        let status = if rule.enabled {
-            color::success("Enabled")
-        } else {
-            color::muted("Disabled")
-        };
-        println!(
-            "{:<30} {:<12} {:<10} {}",
-            rule.name,
-            rule.severity.to_string(),
-            status,
-            rule_condition(rule)
-        );
-    }
-    eprintln!(
-        "These rules are local to this CLI host: not visible to the console or API, and not evaluated."
-    );
-    Ok(())
+    crate::handlers::notify::alerts_list(namespace, severity, &output).await
 }
 
-pub fn handle_alerts_create(
+pub async fn handle_alerts_create(
     name: String,
     severity: String,
     metric: String,
     operator: String,
     threshold: f64,
     duration: i64,
+    namespace: &str,
 ) -> Result<()> {
-    let path = AlertStore::path()?;
-    let rule = create_rule(
-        &path, &name, &severity, &metric, &operator, threshold, duration,
-    )?;
-    println!("Saved alert rule '{}' to {}", rule.name, path.display());
-    println!("  Severity:  {}", rule.severity);
-    println!("  Condition: {}", rule_condition(&rule));
-    println!("  Duration:  {} minutes", duration);
-    eprintln!(
-        "Note: the rule is local to this CLI host (not visible to the console or API); nothing evaluates it or fires it."
-    );
-    Ok(())
+    parse_alert_severity(&severity)?;
+    parse_threshold_operator(&operator)?;
+    crate::handlers::notify::alerts_create(
+        namespace, &name, &severity, &metric, &operator, threshold, duration,
+    )
+    .await
 }
 
-/// Validate, reject a duplicate name, and save. Nothing is written on any error.
-fn create_rule(
-    path: &std::path::Path,
-    name: &str,
-    severity: &str,
-    metric: &str,
-    operator: &str,
-    threshold: f64,
-    duration: i64,
-) -> Result<crate::observability::alerts::AlertRule> {
-    use crate::observability::alerts::{AlertCondition, AlertRule};
-
-    if name.trim().is_empty() {
-        bail!("rule name must not be empty");
+pub async fn handle_alerts_active(
+    severity: Option<String>,
+    output: String,
+    namespace: &str,
+) -> Result<()> {
+    if let Some(s) = &severity {
+        parse_alert_severity(s)?;
     }
-    if metric.trim().is_empty() {
-        bail!("--metric must not be empty");
-    }
-    if !threshold.is_finite() {
-        bail!("--threshold must be a finite number");
-    }
-    if duration < 1 {
-        bail!("--duration must be at least 1 minute");
-    }
-    let alert_severity = parse_alert_severity(severity)?;
-    let op = parse_threshold_operator(operator)?;
-
-    let mut store = AlertStore::load_from(path)?;
-    if store.has_rule(name) {
-        bail!("an alert rule named '{name}' already exists");
-    }
-    let rule = AlertRule::new(
-        name,
-        alert_severity,
-        AlertCondition::MetricThreshold {
-            metric_name: metric.to_string(),
-            operator: op,
-            threshold,
-        },
-    )
-    .with_duration(chrono::TimeDelta::minutes(duration));
-    store.rules.push(serde_json::to_value(&rule)?);
-    store.save_to(path)?;
-    Ok(rule)
-}
-
-pub fn handle_alerts_active(severity: Option<String>, output: String) -> Result<()> {
-    let _ = (severity, output);
-    anyhow::bail!(
-        "cannot list active alerts: the CLI has no alert state (alert rules saved by `alerts-create` are \
-         stored locally and never evaluated). Open the console Alerts page or ask the API (GET /api/v1/alerts); \
-         the raw source is `kubectl get events -A --field-selector type=Warning`."
-    )
+    crate::handlers::notify::alerts_active(namespace, severity, &output).await
 }
 
 pub async fn handle_alerts_resolve(alert_id: String, namespace: String) -> Result<()> {
@@ -954,87 +782,24 @@ mod tests {
         );
     }
 
-    fn store_path(dir: &tempfile::TempDir) -> std::path::PathBuf {
-        dir.path().join("alerts.json")
-    }
-
-    #[test]
-    fn create_rule_persists_and_list_reads_it_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = store_path(&dir);
-        create_rule(&p, "hi-cpu", "critical", "cpu", "gte", 90.0, 5).unwrap();
-        let store = AlertStore::load_from(&p).unwrap();
-        let rules = filter_rules(&store, false, None).unwrap();
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rule_condition(&rules[0]), "cpu >= 90");
-        assert_eq!(
-            filter_rules(&store, false, Some("warning")).unwrap().len(),
-            0
-        );
-        assert_eq!(
-            filter_rules(&store, true, Some("CRITICAL")).unwrap().len(),
-            1
-        );
-        assert!(filter_rules(&store, false, Some("bad")).is_err());
-    }
-
-    #[test]
-    fn create_rule_rejects_bad_values_and_writes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = store_path(&dir);
-        assert!(create_rule(&p, "a", "fatal", "cpu", "gt", 1.0, 5).is_err());
-        assert!(create_rule(&p, "a", "info", "cpu", "ne", 1.0, 5).is_err());
-        assert!(create_rule(&p, "a", "info", "cpu", "gt", f64::NAN, 5).is_err());
-        assert!(create_rule(&p, "a", "info", "cpu", "gt", 1.0, 0).is_err());
-        assert!(create_rule(&p, " ", "info", "cpu", "gt", 1.0, 5).is_err());
-        assert!(!p.exists());
-    }
-
-    #[test]
-    fn create_rule_rejects_duplicate_names() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = store_path(&dir);
-        create_rule(&p, "dup", "info", "cpu", "gt", 1.0, 5).unwrap();
-        let e = create_rule(&p, "dup", "warning", "mem", "lt", 2.0, 5).unwrap_err();
-        assert!(e.to_string().contains("already exists"));
-        assert_eq!(AlertStore::load_from(&p).unwrap().rules.len(), 1);
-    }
-
-    #[test]
-    fn corrupt_store_is_an_error_and_is_not_overwritten() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = store_path(&dir);
-        std::fs::write(&p, "{not json").unwrap();
-        assert!(AlertStore::load_from(&p).is_err());
-        assert!(create_rule(&p, "a", "info", "cpu", "gt", 1.0, 5).is_err());
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{not json");
-    }
-
-    #[test]
-    fn invalid_rule_entries_are_an_error_not_skipped() {
-        let store = AlertStore {
-            rules: vec![serde_json::json!({"name": "x"})],
-        };
-        assert!(filter_rules(&store, false, None).is_err());
-    }
-
-    #[test]
-    fn save_failure_is_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        // The parent "directory" is a file, so the write must fail.
-        let blocker = dir.path().join("blocker");
-        std::fs::write(&blocker, "x").unwrap();
-        let p = blocker.join("alerts.json");
-        assert!(create_rule(&p, "a", "info", "cpu", "gt", 1.0, 5).is_err());
-    }
-
-    #[test]
-    fn alerts_active_fails_instead_of_printing_retrieved() {
-        let msg = handle_alerts_active(None, "table".to_string())
-            .unwrap_err()
-            .to_string();
-        assert!(msg.contains("cannot list active alerts"), "{msg}");
-        assert!(msg.contains("/api/v1/alerts"), "{msg}");
+    #[tokio::test]
+    async fn alert_commands_validate_flags_before_touching_the_cluster() {
+        let e = handle_alerts_active(Some("fatal".into()), "table".into(), "default")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("unknown severity"), "{e}");
+        let e = handle_alerts_create(
+            "a".into(),
+            "info".into(),
+            "cpu".into(),
+            "ne".into(),
+            1.0,
+            5,
+            "default",
+        )
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("unknown operator"), "{e}");
     }
 
     #[tokio::test]

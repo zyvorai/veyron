@@ -25,6 +25,14 @@ fn is_private_ip(ip: &std::net::IpAddr) -> bool {
     }
 }
 
+/// Lab opt-in: an administrator sets `VEYRON_NOTIFY_ALLOW_PRIVATE_TARGETS=true` on the
+/// deployment to let webhooks use http and private addresses (for testing on a lab network).
+fn lab_targets_allowed() -> bool {
+    std::env::var("VEYRON_NOTIFY_ALLOW_PRIVATE_TARGETS")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
 /// Validate that a webhook URL is safe (HTTPS, no internal/private addresses)
 fn validate_webhook_url(url: &str) -> anyhow::Result<()> {
     validate_webhook_url_pinned(url).map(|_| ())
@@ -36,6 +44,9 @@ fn validate_webhook_url(url: &str) -> anyhow::Result<()> {
 fn validate_webhook_url_pinned(
     url: &str,
 ) -> anyhow::Result<Option<(String, u16, std::net::IpAddr)>> {
+    if lab_targets_allowed() && (url.starts_with("http://") || url.starts_with("https://")) {
+        return Ok(None);
+    }
     // Must be HTTPS
     if !url.starts_with("https://") {
         anyhow::bail!("Webhook URL must use HTTPS");
@@ -438,7 +449,11 @@ fn curl_args(config: &WebhookConfig, pin: Option<&(String, u16, std::net::IpAddr
         "-w".to_string(),
         "%{http_code}".to_string(),
         "--proto".to_string(),
-        "=https".to_string(),
+        if lab_targets_allowed() {
+            "=http,https".to_string()
+        } else {
+            "=https".to_string()
+        },
         "--max-time".to_string(),
         config.timeout_secs.to_string(),
         "--config".to_string(),

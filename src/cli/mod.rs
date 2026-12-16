@@ -3,6 +3,8 @@
 
 use clap::{Parser, Subcommand};
 
+pub mod notify;
+
 /// `-o` for list commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum ListFormat {
@@ -2265,7 +2267,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// List alert rules (local file, not evaluated)
+    /// List alert rules stored in the cluster (not evaluated)
     #[command(after_help = crate::handlers::observability::ALERT_RULES_HELP)]
     AlertsList {
         /// Show only enabled rules
@@ -2281,7 +2283,7 @@ pub enum Commands {
         output: String,
     },
 
-    /// Create alert rule (local file only, not evaluated)
+    /// Create an alert rule in the cluster (stored, not evaluated)
     #[command(after_help = crate::handlers::observability::ALERT_RULES_HELP)]
     AlertsCreate {
         /// Rule name
@@ -2308,7 +2310,7 @@ pub enum Commands {
         duration: i64,
     },
 
-    /// Show active alerts (not supported: fails, points at the console/API)
+    /// Show alerts that are firing (the same as the console Alerts page)
     AlertsActive {
         /// Filter by severity
         #[arg(long)]
@@ -2976,6 +2978,10 @@ pub enum Commands {
         #[arg(short, long)]
         yes: bool,
     },
+
+    /// Notification channels (SMTP, Slack, Teams, PagerDuty, webhook), alert tests
+    #[command(flatten)]
+    Notify(notify::NotifyCommands),
 
     /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {

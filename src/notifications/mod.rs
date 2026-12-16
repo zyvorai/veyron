@@ -3,7 +3,10 @@
 
 // Notifications - In-app notification system
 
+pub mod channel_store;
+pub mod channels;
 pub mod delivery;
+pub mod worker;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

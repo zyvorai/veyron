@@ -1582,6 +1582,13 @@ pub mod web {
             };
             crate::soc::export::spawn_export_loop(ns, k8s, 30);
         }
+        {
+            let (kube, ns) = {
+                let s = state.read().await;
+                (s.kube_client.clone(), s.namespace.clone())
+            };
+            crate::notifications::worker::spawn(kube, ns);
+        }
         let schedule_state = state.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
