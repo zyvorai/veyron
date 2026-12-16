@@ -935,7 +935,9 @@ pub mod web {
     ) -> impl IntoResponse {
         // Allow health, dashboard, static assets, and dashboard-originated API calls without auth
         let path = request.uri().path();
-        if dashboard_paths::is_auth_exempt_path(path) {
+        if dashboard_paths::is_auth_exempt_path(path)
+            || dashboard_paths::is_public_status_route(request.method().as_str(), path)
+        {
             return next.run(request).await.into_response();
         }
 
@@ -1210,7 +1212,10 @@ pub mod web {
         headers.insert("x-frame-options", "DENY".parse().unwrap());
         headers.insert("cache-control", "no-store".parse().unwrap());
         headers.insert("x-xss-protection", "0".parse().unwrap());
-        headers.insert("content-security-policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' ws: wss:".parse().unwrap());
+        // A handler may send a stricter policy of its own (the public status page does).
+        if !headers.contains_key("content-security-policy") {
+            headers.insert("content-security-policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' ws: wss:".parse().unwrap());
+        }
         headers.insert("referrer-policy", "no-referrer".parse().unwrap());
         // HSTS: instruct browsers to only use HTTPS for 1 year
         headers.insert(
@@ -1573,6 +1578,8 @@ pub mod web {
                     "/scim/v2",
                     crate::api::handlers::scim::router(state.clone()),
                 ))
+                // The status page: two exact unauthenticated GET routes (see dashboard_paths).
+                .merge(crate::api::handlers::sla::public_router(state.clone()))
                 // Veyron product alias — same handlers as /api/v1/* (VEYRON_* env still supported).
                 .merge(Router::new().nest(
                     "/api/v1/veyron",

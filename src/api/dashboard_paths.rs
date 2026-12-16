@@ -46,6 +46,16 @@ pub fn is_auth_exempt_path_with(path: &str, setup_open: bool) -> bool {
         || is_image_blob_path(path)
 }
 
+/// The two public status page routes. Exactly these paths, and only GET/HEAD: nothing else under
+/// `/api/v1/public/`, no other method and no `/api/v1/veyron/` alias is reachable without a key.
+pub fn is_public_status_route(method: &str, path: &str) -> bool {
+    matches!(method, "GET" | "HEAD")
+        && matches!(
+            path,
+            "/api/v1/public/status.json" | "/api/v1/public/status.html"
+        )
+}
+
 /// Image-store blobs are fetched by kairon-node without credentials; the
 /// sha256 in the path is the capability and nodes verify the bytes against it.
 fn is_image_blob_path(path: &str) -> bool {
@@ -195,6 +205,41 @@ mod tests {
         assert!(!is_auth_exempt_path("/api/v1/auth/users"));
         assert!(is_auth_exempt_path("/dashboard"));
         assert!(is_auth_exempt_path("/dashboard/"));
+    }
+
+    #[test]
+    fn the_public_status_routes_are_exactly_two_and_read_only() {
+        for m in ["GET", "HEAD"] {
+            assert!(is_public_status_route(m, "/api/v1/public/status.json"));
+            assert!(is_public_status_route(m, "/api/v1/public/status.html"));
+        }
+        for m in ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+            assert!(
+                !is_public_status_route(m, "/api/v1/public/status.json"),
+                "{m}"
+            );
+        }
+        for p in [
+            "/api/v1/public/status",
+            "/api/v1/public/status.json/",
+            "/api/v1/public/status.jsonx",
+            "/api/v1/public/",
+            "/api/v1/public/status.json/../../vms",
+            "/api/v1/veyron/public/status.json",
+            "/api/v1/status-page",
+            "/api/v1/status-page/preview",
+            "/api/v1/sla/report",
+            "/api/v1//public/status.json",
+            "/API/V1/PUBLIC/STATUS.JSON",
+        ] {
+            assert!(!is_public_status_route("GET", p), "{p}");
+            assert!(!is_auth_exempt_path(p), "{p}");
+        }
+        // The route is not exempt from the rate limiter.
+        assert!(!is_rate_limit_exempt_path(
+            "/api/v1/public/status.json",
+            "GET"
+        ));
     }
 
     #[test]

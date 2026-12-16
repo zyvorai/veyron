@@ -48,6 +48,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         // Notification channels name where alerts are sent (addresses, hook URLs) and send mail.
         || path.starts_with("/api/v1/notification-channels")
         || path.starts_with("/api/v1/veyron/notification-channels")
+        // The status page editor names the machines behind each public component and publishing
+        // changes what the world sees: Admin, reads included.
+        || path.starts_with("/api/v1/status-page")
+        || path.starts_with("/api/v1/veyron/status-page")
         // A state backup can carry Secrets and a restore rewrites Veyron's configuration: Admin, even to read.
         || path.starts_with("/api/v1/state-backup")
         || path.starts_with("/api/v1/veyron/state-backup")
@@ -208,6 +212,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     }
     // Stored automation rules and workflows (and their run requests, which answer 501).
     if path.starts_with("/api/v1/automation/") {
+        return ApiRole::Admin;
+    }
+    // SLA targets decide what counts as a breach: governance, so Admin to change.
+    if path == "/api/v1/sla/targets" {
         return ApiRole::Admin;
     }
     // DR plans are metadata (create and edit are Write); a restore test creates and deletes machines
@@ -475,6 +483,33 @@ mod tests {
             assert_eq!(role(Method::GET, "/machines/leases"), ApiRole::ReadOnly);
             assert_eq!(role(Method::GET, "/machines/health"), ApiRole::ReadOnly);
         }
+    }
+
+    #[test]
+    fn the_status_page_is_admin_even_to_read_and_the_sla_report_is_a_read() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
+            for (m, p) in [
+                (Method::GET, "/status-page"),
+                (Method::PUT, "/status-page"),
+                (Method::POST, "/status-page/preview"),
+                (Method::POST, "/status-page/publish"),
+                (Method::POST, "/status-page/unpublish"),
+                (Method::PUT, "/status-page/components/web/override"),
+                (Method::DELETE, "/status-page/components/web/override"),
+                (Method::PUT, "/sla/targets"),
+            ] {
+                assert_eq!(role(m.clone(), p), ApiRole::Admin, "{m} {p}");
+            }
+            assert_eq!(role(Method::GET, "/sla/report"), ApiRole::ReadOnly);
+            assert_eq!(role(Method::GET, "/sla/targets"), ApiRole::ReadOnly);
+        }
+        // The public route needs no key at all, so it has no role to meet; what it must not do is
+        // become a write: the only methods the auth bypass lets through are GET and HEAD.
+        assert_eq!(
+            min_role_for_route(&Method::GET, "/api/v1/public/status.json"),
+            ApiRole::ReadOnly
+        );
     }
 
     #[test]

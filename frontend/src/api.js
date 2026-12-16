@@ -950,6 +950,17 @@ export const api = {
     if (label) q.set('label', label);
     return unwrap(await request(`/api/v1/maintenance-windows/check?${q}`));
   },
+  slaReport: async (limit = 100) => unwrap(await request(`/api/v1/sla/report?limit=${limit}`, { timeout: 60000 })),
+  slaTargets: async () => unwrap(await request('/api/v1/sla/targets')),
+  saveSlaTargets: (body) => request('/api/v1/sla/targets', { method: 'PUT', body: JSON.stringify(body) }),
+  statusPage: async () => unwrap(await request('/api/v1/status-page')),
+  saveStatusPage: async (body) => unwrap(await request('/api/v1/status-page', { method: 'PUT', body: JSON.stringify(body) })),
+  /** What the public would see. A draft is previewed without saving; without one the saved page is. */
+  previewStatusPage: async (draft) =>
+    unwrap(await request('/api/v1/status-page/preview', { method: 'POST', body: JSON.stringify(draft ? { draft } : {}), timeout: 60000 })),
+  unpublishStatusPage: async () => unwrap(await request('/api/v1/status-page/unpublish', { method: 'POST', body: JSON.stringify({}) })),
+  setStatusOverride: async (id, body) =>
+    unwrap(await request(`/api/v1/status-page/components/${encodeURIComponent(id)}/override`, { method: 'PUT', body: JSON.stringify(body) })),
   failoverHeadroom: async (node) => unwrap(await request(`/api/v1/failover/headroom${node ? `?node=${encodeURIComponent(node)}` : ''}`, { timeout: 30000 })),
   timelineFrames: async (from, to) => unwrap(await request(`/api/v1/timeline/frames?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { timeout: 30000 })),
   timelineAt: async (time) => unwrap(await request(`/api/v1/timeline/at?time=${encodeURIComponent(time)}`, { timeout: 30000 })),
@@ -2007,6 +2018,12 @@ export const destructiveApi = {
   startBatchMigration: (body) => request('/api/v1/migrations/batch', { method: 'POST', body: JSON.stringify(body) }),
   abortBatchMigration: (id) =>
     request(`/api/v1/migrations/batch/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),
+  /** Removes a manual status, so the component shows what the recording says again. */
+  clearStatusOverride: (id) =>
+    request(`/api/v1/status-page/components/${encodeURIComponent(id)}/override`, { method: 'DELETE' }),
+  /** Makes the status page readable by anyone; `confirm` is the page title typed in full. */
+  publishStatusPage: (planHash, confirm) =>
+    request('/api/v1/status-page/publish', { method: 'POST', body: JSON.stringify({ planHash, confirm }) }),
   deleteDrPlan: (name) => request(`/api/v1/dr/plans/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   /** Creates throwaway copies of the plan's machines and deletes them again; `confirm` is the plan name. */
   runDrTest: (name, confirm) =>

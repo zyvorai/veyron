@@ -69,6 +69,8 @@ pub const ALLOWED_CONFIGMAP_NAMES: &[&str] = &[
     "veyron-balancer",
     "veyron-ai-llm",
     "veyron-ai-mcp-servers",
+    "veyron-sla-targets",
+    "veyron-status-page",
 ];
 /// Never backed up even when a label would match: runtime state, not configuration.
 pub const EXCLUDED_NAMES: &[&str] = &["veyron-balancer-state"];

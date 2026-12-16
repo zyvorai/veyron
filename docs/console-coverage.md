@@ -87,6 +87,7 @@ them back.
 | lease-set/show/extend/clear, machine-health | has UI | Compute > Machine leases and Operations > Machine health; see [machine leases and health](machine-leases-health.md) |
 | patch-status, patch-check, patch-plan, upgrade-check | has UI | Operations > Patch Center (Inventory, Plan, Upgrade pre-check); plan-only, apply answers 501; not verified on hardware; see [Patch Center](patch-center.md) |
 | compliance-run, compliance-report, compliance-waive, compliance-frameworks | has UI | Security > Compliance frameworks; `compliance-waive` shows what it would do unless `--apply`; see [Compliance frameworks](compliance-frameworks.md) |
+| sla-report, sla-targets, sla-target-set, status-page-show/apply/preview/publish/unpublish/override/override-clear | has UI | Operations > SLA and Operations > Status page; publishing needs the plan hash and the page title typed in full; see [SLA and status page](sla-status.md) |
 | dr-plan-list/show/create/update/delete, dr-readiness, dr-test, dr-runs, dr-runbook | has UI | Storage and network > DR plans; `dr-test` is a dry run unless `--apply --confirm <plan>`; failover and failback are plan-only; see [DR plans](dr-plans.md) |
 | mgroup-list/show/create/update/delete/run, machine-compare | has UI | Compute > Machine groups; `mgroup-run` is a dry run unless `--apply`; see [machine groups](machine-groups.md) |
 | tenants-*, groups-*, users-*, roles-*, automation-*, workflow-*, quotas-delete | has UI | Security, Tenants and groups; kept in the cluster, not on the CLI host. Roles are the three the server enforces (no custom roles); automation and workflows are plan-only (stored, never executed: `…-run` fails and the API answers 501) |
@@ -696,6 +697,12 @@ Has UI: GET `/setup/status`.
 | POST `/setup/complete` | not applicable | first-run setup, done at install time |
 | POST `/setup/organization` | not applicable | first-run setup, done at install time |
 | POST `/setup/verify` | not applicable | first-run setup, done at install time |
+
+### sla
+Has UI (Operations > SLA): GET `/sla/report` (availability per tenant, group and machine from the Time Machine recording, with coverage), GET `/sla/targets`, PUT `/sla/targets` (admin). Verification level: unit tests with fixed clocks, a role matrix test and a mock-cluster end-to-end test; not run on a long-running live recorder. See [SLA and status page](sla-status.md).
+
+### status-page
+Has UI (Operations > Status page; all admin, reads included): GET `/status-page`, PUT `/status-page`, POST `/status-page/preview`, POST `/status-page/publish` (needs `planHash` and `confirm` set to the page title), POST `/status-page/unpublish`, PUT `/status-page/components/:id/override`, DELETE `/status-page/components/:id/override`. Public, no key, GET/HEAD only, 404 until published: GET `/api/v1/public/status.json` and `/api/v1/public/status.html`. Verification level: unit tests, role matrix test and a mock-cluster end-to-end test; not exposed on a public deployment. See [SLA and status page](sla-status.md).
 
 ### slo
 Has UI: GET `/slo/burn-rate`, GET `/slo/objectives`.

@@ -88,6 +88,8 @@ import { PatchCenterPage } from './PatchCenter.jsx';
 import { ChangeApprovalsPage } from './ChangeApprovals.jsx';
 import { MaintenanceWindowsPage } from './MaintenanceWindows.jsx';
 import { ComplianceFrameworksPage } from './ComplianceFrameworks.jsx';
+import { SlaPage } from './Sla.jsx';
+import { StatusPageEditor } from './StatusPageEditor.jsx';
 import { Balancer } from './Balancer.jsx';
 import { Autoscaler } from './Autoscaler.jsx';
 import { MachineGroups } from './MachineGroups.jsx';
@@ -1365,6 +1367,10 @@ export default function App() {
           <MaintenanceWindowsPage role={role} onToast={showToast} />
         ) : page === 'compliancefw' ? (
           <ComplianceFrameworksPage role={role} onToast={showToast} />
+        ) : page === 'sla' ? (
+          <SlaPage role={role} onToast={showToast} />
+        ) : page === 'statuspage' ? (
+          <StatusPageEditor role={role} onToast={showToast} />
         ) : page === 'gryvia' ? (
           <GryviaPage />
         ) : AI_PAGE_COMPONENTS[page] ? (
