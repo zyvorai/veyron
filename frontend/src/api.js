@@ -619,6 +619,27 @@ export const api = {
   extendLease: (ns, name, body) =>
     request(`/api/v1/machines/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/lease/extend`, { method: 'POST', body: JSON.stringify(body) }),
   getMachineHealth: async () => unwrap(await request('/api/v1/machines/health?namespace=all')) || {},
+  listMachineGroups: async () => unwrap(await request('/api/v1/machine-groups')) || {},
+  getMachineGroup: async (name) => unwrap(await request(`/api/v1/machine-groups/${encodeURIComponent(name)}`)),
+  createMachineGroup: (body) => request('/api/v1/machine-groups', { method: 'POST', body: JSON.stringify(body) }),
+  updateMachineGroup: (name, body) =>
+    request(`/api/v1/machine-groups/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  /** What an action would do to each machine in the group. Nothing changes. */
+  previewMachineGroup: (name, action) =>
+    request(`/api/v1/machine-groups/${encodeURIComponent(name)}/actions/${encodeURIComponent(action)}`, {
+      method: 'POST',
+      body: JSON.stringify({ dryRun: true }),
+    }),
+  /** Start and snapshot only; stop, restart and delete go through confirmDestroy(). */
+  runMachineGroup: (name, action) => {
+    if (['stop', 'restart', 'delete'].includes(action)) throw new Error('This action goes through confirmDestroy()');
+    return request(`/api/v1/machine-groups/${encodeURIComponent(name)}/actions/${encodeURIComponent(action)}`, {
+      method: 'POST',
+      body: JSON.stringify({ dryRun: false }),
+    });
+  },
+  compareMachines: (names, namespace) =>
+    request(`/api/v1/machines/compare?names=${encodeURIComponent(names.replace(/\s+/g, ''))}&namespace=${encodeURIComponent(namespace)}`),
   listPowerSchedules: async () => unwrap(await request('/api/v1/power-schedules')) || {},
   createPowerSchedule: async (body) =>
     unwrap(await request('/api/v1/power-schedules', { method: 'POST', body: JSON.stringify(body) })),
@@ -1896,6 +1917,12 @@ export const destructiveApi = {
   deleteAutoscalerPolicy: (name) => request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   clearLease: (ns, name) =>
     request(`/api/v1/machines/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/lease`, { method: 'DELETE' }),
+  deleteMachineGroup: (name) => request(`/api/v1/machine-groups/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  applyMachineGroup: (name, action, confirm) =>
+    request(`/api/v1/machine-groups/${encodeURIComponent(name)}/actions/${encodeURIComponent(action)}`, {
+      method: 'POST',
+      body: JSON.stringify({ dryRun: false, confirm }),
+    }),
   deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),

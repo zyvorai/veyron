@@ -1587,6 +1587,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         #[cfg(feature = "web")]
         Commands::Balancer(cmd) => handlers::balancer::run(cmd, &cli.namespace).await?,
         Commands::Autoscale(cmd) => handlers::autoscale::run(cmd, &cli.namespace).await?,
+        Commands::Mgroup(cmd) => handlers::mgroup::run(cmd, &cli.namespace).await?,
         Commands::WebhookList {
             active_only,
             output,
