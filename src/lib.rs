@@ -47,7 +47,6 @@ pub mod tui;
 pub mod utils;
 
 // Innovative features
-pub mod aiml;
 pub mod api;
 pub mod automation;
 pub mod backup;
