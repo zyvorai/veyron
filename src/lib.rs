@@ -66,7 +66,6 @@ pub mod handlers;
 pub mod health;
 pub mod migration;
 pub mod monitoring;
-pub mod multicloud;
 pub mod multitenancy;
 pub mod networking;
 pub mod observability;
