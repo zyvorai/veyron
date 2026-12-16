@@ -170,7 +170,36 @@ pub struct VMConfig {
     /// When true (default), apply CiliumNetworkPolicy or NetworkPolicy egress for virt-launcher pods.
     #[serde(default = "default_allow_internet")]
     pub allow_internet: bool,
+    /// Hypervisor backend and network mode for the Machine (`runtime:` block, or `veyron create
+    /// --backend/--network/--netns/--image-path`). Unset leaves the Kairon defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<RuntimeConfig>,
 }
+
+/// `runtime:` block of a VM config: what `veyron create --backend/--network/--netns/--image-path` sets.
+/// Unknown keys inside it are an error, so a typo is not silently ignored.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeConfig {
+    /// `auto`, `qemu`, `cloud-hypervisor`, `firecracker` or `flux-vm` (`spec.runtime.backend`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    /// `user`, `tap` or `macvtap` (`spec.network.mode`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    /// Give the VM its own network namespace for TAP (`spec.network.netns`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub netns: bool,
+    /// Boot image path on the node (`spec.image.path`), for flux-vm and Firecracker raw images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_path: Option<String>,
+}
+
+/// Backends Kairon accepts in `spec.runtime.backend`.
+pub const RUNTIME_BACKENDS: &[&str] =
+    &["auto", "qemu", "cloud-hypervisor", "firecracker", "flux-vm"];
+/// Modes Kairon accepts in `spec.network.mode`.
+pub const NETWORK_MODES: &[&str] = &["user", "tap", "macvtap"];
 
 /// Default for [`VMConfig::allow_internet`].
 pub fn default_allow_internet() -> bool {

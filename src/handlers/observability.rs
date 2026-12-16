@@ -436,7 +436,9 @@ pub fn handle_alerts_list(
             rule_condition(rule)
         );
     }
-    eprintln!("These rules are local and are not evaluated.");
+    eprintln!(
+        "These rules are local to this CLI host: not visible to the console or API, and not evaluated."
+    );
     Ok(())
 }
 
@@ -456,7 +458,9 @@ pub fn handle_alerts_create(
     println!("  Severity:  {}", rule.severity);
     println!("  Condition: {}", rule_condition(&rule));
     println!("  Duration:  {} minutes", duration);
-    eprintln!("Note: the rule is stored locally only; nothing evaluates it or fires it.");
+    eprintln!(
+        "Note: the rule is local to this CLI host (not visible to the console or API); nothing evaluates it or fires it."
+    );
     Ok(())
 }
 

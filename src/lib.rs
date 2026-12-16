@@ -239,9 +239,20 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             cloud_init,
             no_internet,
             gpu,
+            backend,
+            network,
+            netns,
+            image_path,
             dry_run,
             output,
         } => {
+            let runtime = (backend.is_some() || network.is_some() || netns || image_path.is_some())
+                .then_some(config::RuntimeConfig {
+                    backend,
+                    network,
+                    netns,
+                    image_path,
+                });
             handlers::vm::handle_create(
                 name,
                 template,
@@ -254,6 +265,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 cloud_init,
                 no_internet,
                 gpu,
+                runtime,
                 dry_run,
                 output,
                 &cli.namespace,

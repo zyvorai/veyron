@@ -109,7 +109,12 @@ pub(crate) fn format_rule_state(enabled: bool) -> &'static str {
     if enabled { "Enabled" } else { "Disabled" }
 }
 
+/// Said by every command that reads or writes the automation rule file.
+const LOCAL_NOTE: &str =
+    "Note: automation rules are local to this CLI host: not visible to the console or API.";
+
 pub fn handle_automation_list(enabled_only: bool, output: String) -> Result<()> {
+    eprintln!("{LOCAL_NOTE}");
     // Keep stdout parseable under json/yaml: the heading goes to stderr.
     if output == "json" || output == "yaml" {
         eprintln!("{}", color::header("Automation Rules"));
@@ -209,7 +214,7 @@ pub fn handle_automation_create(
     println!(
         "{}",
         color::success(&format!(
-            "Automation rule saved to {} (local file; nothing executes it yet)",
+            "Automation rule saved to {} (local to this CLI host, not visible to the console or API; nothing executes it yet)",
             path.display()
         ))
     );
@@ -229,6 +234,7 @@ pub(crate) fn find_rule(
 }
 
 pub fn handle_automation_get(rule: String, output: String) -> Result<()> {
+    eprintln!("{LOCAL_NOTE}");
     let store = AutomationStore::load()?;
     let automation_rule = find_rule(&store.rules, &rule)?;
 

@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (command line)
+
+- `veyron create` takes `--backend`, `--network`, `--netns` and `--image-path` (and a `runtime:` block in `--from-file`
+  configs) and writes them into the Machine. flux-vm and firecracker with the default `user` network are refused at
+  create time with the flags to add, instead of failing in phase Error. A top-level `backend:` in a VM config is now an
+  error in `validate` and `create -f` (it used to be accepted and ignored).
+- `status` shows the controller's message and backend (why a VM is in Error); `ssh` explains a link-local (169.254.x.x)
+  guest address instead of hanging; `logs` on a VM that is not running says so; `start`/`stop` say "already running" /
+  "already stopped".
+- `backup-create` and `compliance-check` on a wrong VM name print the `veyron ls` hint, not the raw API error; `ls` in a
+  namespace that does not exist says so; `--kubeconfig` and `--config` work after the subcommand;
+  `api-key-delete` and `profile-delete` without `--yes` ask for `--yes` on a non-terminal; `api-key-create` says where the
+  pepper comes from; `disk-script` and `gitops-export` usage lines show `-f/-d`.
+- Commands that keep state in files on the CLI host (tenants, users, roles, groups, alerts, automation rules) say it is
+  local to that host and not visible to the console or API.
+
 ## [0.7.0] - 2026-12-10
 
 ### Fixed (command line)
