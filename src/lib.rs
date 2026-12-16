@@ -73,7 +73,6 @@ pub mod networking;
 pub mod observability;
 pub mod profiles;
 pub mod security;
-pub mod servicemesh;
 pub mod snapshots;
 pub mod soc;
 
