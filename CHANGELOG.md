@@ -75,6 +75,17 @@ All notable changes to this project are documented here. The format follows
   is exactly those two paths, GET/HEAD, and is tested in `tests/role_matrix.rs`. The security-headers middleware now keeps a
   Content-Security-Policy a handler sets. No new RBAC. Unit and mock-cluster tested; not run on a live cluster or exposed
   publicly. See docs/sla-status.md.
+### Added (remediation engine)
+
+- Closed-loop remediation with a kill switch (mock-only, not verified on hardware): rules (ConfigMaps) turn a health score, phase or alert
+  held for N minutes into one allow-listed action (restart, start, the guided-repair step, an existing autoscaler policy, notify; never
+  delete, fence or migrate). Off by default, then dry run, then live (typed confirmation). Per-rule enable, protected machines and
+  namespaces, per-machine and global hourly limits, cooldown, max concurrent, circuit breaker (also trips when an action did not improve
+  the signal), idempotency keys so a restarted API never repeats an action, optional approval mode through AI proposals, a SOC audit event
+  and a bounded history for every decision. `GET /remediation/status|decisions|rules` (ReadOnly), `POST /remediation/dryrun` (Write),
+  `POST /remediation/kill|enable`, `PUT /remediation/config`, `PUT|DELETE /remediation/rules/:name` (Admin), CLI `remediation-status|rules|
+  dryrun|enable|kill`, Operations > Remediation. Runs in the snapshot-scheduler Lease loop. No new RBAC. See docs/remediation.md.
+
 ### Added (state backup)
 
 - Veyron configuration backup and restore: `GET/POST /state-backup`, `POST /state-backup/preview`, `POST /state-backup/restore`, CLI

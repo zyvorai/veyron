@@ -22,6 +22,7 @@ pub mod dr;
 pub mod egress_cli;
 pub mod failover;
 pub mod fencing;
+pub mod remediation;
 pub mod finops_cli;
 pub mod gitops;
 pub mod guest_cli;

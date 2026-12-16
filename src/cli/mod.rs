@@ -10,6 +10,7 @@ pub mod compliance_fw;
 pub mod dr;
 pub mod failover;
 pub mod fencing;
+pub mod remediation;
 pub mod lease;
 pub mod mgroup;
 pub mod migrate_batch;
@@ -3067,6 +3068,9 @@ pub enum Commands {
     /// Change approvals (file, approve, reject, execute) and maintenance windows
     #[command(flatten)]
     Change(change::ChangeCommands),
+    /// Closed-loop remediation with a kill switch (off by default; mock-only)
+    #[command(flatten)]
+    Remediation(remediation::RemediationCommands),
     /// Guided restore into a new Machine: preview, confirm with the hash, follow, abort
     #[command(flatten)]
     RestoreGuide(restore_guide::RestoreGuideCommands),
