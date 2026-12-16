@@ -820,6 +820,12 @@ export const api = {
     return data;
   },
   listAlerts: () => request('/api/v1/alerts?namespace=all').then(asArray),
+  listChannels: () => request('/api/v1/notification-channels').then(asArray),
+  createChannel: (body) => request('/api/v1/notification-channels', { method: 'POST', body: JSON.stringify(body) }),
+  updateChannel: (name, body) =>
+    request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  testChannel: (name) =>
+    request(`/api/v1/notification-channels/${encodeURIComponent(name)}/test`, { method: 'POST', body: JSON.stringify({}) }),
   resolveAlert: (id) =>
     request(`/api/v1/alerts/${encodeURIComponent(id)}/resolve`, { method: 'PUT', body: JSON.stringify({}) }),
   listSocDetections: () => request('/api/v1/soc/detections').then(asArray),
@@ -1862,6 +1868,7 @@ export const destructiveApi = {
     request(`/api/v1/groups/${encodeURIComponent(name)}/members/${encodeURIComponent(user)}`, { method: 'DELETE' }),
   deleteAutomationRule: (name) => request(`/api/v1/automation/rules/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteWorkflow: (name) => request(`/api/v1/automation/workflows/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   reclaimOrphans: async ({ namespace = 'all' } = {}) =>

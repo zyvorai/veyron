@@ -83,6 +83,7 @@ pub mod network;
 pub mod network_access;
 pub mod network_policies;
 pub mod nodes;
+pub mod notification_channels;
 pub mod notifications;
 pub mod observability;
 pub mod operators;
@@ -211,6 +212,7 @@ pub fn all_routes(
         .merge(alerts::router(state.clone()))
         .merge(audit::router(state.clone()))
         .merge(notifications::router(state.clone()))
+        .merge(notification_channels::router(state.clone()))
         .merge(gitops::router(state.clone()))
         .merge(vm_manifest::router(state.clone()))
         .merge(machine_yaml::router(state.clone()))

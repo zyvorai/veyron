@@ -22,6 +22,7 @@ pub mod local_state;
 pub mod machine_sets;
 pub mod machine_view;
 pub mod multitenancy;
+pub mod notify;
 pub mod observability;
 pub mod profiles;
 pub mod security;

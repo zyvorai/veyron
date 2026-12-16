@@ -11,6 +11,7 @@ import {
   mapOrphan, mapSchedule, mapNetworkPolicy, mapIngress,
 } from './api.js';
 import { emptyData, RES_META } from './resources.js';
+import { mapChannel } from './channels.js';
 
 export const REFRESH_MS = 30_000;
 
@@ -23,7 +24,7 @@ export const CORE_KEYS = ['vms', 'hosts', 'pvcs', 'alerts', 'templates'];
  */
 const LAZY_KEYS = new Set([
   'pods', 'recommendations', 'events', 'incidents', 'findings', 'audit',
-  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols',
+  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels',
 ]);
 
 const VEYRON_CR_KINDS = ['veyronvms', 'blueprints', 'policies', 'insights', 'actions'];
@@ -119,6 +120,13 @@ const LOADERS = {
     return { rows: (raw || []).map(mapMachineSet) };
   },
   alerts: async () => ({ rows: ((await api.listAlerts()) || []).map(mapAlert) }),
+  // Admin only: a role without access gets an empty list, and the page says so.
+  channels: async () => ({
+    rows: ((await api.listChannels().catch((e) => {
+      if (e?.status === 403) return [];
+      throw e;
+    })) || []).map(mapChannel),
+  }),
   soc: async () => ({ rows: ((await api.listSocDetections()) || []).map(mapSoc) }),
   atlas: async () => {
     const status = await api.atlasStatus().catch(() => null);

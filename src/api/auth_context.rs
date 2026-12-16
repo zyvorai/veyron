@@ -43,6 +43,9 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         || path.starts_with("/api/v1/veyron/auth/api-keys")
         // Groups list usernames, so they are Admin to read as well as to change.
         || is_groups_path(path)
+        // Notification channels name where alerts are sent (addresses, hook URLs) and send mail.
+        || path.starts_with("/api/v1/notification-channels")
+        || path.starts_with("/api/v1/veyron/notification-channels")
     {
         return ApiRole::Admin;
     }
@@ -312,6 +315,33 @@ mod tests {
         assert_eq!(
             role(Method::GET, "/api/v1/backup-schedules"),
             ApiRole::ReadOnly
+        );
+    }
+    #[test]
+    fn notification_channels_are_admin_only_even_to_read() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            for (m, p) in [
+                (Method::GET, "/notification-channels"),
+                (Method::POST, "/notification-channels"),
+                (Method::PUT, "/notification-channels/ops"),
+                (Method::DELETE, "/notification-channels/ops"),
+                (Method::POST, "/notification-channels/ops/test"),
+            ] {
+                assert_eq!(
+                    min_role_for_route(&m, &format!("{prefix}{p}")),
+                    ApiRole::Admin,
+                    "{m} {prefix}{p}"
+                );
+            }
+        }
+        // Alerts and stored rules stay readable by everyone; a webhook test is a Write action.
+        assert_eq!(
+            min_role_for_route(&Method::GET, "/api/v1/alert-rules"),
+            ApiRole::ReadOnly
+        );
+        assert_eq!(
+            min_role_for_route(&Method::POST, "/api/v1/webhooks/x/test"),
+            ApiRole::Write
         );
     }
     #[test]

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (alerting)
+
+- Notification channels (SMTP, Slack, Teams, PagerDuty, signed webhook) with a delivery worker that sends
+  `alert.triggered` / `alert.resolved`, a test send (`channel-test`, `alerts-test`, `webhook-test`, console Send test),
+  and a console page. Secrets live in Kubernetes Secrets. Targets must be https and public unless an administrator sets
+  `VEYRON_NOTIFY_ALLOW_PRIVATE_TARGETS=true`. `alerts-create/list/active` now use the cluster, not a local file.
+  See docs/alerting.md for what is verified.
+
 ### Fixed (command line)
 
 - `veyron create` takes `--backend`, `--network`, `--netns` and `--image-path` (and a `runtime:` block in `--from-file`

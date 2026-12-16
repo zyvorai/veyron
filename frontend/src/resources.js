@@ -540,6 +540,28 @@ export const RES_META = {
     ],
     acts: [],
   },
+  channels: {
+    l: 'Notification channels',
+    empty: 'No notification channels. Alerts are shown here and in the console only.',
+    I: Bell,
+    kind: 'Channel',
+    cols: [
+      ['name', 'Name'],
+      ['status', 'Status', 'st'],
+      ['kind', 'Kind', 'm'],
+      ['minSeverity', 'Sends', 'm'],
+      ['target', 'Target', 'm'],
+      ['last', 'Last delivery', 'm'],
+    ],
+    insp: [
+      ['Kind', 'kind'],
+      ['Sends', 'minSeverity'],
+      ['Target', 'target'],
+      ['Last delivery', 'last'],
+      ['Error', 'error'],
+    ],
+    acts: [],
+  },
   quotas: {
     l: 'Namespaces and quotas',
     empty: 'No resource quotas set.',
@@ -761,6 +783,7 @@ export const NAV = [
     tone: 'rose',
     items: [
       ['alerts', null, 'Warnings across the cluster.'],
+      ['channels', 'Notification channels', 'Where alerts are sent: email, Slack, Teams, PagerDuty, webhooks.'],
       ['soc', null, 'Detections, hunts and SIEM export.'],
       ['hunting', 'Threat hunting', 'Hunts, playbooks, attack surface and SIEM export.'],
       ['findings', null, 'Configuration risks in VM specs, plus scanner CVEs when a scan ran.'],

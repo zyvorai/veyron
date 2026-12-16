@@ -1227,7 +1227,15 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             enabled_only,
             severity,
             output,
-        } => handlers::observability::handle_alerts_list(enabled_only, severity, output)?,
+        } => {
+            handlers::observability::handle_alerts_list(
+                enabled_only,
+                severity,
+                output,
+                &cli.namespace,
+            )
+            .await?
+        }
         Commands::AlertsCreate {
             name,
             severity,
@@ -1235,11 +1243,20 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             operator,
             threshold,
             duration,
-        } => handlers::observability::handle_alerts_create(
-            name, severity, metric, operator, threshold, duration,
-        )?,
+        } => {
+            handlers::observability::handle_alerts_create(
+                name,
+                severity,
+                metric,
+                operator,
+                threshold,
+                duration,
+                &cli.namespace,
+            )
+            .await?
+        }
         Commands::AlertsActive { severity, output } => {
-            handlers::observability::handle_alerts_active(severity, output)?
+            handlers::observability::handle_alerts_active(severity, output, &cli.namespace).await?
         }
         Commands::AlertsResolve { alert_id } => {
             handlers::observability::handle_alerts_resolve(alert_id, cli.namespace.clone()).await?
@@ -1561,6 +1578,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::ApiKeyDelete { key, yes } => {
             handlers::api::handle_api_key_delete(key, yes, &cli.namespace).await?
         }
+        #[cfg(feature = "web")]
+        Commands::Notify(cmd) => handlers::notify::run(cmd, &cli.namespace).await?,
         Commands::WebhookList {
             active_only,
             output,

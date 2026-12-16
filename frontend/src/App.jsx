@@ -76,6 +76,7 @@ import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupActionBlock, backupChoices } from './backups.js';
 import { BackupSchedules } from './BackupSchedules.jsx';
+import { Channels } from './Channels.jsx';
 import { PowerSchedules } from './PowerSchedules.jsx';
 import { diagnose } from './remedies.js';
 import { runRemedy } from './remedyRun.js';
@@ -1508,6 +1509,7 @@ export default function App() {
               {page === 'templates' && <InstanceTypesPanel />}
               {page === 'atlas' && !atlasOff && <AtlasSnapshotsPanel onChanged={() => load()} />}
               {page === 'alerts' && <NotificationTest />}
+              {page === 'channels' && <Channels role={role} onToast={showToast} onChanged={() => load()} />}
 
               {page === 'pvcs' && res.meta?.roots?.length > 0 && (
                 <>

@@ -78,6 +78,8 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots", "
 futures-util = { version = "0.3", optional = true }
 rustls-pemfile = { version = "2", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "stream"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"], optional = true }
+rustls-native-certs = { version = "0.8", optional = true }
 tower = { version = "0.5", features = ["util"], optional = true }
 jsonwebtoken = { version = "9", default-features = false, features = ["use_pem"], optional = true }
 
@@ -93,6 +95,8 @@ web = [
     "futures-util",
     "rustls-pemfile",
     "reqwest",
+    "tokio-rustls",
+    "rustls-native-certs",
     "jsonwebtoken",
     "tower",
 ]
