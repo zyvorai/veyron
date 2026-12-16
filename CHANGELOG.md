@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (fleet reports)
+
+- Failover check: `GET /failover/headroom`, `veyron failover-check`, console page. Says whether each running machine
+  could restart if a node failed, and why not. Read-only; logic verified with fixtures, not on a multi-node cluster.
+  Needs read access to PersistentVolumes (added to the manifests, chart and deploy script).
+- Protection report: `GET /reports/protection` (JSON or CSV), `veyron protection-report`, console page.
+  See docs/failover-protection.md.
+
 ### Added (alerting)
 
 - Notification channels (SMTP, Slack, Teams, PagerDuty, signed webhook) with a delivery worker that sends

@@ -30,6 +30,8 @@ pub mod disks;
 pub mod enterprise;
 pub mod events;
 pub mod experience;
+#[cfg(feature = "web")]
+pub mod failover_headroom;
 pub mod feature_context;
 pub mod forecasting;
 pub mod gitops;
@@ -92,6 +94,8 @@ pub mod paqtra;
 pub mod performance;
 pub mod pods;
 pub mod power_schedules;
+#[cfg(feature = "web")]
+pub mod protection_report;
 pub mod quota_edit;
 pub mod quotas;
 pub mod rbac;
@@ -196,6 +200,8 @@ pub fn all_routes(
         .merge(compute::router(state.clone()))
         .merge(guest_ops::router(state.clone()))
         .merge(capacity::router(state.clone()))
+        .merge(failover_headroom::router(state.clone()))
+        .merge(protection_report::router(state.clone()))
         .merge(self_healing::router(state.clone()))
         .merge(power_schedules::router(state.clone()))
         .merge(catalog::router(state.clone()))

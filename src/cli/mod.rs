@@ -3,6 +3,7 @@
 
 use clap::{Parser, Subcommand};
 
+pub mod failover;
 pub mod notify;
 
 /// `-o` for list commands.
@@ -2982,6 +2983,10 @@ pub enum Commands {
     /// Notification channels (SMTP, Slack, Teams, PagerDuty, webhook), alert tests
     #[command(flatten)]
     Notify(notify::NotifyCommands),
+
+    /// Failover headroom (lose-a-node what-if) and the VM protection report
+    #[command(flatten)]
+    Failover(failover::FailoverCommands),
 
     /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {

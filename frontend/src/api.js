@@ -856,6 +856,8 @@ export const api = {
   listMachineSets: () => request('/api/v1/machinesets').then(asArray),
   scaleMachineSet: (ns, name, replicas) =>
     request(`/api/v1/machinesets/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/scale`, { method: 'POST', body: JSON.stringify({ replicas }) }),
+  failoverHeadroom: async (node) => unwrap(await request(`/api/v1/failover/headroom${node ? `?node=${encodeURIComponent(node)}` : ''}`, { timeout: 30000 })),
+  protectionReport: async () => unwrap(await request('/api/v1/reports/protection?namespace=all', { timeout: 30000 })),
   capacityHeadroom: async () => unwrap(await request('/api/v1/capacity/headroom')) || {},
   topologyMap: async () => unwrap(await request('/api/v1/topology/map')) || {},
   veleroStatus: async () => unwrap(await request('/api/v1/velero/status')) || {},
