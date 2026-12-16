@@ -105,7 +105,6 @@ pub mod notifications;
 pub mod placement;
 pub mod recommendation;
 pub mod search_history;
-pub mod session_sharing;
 pub mod state_persistence;
 pub mod topology;
 
