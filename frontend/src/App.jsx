@@ -77,6 +77,7 @@ import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupActionBlock, backupChoices } from './backups.js';
 import { BackupSchedules } from './BackupSchedules.jsx';
 import { Channels } from './Channels.jsx';
+import { FailoverPage, ProtectionReportPage } from './FleetReports.jsx';
 import { PowerSchedules } from './PowerSchedules.jsx';
 import { diagnose } from './remedies.js';
 import { runRemedy } from './remedyRun.js';
@@ -1327,6 +1328,10 @@ export default function App() {
           <NetworkAccessPage />
         ) : page === 'maintenance' ? (
           <MaintenancePage user={user} showToast={showToast} />
+        ) : page === 'failover' ? (
+          <FailoverPage />
+        ) : page === 'protectionreport' ? (
+          <ProtectionReportPage />
         ) : page === 'gryvia' ? (
           <GryviaPage />
         ) : AI_PAGE_COMPONENTS[page] ? (

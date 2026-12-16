@@ -315,6 +315,9 @@ rules:
   - apiGroups: ['']
     resources: ['namespaces', 'nodes', 'pods', 'pods/log', 'events', 'persistentvolumeclaims', 'configmaps', 'resourcequotas']
     verbs: ['get', 'list', 'watch']
+  - apiGroups: ['']
+    resources: ['persistentvolumes']
+    verbs: ['get', 'list', 'watch']
   # Tenant namespace quota bootstrap/reconciliation, and the console's quota / limit-range editor
   - apiGroups: ['']
     resources: ['resourcequotas']

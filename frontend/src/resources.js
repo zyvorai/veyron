@@ -756,6 +756,7 @@ export const NAV = [
       ['machinesets', null, 'Fleets of identical machines, scaled up and down.'],
       ['migrations', null, 'Live migrations in flight.'],
       ['maintenance', 'Maintenance', 'Evacuate a node, then rebalance.'],
+      ['failover', 'Failover check', 'If a node failed, could every running machine restart elsewhere?'],
     ],
   },
   {
@@ -766,6 +767,7 @@ export const NAV = [
       ['snapshots', null, 'Point-in-time copies and restore.'],
       ['schedules', null, 'Recurring VM snapshots on a cron.'],
       ['backups', null, 'Copies of a machine’s disks, now or on a schedule.'],
+      ['protectionreport', 'Protection report', 'Which machines are protected, at risk or unprotected, and why.'],
       ['storagehealth', 'Storage health', 'Usage per volume and per pool.'],
       ['orphans', null, 'Bound claims that no machine or pod uses, and reclaim.'],
       ['atlas', null, 'Ceph snapshots and S3 backups via Atlas.'],
@@ -868,11 +870,11 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'protectionreport', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
-  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
+  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'protectionreport', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
 ]);
 
 export const CHAPTER_ICONS = {
@@ -884,6 +886,8 @@ export const CHAPTER_ICONS = {
   paqtra: Waypoints,
   netaccess: ShieldCheck,
   maintenance: Wrench,
+  failover: Server,
+  protectionreport: ShieldCheck,
   gryvia: Cpu,
   costs: Wallet,
   slo: Target,

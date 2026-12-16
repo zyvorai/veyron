@@ -216,6 +216,12 @@ Has UI: GET `/backups`, POST `/backups`, DELETE `/backups/:id`, POST `/backups/:
 ### capacity
 Has UI: GET `/capacity/headroom`.
 
+### failover
+Has UI (Compute > Failover check): GET `/failover/headroom`. Verification level: unit tests with fixtures, not run on a multi-node cluster; see [failover-protection](failover-protection.md).
+
+### reports
+Has UI (Storage and network > Protection report, with CSV and JSON export): GET `/reports/protection`. Verification level: unit tests with fixtures; see [failover-protection](failover-protection.md).
+
 ### catalog
 Has UI: GET `/catalog/status`, POST `/catalog/sync`.
 

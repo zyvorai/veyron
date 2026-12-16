@@ -484,6 +484,15 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
             "{status}"
         );
 
+        // The two fleet reports only read, so a viewer may call them.
+        for path in ["/api/v1/failover/headroom", "/api/v1/reports/protection"] {
+            let (status, _) = call(&app, "GET", path, viewer, Value::Null).await;
+            assert!(
+                status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN,
+                "{path}: {status}"
+            );
+        }
+
         let mut allowed = Vec::new();
         for (method, route) in MUTATING {
             if OPEN_TO_VIEWERS.iter().any(|open| route.starts_with(open)) {
