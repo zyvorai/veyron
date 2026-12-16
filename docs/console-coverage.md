@@ -79,6 +79,7 @@ them back.
 | health, monitor, metrics, alerts, insights, recommendations, trends, capacity, placement, troubleshoot, doctor | has UI (read) | alert rules are stored in the cluster (CLI/API) but not evaluated; channels: see [alerting](alerting.md) |
 | cost, budget, security, compliance, audit, quotas, users, auth-user, roles | has UI | |
 | api key list/create/delete | has UI | added here, on Users and roles |
+| lease-set/show/extend/clear, machine-health | has UI | Compute > Machine leases and Operations > Machine health; see [machine leases and health](machine-leases-health.md) |
 | tenants-*, groups-*, users-*, roles-*, automation-*, workflow-*, quotas-delete | has UI | Security, Tenants and groups; kept in the cluster, not on the CLI host. Roles are the three the server enforces (no custom roles); automation and workflows are plan-only (stored, never executed: `…-run` fails and the API answers 501) |
 | migrate-local-state | not applicable | one-time: uploads tenants, groups and rules from `~/.local/share/veyron`, renames those files, lists what the server cannot hold |
 | webhooks, schedule-* | safe to add, not built | some are read-only in the console; `schedule-*` fails and points at the real snapshot, backup and power schedules |
@@ -507,6 +508,9 @@ Has UI: GET `/limit-ranges`, POST `/limit-ranges/:ns`, DELETE `/limit-ranges/:ns
 |---|---|---|
 | GET `/logs` | safe to add, not built | read-only; not shown |
 | GET `/logs/query` | safe to add, not built | read-only; not shown |
+
+### machines
+Has UI (Compute > Machine leases, Operations > Machine health, the Lease ends column of Machines): GET `/machines/leases`, PUT `/machines/:ns/:name/lease`, DELETE `/machines/:ns/:name/lease`, POST `/machines/:ns/:name/lease/extend`, GET `/machines/health`. Setting a lease that deletes needs an admin and `confirmDelete`. Verification level: unit tests with a fake clock and fixtures, and a role matrix test; not run against a live cluster. See [machine leases and health](machine-leases-health.md).
 
 ### machine-images
 Has UI: GET `/machine-images`, POST `/machine-images`, DELETE `/machine-images/:name`.

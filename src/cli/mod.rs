@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 pub mod autoscale;
 pub mod balancer;
 pub mod failover;
+pub mod lease;
 pub mod notify;
 
 /// `-o` for list commands.
@@ -2985,6 +2986,10 @@ pub enum Commands {
     /// Notification channels (SMTP, Slack, Teams, PagerDuty, webhook), alert tests
     #[command(flatten)]
     Notify(notify::NotifyCommands),
+
+    /// Machine leases (stopped when the time runs out) and the machine health score
+    #[command(flatten)]
+    Lease(lease::LeaseCommands),
 
     /// Failover headroom (lose-a-node what-if) and the VM protection report
     #[command(flatten)]

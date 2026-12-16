@@ -133,6 +133,9 @@ pub struct VmInfo {
     #[cfg(feature = "web")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power_operation: Option<crate::api::power::PowerOperation>,
+    /// `veyron.io/expires-at`: when the machine's lease ends and it is stopped or deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_expires_at: Option<String>,
 }
 
 /// Why a running VM may not answer control operations.
@@ -359,6 +362,7 @@ impl VmInfo {
             control: None,
             #[cfg(feature = "web")]
             power_operation: None,
+            lease_expires_at: None,
         }
     }
 

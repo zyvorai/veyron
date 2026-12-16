@@ -77,6 +77,8 @@ import { BellList } from './BellList.jsx';
 import { BACKUP_NOTE, backupTarget, backupActionBlock, backupChoices } from './backups.js';
 import { BackupSchedules } from './BackupSchedules.jsx';
 import { Channels } from './Channels.jsx';
+import { Leases } from './Leases.jsx';
+import { MachineHealth } from './MachineHealth.jsx';
 import { FailoverPage, ProtectionReportPage } from './FleetReports.jsx';
 import { Balancer } from './Balancer.jsx';
 import { Autoscaler } from './Autoscaler.jsx';
@@ -1518,6 +1520,9 @@ export default function App() {
               {page === 'alerts' && <NotificationTest />}
               {page === 'balancer' && <Balancer role={role} onToast={showToast} onChanged={() => load()} />}
               {page === 'autoscaler' && <Autoscaler role={role} onToast={showToast} onChanged={() => load()} />}
+
+              {page === 'leases' && <Leases role={role} onToast={showToast} onChanged={() => load()} />}
+              {page === 'mhealth' && <MachineHealth />}
               {page === 'channels' && <Channels role={role} onToast={showToast} onChanged={() => load()} />}
 
               {page === 'pvcs' && res.meta?.roots?.length > 0 && (

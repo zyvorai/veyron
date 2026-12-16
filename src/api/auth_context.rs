@@ -326,6 +326,24 @@ mod tests {
         );
     }
     #[test]
+    fn lease_edits_need_write_and_health_and_leases_are_readable() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
+            assert_eq!(role(Method::PUT, "/machines/dev/a/lease"), ApiRole::Write);
+            assert_eq!(
+                role(Method::DELETE, "/machines/dev/a/lease"),
+                ApiRole::Write
+            );
+            assert_eq!(
+                role(Method::POST, "/machines/dev/a/lease/extend"),
+                ApiRole::Write
+            );
+            assert_eq!(role(Method::GET, "/machines/leases"), ApiRole::ReadOnly);
+            assert_eq!(role(Method::GET, "/machines/health"), ApiRole::ReadOnly);
+        }
+    }
+
+    #[test]
     fn notification_channels_are_admin_only_even_to_read() {
         for prefix in ["/api/v1", "/api/v1/veyron"] {
             for (m, p) in [

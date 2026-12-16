@@ -15,6 +15,8 @@ import { mapChannel } from './channels.js';
 import { mapBalancerNode } from './balancer.js';
 import { mapPolicy } from './autoscaler.js';
 
+import { mapLease, mapHealth } from './leases.js';
+
 export const REFRESH_MS = 30_000;
 
 /** Resources Mission Control and the nav counts need first. */
@@ -26,8 +28,7 @@ export const CORE_KEYS = ['vms', 'hosts', 'pvcs', 'alerts', 'templates'];
  */
 const LAZY_KEYS = new Set([
   'pods', 'recommendations', 'events', 'incidents', 'findings', 'audit',
-  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'balancer',
-  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'autoscaler',
+  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'balancer', 'autoscaler', 'leases', 'mhealth',
 ]);
 
 const VEYRON_CR_KINDS = ['veyronvms', 'blueprints', 'policies', 'insights', 'actions'];
@@ -132,6 +133,9 @@ const LOADERS = {
   }),
   balancer: async () => ({ rows: ((await api.balancerStatus()).nodes || []).map(mapBalancerNode) }),
   autoscaler: async () => ({ rows: ((await api.listAutoscalerPolicies()) || []).map(mapPolicy) }),
+
+  leases: async () => ({ rows: (((await api.listLeases()) || {}).leases || []).map(mapLease) }),
+  mhealth: async () => ({ rows: (((await api.getMachineHealth()) || {}).machines || []).map(mapHealth) }),
   soc: async () => ({ rows: ((await api.listSocDetections()) || []).map(mapSoc) }),
   atlas: async () => {
     const status = await api.atlasStatus().catch(() => null);
