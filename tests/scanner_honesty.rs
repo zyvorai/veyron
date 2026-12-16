@@ -64,17 +64,20 @@ fn assess_does_not_score_an_unscanned_vm() {
     }
 }
 
+/// `security-harden` prints a checklist. It contacts no VM, so it must say nothing was applied or
+/// checked, and it must not offer a verification mode it does not have.
 #[test]
 fn harden_does_not_claim_to_have_applied_or_verified_anything() {
-    for args in [
-        &["security-harden", "vm-a"][..],
-        &["security-harden", "vm-a", "--verify-only"][..],
-    ] {
-        let (out, text) = veyron(args, None);
-        assert!(!out.status.success(), "{text}");
-        assert!(!text.contains("Success:"), "{text}");
-        assert!(text.contains("nothing was applied or checked"), "{text}");
-    }
+    let (out, text) = veyron(&["security-harden", "vm-a"], None);
+    assert!(out.status.success(), "{text}");
+    assert!(!text.contains("Success:"), "{text}");
+    assert!(text.contains("nothing is applied or checked"), "{text}");
+
+    // The old `--verify-only` flag was removed in #266: it is rejected, not silently "verified".
+    let (out, text) = veyron(&["security-harden", "vm-a", "--verify-only"], None);
+    assert!(!out.status.success(), "{text}");
+    assert!(!text.contains("Success:"), "{text}");
+    assert!(text.contains("--verify-only"), "{text}");
 }
 
 /// `event-list` and `event-recent` read the cluster's Events. With no cluster they must say so and
