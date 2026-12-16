@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 pub mod autoscale;
 pub mod balancer;
 pub mod failover;
+pub mod fencing;
 pub mod lease;
 pub mod mgroup;
 pub mod migrate_batch;
@@ -3019,6 +3020,9 @@ pub enum Commands {
     /// Export and restore Veyron configuration (encrypted when it includes Secrets)
     #[command(flatten)]
     StateBackup(state_backup::StateBackupCommands),
+    /// Manual node fencing: ordered restart plan, plan hash, typed confirmation, unfence
+    #[command(flatten)]
+    Fencing(fencing::FencingCommands),
 
     /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {

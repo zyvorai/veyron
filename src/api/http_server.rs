@@ -1592,6 +1592,7 @@ pub mod web {
             crate::autoscaler::worker::spawn(kube.clone(), ns.clone());
             crate::migration::fleet_kube::spawn(kube.clone(), ns.clone());
             crate::timeline::worker::spawn(kube, ns);
+            crate::api::handlers::node_fencing_kube::spawn(kube, ns);
         }
         let schedule_state = state.clone();
         tokio::spawn(async move {

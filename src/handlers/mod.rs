@@ -18,6 +18,7 @@ pub mod crds;
 pub mod devexp;
 pub mod egress_cli;
 pub mod failover;
+pub mod fencing;
 pub mod finops_cli;
 pub mod gitops;
 pub mod guest_cli;

@@ -892,6 +892,7 @@ export const NAV = [
       ['leases', 'Machine leases', 'Machines that stop (or delete) themselves when their time runs out.'],
       ['failover', 'Failover check', 'If a node failed, could every running machine restart elsewhere?'],
       ['timeline', 'Time Machine', 'What the fleet looked like at a moment and what changed since. Gaps are shown, never filled in.'],
+      ['fencing', 'Node fencing', 'Dead node: restart its machines elsewhere in priority order. Manual, not verified on hardware.'],
       ['balancer', null, 'Node load and suggested moves to even it out; optional automation.'],
     ],
   },
@@ -1012,6 +1013,11 @@ export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', '
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
   'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'protectionreport', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
+export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'fencing', 'protectionreport', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+
+/** Story pages that render full-bleed, without the local toolbar. */
+export const FULL_BLEED_PAGES = new Set([
+  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'fencing', 'protectionreport', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
 ]);
 
 export const CHAPTER_ICONS = {
@@ -1025,6 +1031,7 @@ export const CHAPTER_ICONS = {
   maintenance: Wrench,
   failover: Server,
   timeline: HistoryIcon,
+  fencing: ShieldAlert,
   protectionreport: ShieldCheck,
   gryvia: Cpu,
   costs: Wallet,

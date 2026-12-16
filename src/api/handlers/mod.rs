@@ -91,6 +91,8 @@ pub mod network;
 #[cfg(feature = "web")]
 pub mod network_access;
 pub mod network_policies;
+pub mod node_fencing;
+pub mod node_fencing_kube;
 pub mod nodes;
 pub mod notification_channels;
 pub mod notifications;
@@ -214,6 +216,7 @@ pub fn all_routes(
         .merge(capacity::router(state.clone()))
         .merge(failover_headroom::router(state.clone()))
         .merge(timeline::router(state.clone()))
+        .merge(node_fencing::router(state.clone()))
         .merge(protection_report::router(state.clone()))
         .merge(machine_leases::router(state.clone()))
         .merge(machine_health::router(state.clone()))

@@ -69,6 +69,17 @@ All notable changes to this project are documented here. The format follows
   per Machine. API `/migrations/batch`, CLI `migrate-batch-plan|run|status|abort`, console Compute > Batch migration. Tested against a
   fake cluster only; not verified on hardware (see docs/migrate-batch.md).
 
+### Added (node fencing)
+
+- Manual node fencing for a dead or unreachable node: `GET /fencing/nodes` (Ready condition, time NotReady, machines with restart
+  priority and whether each could restart elsewhere, local-storage machines flagged), `POST /fencing/nodes/:node/plan` (dry run, plan
+  hash), `POST /fencing/nodes/:node/fence` (needs the plan hash, the typed `FENCE <node>` and the attestation `node_is_powered_off`;
+  Admin) and `POST /fencing/nodes/:node/unfence`. Cordons and marks the node, then restarts machines elsewhere in
+  `veyron.io/restart-priority` order using Kairon's own fence primitive (the change `kaironctl fence` makes). Progress is a ConfigMap a
+  restarted veyron-api resumes; every step is a SOC audit event and the main ones notify the channels. Fencing the only node is
+  refused. CLI `fence-status|fence-plan|fence-apply|unfence`, console Compute > Node fencing. Tested against a fake cluster only; not
+  verified on hardware (see docs/node-fencing.md).
+
 ### Added (alerting)
 
 - Notification channels (SMTP, Slack, Teams, PagerDuty, signed webhook) with a delivery worker that sends
