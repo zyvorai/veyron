@@ -15,6 +15,7 @@ pub mod balancer;
 pub mod batch_migration;
 pub mod capacity;
 pub mod catalog;
+pub mod change_requests;
 pub mod chaos_engineering;
 pub mod cilium;
 pub mod clusters;
@@ -86,6 +87,7 @@ pub mod machine_sets;
 pub mod machine_yaml;
 #[cfg(feature = "web")]
 pub mod maintenance;
+pub mod maintenance_windows;
 pub mod metrics;
 pub mod migrations;
 pub mod monitoring;
@@ -155,6 +157,7 @@ pub mod vm_media;
 #[cfg(feature = "web")]
 pub mod vm_resize;
 pub mod webhooks;
+pub mod window_guard;
 pub mod windows;
 pub mod workloads;
 
@@ -244,6 +247,8 @@ pub fn all_routes(
         .merge(power_schedules::router(state.clone()))
         .merge(machine_groups::router(state.clone()))
         .merge(dr_plans::router(state.clone()))
+        .merge(maintenance_windows::router(state.clone()))
+        .merge(change_requests::router(state.clone()))
         .merge(machine_compare::router(state.clone()))
         .merge(catalog::router(state.clone()))
         .merge(experience::router(state.clone()))

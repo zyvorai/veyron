@@ -79,6 +79,8 @@ them back.
 | restore-preview, restore-start, restore-status, restore-abort | has UI | Storage and network > Guided restore; mock-only, see [guided restore](guided-restore.md) |
 | migrate-batch-plan, migrate-batch-run, migrate-batch-status, migrate-batch-abort | has UI | Batch migration; mock-only, see [batch migration](migrate-batch.md) |
 | fence-status, fence-plan, fence-apply, unfence | has UI | Node fencing; mock-only, see [node fencing](node-fencing.md) |
+| change-request, change-list, change-approve, change-reject, change-cancel, change-execute | has UI | Operations > Change approvals; `change-execute` is a dry run unless `--run --confirm 'EXECUTE <id>'`; the CLI actor is `cli:<user>`; mock-only, see [change approvals](change-approvals.md) |
+| window-list, window-create, window-delete, window-check, window-policy | has UI | Operations > Maintenance windows; policy is advisory unless `window-policy enforce`; mock-only, see [change approvals](change-approvals.md) |
 | health, monitor, metrics, alerts, insights, recommendations, trends, capacity, placement, troubleshoot, doctor | has UI (read) | alert rules are stored in the cluster (CLI/API) but not evaluated; channels: see [alerting](alerting.md) |
 | cost, budget, security, compliance, audit, quotas, users, auth-user, roles | has UI | |
 | api key list/create/delete | has UI | added here, on Users and roles |
@@ -235,6 +237,12 @@ Has UI (Compute > Failover check): GET `/failover/headroom`. Verification level:
 
 ### timeline
 Has UI (Infrastructure > Time Machine): GET `/timeline/frames`, GET `/timeline/at`, GET `/timeline/diff`, GET `/timeline/machines/:ns/:name`. Verification level: unit tests with an in-memory store and fake clock; the Kubernetes reads and ConfigMap writes were not run against a live cluster; see [timeline](timeline.md).
+### change-requests
+Has UI (Operations > Change approvals): GET `/change-requests[?status=]`, GET `/change-requests/actions` (supported and not implemented actions), GET `/change-requests/:id`, POST `/change-requests` (write; `vm.stop`, `vm.delete`, `vm.migrate`, others answer 501), POST `/change-requests/:id/approve|reject` (admin, never the requester), POST `/change-requests/:id/cancel` (requester or admin), POST `/change-requests/:id/execute` (admin; a dry run unless `dryRun:false` and `confirm` set to `EXECUTE <id>`). Verification level: unit tests with a fake cluster and a role matrix test; **not verified on hardware**. See [change approvals](change-approvals.md).
+
+### maintenance-windows
+Has UI (Operations > Maintenance windows): GET `/maintenance-windows`, GET `/maintenance-windows/check`, GET `/maintenance-windows/:name`, GET and PUT (admin) `/maintenance-windows/policy` (advisory or enforce), POST (admin) `/maintenance-windows`, PUT and DELETE (admin) `/maintenance-windows/:name`. In enforce mode stop, delete, migrate, batch migration, restore start and fence answer 409 outside a window (middleware). Verification level: unit tests, **not verified on hardware**. See [change approvals](change-approvals.md).
+
 ### fencing
 Has UI (Compute > Node fencing): GET `/fencing/nodes`, GET `/fencing/nodes/:node`, POST `/fencing/nodes/:node/plan`, POST `/fencing/nodes/:node/fence` (typed `FENCE <node>`, plan hash and power-off attestation), POST `/fencing/nodes/:node/unfence`. Verification level: unit tests with a fake cluster, **not verified on hardware**; see [node fencing](node-fencing.md).
 

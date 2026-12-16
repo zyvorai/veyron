@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 
 pub mod autoscale;
 pub mod balancer;
+pub mod change;
 pub mod dr;
 pub mod failover;
 pub mod fencing;
@@ -3072,6 +3073,9 @@ pub enum Commands {
     /// Manual node fencing: ordered restart plan, plan hash, typed confirmation, unfence
     #[command(flatten)]
     Fencing(fencing::FencingCommands),
+    /// Change approvals (file, approve, reject, execute) and maintenance windows
+    #[command(flatten)]
+    Change(change::ChangeCommands),
     /// Guided restore into a new Machine: preview, confirm with the hash, follow, abort
     #[command(flatten)]
     RestoreGuide(restore_guide::RestoreGuideCommands),

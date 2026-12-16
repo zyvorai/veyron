@@ -85,6 +85,8 @@ import { TimelinePage } from './Timeline.jsx';
 import { NodeFencingPage } from './NodeFencing.jsx';
 import { DrPlansPage } from './DrPlans.jsx';
 import { PatchCenterPage } from './PatchCenter.jsx';
+import { ChangeApprovalsPage } from './ChangeApprovals.jsx';
+import { MaintenanceWindowsPage } from './MaintenanceWindows.jsx';
 import { Balancer } from './Balancer.jsx';
 import { Autoscaler } from './Autoscaler.jsx';
 import { MachineGroups } from './MachineGroups.jsx';
@@ -1356,6 +1358,10 @@ export default function App() {
           <DrPlansPage role={role} onToast={showToast} />
         ) : page === 'patchcenter' ? (
           <PatchCenterPage role={role} onToast={showToast} />
+        ) : page === 'changes' ? (
+          <ChangeApprovalsPage role={role} me={user?.username} onToast={showToast} />
+        ) : page === 'mwindows' ? (
+          <MaintenanceWindowsPage role={role} onToast={showToast} />
         ) : page === 'gryvia' ? (
           <GryviaPage />
         ) : AI_PAGE_COMPONENTS[page] ? (

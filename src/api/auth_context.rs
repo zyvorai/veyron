@@ -245,6 +245,11 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if is_node_fencing_admin(method, path) {
         return ApiRole::Admin;
     }
+    // Maintenance windows and their policy change when disruptive actions are allowed; approving,
+    // rejecting and running a change request is Admin (filing and cancelling are Write).
+    if is_governance_admin(method, path) {
+        return ApiRole::Admin;
+    }
     // Destructive orphan-volume reclaim (DELETE deletes PVCs).
     if path == "/api/v1/storage/orphans" {
         return ApiRole::Admin;
@@ -327,6 +332,24 @@ fn is_identity_admin_path(path: &str) -> bool {
     .iter()
     .any(|x| p == *x || p.starts_with(&format!("{x}/")))
         || crate::api::scim_token::is_scim_path(path)
+/// Any change to `/maintenance-windows`, and `POST /change-requests/:id/approve|reject|execute`.
+fn is_governance_admin(method: &Method, path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/api/v1/veyron")
+        .or_else(|| path.strip_prefix("/api/v1"))
+        .unwrap_or(path);
+    if *method == Method::GET {
+        return false;
+    }
+    if rest == "/maintenance-windows" || rest.starts_with("/maintenance-windows/") {
+        return true;
+    }
+    rest.strip_prefix("/change-requests/").is_some_and(|r| {
+        matches!(
+            r.split('/').collect::<Vec<_>>().as_slice(),
+            [_, "approve" | "reject" | "execute"]
+        )
+    })
 }
 
 /// `/groups` under `/api/v1` or its `/api/v1/veyron` alias.
@@ -484,6 +507,39 @@ mod tests {
                 ApiRole::Write
             );
             assert_eq!(role(Method::POST, "/patch-center/apply"), ApiRole::Admin);
+        }
+    }
+
+    #[test]
+    fn windows_and_change_decisions_are_admin_and_filing_is_write() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
+            for (m, p) in [
+                (Method::POST, "/maintenance-windows"),
+                (Method::PUT, "/maintenance-windows/policy"),
+                (Method::PUT, "/maintenance-windows/sat"),
+                (Method::DELETE, "/maintenance-windows/sat"),
+                (Method::POST, "/change-requests/cr-1/approve"),
+                (Method::POST, "/change-requests/cr-1/reject"),
+                (Method::POST, "/change-requests/cr-1/execute"),
+            ] {
+                assert_eq!(role(m, p), ApiRole::Admin, "{p}");
+            }
+            assert_eq!(role(Method::POST, "/change-requests"), ApiRole::Write);
+            assert_eq!(
+                role(Method::POST, "/change-requests/cr-1/cancel"),
+                ApiRole::Write
+            );
+            for p in [
+                "/maintenance-windows",
+                "/maintenance-windows/check",
+                "/maintenance-windows/policy",
+                "/change-requests",
+                "/change-requests/actions",
+                "/change-requests/cr-1",
+            ] {
+                assert_eq!(role(Method::GET, p), ApiRole::ReadOnly, "{p}");
+            }
         }
     }
 

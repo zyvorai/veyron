@@ -31,6 +31,22 @@ All notable changes to this project are documented here. The format follows
 - SCIM 2.0 at `/scim/v2` (Users, Groups, ServiceProviderConfig, ResourceTypes, Schemas; GET/POST/PUT/PATCH/DELETE, filter `eq`) behind a dedicated
   token (hashed, shown once, rotate/revoke from Settings, `GET/POST/DELETE /auth/scim-token`, CLI `scim-token`). The token reaches `/scim/v2` only
   (403 elsewhere); deprovisioning disables the user and revokes their sessions. Not verified against a real provider. See docs/identity.md.
+### Added (change approvals and maintenance windows)
+
+- Maintenance windows (`/maintenance-windows`, ConfigMaps): recurring (weekdays, start, duration, IANA time zone with daylight
+  saving) and one-off, scoped by namespace, machine label and node; `GET /maintenance-windows/check` answers "is a change allowed
+  now?" with the open and next window. A policy, **advisory by default** (nothing refused, `X-Veyron-Maintenance-Warning` header),
+  or `enforce`: stop, delete, migrate (single and batch), guided restore start and node fence answer 409
+  `OUTSIDE_MAINTENANCE_WINDOW` with the next window. New dependency `chrono-tz`.
+- Change approvals (`/change-requests`): file a stop, delete or migrate of one machine with a reason, optional planned window and
+  expiry; a different Admin approves or rejects (no self-approval); execute is a dry run by default and re-validates a preview hash,
+  the planned window and the window policy, then needs `EXECUTE <id>`. Audit events and notification-channel messages for every step,
+  expiry by a leader-guarded worker (`VEYRON_CHANGE_SWEEP_SECS`). Restore, fence, batch migration, bulk and drain actions are listed
+  as not implemented (501). CLI `change-request`, `change-list`, `change-approve`, `change-reject`, `change-cancel`,
+  `change-execute`, `window-list`, `window-create`, `window-delete`, `window-check`, `window-policy`; console Operations > Change
+  approvals and Maintenance windows. Removed the unwired in-memory `change_approval` module; the TUI Approvals view no longer shows
+  recent activity as pending change requests. Tested against a fake cluster only, not verified on hardware. No new RBAC. See
+  docs/change-approvals.md.
 ### Added (state backup)
 
 - Veyron configuration backup and restore: `GET/POST /state-backup`, `POST /state-backup/preview`, `POST /state-backup/restore`, CLI
