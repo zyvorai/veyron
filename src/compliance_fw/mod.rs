@@ -577,9 +577,23 @@ mod tests {
         f.api_keys = Err("no access".into());
         f.backups = Err("no access".into());
         let r = evaluate(fw("pci-dss"), &f, &[], "t", "all");
-        assert_eq!(r.summary.score, None);
+        // The SSO check reads this process's own settings, not the cluster, so it is the one
+        // check that is still answerable here (and fails: OIDC is off in Facts::empty).
         assert_eq!(r.summary.passed, 0);
-        assert_eq!(r.summary.failed, 0);
+        for c in r.controls.iter().filter(|c| c.status == Status::Fail) {
+            let def = fw("pci-dss")
+                .controls
+                .iter()
+                .find(|d| d.id == c.id)
+                .unwrap();
+            assert!(
+                def.checks
+                    .iter()
+                    .any(|k| k.id == crate::compliance_fw::checks::CheckId::SsoConfigured),
+                "{} failed with nothing readable",
+                c.id
+            );
+        }
         assert!(r.summary.unreadable >= 1);
         assert_eq!(r.read_errors.len(), 10);
     }
