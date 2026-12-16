@@ -574,6 +574,12 @@ pub(crate) fn build_deploy_plan(
     template: impl Fn(&str) -> Option<crate::config::VMConfig>,
     profile: impl Fn(&str) -> Option<crate::profiles::Profile>,
 ) -> Result<Vec<DeployStep>> {
+    if bp.vms.is_empty() {
+        anyhow::bail!(
+            "Blueprint '{}' defines no VMs, so there is nothing to deploy",
+            bp.name
+        );
+    }
     let mut problems: Vec<String> = Vec::new();
     let mut steps: Vec<DeployStep> = Vec::new();
 
@@ -1164,6 +1170,15 @@ mod deploy_tests {
 
     fn no_profile(_: &str) -> Option<crate::profiles::Profile> {
         None
+    }
+
+    #[test]
+    fn empty_blueprint_is_an_error_not_a_successful_noop() {
+        let err = build_deploy_plan(&bp(vec![]), "p", "ns", false, tmpl, no_profile)
+            .err()
+            .expect("an empty blueprint must not produce a plan")
+            .to_string();
+        assert!(err.contains("defines no VMs"), "{err}");
     }
 
     #[test]
