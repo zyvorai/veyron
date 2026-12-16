@@ -646,6 +646,9 @@ export const RES_META = {
       ['Score', 'score'],
       ['Phase', 'phase'],
       ['Main reason', 'why'],
+    ],
+    acts: [],
+  },
   mgroups: {
     l: 'Machine groups',
     empty: 'No machine groups. A group is a set of machines chosen by label or name, for bulk actions.',

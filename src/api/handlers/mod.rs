@@ -68,10 +68,10 @@ pub mod integrations;
 pub mod kairon_ext;
 pub mod kryton;
 pub mod logs;
-#[cfg(feature = "web")]
-pub mod machine_health;
 pub mod machine_compare;
 pub mod machine_groups;
+#[cfg(feature = "web")]
+pub mod machine_health;
 pub mod machine_images;
 pub mod machine_leases;
 pub mod machine_sets;

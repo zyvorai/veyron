@@ -344,6 +344,10 @@ mod tests {
             );
             assert_eq!(role(Method::GET, "/machines/leases"), ApiRole::ReadOnly);
             assert_eq!(role(Method::GET, "/machines/health"), ApiRole::ReadOnly);
+        }
+    }
+
+    #[test]
     fn machine_group_delete_is_admin_and_the_rest_follows_the_method() {
         for prefix in ["/api/v1", "/api/v1/veyron"] {
             let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
