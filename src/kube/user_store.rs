@@ -183,6 +183,33 @@ impl KubeClient {
         self.write_users(namespace, &users).await
     }
 
+    /// Change an account's role. Returns false when it already has that role. The last admin
+    /// cannot be demoted, and the account's sessions are ended (the role is baked into a session
+    /// token), so the new role applies from the next sign-in.
+    pub async fn set_user_role(&self, namespace: &str, username: &str, role: &str) -> Result<bool> {
+        if !validate_role(role) {
+            anyhow::bail!("invalid role '{role}' (expected admin, write, or readonly)");
+        }
+        let mut users = self.list_users(namespace).await?;
+        let admins = users.iter().filter(|u| u.role == "admin").count();
+        let user = users
+            .iter_mut()
+            .find(|u| u.username == username)
+            .ok_or_else(|| anyhow::anyhow!("user '{username}' not found"))?;
+        if user.role == role {
+            return Ok(false);
+        }
+        if user.role == "admin" && admins == 1 {
+            anyhow::bail!(
+                "refusing to change '{username}': it is the last admin. Create another admin first"
+            );
+        }
+        user.role = role.to_string();
+        user.token_version = user.token_version.wrapping_add(1);
+        self.write_users(namespace, &users).await?;
+        Ok(true)
+    }
+
     /// Delete a user account. Fails if the user does not exist or is the last admin.
     pub async fn delete_user(&self, namespace: &str, username: &str) -> Result<()> {
         let users = self.list_users(namespace).await?;

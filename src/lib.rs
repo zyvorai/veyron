@@ -1126,7 +1126,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::AutomationList {
             enabled_only,
             output,
-        } => handlers::automation::handle_automation_list(enabled_only, output)?,
+        } => handlers::state_cli::handle_automation_list(enabled_only, output).await?,
         Commands::AutomationCreate {
             name,
             description,
@@ -1134,43 +1134,58 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             cron,
             event_type,
             enable,
-        } => handlers::automation::handle_automation_create(
-            name,
-            description,
-            trigger,
-            cron,
-            event_type,
-            enable,
-        )?,
-        Commands::AutomationGet { rule, output } => {
-            handlers::automation::handle_automation_get(rule, output)?
+        } => {
+            handlers::state_cli::handle_automation_create(
+                name,
+                description,
+                trigger,
+                cron,
+                event_type,
+                enable,
+            )
+            .await?
         }
-        Commands::AutomationRun { rule } => handlers::automation::handle_automation_run(rule)?,
-        Commands::WorkflowList { output } => handlers::automation::handle_workflow_list(output)?,
+        Commands::AutomationGet { rule, output } => {
+            handlers::state_cli::handle_automation_get(rule, output).await?
+        }
+        Commands::AutomationRun { rule } => {
+            handlers::state_cli::handle_automation_run(rule).await?
+        }
+        Commands::AutomationDelete { rule, yes } => {
+            handlers::state_cli::handle_automation_delete(rule, yes).await?
+        }
+        Commands::WorkflowList { output } => {
+            handlers::state_cli::handle_workflow_list(output).await?
+        }
         Commands::WorkflowCreate {
             name,
             description,
             template,
-        } => handlers::automation::handle_workflow_create(name, description, template)?,
+        } => handlers::state_cli::handle_workflow_create(name, description, template).await?,
         Commands::WorkflowGet { workflow, output } => {
-            handlers::automation::handle_workflow_get(workflow, output)?
+            handlers::state_cli::handle_workflow_get(workflow, output).await?
         }
-        Commands::WorkflowRun { workflow } => handlers::automation::handle_workflow_run(workflow)?,
+        Commands::WorkflowRun { workflow } => {
+            handlers::state_cli::handle_workflow_run(workflow).await?
+        }
+        Commands::WorkflowDelete { workflow, yes } => {
+            handlers::state_cli::handle_workflow_delete(workflow, yes).await?
+        }
         Commands::WorkflowExecutions {
             workflow,
             limit,
             output,
-        } => handlers::automation::handle_workflow_executions(workflow, limit, output)?,
+        } => handlers::state_cli::handle_workflow_executions(workflow, limit, output)?,
         Commands::ScheduleList {
             enabled_only,
             output,
-        } => handlers::automation::handle_schedule_list(enabled_only, output)?,
+        } => handlers::state_cli::handle_schedule_list(enabled_only, output)?,
         Commands::ScheduleCreate {
             name,
             rule,
             schedule,
             enable,
-        } => handlers::automation::handle_schedule_create(name, rule, schedule, enable)?,
+        } => handlers::state_cli::handle_schedule_create(name, rule, schedule, enable)?,
 
         // ========== OBSERVABILITY & ANALYTICS ==========
         Commands::LogsQuery {
@@ -1263,53 +1278,73 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::TenantsList {
             active_only,
             output,
-        } => handlers::multitenancy::handle_tenants_list(active_only, output)?,
+        } => handlers::state_cli::handle_tenants_list(active_only, output).await?,
         Commands::TenantsCreate {
             name,
             owner,
             email,
             description,
             namespace,
-        } => handlers::multitenancy::handle_tenants_create(
-            name,
-            owner,
-            email,
-            description,
-            namespace,
-        )?,
+            cpu,
+            memory,
+            max_vms,
+            no_namespace,
+        } => {
+            handlers::state_cli::handle_tenants_create(
+                name,
+                owner,
+                email,
+                description,
+                namespace,
+                cpu,
+                memory,
+                max_vms,
+                no_namespace,
+            )
+            .await?
+        }
         Commands::TenantsShow { tenant, output } => {
-            handlers::multitenancy::handle_tenants_show(tenant, output)?
+            handlers::state_cli::handle_tenants_show(tenant, output).await?
         }
         Commands::TenantsDelete { tenant, yes } => {
-            handlers::multitenancy::handle_tenants_delete(tenant, yes)?
+            handlers::state_cli::handle_tenants_delete(tenant, yes).await?
         }
         Commands::UsersList {
             active_only,
             group,
             output,
-        } => handlers::multitenancy::handle_users_list(active_only, group, output)?,
+        } => {
+            handlers::state_cli::handle_users_list(active_only, group, output, &cli.namespace)
+                .await?
+        }
         Commands::UsersCreate {
             username,
             email,
             role,
             group,
-        } => handlers::multitenancy::handle_users_create(username, email, role, group)?,
+        } => {
+            handlers::state_cli::handle_users_create(username, email, role, group, &cli.namespace)
+                .await?
+        }
         Commands::UsersAssignRole { user, role, scope } => {
-            handlers::multitenancy::handle_users_assign_role(user, role, scope)?
+            handlers::state_cli::handle_users_assign_role(user, role, scope, &cli.namespace).await?
+        }
+        Commands::UsersDelete { user, yes } => {
+            handlers::state_cli::handle_users_delete(user, yes, &cli.namespace).await?
         }
         Commands::RolesList {
             builtin,
             custom,
             output,
-        } => handlers::multitenancy::handle_roles_list(builtin, custom, output)?,
+        } => handlers::state_cli::handle_roles_list(builtin, custom, output).await?,
         Commands::RolesShow { role, output } => {
-            handlers::multitenancy::handle_roles_show(role, output)?
+            handlers::state_cli::handle_roles_show(role, output).await?
         }
         Commands::RolesCreate {
             name,
             description,
             permissions,
-        } => handlers::multitenancy::handle_roles_create(name, description, permissions)?,
+        } => handlers::state_cli::handle_roles_create(name, description, permissions).await?,
         Commands::QuotasList {
             namespace,
             exceeded,
@@ -1328,14 +1363,28 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::multitenancy::handle_quotas_show(quota, utilization, output, &cli.namespace)
                 .await?
         }
-        Commands::GroupsList { output } => handlers::multitenancy::handle_groups_list(output)?,
+        Commands::QuotasDelete {
+            quota,
+            namespace,
+            yes,
+        } => handlers::state_cli::handle_quotas_delete(quota, namespace, yes).await?,
+        Commands::GroupsList { output } => handlers::state_cli::handle_groups_list(output).await?,
         Commands::GroupsCreate {
             name,
             description,
             role,
-        } => handlers::multitenancy::handle_groups_create(name, description, role)?,
+        } => handlers::state_cli::handle_groups_create(name, description, role).await?,
         Commands::GroupsAddUser { group, user } => {
-            handlers::multitenancy::handle_groups_add_user(group, user)?
+            handlers::state_cli::handle_groups_add_user(group, user, &cli.namespace).await?
+        }
+        Commands::GroupsRemoveUser { group, user } => {
+            handlers::state_cli::handle_groups_remove_user(group, user).await?
+        }
+        Commands::GroupsDelete { group, yes } => {
+            handlers::state_cli::handle_groups_delete(group, yes).await?
+        }
+        Commands::MigrateLocalState { dry_run } => {
+            handlers::local_state::handle_migrate_local_state(dry_run, &cli.namespace).await?
         }
 
         #[cfg(feature = "web")]

@@ -25,6 +25,11 @@ pub struct TenantRecord {
     pub id: String,
     pub display_name: String,
     pub owner_email: String,
+    /// Who owns the tenant (a user name); empty for tenants created before this field existed.
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub description: String,
     pub status: String,
     pub namespaces: Vec<String>,
     pub billing_tags: std::collections::BTreeMap<String, String>,
@@ -41,6 +46,10 @@ pub struct CreateTenantRequest {
     pub id: String,
     pub display_name: String,
     pub owner_email: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub description: String,
     #[serde(default)]
     pub billing_tags: std::collections::BTreeMap<String, String>,
     #[serde(default = "default_cpu")]
@@ -77,7 +86,7 @@ pub fn router(state: SharedState) -> Router {
 }
 
 #[cfg(feature = "web")]
-pub(crate) async fn list_tenant_cms(
+pub async fn list_tenant_cms(
     client: kube::Client,
 ) -> Result<Vec<k8s_openapi::api::core::v1::ConfigMap>, kube::Error> {
     use k8s_openapi::api::core::v1::ConfigMap;
@@ -88,12 +97,11 @@ pub(crate) async fn list_tenant_cms(
 }
 
 #[cfg(feature = "web")]
-pub(crate) fn cm_to_tenant(cm: &k8s_openapi::api::core::v1::ConfigMap) -> Option<TenantRecord> {
+pub fn cm_to_tenant(cm: &k8s_openapi::api::core::v1::ConfigMap) -> Option<TenantRecord> {
     let raw = cm.data.as_ref()?.get(TENANT_DATA_KEY)?;
     serde_json::from_str(raw).ok()
 }
 
-#[cfg(feature = "web")]
 async fn bootstrap_tenant_namespace(
     client: kube::Client,
     tenant_id: &str,
@@ -199,74 +207,87 @@ async fn bootstrap_tenant_namespace(
     Ok(ns_name)
 }
 
-#[cfg(feature = "web")]
-async fn list_tenants(
-    State(state): State<SharedState>,
-) -> Result<Json<Vec<TenantRecord>>, (StatusCode, Json<serde_json::Value>)> {
-    let client = {
-        let s = state.read().await;
-        s.client().client()
-    };
-    let cms = list_tenant_cms(client)
-        .await
-        .map_err(super::kube_list_error("tenants"))?;
-    let mut rows: Vec<TenantRecord> = cms.iter().filter_map(cm_to_tenant).collect();
-    rows.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(Json(rows))
+/// Why a tenant call failed. The API maps these to 400, 404, 409 and 500; the CLI prints them.
+#[derive(Debug)]
+pub enum TenantError {
+    Invalid(String),
+    NotFound(String),
+    Conflict(String),
+    Upstream(String),
 }
 
-#[cfg(feature = "web")]
-async fn get_tenant(
-    State(state): State<SharedState>,
-    Path(id): Path<String>,
-) -> Result<Json<TenantRecord>, (StatusCode, Json<serde_json::Value>)> {
-    let client = {
-        let s = state.read().await;
-        s.client().client()
-    };
+impl std::fmt::Display for TenantError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TenantError::Invalid(m)
+            | TenantError::NotFound(m)
+            | TenantError::Conflict(m)
+            | TenantError::Upstream(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for TenantError {}
+
+pub async fn list_tenants_core(client: kube::Client) -> Result<Vec<TenantRecord>, TenantError> {
+    let cms = list_tenant_cms(client)
+        .await
+        .map_err(|e| TenantError::Upstream(format!("failed to list tenants: {e}")))?;
+    let mut rows: Vec<TenantRecord> = cms.iter().filter_map(cm_to_tenant).collect();
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(rows)
+}
+
+pub async fn get_tenant_core(client: kube::Client, id: &str) -> Result<TenantRecord, TenantError> {
     use k8s_openapi::api::core::v1::ConfigMap;
     use kube::api::Api;
     let api: Api<ConfigMap> = Api::namespaced(client, TENANT_NS);
-    let cm_name = format!("tenant-{id}");
-    let cm = api.get(&cm_name).await.map_err(|_| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "tenant not found" })),
-        )
-    })?;
-    cm_to_tenant(&cm).map(Json).ok_or((
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({ "error": "invalid tenant record" })),
-    ))
+    let missing = || TenantError::NotFound(format!("tenant '{id}' not found"));
+    let cm = api
+        .get_opt(&format!("tenant-{id}"))
+        .await
+        .map_err(|e| TenantError::Upstream(format!("could not read tenant: {e}")))?
+        .ok_or_else(missing)?;
+    cm_to_tenant(&cm).ok_or_else(|| TenantError::Upstream("invalid tenant record".into()))
 }
 
-#[cfg(feature = "web")]
-async fn create_tenant(
-    State(state): State<SharedState>,
-    Json(req): Json<CreateTenantRequest>,
-) -> Result<Json<TenantRecord>, (StatusCode, Json<serde_json::Value>)> {
+/// Validates, optionally bootstraps `tenant-<id>` with its ResourceQuota, and stores the record.
+pub async fn create_tenant_core(
+    client: kube::Client,
+    req: CreateTenantRequest,
+) -> Result<TenantRecord, TenantError> {
     if !crate::enterprise::planning::dns_label(&req.id)
         || req.id.len() > 56
         || req.max_vms == 0
         || !crate::enterprise::planning::quantity(&req.cpu_quota, true).is_ok_and(|n| n > 0)
         || !crate::enterprise::planning::quantity(&req.memory_quota, false).is_ok_and(|n| n > 0)
     {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(
-                serde_json::json!({"error":"tenant needs lowercase DNS id <=56 characters, positive max_vms and integer resource quantities"}),
-            ),
+        return Err(TenantError::Invalid(
+            "tenant needs lowercase DNS id <=56 characters, positive max_vms and integer resource quantities".into(),
         ));
     }
 
-    let client = {
-        let s = state.read().await;
-        s.client().client()
-    };
+    use k8s_openapi::api::core::v1::ConfigMap;
+    use kube::api::{Api, PostParams};
+    use std::collections::BTreeMap;
+
+    let api: Api<ConfigMap> = Api::namespaced(client.clone(), TENANT_NS);
+    // Refuse a duplicate before touching the namespace or quota.
+    if api
+        .get_opt(&format!("tenant-{}", req.id))
+        .await
+        .map_err(|e| TenantError::Upstream(format!("could not check for an existing tenant: {e}")))?
+        .is_some()
+    {
+        return Err(TenantError::Conflict(format!(
+            "tenant '{}' already exists",
+            req.id
+        )));
+    }
 
     let mut namespaces = Vec::new();
     if req.bootstrap_namespace {
-        match bootstrap_tenant_namespace(
+        let ns = bootstrap_tenant_namespace(
             client.clone(),
             &req.id,
             &req.cpu_quota,
@@ -275,21 +296,16 @@ async fn create_tenant(
             req.gpu_quota,
         )
         .await
-        {
-            Ok(ns) => namespaces.push(ns),
-            Err(e) => {
-                return Err((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({ "error": e })),
-                ));
-            }
-        }
+        .map_err(TenantError::Upstream)?;
+        namespaces.push(ns);
     }
 
     let record = TenantRecord {
         id: req.id.clone(),
         display_name: req.display_name,
         owner_email: req.owner_email,
+        owner: req.owner,
+        description: req.description,
         status: "active".to_string(),
         namespaces,
         billing_tags: req.billing_tags,
@@ -299,10 +315,6 @@ async fn create_tenant(
         gpu_quota: req.gpu_quota,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-
-    use k8s_openapi::api::core::v1::ConfigMap;
-    use kube::api::{Api, PostParams};
-    use std::collections::BTreeMap;
 
     let mut labels = BTreeMap::new();
     labels.insert("veyron.io/type".to_string(), "tenant".to_string());
@@ -325,37 +337,82 @@ async fn create_tenant(
         ..Default::default()
     };
 
-    let api: Api<ConfigMap> = Api::namespaced(client, TENANT_NS);
-    api.create(&PostParams::default(), &cm).await.map_err(|e| {
-        (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({ "error": e.to_string() })),
-        )
-    })?;
+    api.create(&PostParams::default(), &cm)
+        .await
+        .map_err(|e| match e {
+            kube::Error::Api(ref ae) if ae.code == 409 => {
+                TenantError::Conflict(format!("tenant '{}' already exists", record.id))
+            }
+            e => TenantError::Upstream(e.to_string()),
+        })?;
+    Ok(record)
+}
 
-    Ok(Json(record))
+/// Removes the tenant record. Its namespace and ResourceQuota are left in place.
+pub async fn delete_tenant_core(client: kube::Client, id: &str) -> Result<(), TenantError> {
+    use k8s_openapi::api::core::v1::ConfigMap;
+    use kube::api::{Api, DeleteParams};
+    get_tenant_core(client.clone(), id).await?;
+    let api: Api<ConfigMap> = Api::namespaced(client, TENANT_NS);
+    api.delete(&format!("tenant-{id}"), &DeleteParams::default())
+        .await
+        .map_err(|e| TenantError::Upstream(format!("could not delete tenant: {e}")))?;
+    Ok(())
+}
+
+#[cfg(feature = "web")]
+type ApiError = (StatusCode, Json<serde_json::Value>);
+
+#[cfg(feature = "web")]
+fn api_error(e: TenantError) -> ApiError {
+    let status = match &e {
+        TenantError::Invalid(_) => StatusCode::BAD_REQUEST,
+        TenantError::NotFound(_) => StatusCode::NOT_FOUND,
+        TenantError::Conflict(_) => StatusCode::CONFLICT,
+        TenantError::Upstream(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, Json(serde_json::json!({ "error": e.to_string() })))
+}
+
+#[cfg(feature = "web")]
+async fn list_tenants(
+    State(state): State<SharedState>,
+) -> Result<Json<Vec<TenantRecord>>, ApiError> {
+    let client = state.read().await.client().client();
+    list_tenants_core(client).await.map(Json).map_err(api_error)
+}
+
+#[cfg(feature = "web")]
+async fn get_tenant(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+) -> Result<Json<TenantRecord>, ApiError> {
+    let client = state.read().await.client().client();
+    get_tenant_core(client, &id)
+        .await
+        .map(Json)
+        .map_err(api_error)
+}
+
+#[cfg(feature = "web")]
+async fn create_tenant(
+    State(state): State<SharedState>,
+    Json(req): Json<CreateTenantRequest>,
+) -> Result<Json<TenantRecord>, ApiError> {
+    let client = state.read().await.client().client();
+    create_tenant_core(client, req)
+        .await
+        .map(Json)
+        .map_err(api_error)
 }
 
 #[cfg(feature = "web")]
 async fn delete_tenant(
     State(state): State<SharedState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let client = {
-        let s = state.read().await;
-        s.client().client()
-    };
-    use k8s_openapi::api::core::v1::ConfigMap;
-    use kube::api::{Api, DeleteParams};
-    let api: Api<ConfigMap> = Api::namespaced(client, TENANT_NS);
-    api.delete(&format!("tenant-{id}"), &DeleteParams::default())
-        .await
-        .map_err(|_| {
-            (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({ "error": "tenant not found" })),
-            )
-        })?;
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let client = state.read().await.client().client();
+    delete_tenant_core(client, &id).await.map_err(api_error)?;
     Ok(Json(
         serde_json::json!({ "message": "tenant deleted", "id": id }),
     ))

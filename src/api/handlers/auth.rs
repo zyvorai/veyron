@@ -99,6 +99,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/auth/users", get(list_users).post(create_user))
         .route("/auth/users/:username", delete(delete_user))
         .route("/auth/users/:username/password", post(set_password))
+        .route("/auth/users/:username/role", post(set_role))
         .route("/auth/api-keys", get(list_api_keys).post(create_api_key))
         .route("/auth/api-keys/:id", delete(revoke_api_key))
         .with_state(state)
@@ -280,6 +281,36 @@ async fn set_password(
         Ok(()) => (
             StatusCode::OK,
             Json(serde_json::json!({ "status": "password_updated", "username": username })),
+        ),
+        Err(e) => err_json(StatusCode::BAD_REQUEST, "UPDATE_FAILED", e.to_string()),
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetRoleRequest {
+    pub role: String,
+}
+
+/// `POST /api/v1/auth/users/:username/role` — Admin only. Takes effect at the next sign-in.
+#[cfg(feature = "web")]
+async fn set_role(
+    State(state): State<SharedState>,
+    Path(username): Path<String>,
+    Json(req): Json<SetRoleRequest>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let (kube_client, namespace) = {
+        let s = state.read().await;
+        (s.kube_client.clone(), s.namespace.clone())
+    };
+    match kube_client
+        .set_user_role(&namespace, &username, req.role.trim())
+        .await
+    {
+        Ok(changed) => (
+            StatusCode::OK,
+            Json(
+                serde_json::json!({ "status": "role_updated", "username": username, "changed": changed }),
+            ),
         ),
         Err(e) => err_json(StatusCode::BAD_REQUEST, "UPDATE_FAILED", e.to_string()),
     }

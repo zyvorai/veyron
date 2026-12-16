@@ -41,6 +41,8 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         || path.starts_with("/api/v1/veyron/auth/users")
         || path.starts_with("/api/v1/auth/api-keys")
         || path.starts_with("/api/v1/veyron/auth/api-keys")
+        // Groups list usernames, so they are Admin to read as well as to change.
+        || is_groups_path(path)
     {
         return ApiRole::Admin;
     }
@@ -180,6 +182,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path.starts_with("/api/v1/costs/budgets") {
         return ApiRole::Admin;
     }
+    // Stored automation rules and workflows (and their run requests, which answer 501).
+    if path.starts_with("/api/v1/automation/") {
+        return ApiRole::Admin;
+    }
     if path.starts_with("/api/v1/dr/") {
         return ApiRole::Admin;
     }
@@ -223,6 +229,13 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     ApiRole::Write
 }
 
+/// `/groups` under `/api/v1` or its `/api/v1/veyron` alias.
+fn is_groups_path(path: &str) -> bool {
+    ["/api/v1/groups", "/api/v1/veyron/groups"]
+        .iter()
+        .any(|p| path == *p || path.starts_with(&format!("{p}/")))
+}
+
 /// Mutating network-access routes: a VM's policy (and its timed-change grant), a node's default
 /// policy, and the fleet apply. `…/egress/suggest`, `…/egress/explain` and `…/egress-check` only
 /// read, so they are not matched.
@@ -256,6 +269,31 @@ pub fn query_token_allowed(path: &str, is_ws_upgrade: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn groups_are_admin_even_to_read_and_automation_changes_are_admin() {
+        let role = |m: Method, p: &str| min_role_for_route(&m, p);
+        for (m, p) in [
+            (Method::GET, "/api/v1/groups"),
+            (Method::GET, "/api/v1/veyron/groups/ops"),
+            (Method::POST, "/api/v1/groups/ops/members"),
+            (Method::DELETE, "/api/v1/groups/ops/members/alice"),
+            (Method::POST, "/api/v1/automation/rules"),
+            (Method::DELETE, "/api/v1/veyron/automation/workflows/w"),
+            (Method::POST, "/api/v1/automation/rules/r/run"),
+            (Method::POST, "/api/v1/auth/users/alice/role"),
+        ] {
+            assert_eq!(role(m.clone(), p), ApiRole::Admin, "{m} {p}");
+        }
+        for p in [
+            "/api/v1/automation/rules",
+            "/api/v1/automation",
+            "/api/v1/roles",
+        ] {
+            assert_eq!(role(Method::GET, p), ApiRole::ReadOnly, "{p}");
+        }
+        assert_eq!(role(Method::GET, "/api/v1/groupsx"), ApiRole::ReadOnly);
+    }
+
     #[test]
     fn backup_schedules_are_admin_to_change_and_readable_by_all() {
         let role = |m: Method, p: &str| min_role_for_route(&m, p);

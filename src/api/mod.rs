@@ -42,6 +42,7 @@ pub mod route_groups;
 pub mod routes;
 pub mod server;
 pub mod snapshot_caps;
+pub mod state_records;
 #[cfg(feature = "web")]
 pub mod tenant_admission;
 #[cfg(feature = "web")]

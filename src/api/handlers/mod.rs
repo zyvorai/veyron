@@ -110,6 +110,7 @@ pub mod snapshot_capabilities;
 pub mod snapshot_policy;
 pub mod snapshots;
 pub mod soc;
+pub mod state_api;
 pub mod storage;
 pub mod templates;
 pub mod tenants;
@@ -183,6 +184,7 @@ pub fn all_routes(
         .merge(rbac::router(state.clone()))
         .merge(quotas::router(state.clone()))
         .merge(quota_edit::router(state.clone()))
+        .merge(state_api::router(state.clone()))
         .merge(network_policies::router(state.clone()))
         .merge(workloads::router(state.clone()))
         .merge(ingress::router(state.clone()))

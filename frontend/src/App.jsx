@@ -38,6 +38,7 @@ const INSIGHTS = {
   compliance: insight('CompliancePage'),
   hunting: insight('HuntingPage'),
   users: insight('UsersPage'),
+  tenancy: lazy(() => import('./Tenancy.jsx').then((m) => ({ default: m.TenancyPage }))),
   gitops: insight('GitopsPage'),
   clusters: insight('ClustersPage'),
   storagehealth: insight('StorageHealthPage'),
