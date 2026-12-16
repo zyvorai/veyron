@@ -23,6 +23,7 @@ pub fn validate_vm_config(config: &VMConfig) -> Result<()> {
     validate_disks(&config.disks)?;
     validate_interfaces(&config.interfaces)?;
     validate_devices(config)?;
+    validate_runtime(config)?;
 
     if let Some(tgp) = config.termination_grace_period {
         if tgp < 0 {
@@ -30,6 +31,56 @@ pub fn validate_vm_config(config: &VMConfig) -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+/// Backend and network choices must be ones Kairon knows, and flux-vm and Firecracker cannot use the
+/// default `user` network: Kairon accepts that Machine and it fails a few seconds later in phase Error.
+fn validate_runtime(config: &VMConfig) -> Result<()> {
+    let Some(rt) = config.runtime.as_ref() else {
+        return Ok(());
+    };
+    if let Some(b) = rt.backend.as_deref()
+        && !RUNTIME_BACKENDS.contains(&b)
+    {
+        return Err(anyhow!(
+            "unknown backend '{b}'; use one of: {}",
+            RUNTIME_BACKENDS.join(", ")
+        ));
+    }
+    if let Some(n) = rt.network.as_deref()
+        && !NETWORK_MODES.contains(&n)
+    {
+        return Err(anyhow!(
+            "unknown network mode '{n}'; use one of: {}",
+            NETWORK_MODES.join(", ")
+        ));
+    }
+    if matches!(rt.image_path.as_deref(), Some(p) if p.trim().is_empty()) {
+        return Err(anyhow!("image path must not be empty"));
+    }
+    let bridged_interface = config
+        .interfaces
+        .first()
+        .is_some_and(|i| !matches!(i.network_type, NetworkType::Pod));
+    let mode = rt
+        .network
+        .as_deref()
+        .unwrap_or(if bridged_interface { "tap" } else { "user" });
+    if rt.netns && mode != "tap" {
+        return Err(anyhow!(
+            "--netns (runtime.netns) only applies to --network tap, but the network mode is '{mode}'"
+        ));
+    }
+    if let Some(b @ ("flux-vm" | "firecracker")) = rt.backend.as_deref()
+        && mode == "user"
+    {
+        return Err(anyhow!(
+            "backend {b} does not support the default network mode 'user'. Add --network tap (flux-vm and Firecracker need tap; \
+             --netns, a network namespace per VM, is usually needed too because the default host bridge may not exist). \
+             Without it the VM is created and then fails with phase Error"
+        ));
+    }
     Ok(())
 }
 
@@ -556,5 +607,51 @@ mod tests {
             .build();
 
         assert!(validate_vm_config(&config).is_ok());
+    }
+
+    fn with_runtime(backend: Option<&str>, network: Option<&str>, netns: bool) -> VMConfig {
+        let mut c = VMConfigBuilder::new("rt")
+            .namespace("default")
+            .cpu(1, 1, 1)
+            .memory("1Gi")
+            .add_blank_disk("root", "5Gi", 1)
+            .add_pod_network("default")
+            .build();
+        c.runtime = Some(RuntimeConfig {
+            backend: backend.map(str::to_string),
+            network: network.map(str::to_string),
+            netns,
+            image_path: None,
+        });
+        c
+    }
+
+    #[test]
+    fn runtime_backend_and_network_must_be_known_values() {
+        assert!(validate_vm_config(&with_runtime(Some("qemu"), None, false)).is_ok());
+        let e = validate_vm_config(&with_runtime(Some("xen"), None, false)).unwrap_err();
+        assert!(e.to_string().contains("unknown backend 'xen'"), "{e}");
+        let e = validate_vm_config(&with_runtime(None, Some("bridge"), false)).unwrap_err();
+        assert!(e.to_string().contains("unknown network mode"), "{e}");
+    }
+
+    #[test]
+    fn flux_vm_and_firecracker_refuse_user_networking_at_create_time() {
+        for b in ["flux-vm", "firecracker"] {
+            let e = validate_vm_config(&with_runtime(Some(b), None, false))
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("--network tap") && e.contains("--netns"), "{e}");
+            assert!(validate_vm_config(&with_runtime(Some(b), Some("tap"), true)).is_ok());
+        }
+    }
+
+    #[test]
+    fn netns_needs_tap() {
+        let e = validate_vm_config(&with_runtime(None, Some("user"), true)).unwrap_err();
+        assert!(
+            e.to_string().contains("only applies to --network tap"),
+            "{e}"
+        );
     }
 }

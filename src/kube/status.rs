@@ -60,6 +60,12 @@ pub struct VMStatus {
     pub volumes: Vec<String>,
     pub networks: Vec<String>,
     pub conditions: Vec<StatusCondition>,
+    /// What the controller says about the phase (`status.message`); the reason when it is `Error`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Hypervisor backend the controller picked (`status.backend`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -149,7 +155,41 @@ impl VMStatus {
             volumes,
             networks,
             conditions,
+            message: None,
+            backend: None,
         }
+    }
+
+    /// Add what only the Machine carries: the controller's message, its backend, its conditions, and the
+    /// memory it applied when the spec names none (an instance-type Machine).
+    pub fn with_machine(mut self, m: &crate::kairon::Machine) -> Self {
+        self.message = m.message().map(str::to_string);
+        self.backend = m
+            .status
+            .as_ref()
+            .and_then(|s| s.backend.clone())
+            .filter(|b| !b.is_empty());
+        if self.conditions.is_empty() {
+            self.conditions = m
+                .status
+                .as_ref()
+                .map(|s| {
+                    s.conditions
+                        .iter()
+                        .map(|c| StatusCondition {
+                            condition_type: c.type_.clone(),
+                            status: c.status.clone(),
+                            reason: c.reason.clone(),
+                            message: c.message.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        if self.memory == "Unknown" && m.memory_bytes() > 0 {
+            self.memory = format!("{}Mi", m.memory_bytes() / (1024 * 1024));
+        }
+        self
     }
 
     /// Create a VMStatus from a VM with an optional IP address from VMI
@@ -183,6 +223,12 @@ impl VMStatus {
             if self.ready { "Yes ✓" } else { "No ✗" }
         );
         println!("  Phase:      {}", self.phase);
+        if let Some(message) = &self.message {
+            println!("  Message:    {}", message);
+        }
+        if let Some(backend) = &self.backend {
+            println!("  Backend:    {}", backend);
+        }
 
         if let Some(created) = &self.created_at {
             println!("  Created:    {}", created);
@@ -412,5 +458,29 @@ mod tests {
         assert_eq!(summary.running_vms, 0);
         assert_eq!(summary.stopped_vms, 1);
         assert!((summary.total_memory_gi - 7.45).abs() < 0.01);
+    }
+
+    #[test]
+    fn error_message_backend_and_applied_memory_come_from_the_machine() {
+        let m: crate::kairon::Machine = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "fx", "namespace": "default"},
+            "spec": {"image": {}, "resources": {"cpu": "", "memory": ""}},
+            "status": {"phase": "Error", "backend": "flux-vm", "appliedMemoryMiB": 2048,
+                "message": "FluxVm backend requires network.mode=none or tap",
+                "conditions": [{"type": "Ready", "status": "False", "reason": "StartFailed"}]}
+        }))
+        .unwrap();
+        let vm = crate::kairon::compat::machine_as_vm(&m).unwrap();
+        let s = VMStatus::from_vm(&vm).with_machine(&m);
+        assert_eq!(s.phase, "Error");
+        assert!(!s.running);
+        assert_eq!(
+            s.message.as_deref(),
+            Some("FluxVm backend requires network.mode=none or tap")
+        );
+        assert_eq!(s.backend.as_deref(), Some("flux-vm"));
+        assert_eq!(s.memory, "2048Mi");
+        assert_eq!(s.conditions.len(), 1);
     }
 }

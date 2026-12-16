@@ -11,8 +11,8 @@ pub use builder::VMConfigBuilder;
 pub use types::{
     BootloaderType, CPUConfig, ClockConfig, CloudInitConfig, CloudInitDelivery, DiskConfig,
     DiskDeviceType, DiskSource, FeaturesConfig, FirmwareConfig, HyperVConfig, InterfaceConfig,
-    MemoryConfig, NetworkType, SysprepConfig, TimersConfig, VMConfig, VmExposeConfig, VmExposePort,
-    VmGpuDevice, VmHostDevice, VmMatcherRef, VmScheduling, VmVgpuOptions, VmVirtioFs,
-    VmWatchdogConfig,
+    MemoryConfig, NetworkType, RuntimeConfig, SysprepConfig, TimersConfig, VMConfig,
+    VmExposeConfig, VmExposePort, VmGpuDevice, VmHostDevice, VmMatcherRef, VmScheduling,
+    VmVgpuOptions, VmVirtioFs, VmWatchdogConfig,
 };
 pub use validator::validate_vm_config;

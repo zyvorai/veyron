@@ -286,12 +286,7 @@ pub fn handle_profile_delete(name: String, yes: bool) -> Result<()> {
 
     // Confirm deletion unless --yes flag
     if !yes {
-        use dialoguer::Confirm;
-
-        let confirmed = Confirm::new()
-            .with_prompt(format!("Delete custom profile '{}'?", name))
-            .default(false)
-            .interact()?;
+        let confirmed = super::confirm(&format!("Delete custom profile '{}'?", name))?;
 
         if !confirmed {
             println!("{}", color::muted("Deletion cancelled"));

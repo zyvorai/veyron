@@ -57,12 +57,12 @@ pub struct Cli {
     )]
     pub namespace: String,
 
-    /// Path to kubeconfig file
-    #[arg(long, env = "KUBECONFIG")]
+    /// Path to kubeconfig file (works before or after the command)
+    #[arg(long, global = true, env = "KUBECONFIG")]
     pub kubeconfig: Option<String>,
 
-    /// Path to config file (default: ~/.config/veyron/config.toml)
-    #[arg(long, env = "VEYRON_CONFIG")]
+    /// Path to config file (default: ~/.config/veyron/config.toml; works before or after the command)
+    #[arg(long, global = true, env = "VEYRON_CONFIG")]
     pub config: Option<String>,
 
     /// Enable verbose logging
@@ -380,6 +380,22 @@ pub enum Commands {
         /// Passthrough GPU VMs can never live-migrate.
         #[arg(long)]
         gpu: Option<String>,
+
+        /// Hypervisor backend: auto, qemu, cloud-hypervisor, firecracker or flux-vm (default: Kairon's choice, qemu)
+        #[arg(long, value_parser = ["auto", "qemu", "cloud-hypervisor", "firecracker", "flux-vm"])]
+        backend: Option<String>,
+
+        /// Network mode: user (default), tap or macvtap. flux-vm and firecracker need tap, usually with --netns
+        #[arg(long, value_parser = ["user", "tap", "macvtap"])]
+        network: Option<String>,
+
+        /// Give the VM its own network namespace (tap only; flux-vm and firecracker usually need it)
+        #[arg(long)]
+        netns: bool,
+
+        /// Boot image path on the node, for flux-vm and firecracker raw images (for example /var/lib/fluxvm/images/ubuntu.raw)
+        #[arg(long)]
+        image_path: Option<String>,
 
         /// Dry run (don't create, just show manifest)
         #[arg(long)]
@@ -1258,7 +1274,10 @@ pub enum Commands {
         output: String,
     },
 
-    /// Generate filesystem expansion script
+    /// Generate filesystem expansion script (takes no VM name: the script runs inside the guest; -d is the guest device)
+    #[command(
+        override_usage = "veyron disk-script [-f FILESYSTEM] [-d DEVICE] [--vg VG] [--lv LV] [--partition N] [-o FILE]"
+    )]
     DiskScript {
         /// Filesystem type (ext4, xfs, lvm, lvm-xfs, btrfs)
         #[arg(short, long, default_value = "lvm")]
@@ -2941,7 +2960,10 @@ EXAMPLE:
 
     // ========== GITOPS ==========
     /// Export the VMs of the selected namespace (`-n all` for every namespace) as VeyronVM manifests, one file per VM
-    #[command(name = "gitops-export")]
+    #[command(
+        name = "gitops-export",
+        override_usage = "veyron gitops-export [-d DIRECTORY]"
+    )]
     GitopsExport {
         /// Output directory for YAML manifests
         #[arg(short, long, default_value = ".")]
@@ -4029,5 +4051,48 @@ mod tests {
             .to_string();
         assert!(!logs.contains("virt-launcher"), "{logs}");
         assert!(logs.contains("FluxVM"), "{logs}");
+    }
+
+    #[test]
+    fn kubeconfig_and_config_work_after_the_subcommand_too() {
+        let cli = parse(&["veyron", "ls", "--kubeconfig", "/x/kc"]).unwrap();
+        assert_eq!(cli.kubeconfig.as_deref(), Some("/x/kc"));
+        let cli = parse(&["veyron", "--kubeconfig", "/y/kc", "ls"]).unwrap();
+        assert_eq!(cli.kubeconfig.as_deref(), Some("/y/kc"));
+    }
+
+    #[test]
+    fn create_takes_backend_network_netns_and_image_path() {
+        let cli = parse(&[
+            "veyron",
+            "create",
+            "fx",
+            "-t",
+            "ubuntu-24.04",
+            "--backend",
+            "flux-vm",
+            "--network",
+            "tap",
+            "--netns",
+            "--image-path",
+            "/var/lib/fluxvm/images/u.raw",
+        ])
+        .unwrap();
+        match *cli.command {
+            Commands::Create {
+                backend,
+                network,
+                netns,
+                image_path,
+                ..
+            } => {
+                assert_eq!(backend.as_deref(), Some("flux-vm"));
+                assert_eq!(network.as_deref(), Some("tap"));
+                assert!(netns);
+                assert_eq!(image_path.as_deref(), Some("/var/lib/fluxvm/images/u.raw"));
+            }
+            _ => panic!("Expected Create"),
+        }
+        assert!(parse(&["veyron", "create", "x", "--backend", "xen"]).is_err());
     }
 }

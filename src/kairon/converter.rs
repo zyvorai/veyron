@@ -104,6 +104,7 @@ pub fn machine_from_config(config: &VMConfig) -> Result<Machine> {
     }
 
     spec.network = network_spec(config);
+    apply_runtime(config, &mut spec);
 
     if let Some(sched) = &config.scheduling {
         let mut placement = PlacementSpec::default();
@@ -134,8 +135,13 @@ pub fn machine_from_config(config: &VMConfig) -> Result<Machine> {
         .map(|name| DeviceClaimReference { name })
         .collect();
 
+    // FluxVM and Firecracker have no guest-agent channel; asking for one leaves the VM in Error.
+    let no_agent_backend = matches!(
+        config.runtime.as_ref().and_then(|r| r.backend.as_deref()),
+        Some("flux-vm" | "firecracker")
+    );
     spec.guest_agent = Some(GuestAgentSpec {
-        enabled: true,
+        enabled: !no_agent_backend,
         console: false,
     });
 
@@ -162,6 +168,31 @@ pub fn machine_from_config(config: &VMConfig) -> Result<Machine> {
         );
     }
     Ok(machine)
+}
+
+/// Writes `config.runtime` (backend, network mode, netns, node image path) into the Machine spec.
+fn apply_runtime(config: &VMConfig, spec: &mut MachineSpec) {
+    let Some(rt) = config.runtime.as_ref() else {
+        return;
+    };
+    if let Some(b) = rt.backend.as_deref() {
+        spec.runtime = Some(RuntimeSpec {
+            backend: Some(b.to_string()),
+            ..Default::default()
+        });
+    }
+    if rt.network.is_some() || rt.netns {
+        let net = spec.network.get_or_insert_with(NetworkSpec::default);
+        if let Some(mode) = rt.network.as_deref() {
+            net.mode = Some(mode.to_string());
+        }
+        if rt.netns {
+            net.extra.insert("netns".into(), true.into());
+        }
+    }
+    if let Some(path) = rt.image_path.as_deref() {
+        spec.image.path = Some(path.to_string());
+    }
 }
 
 /// DRA `ResourceClaim` name Veyron creates for a GPU/host device on a Machine.
@@ -826,5 +857,40 @@ mod tests {
     #[test]
     fn gpu_claim_names_are_dns_safe() {
         assert_eq!(gpu_claim_name("VM_1", "gpu0"), "vm-1-gpu0");
+    }
+
+    #[test]
+    fn runtime_block_reaches_the_machine_and_drops_the_guest_agent_on_flux_vm() {
+        let mut cfg = VMConfigBuilder::new("fx")
+            .namespace("default")
+            .cpu(1, 1, 1)
+            .memory("1Gi")
+            .add_blank_disk("root", "5Gi", 1)
+            .add_pod_network("default")
+            .build();
+        cfg.runtime = Some(crate::config::RuntimeConfig {
+            backend: Some("flux-vm".into()),
+            network: Some("tap".into()),
+            netns: true,
+            image_path: Some("/var/lib/fluxvm/images/u.raw".into()),
+        });
+        let m = machine_from_config(&cfg).unwrap();
+        assert_eq!(
+            m.spec.runtime.as_ref().unwrap().backend.as_deref(),
+            Some("flux-vm")
+        );
+        let net = m.spec.network.as_ref().unwrap();
+        assert_eq!(net.mode.as_deref(), Some("tap"));
+        assert_eq!(net.extra.get("netns"), Some(&serde_json::json!(true)));
+        assert_eq!(
+            m.spec.image.path.as_deref(),
+            Some("/var/lib/fluxvm/images/u.raw")
+        );
+        assert!(!m.spec.guest_agent.as_ref().unwrap().enabled);
+        // without a runtime block nothing changes
+        cfg.runtime = None;
+        let m = machine_from_config(&cfg).unwrap();
+        assert!(m.spec.runtime.is_none());
+        assert!(m.spec.guest_agent.as_ref().unwrap().enabled);
     }
 }

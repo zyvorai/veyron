@@ -381,7 +381,7 @@ pub async fn handle_compliance_check(
     let vm_obj = client
         .get_vm(namespace, &vm)
         .await
-        .map_err(|e| anyhow::anyhow!("Failed to get VM '{}': {}", vm, e))?;
+        .map_err(|e| e.context(format!("Failed to get VM '{vm}'")))?;
 
     let report = run_framework_check(&fw, &vm, &vm_obj)?;
 
@@ -492,7 +492,7 @@ pub async fn handle_compliance_report(
     let vm_obj = client
         .get_vm(namespace, &vm)
         .await
-        .map_err(|e| anyhow::anyhow!("Failed to get VM '{}': {}", vm, e))?;
+        .map_err(|e| e.context(format!("Failed to get VM '{vm}'")))?;
 
     let report = run_framework_check(&fw, &vm, &vm_obj)?;
     eprintln!(

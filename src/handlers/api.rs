@@ -781,6 +781,11 @@ fn role_from_permissions(permissions: &str) -> Result<String> {
 
 /// `api-key-create`: create a persistent key and print it once. Needs cluster access and the
 /// same `VEYRON_API_KEY_PEPPER` (or `VEYRON_API_KEY`) the server runs with.
+/// Where the pepper comes from: the server derives it from the same environment, so the CLI must use the same value.
+const NO_PEPPER_HINT: &str = "no pepper available: the CLI needs the same secret the Veyron API runs with, or its keys will not verify. \
+Set VEYRON_API_KEY_PEPPER (16+ chars) or VEYRON_API_KEY to that value. With the Helm chart it is the `api-key` entry of the \
+`veyron-api-key` Secret: export VEYRON_API_KEY=$(kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.api-key}' | base64 -d)";
+
 pub async fn handle_api_key_create(
     name: String,
     permissions: String,
@@ -821,7 +826,11 @@ pub async fn handle_api_key_create(
             &actor,
             chrono::Utc::now(),
         )
-        .await?;
+        .await
+        .map_err(|e| match e {
+            crate::api::key_store::KeyError::NoPepper => anyhow::anyhow!(NO_PEPPER_HINT),
+            other => other.into(),
+        })?;
     // Same audit trail as the REST path: id and name only.
     log::info!(
         "audit: {actor} create api key id={} name={}",
@@ -850,10 +859,7 @@ pub async fn handle_api_key_delete(key: String, yes: bool, namespace: &str) -> R
     use crate::kube::{KubeClient, api_key_store::KubeKeyBackend};
     use anyhow::Context;
     if !yes {
-        let ok = dialoguer::Confirm::new()
-            .with_prompt(format!("Revoke API key '{key}'?"))
-            .default(false)
-            .interact()?;
+        let ok = super::confirm(&format!("Revoke API key '{key}'?"))?;
         if !ok {
             println!("Aborted");
             return Ok(());

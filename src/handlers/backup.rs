@@ -68,7 +68,7 @@ pub async fn handle_backup_create(vm: String, name: Option<String>, namespace: &
     let info = manager
         .create_snapshot(&snapshot_config)
         .await
-        .map_err(|e| anyhow!("Failed to create backup snapshot: {}", e))?;
+        .map_err(|e| e.context("Failed to create backup snapshot"))?;
 
     println!("Backup:     {}", color::value(&info.name));
     println!("VM:         {}", info.vm_name);

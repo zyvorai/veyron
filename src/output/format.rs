@@ -237,6 +237,8 @@ mod tests {
                 reason: None,
                 message: None,
             }],
+            message: None,
+            backend: None,
         };
         let v: Value = serde_json::from_str(&render(&s, OutputFormat::Json).unwrap()).unwrap();
         assert_eq!(v["name"], "demo");

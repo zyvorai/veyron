@@ -48,7 +48,7 @@ impl TenancyStore {
 }
 
 /// What every command below that reads or writes `tenancy.json` is. Said in `--help` and under listings.
-const LOCAL_NOTE: &str = "Local file only (tenancy.json): this does not touch the cluster.";
+const LOCAL_NOTE: &str = "Local to this CLI host (tenancy.json): not visible to the console or API, and the cluster is not touched.";
 
 fn text<'a>(v: &'a serde_json::Value, field: &str) -> &'a str {
     v.get(field).and_then(|x| x.as_str()).unwrap_or("-")
@@ -214,7 +214,9 @@ pub fn handle_tenants_create(
     println!();
     println!(
         "{}",
-        color::success("Tenant saved to the local tenancy file (the cluster was not touched)")
+        color::success(
+            "Tenant saved to the local tenancy file (local to this CLI host; the cluster, console and API do not see it)"
+        )
     );
     Ok(())
 }
@@ -416,7 +418,9 @@ pub fn handle_users_create(
     println!();
     println!(
         "{}",
-        color::success("User saved to the local tenancy file (the cluster was not touched)")
+        color::success(
+            "User saved to the local tenancy file (local to this CLI host; the cluster, console and API do not see it)"
+        )
     );
     Ok(())
 }
@@ -480,7 +484,7 @@ pub fn handle_users_assign_role(user: String, role: String, scope: String) -> Re
         "{}",
         color::success(&if changed {
             format!(
-                "Role '{}' recorded for user '{}' in the local tenancy file (the cluster was not touched)",
+                "Role '{}' recorded for user '{}' in the local tenancy file (local to this CLI host; the cluster, console and API do not see it)",
                 role, user
             )
         } else {
@@ -526,7 +530,7 @@ pub fn handle_roles_list(builtin: bool, custom: bool, output: ListFormat) -> Res
                 text(r, "description").to_string(),
             ]
         },
-        "Built-in roles ship with Veyron; custom roles come from the local tenancy file (this does not touch the cluster).",
+        "Built-in roles ship with Veyron; custom roles come from the local tenancy file (local to this CLI host; not visible to the console or API).",
     )?;
     println!("{}", out);
     Ok(())
@@ -621,7 +625,9 @@ pub fn handle_roles_create(
     println!();
     println!(
         "{}",
-        color::success("Role saved to the local tenancy file (the cluster was not touched)")
+        color::success(
+            "Role saved to the local tenancy file (local to this CLI host; the cluster, console and API do not see it)"
+        )
     );
     Ok(())
 }
@@ -838,7 +844,9 @@ pub fn handle_groups_create(
     }
     println!(
         "{}",
-        color::success("Group saved to the local tenancy file (the cluster was not touched)")
+        color::success(
+            "Group saved to the local tenancy file (local to this CLI host; the cluster, console and API do not see it)"
+        )
     );
     Ok(())
 }
@@ -896,7 +904,7 @@ pub fn handle_groups_add_user(group: String, user: String) -> Result<()> {
         "{}",
         color::success(&if changed {
             format!(
-                "User '{}' added to group '{}' in the local tenancy file (the cluster was not touched)",
+                "User '{}' added to group '{}' in the local tenancy file (local to this CLI host; the cluster, console and API do not see it)",
                 user, group
             )
         } else {

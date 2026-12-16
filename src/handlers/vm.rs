@@ -486,11 +486,7 @@ fn load_or_create_config_with_sizing(
     if let Some(file) = from_file {
         let content = fs::read_to_string(&file)
             .with_context(|| format!("cannot read the VM config file '{file}'"))?;
-        let mut config: VMConfig = if file.ends_with(".json") {
-            serde_json::from_str(&content)?
-        } else {
-            serde_yml::from_str(&content)?
-        };
+        let mut config = parse_vm_config(&content, file.ends_with(".json"))?;
         config.name = name.to_string();
         config.namespace = namespace.to_string();
         Ok((config, None))
@@ -648,6 +644,7 @@ pub async fn handle_create(
     cloud_init: Option<String>,
     no_internet: bool,
     gpu: Option<String>,
+    runtime: Option<crate::config::RuntimeConfig>,
     dry_run: bool,
     output: String,
     namespace: &str,
@@ -680,6 +677,9 @@ pub async fn handle_create(
     }
     if no_internet {
         config.allow_internet = false;
+    }
+    if let Some(flags) = runtime {
+        merge_runtime(&mut config, flags);
     }
     if let Some(ref spec) = gpu {
         let (resource, count) = parse_gpu_spec(spec)?;
@@ -740,6 +740,50 @@ pub async fn handle_create(
     Ok(())
 }
 
+/// Command-line backend/network flags win over the `runtime:` block of a `--from-file` config.
+pub(crate) fn merge_runtime(config: &mut VMConfig, flags: crate::config::RuntimeConfig) {
+    let rt = config.runtime.get_or_insert_with(Default::default);
+    rt.backend = flags.backend.or(rt.backend.take());
+    rt.network = flags.network.or(rt.network.take());
+    rt.netns |= flags.netns;
+    rt.image_path = flags.image_path.or(rt.image_path.take());
+}
+
+/// Parses a VM config file. A top-level `backend:`, `network:`, `netns:` or `image_path:` is refused: it
+/// is not a config key, so it used to be accepted and silently ignored. The keys live under `runtime:`.
+pub(crate) fn parse_vm_config(content: &str, json: bool) -> Result<VMConfig> {
+    let top: serde_json::Value = if json {
+        serde_json::from_str(content)?
+    } else {
+        serde_yml::from_str(content)?
+    };
+    if let Some(obj) = top.as_object() {
+        for key in ["backend", "network", "netns", "image_path"] {
+            if obj.contains_key(key) {
+                anyhow::bail!(
+                    "'{key}:' is not a VM config key and would be ignored. Put it under `runtime:` \
+                     (runtime.backend, runtime.network, runtime.netns, runtime.image_path), \
+                     or pass --{} to `veyron create`",
+                    key.replace('_', "-")
+                );
+            }
+        }
+    }
+    // Parse the text again so a type error keeps its line and column.
+    Ok(if json {
+        serde_json::from_str(content)?
+    } else {
+        serde_yml::from_str(content)?
+    })
+}
+
+/// False only when the cluster answers that the namespace is not there; a cluster that cannot say
+/// (no permission to read Namespaces, network error) is treated as "exists" so the plain empty message stays.
+async fn namespace_exists(client: &crate::kube::KubeClient, namespace: &str) -> bool {
+    let api: ::kube::Api<k8s_openapi::api::core::v1::Namespace> = ::kube::Api::all(client.client());
+    !matches!(api.get_opt(namespace).await, Ok(None))
+}
+
 pub async fn handle_list(all_namespaces: bool, output: String, namespace: &str) -> Result<()> {
     use crate::kube;
     use crate::output;
@@ -757,6 +801,11 @@ pub async fn handle_list(all_namespaces: bool, output: String, namespace: &str) 
         if all_namespaces {
             println!("{}", color::muted("No VMs found in any namespace."));
         } else {
+            if !namespace_exists(&client, namespace).await {
+                anyhow::bail!(
+                    "namespace '{namespace}' does not exist in this cluster. `kubectl get namespaces` lists them; use --namespace to pick one, or --all-namespaces to search everywhere"
+                );
+            }
             println!(
                 "{}",
                 color::muted(&format!("No VMs found in namespace '{}'.", namespace))
@@ -854,8 +903,15 @@ pub async fn handle_start(name: String, namespace: &str) -> Result<()> {
     use crate::kube;
     use crate::output::spinner::spinner;
 
-    let sp = spinner(&format!("Starting VM '{}'...", name));
     let client = kube::KubeClient::new().await?;
+    if client.get_machine(namespace, &name).await?.is_running() {
+        println!(
+            "{}",
+            color::success(&format!("VM '{}' is already running", name))
+        );
+        return Ok(());
+    }
+    let sp = spinner(&format!("Starting VM '{}'...", name));
     client.start_vm(namespace, &name).await?;
     sp.set_message(format!("Waiting for VM '{}' to become running...", name));
 
@@ -904,8 +960,15 @@ pub async fn handle_stop(name: String, namespace: &str) -> Result<()> {
     use crate::kube;
     use crate::output::spinner::spinner;
 
-    let sp = spinner(&format!("Stopping VM '{}'...", name));
     let client = kube::KubeClient::new().await?;
+    if client.get_machine(namespace, &name).await?.is_stopped() {
+        println!(
+            "{}",
+            color::success(&format!("VM '{}' is already stopped", name))
+        );
+        return Ok(());
+    }
+    let sp = spinner(&format!("Stopping VM '{}'...", name));
     client.stop_vm(namespace, &name).await?;
     sp.set_message(format!("Waiting for VM '{}' to stop...", name));
 
@@ -1266,13 +1329,37 @@ pub async fn handle_resize(
     Ok(())
 }
 
+/// A link-local (169.254.x.x) guest address belongs to flux-vm/Firecracker tap+netns networking: only the
+/// node that runs the VM can reach it. `ssh` from elsewhere would hang until it times out.
+pub(crate) fn link_local_ssh_note(
+    name: &str,
+    ip: &str,
+    node: Option<&str>,
+    user: &str,
+) -> Option<String> {
+    let addr: std::net::Ipv4Addr = ip.parse().ok()?;
+    if !addr.is_link_local() {
+        return None;
+    }
+    let on = node.map_or("the node that runs it".to_string(), |n| {
+        format!("node '{n}'")
+    });
+    Some(format!(
+        "VM '{name}' has the link-local address {ip}, which only {on} can reach; ssh from this machine would hang. \
+         Log in to that node and run `ssh {user}@{ip}`, open the VM from the console's Terminal, or publish port 22 with `kaironctl expose {name}`."
+    ))
+}
+
 pub async fn handle_ssh(name: String, user: String, namespace: &str) -> Result<()> {
     use crate::kube::KubeClient;
 
     // First try to get the VM's IP address
     match KubeClient::new().await {
-        Ok(client) => match client.get_vm_ip(namespace, &name).await? {
-            Some(ip) => {
+        Ok(client) => match client.get_vm_ip_and_node(namespace, &name).await? {
+            (Some(ip), node) => {
+                if let Some(msg) = link_local_ssh_note(&name, &ip, node.as_deref(), &user) {
+                    return Err(anyhow!(msg));
+                }
                 println!("Connecting to VM '{}' at {}...", name, ip);
                 let status = std::process::Command::new("ssh")
                     .args([&format!("{}@{}", user, ip)])
@@ -1286,7 +1373,7 @@ pub async fn handle_ssh(name: String, user: String, namespace: &str) -> Result<(
                     Err(e) => Err(anyhow::anyhow!("Failed to launch ssh: {}", e)),
                 }
             }
-            None => {
+            (None, _) => {
                 let phase = client
                     .get_vm(namespace, &name)
                     .await
@@ -1322,6 +1409,13 @@ pub async fn handle_logs(name: String, follow: bool, tail: u32, namespace: &str)
 
     // Runtime log of the Machine's FluxVM instance, read through the node relay.
     let client = KubeClient::new().await?;
+    let machine = client.get_machine(namespace, &name).await?;
+    if !matches!(machine.phase(), "Running" | "Paused") {
+        anyhow::bail!(
+            "VM '{name}' is {} and has no runtime log to read. Start it with `veyron start {name}` and retry; if it is in Error, `veyron status {name}` shows why.",
+            machine.printable_status()
+        );
+    }
     if follow {
         eprintln!("--follow is not supported on Kairon; printing the current log.");
     }
@@ -1530,11 +1624,7 @@ pub fn handle_validate(file: String) -> Result<()> {
 
     let content = fs::read_to_string(&file)
         .with_context(|| format!("cannot read the VM config file '{file}'"))?;
-    let config: VMConfig = if file.ends_with(".json") {
-        serde_json::from_str(&content)?
-    } else {
-        serde_yml::from_str(&content)?
-    };
+    let config = parse_vm_config(&content, file.ends_with(".json"))?;
 
     validate_vm_config(&config)?;
     println!("{}", color::success("Configuration is valid"));
@@ -1564,9 +1654,12 @@ pub async fn handle_status(
         namespace: &str,
         name: &str,
     ) -> Result<kube::VMStatus> {
-        let vm = client.get_vm(namespace, name).await?;
-        let (ip, node) = client.get_vm_ip_and_node(namespace, name).await?;
-        Ok(kube::VMStatus::from_vm(&vm).with_placement(node, ip))
+        let m = client.get_machine(namespace, name).await?;
+        let vm = crate::kairon::compat::machine_as_vm(&m)
+            .ok_or_else(|| anyhow!("Machine {namespace}/{name} could not be read"))?;
+        Ok(kube::VMStatus::from_vm(&vm)
+            .with_machine(&m)
+            .with_placement(m.node().map(str::to_string), m.guest_ip()))
     }
 
     let interval = interval.max(1); // Enforce minimum 1-second interval
@@ -3818,5 +3911,59 @@ mod cli_template_tests {
     fn a_create_without_a_template_records_none() {
         let cfg = load_or_create_config("n", "default", None, None).unwrap();
         assert!(!cfg.annotations.contains_key(ANN_TEMPLATE));
+    }
+
+    #[test]
+    fn ssh_to_a_link_local_guest_address_is_explained_not_attempted() {
+        let note =
+            crate::handlers::vm::link_local_ssh_note("fx", "169.254.0.19", Some("node-1"), "root")
+                .unwrap();
+        assert!(
+            note.contains("node 'node-1'") && note.contains("ssh root@169.254.0.19"),
+            "{note}"
+        );
+        assert!(
+            crate::handlers::vm::link_local_ssh_note("fx", "10.0.2.15", None, "root").is_none()
+        );
+        assert!(
+            crate::handlers::vm::link_local_ssh_note("fx", "not-an-ip", None, "root").is_none()
+        );
+    }
+
+    #[test]
+    fn vm_config_rejects_top_level_backend_keys_that_used_to_be_ignored() {
+        for key in ["backend", "network", "netns", "image_path"] {
+            let e =
+                crate::handlers::vm::parse_vm_config(&format!("name: x\n{key}: flux-vm\n"), false)
+                    .unwrap_err()
+                    .to_string();
+            assert!(e.contains("runtime"), "{e}");
+        }
+        let json = crate::handlers::vm::parse_vm_config(r#"{"name":"x","backend":"qemu"}"#, true);
+        assert!(json.is_err());
+    }
+
+    #[test]
+    fn runtime_flags_override_the_file() {
+        let mut c = crate::config::VMConfig {
+            runtime: Some(crate::config::RuntimeConfig {
+                backend: Some("qemu".into()),
+                network: Some("tap".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        crate::handlers::vm::merge_runtime(
+            &mut c,
+            crate::config::RuntimeConfig {
+                backend: Some("flux-vm".into()),
+                netns: true,
+                ..Default::default()
+            },
+        );
+        let rt = c.runtime.unwrap();
+        assert_eq!(rt.backend.as_deref(), Some("flux-vm"));
+        assert_eq!(rt.network.as_deref(), Some("tap"));
+        assert!(rt.netns);
     }
 }
