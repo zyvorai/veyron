@@ -41,6 +41,8 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         || path.starts_with("/api/v1/veyron/auth/users")
         || path.starts_with("/api/v1/auth/api-keys")
         || path.starts_with("/api/v1/veyron/auth/api-keys")
+        // Sessions, the SCIM token and the SCIM directory (and the SCIM API itself): identity administration.
+        || is_identity_admin_path(path)
         // Groups list usernames, so they are Admin to read as well as to change.
         || is_groups_path(path)
         // Notification channels name where alerts are sent (addresses, hook URLs) and send mail.
@@ -311,6 +313,22 @@ fn is_node_fencing_admin(method: &Method, path: &str) -> bool {
         && (rest.ends_with("/fence") || rest.ends_with("/unfence"))
 }
 
+/// Sessions, the SCIM token, the SCIM directory and the SCIM API (`/scim/v2`).
+fn is_identity_admin_path(path: &str) -> bool {
+    let canonical = path
+        .strip_prefix("/api/v1/veyron/")
+        .map(|r| format!("/api/v1/{r}"));
+    let p = canonical.as_deref().unwrap_or(path);
+    [
+        "/api/v1/auth/sessions",
+        "/api/v1/auth/scim-token",
+        "/api/v1/auth/directory",
+    ]
+    .iter()
+    .any(|x| p == *x || p.starts_with(&format!("{x}/")))
+        || crate::api::scim_token::is_scim_path(path)
+}
+
 /// `/groups` under `/api/v1` or its `/api/v1/veyron` alias.
 fn is_groups_path(path: &str) -> bool {
     ["/api/v1/groups", "/api/v1/veyron/groups"]
@@ -532,6 +550,65 @@ mod tests {
                     "{m} {p}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn identity_administration_and_scim_are_admin_even_to_read() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            for (m, p) in [
+                (Method::GET, "/auth/sessions"),
+                (Method::DELETE, "/auth/sessions/abc"),
+                (Method::POST, "/auth/sessions/revoke-user"),
+                (Method::POST, "/auth/sessions/revoke-all"),
+                (Method::GET, "/auth/scim-token"),
+                (Method::POST, "/auth/scim-token"),
+                (Method::DELETE, "/auth/scim-token"),
+                (Method::GET, "/auth/directory"),
+            ] {
+                assert_eq!(
+                    min_role_for_route(&m, &format!("{prefix}{p}")),
+                    ApiRole::Admin,
+                    "{m} {p}"
+                );
+            }
+        }
+        for (m, p) in [
+            (Method::GET, "/scim/v2/Users"),
+            (Method::GET, "/scim/v2/ServiceProviderConfig"),
+            (Method::PATCH, "/scim/v2/Users/x"),
+            (Method::DELETE, "/scim/v2/Groups/x"),
+        ] {
+            assert_eq!(min_role_for_route(&m, p), ApiRole::Admin, "{m} {p}");
+        }
+        // The look-alikes are not caught: only the exact prefixes are identity routes.
+        assert_eq!(
+            min_role_for_route(&Method::GET, "/api/v1/auth/sessionsx"),
+            ApiRole::ReadOnly
+        );
+        assert_eq!(
+            min_role_for_route(&Method::GET, "/scim/v2x"),
+            ApiRole::ReadOnly
+        );
+    }
+
+    #[test]
+    fn sso_sign_in_routes_need_no_credential() {
+        use crate::api::dashboard_paths::is_auth_exempt_path_with as exempt;
+        for p in [
+            "/api/v1/auth/sso/config",
+            "/api/v1/auth/sso/login",
+            "/api/v1/auth/sso/callback",
+        ] {
+            assert!(exempt(p, false), "{p}");
+        }
+        for p in [
+            "/api/v1/auth/sso/other",
+            "/api/v1/veyron/auth/sso/login",
+            "/api/v1/auth/sessions",
+            "/scim/v2/Users",
+        ] {
+            assert!(!exempt(p, false), "{p}");
         }
     }
 

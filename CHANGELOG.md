@@ -18,6 +18,19 @@ All notable changes to this project are documented here. The format follows
   hardware. See docs/patch-center.md.
 ## [Unreleased]
 
+### Added (identity: SSO button, sessions, SCIM)
+
+- Console sign-in page shows "Sign in with <provider>" when OIDC is configured (`VEYRON_OIDC_REDIRECT_URIS` is new and required): authorization
+  code flow with PKCE, state and nonce in a sealed HttpOnly cookie (CSRF defence on the callback), redirect-URI allow-list, console-only
+  post-login target (no open redirect), ID token checked for RS256 signature, `iss`, `aud`/`azp`, `exp`/`nbf` and `nonce`, role from a group claim
+  with least-privilege default (`VEYRON_OIDC_DEFAULT_ROLE`, `deny` supported). Client secret stays on the server. Tested against a fake provider
+  only; not verified against a real IdP.
+- Sessions: every sign-in is recorded (ConfigMap `veyron-sessions`, no token values); `GET /auth/sessions`, `DELETE /auth/sessions/:id`,
+  `POST /auth/sessions/revoke-user`, `POST /auth/sessions/revoke-all` (dry run with plan hash, then confirm), CLI `sessions` and `session-revoke`,
+  SOC audit events. A revoked session is rejected on its next request. Sign-in now fails with 503 if the session store cannot be written.
+- SCIM 2.0 at `/scim/v2` (Users, Groups, ServiceProviderConfig, ResourceTypes, Schemas; GET/POST/PUT/PATCH/DELETE, filter `eq`) behind a dedicated
+  token (hashed, shown once, rotate/revoke from Settings, `GET/POST/DELETE /auth/scim-token`, CLI `scim-token`). The token reaches `/scim/v2` only
+  (403 elsewhere); deprovisioning disables the user and revokes their sessions. Not verified against a real provider. See docs/identity.md.
 ### Added (state backup)
 
 - Veyron configuration backup and restore: `GET/POST /state-backup`, `POST /state-backup/preview`, `POST /state-backup/restore`, CLI

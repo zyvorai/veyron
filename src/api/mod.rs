@@ -14,6 +14,7 @@ pub mod dashboard_paths;
 pub mod gateway;
 pub mod handlers;
 pub mod http_server;
+pub mod identity_store;
 #[cfg(feature = "web")]
 pub mod integrations;
 #[cfg(feature = "web")]
@@ -40,8 +41,13 @@ pub mod power;
 pub mod prometheus;
 pub mod route_groups;
 pub mod routes;
+pub mod scim;
+pub mod scim_token;
 pub mod server;
+pub mod sessions;
 pub mod snapshot_caps;
+#[cfg(feature = "web")]
+pub mod sso;
 pub mod state_records;
 #[cfg(feature = "web")]
 pub mod tenant_admission;

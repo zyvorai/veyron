@@ -112,6 +112,7 @@ pub fn router(state: SharedState) -> Router {
 async fn login(
     State(state): State<SharedState>,
     peer: Option<ConnectInfo<std::net::SocketAddr>>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let s = state.read().await;
@@ -166,11 +167,43 @@ async fn login(
         );
     }
 
-    let token = match state.read().await.issue_jwt(
+    // Record the session so it can be listed and revoked; a token without a live record is
+    // rejected, so a store that cannot be written fails the sign-in.
+    let ua = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let sid = match crate::api::sessions::record_session(
+        &kube_client.home_or_self().await.client(),
+        &namespace,
+        crate::api::sessions::NewSession {
+            subject: &user.username,
+            role: &user.role,
+            source: "password",
+            ttl_secs: LOGIN_TOKEN_TTL_SECS,
+            ip: &client,
+            user_agent: ua,
+        },
+    )
+    .await
+    {
+        Ok(sid) => sid,
+        Err(e) => {
+            log::error!("login: could not record the session: {e}");
+            return err_json(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SESSION_STORE_UNAVAILABLE",
+                "The session store could not be written; try again shortly",
+            );
+        }
+    };
+    let token = match state.read().await.issue_jwt_with(
         &user.username,
         &user.role,
         LOGIN_TOKEN_TTL_SECS,
         user.token_version,
+        Some(&sid),
+        true,
     ) {
         Ok(t) => t,
         Err(e) => {

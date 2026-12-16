@@ -1573,6 +1573,21 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             )
             .await?
         }
+        Commands::Sessions { output } => {
+            handlers::identity::handle_sessions(output, &cli.namespace).await?
+        }
+        Commands::SessionRevoke {
+            id,
+            user,
+            all,
+            confirm,
+        } => {
+            handlers::identity::handle_session_revoke(id, user, all, confirm, &cli.namespace)
+                .await?
+        }
+        Commands::ScimToken { action, yes } => {
+            handlers::identity::handle_scim_token(&action, yes, &cli.namespace).await?
+        }
         Commands::AuditVerify { output } => {
             handlers::audit_verify::handle_audit_verify(output, &cli.namespace).await?
         }

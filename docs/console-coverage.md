@@ -711,6 +711,9 @@ Has UI: GET `/soc/attack-surface`, GET `/soc/detections`, POST `/soc/detections/
 | GET `/soc/detections/:id` | safe to add, not built | read-only; not shown |
 | POST `/soc/events` | not applicable | called by other software (sign-in, node, collector, CLI) |
 
+### identity (sessions, SCIM, SSO)
+Has UI (Settings > Sign-in and provisioning; admin only, including reads): GET `/auth/sessions`, DELETE `/auth/sessions/:id`, POST `/auth/sessions/revoke-user`, POST `/auth/sessions/revoke-all`, GET/POST/DELETE `/auth/scim-token`, GET `/auth/directory`. The sign-in page's "Sign in with <provider>" button uses GET `/auth/sso/config`; `/auth/sso/login` and `/auth/sso/callback` are browser redirects (public). `/scim/v2/*` is called by the identity provider with the SCIM token (not applicable to the console). Verification level: unit tests, a fake identity provider and an in-process router test; not verified against a real identity provider or a live cluster. See [identity](identity.md).
+
 ### state-backup
 Has UI (Settings > Backup and restore; admin only, including reads): GET `/state-backup`, POST `/state-backup`, POST `/state-backup/preview`, POST `/state-backup/restore`. Verification level: unit tests with an in-memory cluster; the Kubernetes calls are not run against a live cluster. See [state backup](state-backup.md).
 

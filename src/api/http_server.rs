@@ -402,6 +402,13 @@ pub mod web {
         /// shared secret (no `vsess`) are unaffected.
         pub async fn authenticate_jwt_checked(&self, token: &str) -> Option<ApiRole> {
             let (role, claims) = self.verify_jwt(token)?;
+            // A session recorded at sign-in is rejected the moment it is revoked or expires.
+            if let Some(sid) = claims.get("sid").and_then(|v| v.as_str()) {
+                let home = self.kube_client.home_or_self().await.client();
+                if !crate::api::sessions::session_is_valid(&home, &self.namespace, sid).await {
+                    return None;
+                }
+            }
             if claims.get("vsess").and_then(|v| v.as_bool()) == Some(true) {
                 let sub = claims.get("sub").and_then(|v| v.as_str())?;
                 let tv = claims.get("tv").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -473,6 +480,20 @@ pub mod web {
             ttl_secs: i64,
             token_version: u64,
         ) -> Result<String, String> {
+            self.issue_jwt_with(username, role, ttl_secs, token_version, None, true)
+        }
+
+        /// [`Self::issue_jwt`] with a recorded session id (`sid`, see `api::sessions`) and a flag
+        /// saying whether the subject is a local console account (`vsess`). SSO sessions are not.
+        pub fn issue_jwt_with(
+            &self,
+            username: &str,
+            role: &str,
+            ttl_secs: i64,
+            token_version: u64,
+            sid: Option<&str>,
+            local_account: bool,
+        ) -> Result<String, String> {
             let secret = crate::kube::session_key::signing_secret()
                 .ok_or_else(|| "VEYRON_JWT_SECRET is not configured".to_string())?;
             let issuer = std::env::var("VEYRON_JWT_ISSUER")
@@ -491,7 +512,13 @@ pub mod web {
             claims.insert("iss".to_string(), serde_json::Value::String(issuer));
             // Marks a login-minted session so it can be revoked (user deleted /
             // password reset): see `authenticate_jwt_checked`.
-            claims.insert("vsess".to_string(), serde_json::Value::Bool(true));
+            claims.insert("vsess".to_string(), serde_json::Value::Bool(local_account));
+            if let Some(sid) = sid {
+                claims.insert(
+                    "sid".to_string(),
+                    serde_json::Value::String(sid.to_string()),
+                );
+            }
             claims.insert("tv".to_string(), serde_json::Value::from(token_version));
             claims.insert("iat".to_string(), serde_json::Value::from(now));
             claims.insert("exp".to_string(), serde_json::Value::from(now + ttl_secs));
@@ -972,6 +999,39 @@ pub mod web {
             });
 
         let method = request.method().clone();
+
+        // A SCIM token is accepted on /scim/v2 and nowhere else. It never reaches the API key,
+        // session or OIDC checks below, so it cannot be mistaken for another credential.
+        if let Some(k) = &provided_key
+            && crate::api::scim_token::is_scim_token(k)
+            && !constant_time_eq(k.as_bytes(), expected_key.as_bytes())
+        {
+            if !crate::api::scim_token::is_scim_path(path) {
+                let (status, json) = err_json(
+                    403,
+                    "FORBIDDEN",
+                    "A SCIM token can only be used on /scim/v2",
+                );
+                return (status, json).into_response();
+            }
+            let (kc, ns) = {
+                let s = state.read().await;
+                (s.kube_client.clone(), s.namespace.clone())
+            };
+            let home = kc.home_or_self().await.client();
+            if !crate::api::scim_token::authenticate(&home, &ns, k).await {
+                let (status, json) = err_json(401, "UNAUTHORIZED", "Invalid or missing API key");
+                return (status, json).into_response();
+            }
+            return match authorize_request(ApiRole::Admin, "scim".to_string(), &method, path) {
+                Ok(ctx) => {
+                    let mut request = request;
+                    request.extensions_mut().insert(ctx);
+                    next.run(request).await.into_response()
+                }
+                Err(resp) => resp.into_response(),
+            };
+        }
 
         // Persistent keys: only for `vk_` tokens that no environment key claims, so env keys
         // behave exactly as before.
@@ -1502,6 +1562,11 @@ pub mod web {
                 .merge(
                     Router::new().nest("/api/v1", crate::api::handlers::all_routes(state.clone())),
                 )
+                // SCIM 2.0 for identity providers; reachable with the SCIM token or an Admin credential.
+                .merge(Router::new().nest(
+                    "/scim/v2",
+                    crate::api::handlers::scim::router(state.clone()),
+                ))
                 // Veyron product alias — same handlers as /api/v1/* (VEYRON_* env still supported).
                 .merge(Router::new().nest(
                     "/api/v1/veyron",
