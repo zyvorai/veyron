@@ -28,6 +28,15 @@ All notable changes to this project are documented here. The format follows
   Prometheus utilisation and UTC schedule windows, with cooldown and step limits. Dry-run by default; enforce mode applies, writes a
   SOC audit event and notifies the channels. API `/autoscaler/*`, CLI `autoscale-*`, console page VM autoscaler, [docs/autoscaler.md](docs/autoscaler.md).
   Replaces the unwired in-memory `autoscaler` module and the HPA-listing route. No trend/predictive scaling; with no utilisation source, evaluate says so.
+### Added (machine leases and health)
+
+- Machine leases: `veyron.io/expires-at` (and `veyron.io/lease-action`, stop by default) on a Machine; a reaper in the
+  leader-guarded loop stops it after the time, audits it and notifies the notification channels. It never acts on
+  machines labelled `veyron.io/protected` or in namespaces named in `VEYRON_LEASE_SKIP_NAMESPACES`; deleting needs
+  `VEYRON_LEASE_ALLOW_DELETE=true` and an admin. `GET /machines/leases`, `PUT/DELETE /machines/:ns/:name/lease`,
+  `POST .../lease/extend`, `veyron lease-set/show/extend/clear`, a console page and a Lease ends column.
+- Machine health score 0 to 100 with reasons and repair suggestions that only point at existing actions:
+  `GET /machines/health`, `veyron machine-health`, console page. See docs/machine-leases-health.md.
 
 ### Added (alerting)
 

@@ -22,6 +22,7 @@ pub mod finops_cli;
 pub mod gitops;
 pub mod guest_cli;
 pub mod infra;
+pub mod lease;
 pub mod local_state;
 pub mod machine_sets;
 pub mod machine_view;

@@ -1660,6 +1660,19 @@ pub mod web {
                         log::warn!("power schedule tick: {}", e);
                     }
                 }
+                // Stop (or, if allowed, delete) machines whose lease has ended.
+                {
+                    let (kube_for_lease, api_ns) = {
+                        let s = schedule_state.read().await;
+                        (s.kube_client.clone(), s.namespace.clone())
+                    };
+                    if let Err(e) =
+                        crate::api::handlers::machine_leases::reaper_tick(kube_for_lease, api_ns)
+                            .await
+                    {
+                        log::warn!("lease reaper tick: {}", e);
+                    }
+                }
                 // End timed network-access changes whose time is up (Kairon backend).
                 {
                     let (kube_for_egress, api_ns) = {

@@ -370,6 +370,8 @@ export function mapVm(raw, i) {
     control: raw.control || null,
     // A restart or cold resize the server is still running, or that failed and left the machine off.
     powerTask: raw.power_operation || null,
+    leaseEnds: raw.lease_expires_at || '',
+    lease: raw.lease_expires_at ? new Date(raw.lease_expires_at).toLocaleString() : '—',
   };
 }
 
@@ -612,6 +614,12 @@ export const api = {
   listStorageClasses: () => request('/api/v1/storage/classes').then(asArray),
   listSnapshots: () => request('/api/v1/snapshots?namespace=all').then(asArray),
   listBackups: () => request('/api/v1/backups?namespace=all').then(asArray),
+  listLeases: async () => unwrap(await request('/api/v1/machines/leases?namespace=all')) || {},
+  setLease: (ns, name, body) =>
+    request(`/api/v1/machines/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/lease`, { method: 'PUT', body: JSON.stringify(body) }),
+  extendLease: (ns, name, body) =>
+    request(`/api/v1/machines/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/lease/extend`, { method: 'POST', body: JSON.stringify(body) }),
+  getMachineHealth: async () => unwrap(await request('/api/v1/machines/health?namespace=all')) || {},
   listPowerSchedules: async () => unwrap(await request('/api/v1/power-schedules')) || {},
   createPowerSchedule: async (body) =>
     unwrap(await request('/api/v1/power-schedules', { method: 'POST', body: JSON.stringify(body) })),
@@ -1887,6 +1895,9 @@ export const destructiveApi = {
   applyBalancerMove: (id) =>
     request(`/api/v1/balancer/suggestions/${encodeURIComponent(id)}/apply`, { method: 'POST', body: JSON.stringify({ dry_run: false, confirm: id }) }),
   deleteAutoscalerPolicy: (name) => request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+
+  clearLease: (ns, name) =>
+    request(`/api/v1/machines/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/lease`, { method: 'DELETE' }),
   deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),

@@ -437,6 +437,12 @@ mod kairon {
             message: machine_problem(m),
             control: runtime_control(m),
             power_operation: crate::api::power::view(m),
+            lease_expires_at: m
+                .metadata
+                .annotations
+                .as_ref()
+                .and_then(|a| a.get("veyron.io/expires-at"))
+                .cloned(),
         }
     }
 
