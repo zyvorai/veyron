@@ -404,8 +404,14 @@ pub mod web {
             let (role, claims) = self.verify_jwt(token)?;
             // A session recorded at sign-in is rejected the moment it is revoked or expires.
             if let Some(sid) = claims.get("sid").and_then(|v| v.as_str()) {
-                let home = self.kube_client.home_or_self().await.client();
-                if !crate::api::sessions::session_is_valid(&home, &self.namespace, sid).await {
+                let live = match crate::api::sessions::cached_verdict(sid) {
+                    Some(v) => v,
+                    None => {
+                        let home = self.kube_client.home_or_self().await.client();
+                        crate::api::sessions::session_is_valid(&home, &self.namespace, sid).await
+                    }
+                };
+                if !live {
                     return None;
                 }
             }

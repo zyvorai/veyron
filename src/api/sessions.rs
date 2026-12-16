@@ -291,14 +291,32 @@ pub async fn revoke_all_if(
     result.map_err(store_err)
 }
 
+/// The verdict from the short-lived cache alone, so the per-request check needs no cluster client
+/// when the answer is fresh. `None`: the cache is cold or stale, or does not know this session
+/// (it may have been created on another replica), so the store must be read.
+pub fn cached_verdict(sid: &str) -> Option<bool> {
+    let now = chrono::Utc::now().timestamp();
+    let c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, doc) = c.as_ref()?;
+    if at.elapsed() >= CACHE_TTL {
+        return None;
+    }
+    doc.sessions
+        .iter()
+        .find(|s| s.sid == sid)
+        .map(|s| s.is_active(now))
+}
+
 /// Whether the token's session is still live. Fails closed when the store cannot be read and
 /// no recent copy exists.
 pub async fn session_is_valid(client: &kube::Client, ns: &str, sid: &str) -> bool {
+    if let Some(v) = cached_verdict(sid) {
+        return v;
+    }
     let now = chrono::Utc::now().timestamp();
     let stale = {
         let c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         match c.as_ref() {
-            Some((at, doc)) if at.elapsed() < CACHE_TTL => return doc.is_valid(sid, now),
             Some((at, doc)) if at.elapsed() < STALE_GRACE => Some(doc.clone()),
             _ => None,
         }

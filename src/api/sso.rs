@@ -581,13 +581,9 @@ pub fn validate_id_token(
             }
         })?
         .claims;
-    match claims.get("aud") {
-        Some(Value::Array(a)) if a.len() > 1 => {
-            if claims.get("azp").and_then(Value::as_str) != Some(cfg.client_id.as_str()) {
-                return Err("id_token_azp");
-            }
-        }
-        _ => {}
+    let multi_aud = matches!(claims.get("aud"), Some(Value::Array(a)) if a.len() > 1);
+    if multi_aud && claims.get("azp").and_then(Value::as_str) != Some(cfg.client_id.as_str()) {
+        return Err("id_token_azp");
     }
     match claims.get("nonce").and_then(Value::as_str) {
         Some(n) if !expected_nonce.is_empty() && ct_eq_str(n, expected_nonce) => {}
