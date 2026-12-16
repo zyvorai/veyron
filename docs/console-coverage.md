@@ -76,6 +76,7 @@ them back.
 | snapshot create/list/get/delete/restore | has UI | |
 | backup create/list/get/delete/restore, schedules, schedule-create | has UI | `backup verify`: safe to add, not built |
 | migrate, migration status/list, evacuate-node, evacuate-status | has UI | Migrations and Maintenance |
+| restore-preview, restore-start, restore-status, restore-abort | has UI | Storage and network > Guided restore; mock-only, see [guided restore](guided-restore.md) |
 | migrate-batch-plan, migrate-batch-run, migrate-batch-status, migrate-batch-abort | has UI | Batch migration; mock-only, see [batch migration](migrate-batch.md) |
 | fence-status, fence-plan, fence-apply, unfence | has UI | Node fencing; mock-only, see [node fencing](node-fencing.md) |
 | health, monitor, metrics, alerts, insights, recommendations, trends, capacity, placement, troubleshoot, doctor | has UI (read) | alert rules are stored in the cluster (CLI/API) but not evaluated; channels: see [alerting](alerting.md) |
@@ -637,6 +638,9 @@ Has UI: GET `/rbac/bindings`, GET `/rbac/roles`.
 
 ### recommendations
 Has UI: GET `/recommendations`.
+
+### restore
+Has UI: POST `/restore/preview`, POST `/restore/start`, GET `/restore/runs`, GET `/restore/runs/:id`, POST `/restore/runs/:id/abort` (Storage and network > Guided restore). Verification level: unit tests with fakes, **not verified on hardware**; see [guided restore](guided-restore.md).
 
 ### sandbox-templates
 Has UI: GET `/sandbox-templates`.

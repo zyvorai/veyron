@@ -45,6 +45,8 @@ pub mod gpus;
 #[cfg(feature = "web")]
 pub mod gryvia;
 pub mod guest_ops;
+pub mod guided_restore;
+pub mod guided_restore_core;
 pub mod health;
 pub mod health_checks;
 pub mod heatmap;
@@ -196,6 +198,7 @@ pub fn all_routes(
         .merge(gpus::router(state.clone()))
         .merge(batch_migration::router(state.clone()))
         .merge(state_backup::router(state.clone()))
+        .merge(guided_restore::router(state.clone()))
         .merge(migrations::router(state.clone()))
         .merge(storage::router(state.clone()))
         .merge(disks::router(state.clone()))

@@ -12,6 +12,7 @@ pub mod lease;
 pub mod mgroup;
 pub mod migrate_batch;
 pub mod notify;
+pub mod restore_guide;
 pub mod state_backup;
 pub mod timeline;
 
@@ -3028,6 +3029,9 @@ pub enum Commands {
     /// Manual node fencing: ordered restart plan, plan hash, typed confirmation, unfence
     #[command(flatten)]
     Fencing(fencing::FencingCommands),
+    /// Guided restore into a new Machine: preview, confirm with the hash, follow, abort
+    #[command(flatten)]
+    RestoreGuide(restore_guide::RestoreGuideCommands),
 
     /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {

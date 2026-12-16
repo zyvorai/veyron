@@ -133,6 +133,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path.starts_with("/api/v1/clusters/") && path.ends_with("/activate") {
         return ApiRole::Admin;
     }
+    // Guided restore: the preview is Write, starting and aborting are Admin, reading is ReadOnly.
+    if let Some(role) = guided_restore_role(method, path) {
+        return role;
+    }
     if path.contains("/restore") {
         return ApiRole::Admin;
     }
@@ -261,6 +265,24 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     }
 
     ApiRole::Write
+}
+
+/// `/restore/preview` (Write), `/restore/start` and `/restore/runs/:id/abort` (Admin), reads (ReadOnly).
+fn guided_restore_role(method: &Method, path: &str) -> Option<ApiRole> {
+    let rest = path
+        .strip_prefix("/api/v1/veyron")
+        .or_else(|| path.strip_prefix("/api/v1"))?;
+    if rest != "/restore/preview" && rest != "/restore/start" && !rest.starts_with("/restore/runs")
+    {
+        return None;
+    }
+    Some(if *method == Method::GET {
+        ApiRole::ReadOnly
+    } else if rest == "/restore/preview" {
+        ApiRole::Write
+    } else {
+        ApiRole::Admin
+    })
 }
 
 /// Batch migration start and abort are Admin; the dry run (`.../plan`) is Write.
@@ -540,6 +562,37 @@ mod tests {
                 ApiRole::ReadOnly
             );
         }
+    }
+    #[test]
+    fn guided_restore_preview_is_write_start_and_abort_are_admin() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let p = |s: &str| format!("{prefix}{s}");
+            assert_eq!(
+                min_role_for_route(&Method::POST, &p("/restore/preview")),
+                ApiRole::Write
+            );
+            assert_eq!(
+                min_role_for_route(&Method::POST, &p("/restore/start")),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                min_role_for_route(&Method::POST, &p("/restore/runs/rr-1/abort")),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                min_role_for_route(&Method::GET, &p("/restore/runs")),
+                ApiRole::ReadOnly
+            );
+            assert_eq!(
+                min_role_for_route(&Method::GET, &p("/restore/runs/rr-1")),
+                ApiRole::ReadOnly
+            );
+        }
+        // The in-place backup restore stays Admin.
+        assert_eq!(
+            min_role_for_route(&Method::POST, "/api/v1/backups/b1/restore"),
+            ApiRole::Admin
+        );
     }
     #[test]
     fn quota_and_limit_range_writes_are_admin_only() {

@@ -1595,6 +1595,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::MigrateBatch(cmd) => handlers::migrate_batch::run(cmd, &cli.namespace).await?,
         Commands::StateBackup(cmd) => handlers::state_backup::run(cmd).await?,
         Commands::Fencing(cmd) => handlers::fencing::run(cmd, &cli.namespace).await?,
+        Commands::RestoreGuide(cmd) => handlers::restore_guide::run(cmd, &cli.namespace).await?,
         Commands::WebhookList {
             active_only,
             output,

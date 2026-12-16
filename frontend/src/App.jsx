@@ -87,6 +87,7 @@ import { Balancer } from './Balancer.jsx';
 import { Autoscaler } from './Autoscaler.jsx';
 import { MachineGroups } from './MachineGroups.jsx';
 import { BatchMigration } from './BatchMigration.jsx';
+import { GuidedRestore } from './GuidedRestore.jsx';
 import { PowerSchedules } from './PowerSchedules.jsx';
 import { diagnose } from './remedies.js';
 import { runRemedy } from './remedyRun.js';
@@ -1535,6 +1536,7 @@ export default function App() {
               {page === 'leases' && <Leases role={role} onToast={showToast} onChanged={() => load()} />}
               {page === 'mhealth' && <MachineHealth />}
               {page === 'mgroups' && <MachineGroups role={role} onToast={showToast} onChanged={() => load()} />}
+              {page === 'restore' && <GuidedRestore role={role} onToast={showToast} onChanged={() => load()} />}
               {page === 'batchmigration' && <BatchMigration role={role} onToast={showToast} onChanged={() => load()} />}
               {page === 'channels' && <Channels role={role} onToast={showToast} onChanged={() => load()} />}
 
