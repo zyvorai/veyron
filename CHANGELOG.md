@@ -14,6 +14,14 @@ All notable changes to this project are documented here. The format follows
 - Protection report: `GET /reports/protection` (JSON or CSV), `veyron protection-report`, console page.
   See docs/failover-protection.md.
 
+### Added (balancer)
+
+- DRS-style balancer: `GET /balancer/status`, `GET /balancer/suggestions`, `POST /balancer/suggestions/:id/apply`
+  (dry run by default, confirm with the id), `POST /balancer/settings` (mode off/suggest/auto, threshold, cooldown,
+  hourly cap, exclusions), an `auto` worker (one move per cooldown, stops on failure, SOC audit events),
+  `balancer-status/suggest/apply/settings` CLI commands and an Infrastructure > Balancer console page. Logic
+  verified with fixtures, not on a multi-node cluster; on one node it reports nothing to balance. See docs/balancer.md.
+
 ### Added (alerting)
 
 - Notification channels (SMTP, Slack, Teams, PagerDuty, signed webhook) with a delivery worker that sends

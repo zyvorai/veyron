@@ -22,6 +22,7 @@ Kubernetes API.
 | API keys, roles, routes | [api.md](api.md) |
 | Failover check and VM protection report (read-only) | [failover-protection.md](failover-protection.md) |
 | What the web console can do, what it cannot yet, and decisions for the owner | [console-coverage.md](console-coverage.md) |
+| Node load, suggested VM moves and optional automatic balancing (fixture-verified) | [balancer.md](balancer.md) |
 | Single sign-on with Keycloak, Okta, Auth0 or Azure AD | [sso.md](sso.md) |
 | Migrate VMs from VMware, Hyper-V, Azure (h2kvm) | [migrate.md](migrate.md) |
 | GPU virtual machines | [gpu.md](gpu.md) |

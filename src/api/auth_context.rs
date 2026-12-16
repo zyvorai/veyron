@@ -204,6 +204,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     {
         return ApiRole::Admin;
     }
+    // Balancer settings and applying a suggested move (reading status and suggestions is not Admin).
+    if *method != Method::GET && path.contains("/balancer/") {
+        return ApiRole::Admin;
+    }
     // Destructive orphan-volume reclaim (DELETE deletes PVCs).
     if path == "/api/v1/storage/orphans" {
         return ApiRole::Admin;
@@ -376,6 +380,26 @@ mod tests {
             assert_eq!(min_role_for_route(&Method::GET, p), ApiRole::Write, "{p}");
         }
     }
+    #[test]
+    fn balancer_changes_are_admin_but_reading_is_not() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            for p in ["/balancer/settings", "/balancer/suggestions/abc/apply"] {
+                assert_eq!(
+                    min_role_for_route(&Method::POST, &format!("{prefix}{p}")),
+                    ApiRole::Admin,
+                    "{prefix}{p}"
+                );
+            }
+            for p in ["/balancer/status", "/balancer/suggestions"] {
+                assert_eq!(
+                    min_role_for_route(&Method::GET, &format!("{prefix}{p}")),
+                    ApiRole::ReadOnly,
+                    "{prefix}{p}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn maintenance_and_rebalance_apply_are_admin_but_reading_them_is_not() {
         for prefix in ["/api/v1", "/api/v1/veyron"] {

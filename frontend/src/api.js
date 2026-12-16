@@ -820,6 +820,11 @@ export const api = {
     return data;
   },
   listAlerts: () => request('/api/v1/alerts?namespace=all').then(asArray),
+  balancerStatus: () => request('/api/v1/balancer/status'),
+  balancerSuggestions: () => request('/api/v1/balancer/suggestions'),
+  balancerApplyDryRun: (id) =>
+    request(`/api/v1/balancer/suggestions/${encodeURIComponent(id)}/apply`, { method: 'POST', body: JSON.stringify({ dry_run: true }) }),
+  balancerSettings: (body) => request('/api/v1/balancer/settings', { method: 'POST', body: JSON.stringify(body) }),
   listChannels: () => request('/api/v1/notification-channels').then(asArray),
   createChannel: (body) => request('/api/v1/notification-channels', { method: 'POST', body: JSON.stringify(body) }),
   updateChannel: (name, body) =>
@@ -1870,6 +1875,8 @@ export const destructiveApi = {
     request(`/api/v1/groups/${encodeURIComponent(name)}/members/${encodeURIComponent(user)}`, { method: 'DELETE' }),
   deleteAutomationRule: (name) => request(`/api/v1/automation/rules/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteWorkflow: (name) => request(`/api/v1/automation/workflows/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  applyBalancerMove: (id) =>
+    request(`/api/v1/balancer/suggestions/${encodeURIComponent(id)}/apply`, { method: 'POST', body: JSON.stringify({ dry_run: false, confirm: id }) }),
   deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),

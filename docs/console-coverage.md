@@ -172,6 +172,9 @@ Has UI: GET `/alerts`, PUT `/alerts/:id/resolve`.
 ### notification-channels
 Has UI (Security > Notification channels, admin): GET `/notification-channels`, POST `/notification-channels`, PUT `/notification-channels/:name` (enable/disable), DELETE `/notification-channels/:name`, POST `/notification-channels/:name/test`. Verification level: unit tests and a mocked cluster; see [alerting](alerting.md).
 
+### balancer
+Has UI (Infrastructure > Balancer; changing settings and applying a move are admin): GET `/balancer/status`, GET `/balancer/suggestions`, POST `/balancer/suggestions/:id/apply`, POST `/balancer/settings`. Verification level: logic verified with fixtures, not on a multi-node cluster; see [balancer](balancer.md).
+
 ### atlas
 Has UI: GET `/atlas/snapshots`, DELETE `/atlas/snapshots/:id`, POST `/atlas/snapshots/:id/clone`, POST `/atlas/snapshots/:id/restore`, GET `/atlas/status`, POST `/atlas/vms/:ns/:name/ceph-snapshot`, GET `/atlas/volumes`.
 

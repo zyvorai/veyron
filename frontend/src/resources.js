@@ -540,6 +540,28 @@ export const RES_META = {
     ],
     acts: [],
   },
+  balancer: {
+    l: 'Balancer',
+    empty: 'No nodes found.',
+    I: Shuffle,
+    kind: 'Node',
+    cols: [
+      ['name', 'Node'],
+      ['status', 'Status', 'st'],
+      ['machines', 'Machines', 'n'],
+      ['cpu', 'CPU', 'm'],
+      ['mem', 'Memory', 'm'],
+      ['load', 'Load', 'n'],
+    ],
+    insp: [
+      ['Machines', 'machines'],
+      ['CPU', 'cpu'],
+      ['Memory', 'mem'],
+      ['CPU basis', 'basis'],
+      ['Note', 'note'],
+    ],
+    acts: [],
+  },
   channels: {
     l: 'Notification channels',
     empty: 'No notification channels. Alerts are shown here and in the console only.',
@@ -757,6 +779,7 @@ export const NAV = [
       ['migrations', null, 'Live migrations in flight.'],
       ['maintenance', 'Maintenance', 'Evacuate a node, then rebalance.'],
       ['failover', 'Failover check', 'If a node failed, could every running machine restart elsewhere?'],
+      ['balancer', null, 'Node load and suggested moves to even it out; optional automation.'],
     ],
   },
   {
