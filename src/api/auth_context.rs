@@ -214,6 +214,8 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     }
     // Balancer settings and applying a suggested move (reading status and suggestions is not Admin).
     if *method != Method::GET && path.contains("/balancer/") {
+        return ApiRole::Admin;
+    }
     // Starting or aborting a batch live migration moves many VMs; the dry run (…/plan) is Write.
     if is_batch_migration_admin(method, path) {
         return ApiRole::Admin;
@@ -246,7 +248,7 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     ApiRole::Write
 }
 
-/// `/groups` under `/api/v1` or its `/api/v1/veyron` alias.
+/// Batch migration start and abort are Admin; the dry run (`.../plan`) is Write.
 fn is_batch_migration_admin(method: &Method, path: &str) -> bool {
     let rest = path
         .strip_prefix("/api/v1/veyron")
@@ -257,6 +259,7 @@ fn is_batch_migration_admin(method: &Method, path: &str) -> bool {
             || (rest.starts_with("/migrations/batch/") && !rest.ends_with("/plan")))
 }
 
+/// `/groups` under `/api/v1` or its `/api/v1/veyron` alias.
 fn is_groups_path(path: &str) -> bool {
     ["/api/v1/groups", "/api/v1/veyron/groups"]
         .iter()
