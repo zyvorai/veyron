@@ -370,7 +370,6 @@ export function mapVm(raw, i) {
     control: raw.control || null,
     // A restart or cold resize the server is still running, or that failed and left the machine off.
     powerTask: raw.power_operation || null,
-    leaseEnds: raw.lease_expires_at || '',
     lease: raw.lease_expires_at ? new Date(raw.lease_expires_at).toLocaleString() : '—',
   };
 }
@@ -1895,7 +1894,6 @@ export const destructiveApi = {
   applyBalancerMove: (id) =>
     request(`/api/v1/balancer/suggestions/${encodeURIComponent(id)}/apply`, { method: 'POST', body: JSON.stringify({ dry_run: false, confirm: id }) }),
   deleteAutoscalerPolicy: (name) => request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}`, { method: 'DELETE' }),
-
   clearLease: (ns, name) =>
     request(`/api/v1/machines/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/lease`, { method: 'DELETE' }),
   deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),

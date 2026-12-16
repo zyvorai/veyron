@@ -28,10 +28,7 @@ export const CORE_KEYS = ['vms', 'hosts', 'pvcs', 'alerts', 'templates'];
  */
 const LAZY_KEYS = new Set([
   'pods', 'recommendations', 'events', 'incidents', 'findings', 'audit',
-  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'balancer',
-  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'autoscaler',
-
-  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'leases', 'mhealth',
+  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'balancer', 'autoscaler', 'leases', 'mhealth',
 ]);
 
 const VEYRON_CR_KINDS = ['veyronvms', 'blueprints', 'policies', 'insights', 'actions'];
