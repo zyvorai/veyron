@@ -162,6 +162,10 @@ rules:
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
     verbs: ["get", "list", "watch"]
+  # Upgrade pre-check: PodDisruptionBudgets that would stall a node drain (read-only)
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list"]
   # Metrics Server (VM live metrics via PodMetrics)
   - apiGroups: ["metrics.k8s.io"]
     resources: ["pods", "nodes"]

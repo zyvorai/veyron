@@ -105,6 +105,8 @@ pub mod observability;
 pub mod operators;
 #[cfg(feature = "web")]
 pub mod paqtra;
+#[cfg(feature = "web")]
+pub mod patch_center;
 pub mod performance;
 pub mod pods;
 pub mod power_schedules;
@@ -138,6 +140,8 @@ pub mod tenants;
 pub mod timeline;
 pub mod topology;
 pub mod traces;
+#[cfg(feature = "web")]
+pub mod upgrade_check;
 pub mod velero;
 pub mod vm_fork;
 pub mod vm_manifest;
@@ -221,6 +225,8 @@ pub fn all_routes(
         .merge(guest_ops::router(state.clone()))
         .merge(capacity::router(state.clone()))
         .merge(failover_headroom::router(state.clone()))
+        .merge(patch_center::router(state.clone()))
+        .merge(upgrade_check::router(state.clone()))
         .merge(timeline::router(state.clone()))
         .merge(node_fencing::router(state.clone()))
         .merge(protection_report::router(state.clone()))

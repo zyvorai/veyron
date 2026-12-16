@@ -83,6 +83,7 @@ them back.
 | cost, budget, security, compliance, audit, quotas, users, auth-user, roles | has UI | |
 | api key list/create/delete | has UI | added here, on Users and roles |
 | lease-set/show/extend/clear, machine-health | has UI | Compute > Machine leases and Operations > Machine health; see [machine leases and health](machine-leases-health.md) |
+| patch-status, patch-check, patch-plan, upgrade-check | has UI | Operations > Patch Center (Inventory, Plan, Upgrade pre-check); plan-only, apply answers 501; not verified on hardware; see [Patch Center](patch-center.md) |
 | dr-plan-list/show/create/update/delete, dr-readiness, dr-test, dr-runs, dr-runbook | has UI | Storage and network > DR plans; `dr-test` is a dry run unless `--apply --confirm <plan>`; failover and failback are plan-only; see [DR plans](dr-plans.md) |
 | mgroup-list/show/create/update/delete/run, machine-compare | has UI | Compute > Machine groups; `mgroup-run` is a dry run unless `--apply`; see [machine groups](machine-groups.md) |
 | tenants-*, groups-*, users-*, roles-*, automation-*, workflow-*, quotas-delete | has UI | Security, Tenants and groups; kept in the cluster, not on the CLI host. Roles are the three the server enforces (no custom roles); automation and workflows are plan-only (stored, never executed: `…-run` fails and the API answers 501) |
@@ -522,6 +523,9 @@ Has UI: GET `/limit-ranges`, POST `/limit-ranges/:ns`, DELETE `/limit-ranges/:ns
 
 ### machines
 Has UI (Compute > Machine leases, Operations > Machine health, the Lease ends column of Machines): GET `/machines/leases`, PUT `/machines/:ns/:name/lease`, DELETE `/machines/:ns/:name/lease`, POST `/machines/:ns/:name/lease/extend`, GET `/machines/health`. Setting a lease that deletes needs an admin and `confirmDelete`. Verification level: unit tests with a fake clock and fixtures, and a role matrix test; not run against a live cluster. See [machine leases and health](machine-leases-health.md).
+### patch-center
+Has UI (Operations > Patch Center): GET `/patch-center/status`, POST `/patch-center/machines/:ns/:name/check`, POST `/patch-center/plan`, POST `/patch-center/machines/:ns/:name/plan`, POST `/patch-center/apply` (admin; answers 501, the plan is never executed), GET `/upgrade-check`. Verification level: unit tests (fixtures) and a role matrix test; not verified on hardware. See [Patch Center](patch-center.md).
+
 ### dr
 Has UI (Storage and network > DR plans): GET `/dr/plans`, POST `/dr/plans`, GET `/dr/plans/:name`, PUT `/dr/plans/:name`, DELETE `/dr/plans/:name` (admin), GET `/dr/plans/:name/readiness`, GET `/dr/plans/:name/runbook`, GET `/dr/plans/:name/runs`, POST `/dr/plans/:name/test` (admin; a dry run unless `dryRun:false`, which also needs `confirm` set to the plan name). Failover and failback are plan-only: the runbook is a checklist and nothing is executed. Verification level: unit tests (fixtures and a fake cluster for the restore test) and a role matrix test; not run against a live cluster. See [DR plans](dr-plans.md).
 

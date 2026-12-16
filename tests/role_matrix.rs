@@ -196,6 +196,10 @@ const MUTATING: &[(&str, &str)] = &[
     ("PUT", "/api/v1/dr/plans/:name"),
     ("DELETE", "/api/v1/dr/plans/:name"),
     ("POST", "/api/v1/dr/plans/:name/test"),
+    ("POST", "/api/v1/patch-center/plan"),
+    ("POST", "/api/v1/patch-center/apply"),
+    ("POST", "/api/v1/patch-center/machines/:ns/:name/check"),
+    ("POST", "/api/v1/patch-center/machines/:ns/:name/plan"),
     ("POST", "/api/v1/machine-groups"),
     ("PUT", "/api/v1/machine-groups/:name"),
     ("DELETE", "/api/v1/machine-groups/:name"),
@@ -356,6 +360,7 @@ const OPEN_TO_VIEWERS: &[&str] = &[
 /// Routes an operator (write) must be refused.
 const ADMIN_ONLY: &[(&str, &str)] = &[
     ("POST", "/api/v1/dr/plans/x/test"),
+    ("POST", "/api/v1/patch-center/apply"),
     ("DELETE", "/api/v1/dr/plans/x"),
     ("POST", "/api/v1/machine-groups/x/actions/delete"),
     ("POST", "/api/v1/auth/users/x/role"),
@@ -543,6 +548,8 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
             "/api/v1/dr/plans/x/readiness",
             "/api/v1/dr/plans/x/runbook",
             "/api/v1/dr/plans/x/runs",
+            "/api/v1/patch-center/status",
+            "/api/v1/upgrade-check",
         ] {
             let (status, _) = call(&app, "GET", path, viewer, Value::Null).await;
             assert!(
