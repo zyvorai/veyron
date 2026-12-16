@@ -215,6 +215,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
             return ApiRole::Admin;
         }
     }
+    // Patch Center: reads are ReadOnly, a check or a plan is Write, and applying is Admin (it answers 501 today).
+    if path.starts_with("/api/v1/patch-center/") && path.ends_with("/apply") {
+        return ApiRole::Admin;
+    }
     // Node maintenance (cordon/uncordon/drain/reboot) affects cluster-wide scheduling.
     if path.starts_with("/api/v1/nodes/")
         && (path.ends_with("/cordon") || path.ends_with("/uncordon") || path.ends_with("/reboot"))
@@ -443,6 +447,19 @@ mod tests {
             ] {
                 assert_eq!(role(Method::GET, p), ApiRole::ReadOnly, "{p}");
             }
+        }
+    }
+
+    #[test]
+    fn patch_center_reads_are_open_plans_are_write_and_apply_is_admin() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
+            assert_eq!(role(Method::GET, "/patch-center/status"), ApiRole::ReadOnly);
+            assert_eq!(role(Method::GET, "/upgrade-check"), ApiRole::ReadOnly);
+            assert_eq!(role(Method::POST, "/patch-center/plan"), ApiRole::Write);
+            assert_eq!(role(Method::POST, "/patch-center/machines/prod/web/plan"), ApiRole::Write);
+            assert_eq!(role(Method::POST, "/patch-center/machines/prod/web/check"), ApiRole::Write);
+            assert_eq!(role(Method::POST, "/patch-center/apply"), ApiRole::Admin);
         }
     }
 
