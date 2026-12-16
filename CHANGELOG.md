@@ -13,6 +13,13 @@ All notable changes to this project are documented here. The format follows
   Needs read access to PersistentVolumes (added to the manifests, chart and deploy script).
 - Protection report: `GET /reports/protection` (JSON or CSV), `veyron protection-report`, console page.
   See docs/failover-protection.md.
+### Added (fleet operations)
+
+- Machine groups (a label selector and/or machine names, kept in a ConfigMap) with bulk start, stop, restart, snapshot
+  and delete: dry run by default, the group name typed to confirm stop/restart/delete, a result per machine, a
+  concurrency cap and an audit entry per machine. `GET/POST/PUT/DELETE /machine-groups`, `POST
+  /machine-groups/:name/actions/:action`, `veyron mgroup-*`, and a console page. `GET /machines/compare` and
+  `veyron machine-compare` show two to four machines side by side. See docs/machine-groups.md.
 
 ### Added (balancer)
 

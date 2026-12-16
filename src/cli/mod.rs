@@ -7,6 +7,7 @@ pub mod autoscale;
 pub mod balancer;
 pub mod failover;
 pub mod lease;
+pub mod mgroup;
 pub mod notify;
 
 /// `-o` for list commands.
@@ -2982,6 +2983,10 @@ pub enum Commands {
         #[arg(short, long)]
         yes: bool,
     },
+
+    /// Machine groups: bulk start, stop, restart, snapshot, delete; machine compare
+    #[command(flatten)]
+    Mgroup(mgroup::MgroupCommands),
 
     /// Notification channels (SMTP, Slack, Teams, PagerDuty, webhook), alert tests
     #[command(flatten)]

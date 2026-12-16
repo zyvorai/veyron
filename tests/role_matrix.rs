@@ -192,6 +192,10 @@ const MUTATING: &[(&str, &str)] = &[
     ("PUT", "/api/v1/machines/:ns/:name/lease"),
     ("DELETE", "/api/v1/machines/:ns/:name/lease"),
     ("POST", "/api/v1/machines/:ns/:name/lease/extend"),
+    ("POST", "/api/v1/machine-groups"),
+    ("PUT", "/api/v1/machine-groups/:name"),
+    ("DELETE", "/api/v1/machine-groups/:name"),
+    ("POST", "/api/v1/machine-groups/:name/actions/:action"),
     ("POST", "/api/v1/machine-images"),
     ("DELETE", "/api/v1/machine-images/:name"),
     ("POST", "/api/v1/network/nads"),
@@ -335,6 +339,7 @@ const OPEN_TO_VIEWERS: &[&str] = &[
 
 /// Routes an operator (write) must be refused.
 const ADMIN_ONLY: &[(&str, &str)] = &[
+    ("POST", "/api/v1/machine-groups/x/actions/delete"),
     ("POST", "/api/v1/auth/users/x/role"),
     ("POST", "/api/v1/groups"),
     ("DELETE", "/api/v1/groups/x"),

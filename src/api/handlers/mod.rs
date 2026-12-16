@@ -70,6 +70,8 @@ pub mod kryton;
 pub mod logs;
 #[cfg(feature = "web")]
 pub mod machine_health;
+pub mod machine_compare;
+pub mod machine_groups;
 pub mod machine_images;
 pub mod machine_leases;
 pub mod machine_sets;
@@ -210,6 +212,8 @@ pub fn all_routes(
         .merge(machine_health::router(state.clone()))
         .merge(self_healing::router(state.clone()))
         .merge(power_schedules::router(state.clone()))
+        .merge(machine_groups::router(state.clone()))
+        .merge(machine_compare::router(state.clone()))
         .merge(catalog::router(state.clone()))
         .merge(experience::router(state.clone()))
         .merge(copilot::router(state.clone()))

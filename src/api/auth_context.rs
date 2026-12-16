@@ -174,6 +174,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path.starts_with("/api/v1/backup-schedules") {
         return ApiRole::Admin;
     }
+    // Deleting every machine in a group is an Admin decision, even as a dry run (the plan lists the machines).
+    if path.starts_with("/api/v1/machine-groups/") && path.ends_with("/actions/delete") {
+        return ApiRole::Admin;
+    }
     // Quotas and limit ranges decide what a project may run: Admin, like tenants.
     if path.starts_with("/api/v1/quotas") || path.starts_with("/api/v1/limit-ranges") {
         return ApiRole::Admin;
@@ -340,6 +344,23 @@ mod tests {
             );
             assert_eq!(role(Method::GET, "/machines/leases"), ApiRole::ReadOnly);
             assert_eq!(role(Method::GET, "/machines/health"), ApiRole::ReadOnly);
+    fn machine_group_delete_is_admin_and_the_rest_follows_the_method() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
+            assert_eq!(
+                role(Method::POST, "/machine-groups/web/actions/delete"),
+                ApiRole::Admin
+            );
+            for s in ["start", "stop", "restart", "snapshot"] {
+                assert_eq!(
+                    role(Method::POST, &format!("/machine-groups/web/actions/{s}")),
+                    ApiRole::Write
+                );
+            }
+            assert_eq!(role(Method::POST, "/machine-groups"), ApiRole::Write);
+            assert_eq!(role(Method::DELETE, "/machine-groups/web"), ApiRole::Write);
+            assert_eq!(role(Method::GET, "/machine-groups"), ApiRole::ReadOnly);
+            assert_eq!(role(Method::GET, "/machines/compare"), ApiRole::ReadOnly);
         }
     }
 

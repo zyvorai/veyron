@@ -16,6 +16,7 @@ import { mapBalancerNode } from './balancer.js';
 import { mapPolicy } from './autoscaler.js';
 
 import { mapLease, mapHealth } from './leases.js';
+import { mapGroup } from './machineGroups.js';
 
 export const REFRESH_MS = 30_000;
 
@@ -29,6 +30,7 @@ export const CORE_KEYS = ['vms', 'hosts', 'pvcs', 'alerts', 'templates'];
 const LAZY_KEYS = new Set([
   'pods', 'recommendations', 'events', 'incidents', 'findings', 'audit',
   'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'balancer', 'autoscaler', 'leases', 'mhealth',
+  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'mgroups',
 ]);
 
 const VEYRON_CR_KINDS = ['veyronvms', 'blueprints', 'policies', 'insights', 'actions'];
@@ -136,6 +138,7 @@ const LOADERS = {
 
   leases: async () => ({ rows: (((await api.listLeases()) || {}).leases || []).map(mapLease) }),
   mhealth: async () => ({ rows: (((await api.getMachineHealth()) || {}).machines || []).map(mapHealth) }),
+  mgroups: async () => ({ rows: (((await api.listMachineGroups()) || {}).groups || []).map(mapGroup) }),
   soc: async () => ({ rows: ((await api.listSocDetections()) || []).map(mapSoc) }),
   atlas: async () => {
     const status = await api.atlasStatus().catch(() => null);
