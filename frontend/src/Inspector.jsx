@@ -541,11 +541,14 @@ export function Facts({ rows }) {
 
 export const vmTabNames = (role) => VM_TABS.filter((t) => canMutate(role) || (t !== 'YAML' && t !== 'Ops'));
 
+/** The backend prints a missing phase as "None"; say "starting" instead ("phase None → Running"). */
+export const friendlyEventMessage = (m) => (m == null ? m : String(m).replace(/\bNone\b(?=\s*(?:→|->))/g, 'starting'));
+
 /** "2026-01-02 03:04:05 UTC (5m ago) · message". */
 export function eventText(e) {
   const t = Date.parse(e.timestamp || '');
   const when = Number.isFinite(t) ? `${new Date(t).toISOString().slice(0, 19).replace('T', ' ')} UTC (${relTime(e.timestamp)})` : '';
-  return [when, e.message].filter(Boolean).join(' · ') || '—';
+  return [when, friendlyEventMessage(e.message)].filter(Boolean).join(' · ') || '—';
 }
 
 /** The content of one VM tab. */

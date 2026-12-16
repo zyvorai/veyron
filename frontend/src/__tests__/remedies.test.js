@@ -99,6 +99,12 @@ describe('a running machine FluxVM cannot control', () => {
     expect(eventText({ message: 'x', timestamp: '2026-01-02T03:04:05Z' })).toMatch(/^2026-01-02 03:04:05 UTC \(.*\) · x$/);
     expect(eventText({ message: 'x', timestamp: '' })).toBe('x');
   });
+
+  it('does not leak the backend word None', () => {
+    expect(eventText({ message: 'phase None → Running', timestamp: '' })).toBe('phase starting → Running');
+    expect(eventText({ message: 'phase Running → Halted', timestamp: '' })).toBe('phase Running → Halted');
+    expect(eventText({ message: 'None of the nodes fit', timestamp: '' })).toBe('None of the nodes fit');
+  });
 });
 
 describe('Kairon condition RuntimeControllable=False', () => {

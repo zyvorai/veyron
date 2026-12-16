@@ -91,3 +91,19 @@ export function attentionItems(data) {
     })),
   );
 }
+
+/**
+ * Machine-list tiles that add up: every row lands in exactly one of healthy, starting, stopped or need a look.
+ * Pending/Provisioning inside the grace period are "starting"; Error, Failed and the like need a look.
+ */
+export function machineTiles(rows, okStatuses) {
+  const t = { total: (rows || []).length, healthy: 0, starting: 0, stopped: 0, attention: 0 };
+  for (const r of rows || []) {
+    if (controlFlag(r)) t.attention += 1;
+    else if (okStatuses.includes(r.status)) t.healthy += 1;
+    else if (isStarting(r)) t.starting += 1;
+    else if (/^(halted|stopped|shutoff|paus)/i.test(String(r.status || '').replace(/[\s…._-]/g, ''))) t.stopped += 1;
+    else t.attention += 1;
+  }
+  return t;
+}

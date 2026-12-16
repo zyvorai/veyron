@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { machineNameError, suggestMachineName } from '../machineName.js';
+import { NAME_RULE, badNameChars, machineNameError, suggestMachineName } from '../machineName.js';
 import { NameProblem } from '../pages.jsx';
 import { BellList } from '../BellList.jsx';
 import { backupTarget, backupTargetError } from '../backups.js';
@@ -15,12 +15,21 @@ const render = (c, props) => renderToStaticMarkup(createElement(c, props));
 describe('machine name', () => {
   it('rejects what was typed and offers a name that works', () => {
     expect(machineNameError('QA Bad_Name!')).toContain('lowercase letters, numbers and hyphens');
+    expect(machineNameError('QA Bad_Name!')).toContain('"!"');
     expect(suggestMachineName('QA Bad_Name!')).toBe('qa-bad-name');
     expect(machineNameError('qa-bad-name')).toBe('');
     expect(machineNameError('qa-bad-name-')).toContain('Start and end');
     expect(machineNameError('a'.repeat(64))).toContain('63');
     expect(machineNameError('')).toBe('');
     expect(suggestMachineName('___')).toBe('');
+  });
+  it('names every rejected character, using the same rule text as the hint', () => {
+    expect(badNameChars('a!b c_D!')).toEqual(['!', ' ', '_', 'D']);
+    expect(machineNameError('web!')).toContain(NAME_RULE);
+    expect(machineNameError('web!')).toContain('"!"');
+    expect(machineNameError('my vm')).toContain('space');
+    // Everything the validator lets through is a real DNS-label character.
+    expect(badNameChars('web-01')).toEqual([]);
   });
   it('shows the reason next to the field', () => {
     const out = render(NameProblem, { error: machineNameError('Web'), fix: 'web', onFix() {} });

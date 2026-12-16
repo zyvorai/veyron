@@ -806,3 +806,7 @@ table.vt { width: 100%; border-collapse: collapse; font-size: 14px; user-select:
   .specs div[data-loading] b, .na-stat.loading b { animation: none; opacity: 0.5; }
 }
 .menu button:disabled, .insp-more-menu button:disabled { opacity: 0.35; pointer-events: none; }
+.ops-info {
+  padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-hover);
+  border: 1px solid var(--hairline-1); color: var(--ink-2); font-size: 13px;
+}

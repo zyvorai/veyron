@@ -69,7 +69,7 @@ import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBan
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { UNFINISHED, savingBlock, savingKeys, usePendingSaves } from './inFlight.js';
-import { attentionItems, controlBlock, controlFlag, cycleFirst, lostVm, warnCount } from './attention.js';
+import { attentionItems, controlBlock, controlFlag, cycleFirst, lostVm, machineTiles, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
 import { BellList } from './BellList.jsx';
@@ -158,6 +158,8 @@ const PAGE_METRICS = {
   netpols: (rows) => [[rows.length, 'policies']],
 };
 
+const OK_STATUSES = ['Running', 'Ready', 'Bound', 'Healthy', 'Succeeded', 'Up'];
+
 function pageMetrics(page, rows, { okRows, warnRows, podSummary, includeCompleted, meta }) {
   const count = (f) => rows.filter(f).length;
   if (PAGE_METRICS[page]) return PAGE_METRICS[page](rows, count, meta);
@@ -173,6 +175,16 @@ function pageMetrics(page, rows, { okRows, warnRows, podSummary, includeComplete
       [rows.length, 'total'],
       [count((r) => /^warn/i.test(r.severity) && !/resolved/i.test(r.status)), 'warning', true],
       [count((r) => /^(crit|high|error)/i.test(r.severity) && !/resolved/i.test(r.status)), 'critical', true],
+    ];
+  }
+  if (page === 'vms') {
+    const t = machineTiles(rows, OK_STATUSES);
+    return [
+      [t.total, 'total'],
+      [t.healthy, 'healthy'],
+      ...(t.starting ? [[t.starting, 'starting']] : []),
+      ...(t.stopped ? [[t.stopped, 'stopped']] : []),
+      [t.attention, 'need a look', true],
     ];
   }
   const out = [
@@ -1210,7 +1222,7 @@ export default function App() {
   const canCreate = canMutate(role) && !noSchedules && !!(res?.canCreate || (!res && page === 'mission'));
   const sheetTarget = sheetMode === 'logs' ? focusRow : focusRow?.name ? focusRow : null;
   const warnRows = res ? warnCount(res.rows) : 0;
-  const okRows = res ? res.rows.filter((r) => ['Running', 'Ready', 'Bound', 'Healthy', 'Succeeded', 'Up'].includes(r.status)).length : 0;
+  const okRows = res ? res.rows.filter((r) => OK_STATUSES.includes(r.status)).length : 0;
   const atlasOff = page === 'atlas' && data.atlas?.meta?.configured === false;
   const askAi = (question) => {
     setAiSeed(question || null);

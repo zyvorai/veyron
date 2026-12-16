@@ -1,10 +1,24 @@
 // A machine name is a Kubernetes DNS label: the same rule the server enforces.
 
+const NAME_CHARS = /[^a-z0-9-]/g;
+
+/** The one rule text, shown as the hint and in the error, so they cannot drift apart. */
+export const NAME_RULE = 'Use only lowercase letters, numbers and hyphens';
+
+/** Characters in `name` the server would reject, each once, in order of appearance. */
+export function badNameChars(name) {
+  return [...new Set(String(name ?? '').match(NAME_CHARS) || [])];
+}
+
 /** Why `name` cannot be used, in plain words; '' when it is fine. An empty name means "use the suggestion". */
 export function machineNameError(name) {
   const n = String(name ?? '');
   if (!n) return '';
-  if (/[^a-z0-9-]/.test(n)) return 'Use only lowercase letters, numbers and hyphens: no capitals, spaces or underscores.';
+  const bad = badNameChars(n);
+  if (bad.length) {
+    const shown = bad.map((c) => (c === ' ' ? 'space' : /[A-Z]/.test(c) ? `capital ${c}` : `"${c}"`));
+    return `${NAME_RULE}. Not allowed here: ${shown.join(', ')}.`;
+  }
   if (n.startsWith('-') || n.endsWith('-')) return 'Start and end the name with a letter or number.';
   if (n.length > 63) return `Use 63 characters or fewer (this is ${n.length}).`;
   return '';

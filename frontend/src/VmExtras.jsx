@@ -65,6 +65,27 @@ function GuestFix({ row, model, status }) {
   return <Remedy remedy={remedy} />;
 }
 
+export const GUEST_SLOW_MS = 5000;
+
+/** The Guest tab while the first status call is in flight; slow=true adds the "not ready yet" note and a retry. */
+export function GuestChecking({ slow, onRetry }) {
+  return (
+    <div className="ops">
+      <small className="ops-hint">Checking the guest runtime…</small>
+      {slow && (
+        <>
+          <small className="ops-hint" role="status">
+            The guest agent is not ready yet, retrying. A freshly created machine can take a minute to report.
+          </small>
+          <div className="ops-acts">
+            <button className="btn sm secondary" onClick={onRetry}>Retry now</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function VmGuest({ row }) {
   const ns = row.ns || 'default';
   const name = row.name;
@@ -73,6 +94,15 @@ export function VmGuest({ row }) {
   const [err, setErr] = useState('');
   const [statusErr, setStatusErr] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  const [slow, setSlow] = useState(false);
+
+  // A fresh machine can take a while to answer; after a few seconds say so instead of sitting on "Checking".
+  useEffect(() => {
+    setSlow(false);
+    if (status) return undefined;
+    const t = setTimeout(() => setSlow(true), GUEST_SLOW_MS);
+    return () => clearTimeout(t);
+  }, [attempt, status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -99,7 +129,7 @@ export function VmGuest({ row }) {
     };
   }, [ns, name, attempt]);
 
-  if (!status) return <div className="ops"><small className="ops-hint">Checking the guest runtime…</small></div>;
+  if (!status) return <GuestChecking slow={slow} onRetry={() => setAttempt((n) => n + 1)} />;
   const vm = guestViewModel(status, row, statusErr);
   const connected = vm.connected;
 
