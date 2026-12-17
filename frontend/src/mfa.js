@@ -4,7 +4,15 @@
 export const MFA_SCOPE =
   'Applies to username and password sign-in. API keys, SCIM and automation tokens, and single sign-on are not affected.';
 export const WEBAUTHN_NOTE =
-  'Passkeys (WebAuthn): not verified on hardware. Tested only against a software fake authenticator, never with a real security key, passkey or browser. Off until an admin sets VEYRON_WEBAUTHN_RP_ID and VEYRON_WEBAUTHN_ORIGINS.';
+  'Passkeys (WebAuthn): not verified on hardware. Tested only against a software fake authenticator and fixed test vectors, never with a real security key, passkey or browser. Algorithms ES256, EdDSA and RS256. Attestation signatures are checked but the certificate chain is not validated to a vendor root. Off until an admin sets VEYRON_WEBAUTHN_RP_ID and VEYRON_WEBAUTHN_ORIGINS.';
+export const ATTESTATION_POLICY_NOTE =
+  'When on, adding a passkey needs an attestation signature from a certificate (packed or fido-u2f). Security keys that send none, self attestation or another format are refused. The certificate chain is not validated to a vendor root, so this is a consistency check, not proof of a genuine device.';
+
+/** One line per passkey: its algorithm and what was (not) verified about the authenticator. */
+export function attestationLine(k) {
+  const label = k.attestation_label || 'attestation: unknown';
+  return `${k.algorithm || 'ES256'} · ${label}`;
+}
 
 // ---- passkeys: binary <-> base64url, and the browser calls (injected so they are testable) ----
 export function b64urlToBytes(s) {

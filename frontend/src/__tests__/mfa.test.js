@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { api, destructiveApi, loginErrorMessage } from '../api.js';
 import {
-  addPasskey, b64urlToBytes, bytesToB64url, cleanCode, codeError, completeSecondFactor, creationOptions, needsSecondFactor, passkeySignIn, policyNote, requestOptions, recoveryText, statusLine, svgSrc, toggleRole,
+  ATTESTATION_POLICY_NOTE, addPasskey, attestationLine, b64urlToBytes, bytesToB64url, cleanCode, codeError, completeSecondFactor, creationOptions, needsSecondFactor, passkeySignIn, policyNote, requestOptions, recoveryText, statusLine, svgSrc, toggleRole,
 } from '../mfa.js';
 
 describe('mfa helpers', () => {
@@ -37,6 +37,13 @@ describe('mfa helpers', () => {
     expect(toggleRole(['admin', 'write'], 'admin')).toEqual(['write']);
     expect(policyNote([])).toMatch(/Off/);
     expect(policyNote(['admin'])).toMatch(/nobody is locked out/);
+  });
+
+  it('describes a passkey attestation without overstating it', () => {
+    const line = attestationLine({ algorithm: 'RS256', attestation_label: 'attestation signature valid (chain not validated)' });
+    expect(line).toBe('RS256 · attestation signature valid (chain not validated)');
+    expect(attestationLine({})).toMatch(/ES256 · attestation: unknown/);
+    expect(ATTESTATION_POLICY_NOTE).toMatch(/not validated to a vendor root/);
   });
 
   it('turns an svg into an image source', () => {

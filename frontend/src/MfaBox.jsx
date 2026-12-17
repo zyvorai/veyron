@@ -4,7 +4,7 @@ import { askForm } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { useIsAdmin } from './roles.js';
 import {
-  MFA_SCOPE, ROLE_CHOICES, WEBAUTHN_NOTE, cleanCode, codeError, passkeysSupported, policyNote, recoveryText, statusLine, svgSrc, toggleRole,
+  ATTESTATION_POLICY_NOTE, MFA_SCOPE, ROLE_CHOICES, WEBAUTHN_NOTE, attestationLine, cleanCode, codeError, passkeysSupported, policyNote, recoveryText, statusLine, svgSrc, toggleRole,
 } from './mfa.js';
 
 const askCode = (title, message) =>
@@ -30,6 +30,7 @@ export function MfaBox({ onToast }) {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [policy, setPolicy] = useState(null);
+  const [requireAtt, setRequireAtt] = useState(false);
   const [passkeys, setPasskeys] = useState(null); // { configured, credentials }
   const [users, setUsers] = useState([]);
   const toast = (m, bad) => onToast?.(m, bad);
@@ -47,7 +48,9 @@ export function MfaBox({ onToast }) {
     }
     if (admin) {
       try {
-        setPolicy((await api.mfaPolicy()).policy?.require_roles || []);
+        const p = (await api.mfaPolicy()).policy;
+        setPolicy(p?.require_roles || []);
+        setRequireAtt(!!p?.require_attestation);
         setUsers((await api.mfaUsers()).users || []);
       } catch (e) {
         toast(e.message || String(e), true);
@@ -125,7 +128,7 @@ export function MfaBox({ onToast }) {
     });
   const savePolicy = () =>
     run(async () => {
-      await api.mfaSetPolicy(policy);
+      await api.mfaSetPolicy(policy, requireAtt);
       toast('MFA policy saved.');
       await load();
     });
@@ -209,6 +212,7 @@ export function MfaBox({ onToast }) {
               <div>
                 <b>{k.name}</b>
                 <small>added {k.added_at ? k.added_at.slice(0, 10) : '?'}{k.last_used ? `, last used ${k.last_used.slice(0, 10)}` : ', never used'}</small>
+                <small>{attestationLine(k)}</small>
               </div>
               <span className="r"><button type="button" className="btn sm secondary" disabled={busy} onClick={() => removeKey(k)}>Remove</button></span>
             </div>
@@ -227,6 +231,10 @@ export function MfaBox({ onToast }) {
             ))}
             <button type="button" className="btn sm" disabled={busy} onClick={savePolicy}>Save</button>
             <p><small>{policyNote(policy)}</small></p>
+            <label>
+              <input type="checkbox" checked={requireAtt} onChange={() => setRequireAtt(!requireAtt)} /> Require attestation when adding a passkey
+            </label>
+            <p><small>{ATTESTATION_POLICY_NOTE}</small></p>
           </div>
           {users.map((u) => (
             <div className="srow2" key={u.username}>

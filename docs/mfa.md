@@ -6,7 +6,7 @@ Veyron can ask for a second factor when someone signs in to the console with a u
 |---|---|
 | Authenticator app (TOTP, RFC 6238: SHA-1, 6 digits, 30 s) | Built. Tested against the RFC 4226 and RFC 6238 vectors and through the real HTTP router. |
 | Recovery codes (10, single use) | Built. |
-| WebAuthn / passkeys (ES256) | Built, **not verified on hardware**: tested only against a software fake authenticator. Off until configured. See "WebAuthn" below. |
+| WebAuthn / passkeys (ES256, EdDSA, RS256; attestation signatures checked, chain not validated) | Built, **not verified on hardware**: tested only against a software fake authenticator and fixed OpenSSL vectors. Off until configured. See "WebAuthn" below. |
 
 ## What it covers, and what it does not
 
@@ -85,7 +85,7 @@ hashes, the attempt counters, the registered passkeys (public keys only) and pen
 
 ## WebAuthn (passkeys and security keys): not verified on hardware
 
-Implemented in `src/api/webauthn_core.rs` from the W3C WebAuthn specification, with `ring` for ECDSA and SHA-256 and a small CBOR reader
+Implemented in `src/api/webauthn_core.rs` and `src/api/webauthn_attest.rs` from the W3C WebAuthn specification, with `ring` for the signatures and SHA-256, a small CBOR reader and a small DER reader for attestation certificates
 (`webauthn-rs` links the system OpenSSL, which Veyron's static builds do not ship, so it was not used).
 
 **Verification level: a software fake authenticator that follows the specification's byte layouts (`tests/webauthn_flow.rs`, unit tests).
@@ -94,19 +94,45 @@ It has not been run with a real security key, platform passkey or browser. Expec
 What is checked:
 
 - Registration: `clientDataJSON` type, challenge (constant time) and origin; the `rpIdHash`; user-present flag; the attested credential data and
-  its COSE key (ES256 / P-256 only); a credential id already registered to anyone is refused.
-- Assertion: the same client data checks; `rpIdHash`; user present; the ECDSA P-256 signature over `authData || SHA-256(clientDataJSON)`; and
+  its COSE key (ES256 -7, EdDSA -8, RS256 -257 with a 2048 to 8192 bit key); the attestation statement (below); a credential id already registered to
+  anyone is refused.
+- Assertion: the same client data checks; `rpIdHash`; user present; the signature (with the credential's algorithm) over `authData || SHA-256(clientDataJSON)`; and
   the **signature counter**, which must advance (both zero means the authenticator has no counter). A counter that does not advance is refused
   and audited as `webauthn_clone_suspected` (a possible cloned key).
 - Challenges are server-side, in the `veyron-mfa` document: 256 random bits, single use (burned even when the response is wrong), 5 minutes,
   bound to the user and to `register` or `assert`, at most 5 pending per user.
 - Failed passkey answers count toward the same lockout as wrong TOTP codes (5 in a row, 15 minutes).
 
+### Attestation
+
+Registration asks for `attestation: "none"` unless the Admin policy `require_attestation` is on (then `direct`). Whatever statement comes back
+is checked by format and the result is stored on the credential as `attestation`:
+
+| Stored value | Meaning |
+|---|---|
+| `none` | The authenticator sent no statement. Accepted; make and model are not verified. |
+| `packed-basic` | `packed` with `x5c`: the signature over `authData \|\| clientDataHash` verifies with the leaf certificate's key and the statement's algorithm. |
+| `packed-self` | `packed` without `x5c`: signature verifies with the credential's own key. Proves key possession only. |
+| `fido-u2f` | `fido-u2f`: signature over the U2F verification data verifies with the (P-256) certificate key. |
+| `unverified:<fmt>` | Any other format (tpm, android-key, apple, ...) or ECDAA: nothing was checked. Never shown as verified. |
+| `unverified` / empty | Registered before statements were checked. |
+
+A statement of a checked format that does not verify refuses the registration (`WEBAUTHN_ATTESTATION_INVALID`). The console shows, per
+credential, the algorithm and a label; a valid signature reads **"attestation signature valid (chain not validated)"**.
+
+**The certificate chain is not validated to a vendor root**, and the certificate's validity period, extensions (such as the packed AAGUID
+requirement) and revocation are not examined; Veyron ships no trust anchors or metadata service. So a valid signature means the statement is
+internally consistent, not that the device is genuine: anyone can make a statement with a certificate of their own.
+
+`require_attestation` (default **off**, `PUT /auth/mfa/admin/policy`, field absent keeps the current value, audited): registration is refused
+(`WEBAUTHN_ATTESTATION_REQUIRED`) unless the status is `packed-basic` or `fido-u2f`. Given the chain caveat, treat it as a consistency check.
+It does not affect passkeys already registered.
+
 What is **not** done:
 
-- The attestation statement is **not verified** (registration asks for `attestation: "none"`; anything else returned is ignored and the
-  credential is stored as `attestation: "unverified"`). Veyron does not check authenticator make or model.
-- Only ES256. RS256-only and Ed25519-only authenticators are refused.
+- Certificate chain validation, trust anchors, FIDO metadata (see above); `tpm`, `android-key`, `android-safetynet`, `apple` statements are
+  stored as `unverified:<fmt>`.
+- Algorithms other than ES256, EdDSA (Ed25519) and RS256 (RSASSA-PKCS1-v1_5, SHA-256; PS256 is not supported).
 - No resident-key (discoverable credential) sign-in without a password: a passkey is a second factor after the password.
 
 Rules and configuration:
@@ -118,13 +144,18 @@ Rules and configuration:
   step-up, so recovery codes always exist. Removing a passkey also needs a code. Turning TOTP off or an admin reset removes the passkeys too.
 - At sign-in `POST /auth/login` lists `"webauthn"` in `methods` when the account has a passkey and WebAuthn is configured; the console tries the
   passkey first and falls back to the code form if the browser prompt is cancelled.
+- **Rate limit**: a passkey sign-in spends one login rate-limit slot at `assert/begin`; `assert/finish` of the same ceremony (it needs that
+  single-use challenge) spends none. A failed finish spends another slot, so guessing is still throttled, and the per-user lockout is unchanged.
+  With the password step that is 2 of the 10 slots per client and user per 5 minutes (5 passkey sign-ins, where it was 3).
 - Audit events: `webauthn_register`, `webauthn_remove`, `webauthn_verify`, `webauthn_clone_suspected`.
 
 ## Verification level
 
 - TOTP, recovery codes, lockout, replay, policy and challenge signing: unit tests with known vectors, plus a router test
   (`tests/mfa_flow.rs`) that signs in through the real handlers against a mock Kubernetes Secret store.
-- Passkeys: unit tests (CBOR, client data, rp id, signatures, counters, challenges) and `tests/webauthn_flow.rs` (registration, sign-in,
-  replay, wrong origin, bad signature, cloned counter, removal, lockout) against the software fake authenticator, plus vitest for the
-  browser glue with a fake `navigator.credentials`.
+- Passkeys: unit tests (CBOR, client data, rp id, signatures, counters, challenges), `src/api/webauthn_vectors.rs` (ES256, EdDSA and RS256
+  registration and assertion; attestation `none`, `packed` self and basic, `fido-u2f`, unknown formats; negative cases: bad signature, wrong rp hash,
+  wrong algorithm, tampered statements; fixed OpenSSL RS256 vectors, the RFC 8032 Ed25519 vector, real OpenSSL certificates) and
+  `tests/webauthn_flow.rs` (registration, sign-in, replay, wrong origin, bad signature, cloned counter, removal, lockout, rate limit,
+  `require_attestation`) against the software fake authenticator, plus vitest for the browser glue with a fake `navigator.credentials`.
 - Not run against a live cluster, a real authenticator app, a real security key or a real browser.

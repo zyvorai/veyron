@@ -283,6 +283,20 @@ pub(super) async fn challenge_user(
     want_kind: &str,
     peer: &str,
 ) -> Result<UserAccount, Resp> {
+    challenge_user_with(state, c, token, want_kind, peer, true).await
+}
+
+/// [`challenge_user`], optionally without spending a login rate-limit slot (`charge = false`). The
+/// passkey finish step uses that: its slot was spent by the begin step of the same ceremony, and a
+/// failed finish is charged separately by the caller.
+pub(super) async fn challenge_user_with(
+    state: &SharedState,
+    c: &Ctx,
+    token: &str,
+    want_kind: &str,
+    peer: &str,
+    charge: bool,
+) -> Result<UserAccount, Resp> {
     let Some(key) = sign_key() else {
         return Err(err(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -304,12 +318,8 @@ pub(super) async fn challenge_user(
             format!("This sign-in needs the '{}' step", ch.kind),
         ));
     }
-    if !state.read().await.check_login_rate_limit(peer, &ch.sub) {
-        return Err(err(
-            StatusCode::TOO_MANY_REQUESTS,
-            "RATE_LIMITED",
-            "Too many attempts, try again shortly",
-        ));
+    if charge && !state.read().await.check_login_rate_limit(peer, &ch.sub) {
+        return Err(rate_limited());
     }
     match c.client.get_user(&c.ns, &ch.sub).await {
         Ok(Some(u)) if u.token_version == ch.tv => Ok(u),
@@ -320,6 +330,14 @@ pub(super) async fn challenge_user(
         )),
         Err(e) => Err(store_down(e)),
     }
+}
+
+pub(super) fn rate_limited() -> Resp {
+    err(
+        StatusCode::TOO_MANY_REQUESTS,
+        "RATE_LIMITED",
+        "Too many attempts, try again shortly",
+    )
 }
 
 pub(super) fn ua_of(h: &axum::http::HeaderMap) -> String {
@@ -879,7 +897,8 @@ async fn policy_get(State(state): State<SharedState>) -> Resp {
             StatusCode::OK,
             Json(json!({
                 "policy": d.policy,
-                "default": "off (no role is required to use MFA)",
+                "default": "off (no role is required to use MFA, passkey attestation is not required)",
+                "attestation_note": "require_attestation makes passkey registration need an attestation signature from a certificate (packed or fido-u2f). The certificate chain is not validated to a vendor root. Not verified on hardware.",
                 "scope": "Applies to username+password sign-in. API keys, SCIM/automation tokens and SSO sign-in are not affected.",
             })),
         ),
@@ -890,6 +909,9 @@ async fn policy_get(State(state): State<SharedState>) -> Resp {
 #[derive(Deserialize)]
 struct PolicyReq {
     require_roles: Vec<String>,
+    /// Absent keeps the current setting.
+    #[serde(default)]
+    require_attestation: Option<bool>,
 }
 
 /// `PUT /auth/mfa/admin/policy` — refused when it would require MFA for admins while the caller
@@ -910,11 +932,13 @@ async fn policy_put(
         Err(m) => return err(StatusCode::CONFLICT, "MFA_POLICY_REFUSED", m),
     };
     let (by, r2) = (auth.subject.clone(), roles.clone());
+    let attest = req.require_attestation.unwrap_or(doc.policy.require_attestation);
     if let Err(e) = c
         .client
         .mfa_update(&c.ns, move |d| {
             d.policy = core::Policy {
                 require_roles: r2.clone(),
+                require_attestation: attest,
                 updated_by: by.clone(),
                 updated_at: chrono::Utc::now().to_rfc3339(),
             };
@@ -928,7 +952,7 @@ async fn policy_put(
         &c.ns,
         &auth.subject,
         "policy",
-        &roles.join(","),
+        &format!("{};require_attestation={attest}", roles.join(",")),
         "success",
         "medium",
     )
@@ -937,6 +961,7 @@ async fn policy_put(
         StatusCode::OK,
         Json(json!({
             "require_roles": roles,
+            "require_attestation": attest,
             "note": "Users in these roles who have no second factor are made to enrol at their next password sign-in; nobody is locked out.",
         })),
     )

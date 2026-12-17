@@ -5,21 +5,23 @@
 //!
 //! What this implements, from the W3C WebAuthn Level 2 verification procedures:
 //! - registration: client data (`webauthn.create`, challenge, origin), `rpIdHash`, the
-//!   user-present flag, the attested credential data and its COSE key (ES256 / P-256 only);
+//!   user-present flag, the attested credential data and its COSE key (ES256 -7, EdDSA -8,
+//!   RS256 -257), and the attestation statement (see [`super::webauthn_attest`]: `none`, `packed`
+//!   self and basic, `fido-u2f`; other formats are stored `unverified:<fmt>`);
 //! - assertion: client data (`webauthn.get`, challenge, origin), `rpIdHash`, user-present flag,
-//!   ECDSA P-256 signature over `authData || SHA-256(clientDataJSON)`, and the signature
-//!   counter (a counter that does not move forward is refused as a possible cloned key).
+//!   the signature over `authData || SHA-256(clientDataJSON)` with the credential's algorithm, and
+//!   the signature counter (a counter that does not move forward is refused as a possible cloned key).
 //!
 //! What it does NOT do:
-//! - verify the attestation statement. Registration is requested with `attestation: "none"`;
-//!   if an authenticator returns a statement anyway it is ignored and the credential is stored
-//!   as `attestation: "unverified"`. Veyron does not check authenticator make or model.
-//! - algorithms other than ES256 (-7), so RS256-only and Ed25519-only authenticators are refused.
+//! - validate the attestation certificate chain to a vendor root, check certificate validity,
+//!   extensions or revocation. "Attestation signature valid" is recorded as "(chain not validated)".
+//!   Veyron does not establish authenticator make or model.
 //!
 //! STATUS: tested against a software fake authenticator (tests/webauthn_flow.rs) that follows the
 //! specification byte for byte. It has NOT been verified with a real authenticator or browser.
 
 use super::mfa_core::ct_eq;
+use super::webauthn_attest::{self as att, ALG_EDDSA, ALG_ES256, ALG_RS256};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::digest;
@@ -28,8 +30,10 @@ use serde_json::{Value, json};
 
 /// Said wherever the API, console, CLI or docs mention WebAuthn.
 pub const WEBAUTHN_NOTE: &str = "Not verified on hardware: implemented from the W3C WebAuthn \
-specification and tested only against a software fake authenticator, not with a real \
-security key, passkey or browser. Attestation statements are not verified (ES256 only).";
+specification and tested only against a software fake authenticator and fixed test vectors, not \
+with a real security key, passkey or browser. Attestation signatures (none, packed, fido-u2f) are \
+checked but the certificate chain is not validated to a vendor root; other formats are stored as \
+unverified. Algorithms: ES256, EdDSA, RS256.";
 
 pub const CHALLENGE_TTL_SECS: i64 = 5 * 60;
 pub const MAX_CREDENTIALS: usize = 10;
@@ -41,8 +45,13 @@ pub struct WaCred {
     /// Credential id, base64url.
     pub id: String,
     pub name: String,
-    /// Uncompressed P-256 point (`0x04 || x || y`), base64url.
+    /// The public key, base64url: an uncompressed P-256 point (`0x04 || x || y`) for ES256, the raw
+    /// 32 bytes for EdDSA, a PKCS#1 `RSAPublicKey` DER for RS256.
     pub public_key: String,
+    /// COSE algorithm of the key. 0 (absent) is a credential stored before algorithms were recorded:
+    /// ES256.
+    #[serde(default)]
+    pub alg: i64,
     #[serde(default)]
     pub sign_count: u32,
     /// AAGUID, hex (all zero for "none" attestation).
@@ -51,7 +60,8 @@ pub struct WaCred {
     /// The user-verified flag was set at registration.
     #[serde(default)]
     pub uv: bool,
-    /// Always `unverified`: the attestation statement is not checked.
+    /// `none`, `packed-basic`, `packed-self`, `fido-u2f`, `unverified:<fmt>`, or `unverified` /
+    /// empty for credentials registered before statements were checked. Chain never validated.
     #[serde(default)]
     pub attestation: String,
     #[serde(default)]
@@ -87,6 +97,16 @@ pub enum WaError {
     Counter,
     UnknownCredential,
     DuplicateCredential,
+    /// The attestation statement is of a supported format and does not verify.
+    Attestation(&'static str),
+    /// Policy `require_attestation` is on and the statement carries no checked signature.
+    AttestationRequired,
+}
+
+impl WaCred {
+    pub fn algorithm(&self) -> i64 {
+        if self.alg == 0 { ALG_ES256 } else { self.alg }
+    }
 }
 
 impl WaError {
@@ -103,6 +123,8 @@ impl WaError {
             WaError::Counter => "WEBAUTHN_COUNTER_REGRESSION",
             WaError::UnknownCredential => "WEBAUTHN_UNKNOWN_CREDENTIAL",
             WaError::DuplicateCredential => "WEBAUTHN_DUPLICATE_CREDENTIAL",
+            WaError::Attestation(_) => "WEBAUTHN_ATTESTATION_INVALID",
+            WaError::AttestationRequired => "WEBAUTHN_ATTESTATION_REQUIRED",
         }
     }
     pub fn message(&self) -> String {
@@ -113,11 +135,13 @@ impl WaError {
             WaError::Origin => "The origin is not one Veyron accepts for WebAuthn".into(),
             WaError::RpId => "The response is for a different relying party id".into(),
             WaError::UserPresence => "The authenticator did not report user presence".into(),
-            WaError::Algorithm => "Only ES256 (ECDSA P-256) credentials are supported".into(),
+            WaError::Algorithm => "Only ES256, EdDSA and RS256 (2048-bit or larger) credentials are supported".into(),
             WaError::Signature => "The signature did not verify".into(),
             WaError::Counter => "The authenticator's signature counter did not advance; the credential may be cloned, so it was refused".into(),
             WaError::UnknownCredential => "That credential is not registered for this account".into(),
             WaError::DuplicateCredential => "That credential is already registered".into(),
+            WaError::Attestation(m) => format!("The attestation statement is invalid: {m}"),
+            WaError::AttestationRequired => "Policy requires an attestation signature (packed with a certificate, or fido-u2f); this authenticator sent none, self attestation or a format Veyron cannot check".into(),
         }
     }
 }
@@ -241,21 +265,24 @@ fn user_handle(username: &str) -> String {
     URL_SAFE_NO_PAD.encode(ctx.finish())
 }
 
-/// `PublicKeyCredentialCreationOptions` (binary fields base64url).
+/// `PublicKeyCredentialCreationOptions` (binary fields base64url). `direct` asks the authenticator
+/// for its attestation statement (policy `require_attestation`); otherwise `none`, which keeps the
+/// browser from showing an attestation prompt.
 pub fn registration_options(
     cfg: &WaConfig,
     username: &str,
     display_name: &str,
     existing: &[WaCred],
     challenge: &str,
+    direct: bool,
 ) -> Value {
     json!({
         "challenge": challenge,
         "rp": { "id": cfg.rp_id, "name": cfg.rp_name },
         "user": { "id": user_handle(username), "name": username, "displayName": display_name },
-        "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }],
+        "pubKeyCredParams": att::SUPPORTED_ALGS.iter().map(|a| json!({ "type": "public-key", "alg": a })).collect::<Vec<_>>(),
         "timeout": CHALLENGE_TTL_SECS * 1000,
-        "attestation": "none",
+        "attestation": if direct { "direct" } else { "none" },
         "authenticatorSelection": { "residentKey": "discouraged", "userVerification": "preferred" },
         "excludeCredentials": existing.iter().map(|c| json!({ "type": "public-key", "id": c.id })).collect::<Vec<_>>(),
     })
@@ -286,13 +313,13 @@ pub enum Cbor {
 }
 
 impl Cbor {
-    fn get(&self, key: &Cbor) -> Option<&Cbor> {
+    pub fn get(&self, key: &Cbor) -> Option<&Cbor> {
         match self {
             Cbor::Map(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
-    fn text_key(&self, k: &str) -> Option<&Cbor> {
+    pub fn text_key(&self, k: &str) -> Option<&Cbor> {
         self.get(&Cbor::Text(k.to_string()))
     }
 }
@@ -458,26 +485,95 @@ fn check_rp_and_presence(cfg: &WaConfig, ad: &AuthData<'_>) -> Result<(), WaErro
 pub struct NewCred {
     pub id: String,
     pub public_key: String,
+    pub alg: i64,
     pub sign_count: u32,
     pub aaguid: String,
     pub uv: bool,
+    /// See [`WaCred::attestation`].
+    pub attestation: String,
+}
+
+/// Reads a COSE_Key and returns `(alg, key in the stored encoding)`.
+fn parse_cose(cose: &Cbor) -> Result<(i64, Vec<u8>), WaError> {
+    let int = |k: i64| cose.get(&Cbor::Int(k));
+    let Some(Cbor::Int(alg)) = int(3) else {
+        return Err(WaError::Algorithm);
+    };
+    let (kty, bytes) = (int(1), |k: i64| match int(k) {
+        Some(Cbor::Bytes(b)) => Some(b.as_slice()),
+        _ => None,
+    });
+    let malformed = |m: &str| WaError::Malformed(m.into());
+    match *alg {
+        ALG_ES256 => {
+            if kty != Some(&Cbor::Int(2)) || int(-1) != Some(&Cbor::Int(1)) {
+                return Err(WaError::Algorithm);
+            }
+            let (Some(x), Some(y)) = (bytes(-2), bytes(-3)) else {
+                return Err(malformed("COSE key has no x/y"));
+            };
+            if x.len() != 32 || y.len() != 32 {
+                return Err(malformed("COSE key coordinates must be 32 bytes"));
+            }
+            Ok((*alg, [&[0x04][..], x, y].concat()))
+        }
+        ALG_EDDSA => {
+            if kty != Some(&Cbor::Int(1)) || int(-1) != Some(&Cbor::Int(6)) {
+                return Err(WaError::Algorithm);
+            }
+            let Some(x) = bytes(-2) else {
+                return Err(malformed("COSE key has no x"));
+            };
+            if x.len() != 32 {
+                return Err(malformed("Ed25519 key must be 32 bytes"));
+            }
+            Ok((*alg, x.to_vec()))
+        }
+        ALG_RS256 => {
+            if kty != Some(&Cbor::Int(3)) {
+                return Err(WaError::Algorithm);
+            }
+            let (Some(n), Some(e)) = (bytes(-1), bytes(-2)) else {
+                return Err(malformed("COSE key has no n/e"));
+            };
+            let n = &n[n.iter().position(|b| *b != 0).unwrap_or(n.len())..];
+            if !(256..=1024).contains(&n.len()) || e.is_empty() || e.len() > 8 {
+                return Err(malformed("RSA key must be 2048 to 8192 bits with a small exponent"));
+            }
+            Ok((*alg, att::rsa_public_key_der(n, e)))
+        }
+        _ => Err(WaError::Algorithm),
+    }
 }
 
 /// Verifies a `navigator.credentials.create()` response against the challenge issued for it.
+/// Attestation is not required (see [`verify_registration_with`]).
 pub fn verify_registration(
     cfg: &WaConfig,
     challenge: &str,
     client_data_json: &[u8],
     attestation_object: &[u8],
 ) -> Result<NewCred, WaError> {
+    verify_registration_with(cfg, challenge, client_data_json, attestation_object, false)
+}
+
+/// As [`verify_registration`]; with `require_attestation` a credential whose statement carries no
+/// checked certificate signature is refused ([`WaError::AttestationRequired`]).
+pub fn verify_registration_with(
+    cfg: &WaConfig,
+    challenge: &str,
+    client_data_json: &[u8],
+    attestation_object: &[u8],
+    require_attestation: bool,
+) -> Result<NewCred, WaError> {
     check_client_data(cfg, client_data_json, "webauthn.create", challenge)?;
-    let (att, used) = cbor_decode(attestation_object).map_err(WaError::Malformed)?;
+    let (att_obj, used) = cbor_decode(attestation_object).map_err(WaError::Malformed)?;
     if used != attestation_object.len() {
         return Err(WaError::Malformed(
             "trailing bytes after the attestation object".into(),
         ));
     }
-    let Some(Cbor::Bytes(auth)) = att.text_key("authData") else {
+    let Some(Cbor::Bytes(auth)) = att_obj.text_key("authData") else {
         return Err(WaError::Malformed(
             "attestation object has no authData".into(),
         ));
@@ -500,30 +596,35 @@ pub fn verify_registration(
     }
     let cred_id = &r[18..18 + id_len];
     let (cose, _) = cbor_decode(&r[18 + id_len..]).map_err(WaError::Malformed)?;
-    let int = |k: i64| cose.get(&Cbor::Int(k));
-    if int(3) != Some(&Cbor::Int(-7))
-        || int(1) != Some(&Cbor::Int(2))
-        || int(-1) != Some(&Cbor::Int(1))
-    {
-        return Err(WaError::Algorithm);
-    }
-    let (Some(Cbor::Bytes(x)), Some(Cbor::Bytes(y))) = (int(-2), int(-3)) else {
-        return Err(WaError::Malformed("COSE key has no x/y".into()));
+    let (alg, key) = parse_cose(&cose)?;
+    let fmt = match att_obj.text_key("fmt") {
+        Some(Cbor::Text(f)) => f.as_str(),
+        _ => "none",
     };
-    if x.len() != 32 || y.len() != 32 {
-        return Err(WaError::Malformed(
-            "COSE key coordinates must be 32 bytes".into(),
-        ));
+    let empty = Cbor::Map(Vec::new());
+    let status = att::verify_statement(
+        fmt,
+        att_obj.text_key("attStmt").unwrap_or(&empty),
+        &att::AttInput {
+            auth_data: auth,
+            client_data_hash: &sha256(client_data_json),
+            rp_id_hash: ad.rp_id_hash,
+            cred_id,
+            cred_alg: alg,
+            cred_key: &key,
+        },
+    )?;
+    if require_attestation && !att::has_attestation_signature(&status) {
+        return Err(WaError::AttestationRequired);
     }
-    let mut point = vec![0x04];
-    point.extend_from_slice(x);
-    point.extend_from_slice(y);
     Ok(NewCred {
         id: URL_SAFE_NO_PAD.encode(cred_id),
-        public_key: URL_SAFE_NO_PAD.encode(&point),
+        public_key: URL_SAFE_NO_PAD.encode(&key),
+        alg,
         sign_count: ad.counter,
         aaguid: hex::encode(aaguid),
         uv: ad.flags & FLAG_UV != 0,
+        attestation: status,
     })
 }
 
@@ -547,9 +648,7 @@ pub fn verify_assertion(
         .map_err(|_| WaError::Malformed("stored public key is unreadable".into()))?;
     let mut msg = authenticator_data.to_vec();
     msg.extend_from_slice(&sha256(client_data_json));
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_ASN1, &point)
-        .verify(&msg, signature)
-        .map_err(|_| WaError::Signature)?;
+    att::verify_sig(cred.algorithm(), &point, &msg, signature)?;
     // Counter: both zero means the authenticator has no counter. Otherwise it must advance.
     if !(ad.counter == 0 && cred.sign_count == 0) && ad.counter <= cred.sign_count {
         return Err(WaError::Counter);
@@ -959,7 +1058,7 @@ mod tests {
     fn options_name_rp_and_credentials() {
         let (f, c) = (Fake::new(), cfg());
         let creds = vec![f.stored("k")];
-        let r = registration_options(&c, "ann", "Ann", &creds, "chal");
+        let r = registration_options(&c, "ann", "Ann", &creds, "chal", false);
         assert_eq!(r["rp"]["id"], "veyron.example.com");
         assert_eq!(r["attestation"], "none");
         assert_eq!(r["pubKeyCredParams"][0]["alg"], -7);
