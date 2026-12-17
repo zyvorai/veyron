@@ -9,6 +9,19 @@ All notable changes to this project are documented here. The format follows
 - The runtime image now includes `git` (`Dockerfile` alpine stage and `Dockerfile.deploy`), so git template sync no longer answers 501 on a freshly built image. The alpine build checks `git --version` and the https remote helper. The git subprocess path itself is still unrun against a real git server.
 - Console: the Trusted keys tab no longer says exporting and signing bundles is not built (it is: Export tab plus `bundle-keygen` and `bundle-sign`).
 
+### Added (discovery migrate jobs and Hyper-V)
+
+- `discovery-migrate` (real run) is now a tracked job: a record in a ConfigMap (id, plan hash, per-VM state
+  pending/running/done/failed/skipped, timestamps, actor) worked through by a background task, one VM at a time. `POST /discovery/migrate`
+  answers 202 with the job; `GET /discovery/jobs`, `GET /discovery/migrate/:id`, `POST /discovery/migrate/:id/abort` and
+  `POST /discovery/migrate/:id/resume`. Abort stops before the next VM and never deletes a Machine already created. A job found
+  `running` at API start is marked `interrupted` and is never resumed automatically; an operator resumes it. One active job per
+  source (409), the last 20 jobs are kept. CLI: `discovery-migrate-status|abort|resume`; console: a job panel with progress.
+  Dry runs are unchanged. Assumes one veyron-api replica.
+- Hyper-V sources can now be tested, scanned and planned: WinRM over HTTPS with Basic authentication, running one fixed read-only
+  `Get-VM` PowerShell script (no request text is ever put in a script). Tested against a fake WinRM host, **not verified against a
+  real Hyper-V host**. NTLM, Kerberos and plain HTTP WinRM are not supported.
+
 ### Added (multi-hypervisor discovery)
 
 - Register vCenter (7.0 U2+, REST) and Proxmox VE (API token) sources, scan their inventory, plan a migration and create Machines

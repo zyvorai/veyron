@@ -1678,6 +1678,7 @@ pub mod web {
             crate::timeline::worker::spawn(kube.clone(), ns.clone());
             crate::api::handlers::node_fencing_kube::spawn(kube.clone(), ns.clone());
             crate::api::handlers::change_requests::spawn(kube.clone(), ns.clone());
+            crate::api::handlers::discovery::spawn_boot_check(kube.clone(), ns.clone());
             crate::api::handlers::guided_restore::spawn(kube, ns);
         }
         let schedule_state = state.clone();

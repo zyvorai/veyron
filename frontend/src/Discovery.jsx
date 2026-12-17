@@ -4,7 +4,7 @@ import { askForm } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
 import {
-  DISCOVERY_NOTE, canMigrate, confirmPhrase, isStale, issueText, mapSource, parseExports, planBody, planFields, planSummary,
+  DISCOVERY_NOTE, canAbortJob, canMigrate, canResumeJob, confirmPhrase, jobActive, mapJob, isStale, issueText, mapSource, parseExports, planBody, planFields, planSummary,
   sourceBody, sourceFields,
 } from './discovery.js';
 
@@ -18,6 +18,7 @@ export function Discovery({ role, onToast, onChanged }) {
   const [scan, setScan] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [jobs, setJobs] = useState([]);
 
   const load = useCallback(async () => {
     try {
@@ -29,6 +30,47 @@ export function Discovery({ role, onToast, onChanged }) {
   useEffect(() => {
     if (admin) load();
   }, [load, admin]);
+
+  const loadJobs = useCallback(async () => {
+    try {
+      setJobs((await api.listDiscoveryJobs()).map(mapJob));
+    } catch {
+      /* the sources panel already reports connection problems */
+    }
+  }, []);
+  const anyActive = jobs.some((j) => jobActive(j.raw));
+  useEffect(() => {
+    if (admin) loadJobs();
+  }, [loadJobs, admin]);
+  useEffect(() => {
+    if (!admin || !anyActive) return undefined;
+    const t = setInterval(loadJobs, 3000);
+    return () => clearInterval(t);
+  }, [admin, anyActive, loadJobs]);
+
+  const abortJob = async (j) => {
+    try {
+      const done = await confirmDestroy(
+        { title: `Abort job ${j.id}?`, message: 'The job stops before its next VM. Machines already created are kept; nothing is deleted. You can resume it later.', confirmLabel: 'Abort job' },
+        (d) => d.abortDiscoveryJob(j.id),
+      );
+      if (done) await loadJobs();
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const resumeJob = async (j) => {
+    try {
+      const done = await confirmDestroy(
+        { title: `Resume job ${j.id}?`, message: `Creates the ${j.progress.pending + j.progress.running} Machines still pending from ${j.source}, using the requests stored with the job (no new scan). Machines that already exist are left alone.`, confirmLabel: 'Resume job' },
+        (d) => d.resumeDiscoveryJob(j.id),
+      );
+      if (done) await loadJobs();
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   const refresh = async () => {
     await load();
@@ -135,10 +177,13 @@ export function Discovery({ role, onToast, onChanged }) {
     if (!typed) return;
     try {
       const done = await confirmDestroy(
-        { title: `Create ${n} Machines?`, message: `${planSummary(plan)} Machines are created through the import path from the disks you exported. Nothing is changed on ${plan.source}. A running batch cannot be aborted: re-send to resume (existing Machines report ALREADY_EXISTS).`, confirmLabel: 'Create Machines' },
+        { title: `Create ${n} Machines?`, message: `${planSummary(plan)} Machines are created through the import path from the disks you exported. Nothing is changed on ${plan.source}. It runs as a background job: you can abort it between VMs and resume it if the API restarts. Abort never deletes Machines already created.`, confirmLabel: 'Create Machines' },
         async (d) => setResult(await d.startDiscoveryMigration({ ...body, exports: ex.value, plan_hash: plan.plan_hash, confirm: typed.confirm })),
       );
-      if (done) onChanged?.();
+      if (done) {
+        onChanged?.();
+        await loadJobs();
+      }
     } catch (e) {
       if (isStale(e)) {
         onToast?.('The inventory changed since the plan. Review the new plan before confirming.', true);
@@ -209,7 +254,27 @@ export function Discovery({ role, onToast, onChanged }) {
             </div>
           </div>
         )}
-        {result && (
+        {jobs.length > 0 && (
+          <div aria-label="Migrate jobs">
+            <p><b>Migrate jobs</b> (last {jobs.length}, newest first)</p>
+            {jobs.map((j) => (
+              <div key={j.id}>
+                <p>
+                  <span className="mono">{j.id}</span> from {j.source}: <b>{j.state}</b>. {j.progress.text}
+                  <progress value={j.progress.percent} max={100} aria-label={`${j.id} progress`} /> {j.progress.percent}%
+                </p>
+                {j.raw.vms.filter((v) => v.state === 'failed').map((v) => (
+                  <p key={v.name} role="alert">{v.name}: {v.error}</p>
+                ))}
+                <div className="snap-banner-acts">
+                  {canAbortJob(j.raw) && <button type="button" className="btn sm secondary" onClick={() => abortJob(j)}>Abort</button>}
+                  {canResumeJob(j.raw) && <button type="button" className="btn sm" onClick={() => resumeJob(j)}>Resume</button>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {result && !result.job && (
           <p>
             {result.dry_run ? 'Dry run' : 'Run'}: {result.importable?.length || 0} importable, {result.awaiting_export?.length || 0} awaiting an exported disk,{' '}
             {result.blocked?.length || 0} blocked. {result.note}

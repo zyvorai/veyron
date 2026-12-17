@@ -157,7 +157,7 @@ impl Record {
             warnings.push("private and internal addresses are allowed for this source".to_string());
         }
         if kind == Some(Kind::Hyperv) {
-            warnings.push(HYPERV_NOT_IMPLEMENTED.to_string());
+            warnings.push(HYPERV_NOTE.to_string());
         }
         SourceView {
             name: s.name.clone(),
@@ -171,7 +171,7 @@ impl Record {
                     .iter()
                     .all(|key| self.secrets.get(*key).is_some_and(|v| !v.is_empty()))
             }),
-            implemented: kind != Some(Kind::Hyperv),
+            implemented: true,
             created_at: s.created_at.clone(),
             created_by: s.created_by.clone(),
             last_test_at: s.last_test_at.clone(),
@@ -183,8 +183,9 @@ impl Record {
     }
 }
 
-pub const HYPERV_NOT_IMPLEMENTED: &str = "Hyper-V discovery is not implemented: it needs WinRM/PowerShell remoting, which Veyron does not ship. \
-You can register a Hyper-V source, but testing and scanning answer 501. Export the VM list with Get-VM and use `imports/batch` instead";
+pub const HYPERV_NOTE: &str = "Hyper-V is read over WinRM on HTTPS (usually port 5986) with Basic authentication, running a fixed read-only Get-VM script. \
+Basic auth must be enabled on the host and the account must be a local administrator; NTLM and Kerberos are not supported. \
+Tested against a fake WinRM transport, not verified against a real Hyper-V host.";
 
 pub fn valid_source_name(name: &str) -> bool {
     !name.is_empty()

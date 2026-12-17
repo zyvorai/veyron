@@ -476,6 +476,10 @@ mod tests {
             (Method::POST, "/api/v1/discovery/scan"),
             (Method::POST, "/api/v1/veyron/discovery/plan"),
             (Method::POST, "/api/v1/discovery/migrate"),
+            (Method::GET, "/api/v1/discovery/jobs"),
+            (Method::GET, "/api/v1/discovery/migrate/mig-1"),
+            (Method::POST, "/api/v1/discovery/migrate/mig-1/abort"),
+            (Method::POST, "/api/v1/discovery/migrate/mig-1/resume"),
             (Method::DELETE, "/api/v1/discovery/sources/x"),
         ] {
             assert_eq!(min_role_for_route(&m, p), ApiRole::Admin, "{m} {p}");
