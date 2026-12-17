@@ -975,7 +975,7 @@ pub(super) async fn start_vm_handler(
                 format!("VM '{name}' is still powering off for a restart, which will start it")
             };
             ok_json(&ApiResponse::success(
-                &serde_json::json!({ "message": message }),
+                &crate::api::contract_types::MessageResult::new(message),
                 &ctx.request_id,
             ))
         }
@@ -1003,7 +1003,7 @@ pub(super) async fn stop_vm_handler(
         Ok(_) => {
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms/:ns/:name/stop");
             ok_json(&ApiResponse::success(
-                &serde_json::json!({"message": format!("VM '{}' stopped", name)}),
+                &crate::api::contract_types::MessageResult::new(format!("VM '{}' stopped", name)),
                 &ctx.request_id,
             ))
         }
@@ -1040,7 +1040,7 @@ pub(super) async fn restart_vm_handler(
     let joined = running.joined;
     match running.wait_until(deadline).await {
         Some(Ok(())) => ok_json(&ApiResponse::success(
-            &serde_json::json!({"message": format!("VM '{}' restarted", name)}),
+            &crate::api::contract_types::MessageResult::new(format!("VM '{}' restarted", name)),
             &ctx.request_id,
         )),
         // The reason is the operation's own account; it must reach the caller and the audit log.
@@ -1055,15 +1055,15 @@ pub(super) async fn restart_vm_handler(
         None => {
             let already = if joined { " already" } else { "" };
             let (_, body) = ok_json(&ApiResponse::success(
-                &serde_json::json!({
-                    "in_progress": true,
-                    "vm": name,
-                    "namespace": ns,
-                    "message": format!(
+                &crate::api::contract_types::RestartInProgress {
+                    in_progress: true,
+                    vm: name.clone(),
+                    namespace: ns.clone(),
+                    message: format!(
                         "VM '{name}' is{already} restarting. It powers on again when it has \
                          stopped; the machine shows how it ends."
                     ),
-                }),
+                },
                 &ctx.request_id,
             ));
             (StatusCode::ACCEPTED, body)
@@ -1434,8 +1434,8 @@ pub(super) async fn vm_serial_console_hint_handler(
     ))
 }
 
-#[derive(Deserialize)]
-pub(super) struct UpdateVmRequest {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct UpdateVmRequest {
     cpus: Option<u32>,
     memory: Option<String>,
 }
@@ -1456,7 +1456,7 @@ pub(super) async fn update_vm_handler(
         Ok(_) => {
             let ctx = req_ctx(HttpMethod::PUT, "/api/v1/vms/:ns/:name");
             ok_json(&ApiResponse::success(
-                &serde_json::json!({"message": format!("VM '{}' updated", name)}),
+                &crate::api::contract_types::MessageResult::new(format!("VM '{}' updated", name)),
                 &ctx.request_id,
             ))
         }
@@ -1528,7 +1528,7 @@ pub(super) async fn delete_vm_handler(
         Ok(_) => {
             let ctx = req_ctx(HttpMethod::DELETE, "/api/v1/vms/:ns/:name");
             ok_json(&ApiResponse::success(
-                &serde_json::json!({"message": format!("VM '{}' deleted", name)}),
+                &crate::api::contract_types::MessageResult::new(format!("VM '{}' deleted", name)),
                 &ctx.request_id,
             ))
         }
@@ -1666,8 +1666,8 @@ const NO_GPU_ADVERTISED_HINT: &str = "no node advertises any GPU resource — ru
 
 // ── Create VM Endpoint ────────────────────────────────────────
 
-#[derive(Deserialize)]
-pub(super) struct CreateVmRequest {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct CreateVmRequest {
     name: String,
     namespace: Option<String>,
     template: Option<String>,
@@ -1727,8 +1727,8 @@ pub(super) struct CreateVmRequest {
     instance_type: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub(super) struct CreateVmGpuReq {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct CreateVmGpuReq {
     /// Device alias inside the VM spec (default `gpu<N>`).
     #[serde(default)]
     name: Option<String>,
@@ -1736,8 +1736,8 @@ pub(super) struct CreateVmGpuReq {
     device_name: String,
 }
 
-#[derive(Deserialize)]
-pub(super) struct CreateVmGpuSugarReq {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct CreateVmGpuSugarReq {
     #[serde(default = "default_gpu_count")]
     count: u32,
     /// Device-plugin resource (default `nvidia.com/gpu`).
@@ -1760,8 +1760,8 @@ pub(super) fn default_gpu_count() -> u32 {
 }
 
 /// Golden-image source for a new VM's root disk.
-#[derive(Deserialize)]
-pub(super) struct CreateVmImageReq {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct CreateVmImageReq {
     /// CDI `DataSource` name (default), or a source PVC name when `from_pvc`.
     name: String,
     /// Namespace holding the catalog (default: `vm-images`).
@@ -1898,8 +1898,8 @@ async fn apply_kairon_install_media(
 /// Namespace holding the golden-image catalog when the caller doesn't say.
 pub(super) const DEFAULT_IMAGE_NAMESPACE: &str = "vm-images";
 
-#[derive(Deserialize)]
-pub(super) struct CreateVmExposeReq {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct CreateVmExposeReq {
     #[serde(default)]
     enabled: bool,
     service_type: Option<String>,
@@ -1910,8 +1910,8 @@ pub(super) struct CreateVmExposeReq {
     via_gateway: bool,
 }
 
-#[derive(Deserialize)]
-pub(super) struct CreateVmExposePortReq {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct CreateVmExposePortReq {
     name: Option<String>,
     port: i32,
     target_port: Option<i32>,
@@ -2398,22 +2398,25 @@ async fn create_vm(state: SharedState, req: CreateVmRequest) -> impl IntoRespons
             // Whether the machine was created powered on; the guest boots asynchronously.
             let started =
                 crate::kairon::initial_power_state(&config) == crate::kairon::POWER_RUNNING;
-            let internet = serde_json::json!({ "applied": false, "skipped": true });
+            let internet = crate::api::contract_types::InternetNote {
+                applied: false,
+                skipped: true,
+            };
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/vms");
             let (ssh_port, ssh_user) = match &ssh_forward {
                 Some((p, u)) => (Some(*p), u.clone()),
                 None => (None, None),
             };
             ok_json(&ApiResponse::success(
-                &serde_json::json!({
-                    "message": format!("VM '{}' created{}", req.name, if started { " and started" } else { "" }),
-                    "name": req.name,
-                    "namespace": ns,
-                    "started": started,
-                    "internet": internet,
-                    "ssh_port": ssh_port,
-                    "ssh_user": ssh_user,
-                }),
+                &crate::api::contract_types::CreateVmResult {
+                    message: format!("VM '{}' created{}", req.name, if started { " and started" } else { "" }),
+                    name: req.name.clone(),
+                    namespace: ns.to_string(),
+                    started,
+                    internet,
+                    ssh_port,
+                    ssh_user,
+                },
                 &ctx.request_id,
             ))
         }

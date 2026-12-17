@@ -6,12 +6,23 @@ from typing import Any, Dict, List, Optional, Union
 from urllib.parse import quote as _quote
 
 from ._models import (
+    CreateNadRequest,
     CreateSnapshotRequest,
     CreateSnapshotResult,
+    CreateSnapshotWithVmRequest,
     CreateVmRequest,
+    CreateVmResult,
+    DeleteSnapshotResult,
+    HealthData,
     Message,
+    NadChange,
+    NadRecord,
+    NodeItem,
+    RestoreResult,
     RestoreSnapshotRequest,
     SnapshotRecord,
+    SnapshotResponse,
+    UpdateVmRequest,
     VmInfo,
 )
 
@@ -26,69 +37,45 @@ class _Operations:
     def _call(self, method: str, path: str, query: Optional[Dict[str, str]] = None, body: Any = None) -> Any:
         raise NotImplementedError
 
-    def health_check(self) -> Dict[str, Any]:
+    def health_check(self) -> HealthData:
         """Health check (GET /api/v1/health)."""
         path = f'/api/v1/health'
         query = {}
         payload = None
         data = self._call('GET', path, {k: v for k, v in query.items() if v}, payload)
-        return data if data is not None else {}
+        return HealthData.from_dict(data or {})
 
-    def list_vms(self, *, namespace: Optional[str] = None) -> List[VmInfo]:
-        """List machines (GET /api/v1/vms)."""
-        path = f'/api/v1/vms'
+    def list_nads(self, *, namespace: Optional[str] = None) -> List[NadRecord]:
+        """List network attachment definitions (an empty list when Multus is absent) (GET /api/v1/network/nads)."""
+        path = f'/api/v1/network/nads'
         query = {'namespace': namespace}
         payload = None
         data = self._call('GET', path, {k: v for k, v in query.items() if v}, payload)
-        return [VmInfo.from_dict(x) for x in data or []]
+        return [NadRecord.from_dict(x) for x in data or []]
 
-    def create_vm(self, body: Union[CreateVmRequest, Dict[str, Any]]) -> Message:
-        """Create a machine (POST /api/v1/vms)."""
-        path = f'/api/v1/vms'
+    def create_nad(self, body: Union[CreateNadRequest, Dict[str, Any]]) -> NadChange:
+        """Create a network attachment definition (POST /api/v1/network/nads)."""
+        path = f'/api/v1/network/nads'
         query = {}
         payload = body.to_dict() if hasattr(body, "to_dict") else body
         data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
-        return Message.from_dict(data or {})
+        return NadChange.from_dict(data or {})
 
-    def get_vm(self, ns: str, name: str) -> Dict[str, Any]:
-        """Get one machine (GET /api/v1/vms/{ns}/{name})."""
-        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}'
-        query = {}
-        payload = None
-        data = self._call('GET', path, {k: v for k, v in query.items() if v}, payload)
-        return data if data is not None else {}
-
-    def delete_vm(self, ns: str, name: str) -> Message:
-        """Delete a machine (DELETE /api/v1/vms/{ns}/{name})."""
-        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}'
+    def delete_nad(self, ns: str, name: str) -> NadChange:
+        """Delete a network attachment definition (DELETE /api/v1/network/nads/{ns}/{name})."""
+        path = f'/api/v1/network/nads/{_q(ns)}/{_q(name)}'
         query = {}
         payload = None
         data = self._call('DELETE', path, {k: v for k, v in query.items() if v}, payload)
-        return Message.from_dict(data or {})
+        return NadChange.from_dict(data or {})
 
-    def start_vm(self, ns: str, name: str) -> Message:
-        """Start a machine (POST /api/v1/vms/{ns}/{name}/start)."""
-        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/start'
+    def list_nodes(self) -> List[NodeItem]:
+        """List cluster nodes (GET /api/v1/nodes)."""
+        path = f'/api/v1/nodes'
         query = {}
         payload = None
-        data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
-        return Message.from_dict(data or {})
-
-    def stop_vm(self, ns: str, name: str) -> Message:
-        """Stop a machine (POST /api/v1/vms/{ns}/{name}/stop)."""
-        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/stop'
-        query = {}
-        payload = None
-        data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
-        return Message.from_dict(data or {})
-
-    def restart_vm(self, ns: str, name: str) -> Message:
-        """Restart a machine (POST /api/v1/vms/{ns}/{name}/restart)."""
-        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/restart'
-        query = {}
-        payload = None
-        data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
-        return Message.from_dict(data or {})
+        data = self._call('GET', path, {k: v for k, v in query.items() if v}, payload)
+        return [NodeItem.from_dict(x) for x in data or []]
 
     def list_snapshots(self, *, namespace: Optional[str] = None) -> List[SnapshotRecord]:
         """List snapshots in a namespace (GET /api/v1/snapshots)."""
@@ -97,6 +84,30 @@ class _Operations:
         payload = None
         data = self._call('GET', path, {k: v for k, v in query.items() if v}, payload)
         return [SnapshotRecord.from_dict(x) for x in data or []]
+
+    def create_snapshot_by_body(self, body: Union[CreateSnapshotWithVmRequest, Dict[str, Any]], *, namespace: Optional[str] = None) -> SnapshotResponse:
+        """Snapshot a machine named in the body (bare response, no envelope) (POST /api/v1/snapshots)."""
+        path = f'/api/v1/snapshots'
+        query = {'namespace': namespace}
+        payload = body.to_dict() if hasattr(body, "to_dict") else body
+        data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
+        return SnapshotResponse.from_dict(data or {})
+
+    def delete_snapshot(self, ns: str, name: str) -> DeleteSnapshotResult:
+        """Delete a snapshot (POST /api/v1/snapshots/{ns}/{name}/delete)."""
+        path = f'/api/v1/snapshots/{_q(ns)}/{_q(name)}/delete'
+        query = {}
+        payload = None
+        data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
+        return DeleteSnapshotResult.from_dict(data or {})
+
+    def restore_snapshot(self, ns: str, name: str, body: Optional[Union[RestoreSnapshotRequest, Dict[str, Any]]] = None) -> RestoreResult:
+        """Restore a snapshot (POST /api/v1/snapshots/{ns}/{name}/restore)."""
+        path = f'/api/v1/snapshots/{_q(ns)}/{_q(name)}/restore'
+        query = {}
+        payload = body.to_dict() if hasattr(body, "to_dict") else body
+        data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
+        return RestoreResult.from_dict(data or {})
 
     def list_vm_snapshots(self, ns: str, vm: str) -> List[SnapshotRecord]:
         """List snapshots of one machine (GET /api/v1/snapshots/{ns}/{vm})."""
@@ -114,18 +125,114 @@ class _Operations:
         data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
         return CreateSnapshotResult.from_dict(data or {})
 
-    def delete_snapshot(self, ns: str, name: str) -> Message:
-        """Delete a snapshot (POST /api/v1/snapshots/{ns}/{name}/delete)."""
-        path = f'/api/v1/snapshots/{_q(ns)}/{_q(name)}/delete'
+    def list_vms(self, *, namespace: Optional[str] = None) -> List[VmInfo]:
+        """List machines (GET /api/v1/vms)."""
+        path = f'/api/v1/vms'
+        query = {'namespace': namespace}
+        payload = None
+        data = self._call('GET', path, {k: v for k, v in query.items() if v}, payload)
+        return [VmInfo.from_dict(x) for x in data or []]
+
+    def create_vm(self, body: Union[CreateVmRequest, Dict[str, Any]]) -> CreateVmResult:
+        """Create a machine (POST /api/v1/vms)."""
+        path = f'/api/v1/vms'
+        query = {}
+        payload = body.to_dict() if hasattr(body, "to_dict") else body
+        data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
+        return CreateVmResult.from_dict(data or {})
+
+    def delete_vm(self, ns: str, name: str) -> Message:
+        """Delete a machine (DELETE /api/v1/vms/{ns}/{name})."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}'
+        query = {}
+        payload = None
+        data = self._call('DELETE', path, {k: v for k, v in query.items() if v}, payload)
+        return Message.from_dict(data or {})
+
+    def get_vm(self, ns: str, name: str) -> Dict[str, Any]:
+        """Get one machine (GET /api/v1/vms/{ns}/{name})."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}'
+        query = {}
+        payload = None
+        data = self._call('GET', path, {k: v for k, v in query.items() if v}, payload)
+        return data if data is not None else {}
+
+    def update_vm(self, ns: str, name: str, body: Union[UpdateVmRequest, Dict[str, Any]]) -> Message:
+        """Hot-plug CPU and/or memory (PUT /api/v1/vms/{ns}/{name})."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}'
+        query = {}
+        payload = body.to_dict() if hasattr(body, "to_dict") else body
+        data = self._call('PUT', path, {k: v for k, v in query.items() if v}, payload)
+        return Message.from_dict(data or {})
+
+    def guest_agent_disable_rdp(self, ns: str, name: str) -> Dict[str, Any]:
+        """Disable Windows Remote Desktop in the guest (POST /api/v1/vms/{ns}/{name}/guest-agent/disable-rdp)."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/guest-agent/disable-rdp'
+        query = {}
+        payload = None
+        data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
+        return data if data is not None else {}
+
+    def guest_agent_enable_rdp(self, ns: str, name: str) -> Dict[str, Any]:
+        """Enable Windows Remote Desktop in the guest (POST /api/v1/vms/{ns}/{name}/guest-agent/enable-rdp)."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/guest-agent/enable-rdp'
+        query = {}
+        payload = None
+        data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
+        return data if data is not None else {}
+
+    def guest_filesystem(self, ns: str, name: str) -> Dict[str, Any]:
+        """In-guest filesystem usage (GET /api/v1/vms/{ns}/{name}/guest-filesystem)."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/guest-filesystem'
+        query = {}
+        payload = None
+        data = self._call('GET', path, {k: v for k, v in query.items() if v}, payload)
+        return data if data is not None else {}
+
+    def delete_vm_rdp_expose(self, ns: str, name: str) -> Dict[str, Any]:
+        """Delete RDP NodePort Service (DELETE /api/v1/vms/{ns}/{name}/rdp-expose)."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/rdp-expose'
+        query = {}
+        payload = None
+        data = self._call('DELETE', path, {k: v for k, v in query.items() if v}, payload)
+        return data if data is not None else {}
+
+    def get_vm_rdp_expose(self, ns: str, name: str) -> Dict[str, Any]:
+        """Get RDP NodePort exposure status (GET /api/v1/vms/{ns}/{name}/rdp-expose)."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/rdp-expose'
+        query = {}
+        payload = None
+        data = self._call('GET', path, {k: v for k, v in query.items() if v}, payload)
+        return data if data is not None else {}
+
+    def put_vm_rdp_expose(self, ns: str, name: str) -> Dict[str, Any]:
+        """Create or remove RDP NodePort exposure (PUT /api/v1/vms/{ns}/{name}/rdp-expose)."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/rdp-expose'
+        query = {}
+        payload = None
+        data = self._call('PUT', path, {k: v for k, v in query.items() if v}, payload)
+        return data if data is not None else {}
+
+    def restart_vm(self, ns: str, name: str) -> Message:
+        """Restart a machine (POST /api/v1/vms/{ns}/{name}/restart)."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/restart'
         query = {}
         payload = None
         data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
         return Message.from_dict(data or {})
 
-    def restore_snapshot(self, ns: str, name: str, body: Optional[Union[RestoreSnapshotRequest, Dict[str, Any]]] = None) -> Dict[str, Any]:
-        """Restore a snapshot (POST /api/v1/snapshots/{ns}/{name}/restore)."""
-        path = f'/api/v1/snapshots/{_q(ns)}/{_q(name)}/restore'
+    def start_vm(self, ns: str, name: str) -> Message:
+        """Start a machine (POST /api/v1/vms/{ns}/{name}/start)."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/start'
         query = {}
-        payload = body.to_dict() if hasattr(body, "to_dict") else body
+        payload = None
         data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
-        return data if data is not None else {}
+        return Message.from_dict(data or {})
+
+    def stop_vm(self, ns: str, name: str) -> Message:
+        """Stop a machine (POST /api/v1/vms/{ns}/{name}/stop)."""
+        path = f'/api/v1/vms/{_q(ns)}/{_q(name)}/stop'
+        query = {}
+        payload = None
+        data = self._call('POST', path, {k: v for k, v in query.items() if v}, payload)
+        return Message.from_dict(data or {})

@@ -16,7 +16,7 @@ use crate::api::http_server::web::SharedState;
 use super::namespace_scope::{self, DashboardNamespaceQuery};
 
 /// Snapshot response
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SnapshotResponse {
     pub id: String,
     pub name: String,
@@ -32,7 +32,8 @@ pub struct SnapshotResponse {
 }
 
 /// Create snapshot request
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "CreateSnapshotWithVmRequest")]
 pub struct CreateSnapshotRequest {
     /// Namespace containing the VM (required when API default is `all`).
     #[serde(default)]

@@ -77,9 +77,10 @@ pub(super) async fn list_storage_classes_handler(
 // ── OpenAPI ──────────────────────────────────────────────────
 
 pub(super) async fn openapi_handler() -> impl IntoResponse {
-    let spec = crate::api::openapi::generate_default_spec();
-    let json = serde_json::to_value(&spec).unwrap_or_default();
-    (StatusCode::OK, Json(json))
+    (
+        StatusCode::OK,
+        Json(crate::api::openapi_contract::generate_openapi_document()),
+    )
 }
 
 pub(super) async fn list_templates_handler() -> impl IntoResponse {
@@ -187,7 +188,10 @@ pub(super) async fn delete_snapshot_handler(
             .await;
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/snapshots/:ns/:name/delete");
             ok_json(&ApiResponse::success(
-                &serde_json::json!({"message": format!("Snapshot '{}' deleted", name), "note": note}),
+                &crate::api::contract_types::DeleteSnapshotResult {
+                    message: format!("Snapshot '{}' deleted", name),
+                    note,
+                },
                 &ctx.request_id,
             ))
         }
@@ -302,8 +306,8 @@ pub(super) async fn recent_events_handler(
 
 // ── Snapshot Create & Restore ─────────────────────────────────
 
-#[derive(Deserialize)]
-pub(super) struct CreateSnapshotRequest {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct CreateSnapshotRequest {
     // `name` is what the docs and `POST /snapshots` use; without the alias a caller
     // sending it was silently given an auto-generated name.
     #[serde(alias = "name")]
@@ -359,15 +363,15 @@ pub(super) async fn create_snapshot_handler(
             .await;
             let ctx = req_ctx(HttpMethod::POST, "/api/v1/snapshots/:ns/:vm/create");
             ok_json(&ApiResponse::success(
-                &serde_json::json!({
-                    "message": crate::api::kairon_ops::created_message(&rec),
-                    "status": rec.status,
-                    "name": rec.name,
-                    "vm_name": rec.vm_name,
-                    "kind": rec.kind,
-                    "type": rec.type_label,
-                    "consistency": rec.consistency,
-                }),
+                &crate::api::contract_types::CreateSnapshotResult {
+                    message: crate::api::kairon_ops::created_message(&rec),
+                    status: rec.status.clone(),
+                    name: rec.name.clone(),
+                    vm_name: rec.vm_name.clone(),
+                    kind: rec.kind.to_string(),
+                    type_label: rec.type_label.to_string(),
+                    consistency: rec.consistency.map(str::to_string),
+                },
                 &ctx.request_id,
             ))
         }
@@ -388,8 +392,8 @@ pub(super) async fn create_snapshot_handler(
 }
 
 /// Optional body of the restore call: disk snapshots restore into a new Machine.
-#[derive(Deserialize, Default)]
-pub(super) struct RestoreSnapshotRequest {
+#[derive(Deserialize, Default, schemars::JsonSchema)]
+pub(crate) struct RestoreSnapshotRequest {
     #[serde(default, alias = "name")]
     new_name: Option<String>,
 }
@@ -1329,13 +1333,13 @@ pub(super) async fn health_handler() -> impl IntoResponse {
     } else {
         context_name
     };
-    let health = serde_json::json!({
-        "status": "healthy",
-        "version": "v1",
-        "service": "veyron-api",
-        "kubevirt_disk_image_registry": registry,
-        "cluster_context": cluster_context
-    });
+    let health = crate::api::contract_types::HealthData {
+        status: "healthy".into(),
+        version: "v1".into(),
+        service: "veyron-api".into(),
+        kubevirt_disk_image_registry: registry,
+        cluster_context,
+    };
     ok_json(&ApiResponse::success(&health, &ctx.request_id))
 }
 
@@ -1415,8 +1419,8 @@ pub(super) struct NodeSummary {
     total_memory_allocatable_gb: f64,
 }
 
-#[derive(Serialize)]
-pub(super) struct NodeItem {
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct NodeItem {
     name: String,
     status: String,
     roles: Vec<String>,

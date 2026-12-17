@@ -563,12 +563,10 @@ fn check_spec_target(path: &std::path::Path, force: bool) -> Result<()> {
 }
 
 pub fn handle_api_spec(format: String, output: Option<String>, force: bool) -> Result<()> {
-    use crate::api::openapi::generate_default_spec;
-
-    let spec = generate_default_spec();
+    let spec = crate::api::openapi_contract::generate_openapi_document();
 
     let content = match format.as_str() {
-        "json" => serde_json::to_string_pretty(&spec)?,
+        "json" => crate::api::openapi_contract::spec_json_text(),
         "yaml" => serde_yml::to_string(&spec)?,
         other => anyhow::bail!("unknown format '{other}' (yaml, json)"),
     };
@@ -581,9 +579,10 @@ pub fn handle_api_spec(format: String, output: Option<String>, force: bool) -> R
             "{}",
             color::success(&format!("OpenAPI specification written to {}", output_file))
         );
-        println!("  Paths:   {}", spec.path_count());
-        println!("  Schemas: {}", spec.schema_count());
-        println!("  Tags:    {}", spec.tag_count());
+        let count = |key: &str| spec[key].as_object().map_or(0, |m| m.len());
+        println!("  Paths:   {}", count("paths"));
+        println!("  Schemas: {}", spec["components"]["schemas"].as_object().map_or(0, |m| m.len()));
+        println!("  Tags:    {}", spec["tags"].as_array().map_or(0, |t| t.len()));
     } else {
         println!("{}", content);
     }

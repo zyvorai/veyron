@@ -43,7 +43,7 @@ pub mod web {
     /// First non-empty environment variable from `keys` (Veyron names take precedence).
     pub(crate) mod resources;
     mod tls;
-    mod vm;
+    pub(crate) mod vm;
     mod ws;
     use self::{resources::*, tls::*, vm::*, ws::*};
 

@@ -2,71 +2,209 @@
 
 package veyron
 
-// VmInfo One machine in a list.
-type VmInfo struct {
-	Name      string `json:"name,omitempty"`
-	Namespace string `json:"namespace,omitempty"`
-	Status    string `json:"status,omitempty"`
-	CPU       string `json:"cpu,omitempty"`
-	Memory    string `json:"memory,omitempty"`
-	Age       string `json:"age,omitempty"`
-	Ready     bool   `json:"ready,omitempty"`
-	Disk      string `json:"disk,omitempty"`
-	IP        string `json:"ip,omitempty"`
-	Node      string `json:"node,omitempty"`
-}
-
-// CreateVmRequest Body of POST /api/v1/vms. The server has no dry run for create.
-type CreateVmRequest struct {
+// CreateNadRequest CreateNadRequest
+type CreateNadRequest struct {
+	Cidr      *string `json:"cidr,omitempty"`
+	Config    *string `json:"config,omitempty"`
 	Name      string  `json:"name"`
 	Namespace *string `json:"namespace,omitempty"`
-	Template  *string `json:"template,omitempty"`
-	Profile   *string `json:"profile,omitempty"`
-	CPUs      *int    `json:"cpus,omitempty"`
-	Memory    *string `json:"memory,omitempty"`
-	DiskSize  *string `json:"disk_size,omitempty"`
-	CloudInit *string `json:"cloud_init,omitempty"`
-	Start     *bool   `json:"start,omitempty"`
-}
-
-// SnapshotRecord SnapshotRecord
-type SnapshotRecord struct {
-	Name      string `json:"name,omitempty"`
-	VMName    string `json:"vm_name,omitempty"`
-	Namespace string `json:"namespace,omitempty"`
-	Status    string `json:"status,omitempty"`
-	Ready     bool   `json:"ready,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Age       string `json:"age,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	Type      string `json:"type,omitempty"`
-	Size      string `json:"size,omitempty"`
-	Created   string `json:"created,omitempty"`
 }
 
 // CreateSnapshotRequest CreateSnapshotRequest
 type CreateSnapshotRequest struct {
-	Name          *string `json:"name,omitempty"`
 	AppConsistent *bool   `json:"app_consistent,omitempty"`
+	SnapshotName  *string `json:"snapshot_name,omitempty"`
 }
 
-// RestoreSnapshotRequest RestoreSnapshotRequest
-type RestoreSnapshotRequest struct {
-	Name *string `json:"name,omitempty"`
-}
-
-// CreateSnapshotResult CreateSnapshotResult
+// CreateSnapshotResult `data` of `POST /api/v1/snapshots/:ns/:vm/create`.
 type CreateSnapshotResult struct {
-	Message     string `json:"message,omitempty"`
-	Status      string `json:"status,omitempty"`
-	Name        string `json:"name,omitempty"`
-	VMName      string `json:"vm_name,omitempty"`
-	Kind        string `json:"kind,omitempty"`
-	Type        string `json:"type,omitempty"`
 	Consistency string `json:"consistency,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Message     string `json:"message,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Type        string `json:"type,omitempty"`
+	VMName      string `json:"vm_name,omitempty"`
 }
 
-// Message Message
+// CreateSnapshotWithVmRequest Create snapshot request
+type CreateSnapshotWithVmRequest struct {
+	AppConsistent *bool   `json:"app_consistent,omitempty"`
+	Description   *string `json:"description,omitempty"`
+	Name          *string `json:"name,omitempty"`
+	Namespace     *string `json:"namespace,omitempty"`
+	VMName        string  `json:"vm_name"`
+}
+
+// CreateVmRequest CreateVmRequest
+type CreateVmRequest struct {
+	CloudInit         *string `json:"cloud_init,omitempty"`
+	CloudInitDelivery *string `json:"cloud_init_delivery,omitempty"`
+	CPUs              *int    `json:"cpus,omitempty"`
+	DiskSize          *string `json:"disk_size,omitempty"`
+	DriverIso         *string `json:"driver_iso,omitempty"`
+	Expose            any     `json:"expose,omitempty"`
+	Force             *bool   `json:"force,omitempty"`
+	Gpu               any     `json:"gpu,omitempty"`
+	Gpus              []any   `json:"gpus,omitempty"`
+	Image             any     `json:"image,omitempty"`
+	InstanceType      *string `json:"instance_type,omitempty"`
+	Iso               *string `json:"iso,omitempty"`
+	Memory            *string `json:"memory,omitempty"`
+	Name              string  `json:"name"`
+	Namespace         *string `json:"namespace,omitempty"`
+	NetworkAccess     any     `json:"network_access,omitempty"`
+	Profile           *string `json:"profile,omitempty"`
+	RootVolume        *string `json:"root_volume,omitempty"`
+	Start             *bool   `json:"start,omitempty"`
+	SysprepConfigMap  *string `json:"sysprep_config_map,omitempty"`
+	SysprepSecret     *string `json:"sysprep_secret,omitempty"`
+	Template          *string `json:"template,omitempty"`
+}
+
+// CreateVmResult `data` of `POST /api/v1/vms`.
+type CreateVmResult struct {
+	Internet  any    `json:"internet,omitempty"`
+	Message   string `json:"message,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	SshPort   int    `json:"ssh_port,omitempty"`
+	SshUser   string `json:"ssh_user,omitempty"`
+	Started   bool   `json:"started,omitempty"`
+}
+
+// DeleteSnapshotResult `data` of `POST /api/v1/snapshots/:ns/:name/delete`.
+type DeleteSnapshotResult struct {
+	Message string `json:"message,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+// HealthData `data` of `GET /api/v1/health`.
+type HealthData struct {
+	ClusterContext            string `json:"cluster_context,omitempty"`
+	KubevirtDiskImageRegistry string `json:"kubevirt_disk_image_registry,omitempty"`
+	Service                   string `json:"service,omitempty"`
+	Status                    string `json:"status,omitempty"`
+	Version                   string `json:"version,omitempty"`
+}
+
+// Message `data` of the routes that only answer with a sentence (start, stop, update, delete).
 type Message struct {
 	Message string `json:"message,omitempty"`
+}
+
+// NadChange `data` of the network-attachment create and delete routes (bare JSON, no envelope).
+type NadChange struct {
+	Name      string `json:"name,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	Status    string `json:"status,omitempty"`
+}
+
+// NadRecord NadRecord
+type NadRecord struct {
+	Config    string `json:"config,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	Scope     string `json:"scope,omitempty"`
+}
+
+// NodeItem NodeItem
+type NodeItem struct {
+	Age               string  `json:"age,omitempty"`
+	CPUAllocatable    string  `json:"cpu_allocatable,omitempty"`
+	CPUCapacity       string  `json:"cpu_capacity,omitempty"`
+	CPUPercent        float64 `json:"cpu_percent,omitempty"`
+	KernelVersion     string  `json:"kernel_version,omitempty"`
+	KubeletVersion    string  `json:"kubelet_version,omitempty"`
+	MemoryAllocatable string  `json:"memory_allocatable,omitempty"`
+	MemoryCapacity    string  `json:"memory_capacity,omitempty"`
+	MemoryPercent     float64 `json:"memory_percent,omitempty"`
+	Name              string  `json:"name,omitempty"`
+	OsImage           string  `json:"os_image,omitempty"`
+	Roles             []any   `json:"roles,omitempty"`
+	Status            string  `json:"status,omitempty"`
+	Unschedulable     bool    `json:"unschedulable,omitempty"`
+	VMCount           int     `json:"vm_count,omitempty"`
+}
+
+// RestoreResult `data` of `POST /api/v1/snapshots/:ns/:name/restore`. A checkpoint restores in place (`in_place` true, `status` set); a disk snapshot restores into a new machine (`restored_vm` and `claims` set).
+type RestoreResult struct {
+	Claims     map[string]any `json:"claims,omitempty"`
+	InPlace    bool           `json:"in_place,omitempty"`
+	Kind       string         `json:"kind,omitempty"`
+	Message    string         `json:"message,omitempty"`
+	Name       string         `json:"name,omitempty"`
+	RestoredVM string         `json:"restored_vm,omitempty"`
+	Status     string         `json:"status,omitempty"`
+	VMName     string         `json:"vm_name,omitempty"`
+}
+
+// RestoreSnapshotRequest Optional body of the restore call: disk snapshots restore into a new Machine.
+type RestoreSnapshotRequest struct {
+	NewName *string `json:"new_name,omitempty"`
+}
+
+// SnapshotRecord SnapshotRecord
+type SnapshotRecord struct {
+	Age            string `json:"age,omitempty"`
+	Consistency    string `json:"consistency,omitempty"`
+	Created        string `json:"created,omitempty"`
+	Kind           string `json:"kind,omitempty"`
+	Name           string `json:"name,omitempty"`
+	Namespace      string `json:"namespace,omitempty"`
+	Ready          bool   `json:"ready,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	RequireQuiesce bool   `json:"require_quiesce,omitempty"`
+	Size           string `json:"size,omitempty"`
+	Status         string `json:"status,omitempty"`
+	Type           string `json:"type,omitempty"`
+	VMName         string `json:"vm_name,omitempty"`
+}
+
+// SnapshotResponse Snapshot response
+type SnapshotResponse struct {
+	Age       string `json:"age,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	Ready     bool   `json:"ready,omitempty"`
+	SizeBytes int    `json:"size_bytes,omitempty"`
+	Status    string `json:"status,omitempty"`
+	VMName    string `json:"vm_name,omitempty"`
+}
+
+// UpdateVmRequest UpdateVmRequest
+type UpdateVmRequest struct {
+	CPUs   *int    `json:"cpus,omitempty"`
+	Memory *string `json:"memory,omitempty"`
+}
+
+// VmInfo VM information for display
+type VmInfo struct {
+	Access              string `json:"access,omitempty"`
+	Age                 string `json:"age,omitempty"`
+	Backend             string `json:"backend,omitempty"`
+	CanFork             bool   `json:"can_fork,omitempty"`
+	Cdroms              []any  `json:"cdroms,omitempty"`
+	Control             any    `json:"control,omitempty"`
+	CPU                 string `json:"cpu,omitempty"`
+	Disk                string `json:"disk,omitempty"`
+	DriftDetected       bool   `json:"drift_detected,omitempty"`
+	DriftMessage        string `json:"drift_message,omitempty"`
+	ForkBlocker         string `json:"fork_blocker,omitempty"`
+	GpuCount            int    `json:"gpu_count,omitempty"`
+	GuestAgentConnected bool   `json:"guest_agent_connected,omitempty"`
+	IP                  string `json:"ip,omitempty"`
+	LeaseExpiresAt      string `json:"lease_expires_at,omitempty"`
+	Memory              string `json:"memory,omitempty"`
+	Message             string `json:"message,omitempty"`
+	Name                string `json:"name,omitempty"`
+	Namespace           string `json:"namespace,omitempty"`
+	Node                string `json:"node,omitempty"`
+	Os                  string `json:"os,omitempty"`
+	PowerOperation      any    `json:"power_operation,omitempty"`
+	Ready               bool   `json:"ready,omitempty"`
+	Status              string `json:"status,omitempty"`
+	VeyronManaged       bool   `json:"veyron_managed,omitempty"`
 }

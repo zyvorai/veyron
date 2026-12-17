@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "web")]
 use crate::api::http_server::web::SharedState;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct NadRecord {
     pub name: String,
     pub namespace: String,
@@ -28,7 +28,7 @@ pub struct NadQuery {
     pub namespace: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct CreateNadRequest {
     pub name: String,
     #[serde(default = "default_nad_ns")]
@@ -162,11 +162,14 @@ async fn create_nad(
     match api.create(&PostParams::default(), &obj).await {
         Ok(created) => Ok((
             StatusCode::CREATED,
-            Json(serde_json::json!({
-                "status": "created",
-                "name": created.metadata.name,
-                "namespace": req.namespace,
-            })),
+            Json(
+                serde_json::to_value(crate::api::contract_types::NadChange {
+                    status: "created".into(),
+                    name: created.metadata.name,
+                    namespace: req.namespace.clone(),
+                })
+                .unwrap_or_default(),
+            ),
         )),
         Err(e) => Err((
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -186,11 +189,14 @@ async fn delete_nad(
     let api: kube::Api<DynamicObject> =
         kube::Api::namespaced_with(client, &ns, &nad_api_resource());
     match api.delete(&name, &DeleteParams::default()).await {
-        Ok(_) => Ok(Json(serde_json::json!({
-            "status": "deleted",
-            "name": name,
-            "namespace": ns,
-        }))),
+        Ok(_) => Ok(Json(
+            serde_json::to_value(crate::api::contract_types::NadChange {
+                status: "deleted".into(),
+                name: Some(name),
+                namespace: ns,
+            })
+            .unwrap_or_default(),
+        )),
         Err(e) => {
             let msg = e.to_string();
             let code = if msg.contains("NotFound") || msg.contains("not found") {

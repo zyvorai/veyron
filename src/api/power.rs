@@ -105,7 +105,7 @@ fn marker_patch(value: Option<&Marker>) -> Value {
 }
 
 /// A restart or cold resize as the console shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PowerOperation {
     /// `restart` or `resize`.
     pub operation: String,

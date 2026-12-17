@@ -1,212 +1,2329 @@
 {
-  "openapi": "3.0.3",
-  "info": {
-    "title": "Veyron API (SDK subset)",
-    "version": "1.0.0",
-    "description": "Hand-written snapshot of the Veyron REST routes used by the generated SDKs and the Ansible collection. It is NOT emitted by the server: src/api/openapi.rs covers only a few routes and omits machine lifecycle and snapshot create/delete/restore, so this file was written from the handlers in src/api/http_server/web/vm.rs and resources.rs. Every response is wrapped in the envelope {status, success, data, error, metadata}; the schemas below describe `data`. Fields the handlers do not pin down are left as free objects."
-  },
-  "servers": [{"url": "http://localhost:8080"}],
   "components": {
-    "securitySchemes": {
-      "bearerAuth": {"type": "http", "scheme": "bearer"}
-    },
     "schemas": {
-      "VmInfo": {
-        "type": "object",
-        "description": "One machine in a list.",
-        "required": ["name"],
+      "ActivityEvent": {
+        "description": "An activity event from VM operations",
         "properties": {
-          "name": {"type": "string"},
-          "namespace": {"type": "string"},
-          "status": {"type": "string", "description": "For example Running, Stopped."},
-          "cpu": {"type": "string"},
-          "memory": {"type": "string"},
-          "age": {"type": "string"},
-          "ready": {"type": "boolean"},
-          "disk": {"type": "string"},
-          "ip": {"type": "string"},
-          "node": {"type": "string"}
-        }
+          "event_id": {
+            "description": "Unique event identifier",
+            "type": "string"
+          },
+          "event_type": {
+            "description": "Event type",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source VM or resource",
+            "type": "string"
+          },
+          "timestamp": {
+            "description": "ISO 8601 timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "event_type",
+          "source",
+          "timestamp"
+        ],
+        "type": "object"
       },
-      "CreateVmRequest": {
-        "type": "object",
-        "description": "Body of POST /api/v1/vms. The server has no dry run for create.",
-        "required": ["name"],
+      "CreateNadRequest": {
         "properties": {
-          "name": {"type": "string"},
-          "namespace": {"type": "string"},
-          "template": {"type": "string"},
-          "profile": {"type": "string"},
-          "cpus": {"type": "integer"},
-          "memory": {"type": "string"},
-          "disk_size": {"type": "string"},
-          "cloud_init": {"type": "string"},
-          "start": {"type": "boolean", "description": "false creates the machine stopped."}
-        }
-      },
-      "SnapshotRecord": {
-        "type": "object",
-        "required": ["name"],
-        "properties": {
-          "name": {"type": "string"},
-          "vm_name": {"type": "string"},
-          "namespace": {"type": "string"},
-          "status": {"type": "string"},
-          "ready": {"type": "boolean"},
-          "reason": {"type": "string"},
-          "age": {"type": "string"},
-          "kind": {"type": "string", "description": "disk or vm-state."},
-          "type": {"type": "string"},
-          "size": {"type": "string"},
-          "created": {"type": "string"}
-        }
+          "cidr": {
+            "default": null,
+            "nullable": true,
+            "type": "string"
+          },
+          "config": {
+            "default": null,
+            "description": "CNI JSON config string (e.g. bridge/macvlan). Optional — a simple bridge stub is used when empty.",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "default": "default",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
       },
       "CreateSnapshotRequest": {
-        "type": "object",
         "properties": {
-          "name": {"type": "string"},
-          "app_consistent": {"type": "boolean"}
-        }
-      },
-      "RestoreSnapshotRequest": {
-        "type": "object",
-        "properties": {
-          "name": {"type": "string", "description": "Name of the new machine a disk snapshot restores into."}
-        }
+          "app_consistent": {
+            "default": false,
+            "description": "See `handlers::snapshots::CreateSnapshotRequest::app_consistent`.",
+            "type": "boolean"
+          },
+          "snapshot_name": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
       },
       "CreateSnapshotResult": {
-        "type": "object",
+        "description": "`data` of `POST /api/v1/snapshots/:ns/:vm/create`.",
         "properties": {
-          "message": {"type": "string"},
-          "status": {"type": "string"},
-          "name": {"type": "string"},
-          "vm_name": {"type": "string"},
-          "kind": {"type": "string"},
-          "type": {"type": "string"},
-          "consistency": {"type": "string"}
-        }
+          "consistency": {
+            "description": "`quiesced`, `crash-consistent`, `unconfirmed`, `pending` or `failed` (disk snapshots only).",
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "description": "`disk` or `vm-state`.",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "type": {
+            "description": "Human label of `kind`.",
+            "type": "string"
+          },
+          "vm_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "message",
+          "name",
+          "status",
+          "type",
+          "vm_name"
+        ],
+        "type": "object"
+      },
+      "CreateSnapshotWithVmRequest": {
+        "description": "Create snapshot request",
+        "properties": {
+          "app_consistent": {
+            "default": false,
+            "description": "Require a guest filesystem freeze: refused when none can be requested, and Kairon fails the snapshot if it is not confirmed (an older CRD may fall back to crash-consistent).",
+            "type": "boolean"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "namespace": {
+            "default": null,
+            "description": "Namespace containing the VM (required when API default is `all`).",
+            "nullable": true,
+            "type": "string"
+          },
+          "vm_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "vm_name"
+        ],
+        "type": "object"
+      },
+      "CreateVmExposePortReq": {
+        "properties": {
+          "name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "node_port": {
+            "description": "External node port for NodePort/LoadBalancer (must be 30000–32767).",
+            "format": "int32",
+            "nullable": true,
+            "type": "integer"
+          },
+          "port": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "protocol": {
+            "nullable": true,
+            "type": "string"
+          },
+          "target_port": {
+            "format": "int32",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "port"
+        ],
+        "type": "object"
+      },
+      "CreateVmExposeReq": {
+        "properties": {
+          "enabled": {
+            "default": false,
+            "type": "boolean"
+          },
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/CreateVmExposePortReq"
+            },
+            "type": "array"
+          },
+          "service_type": {
+            "nullable": true,
+            "type": "string"
+          },
+          "via_gateway": {
+            "default": false,
+            "description": "Publish through the configured Gateway API parent (opt-in, see `api::gateway`).",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "CreateVmGpuReq": {
+        "properties": {
+          "device_name": {
+            "description": "Device-plugin resource, e.g. `nvidia.com/gpu` or `nvidia.com/GRID_T4-2Q`.",
+            "type": "string"
+          },
+          "name": {
+            "default": null,
+            "description": "Device alias inside the VM spec (default `gpu<N>`).",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_name"
+        ],
+        "type": "object"
+      },
+      "CreateVmGpuSugarReq": {
+        "properties": {
+          "count": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "resource_name": {
+            "default": null,
+            "description": "Device-plugin resource (default `nvidia.com/gpu`).",
+            "nullable": true,
+            "type": "string"
+          },
+          "vgpu_profile": {
+            "default": null,
+            "description": "vGPU mediated-device profile; `GRID_T4-2Q` → `nvidia.com/GRID_T4-2Q`. Requires a vGPU-configured cluster (Phase 2).",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "CreateVmImageReq": {
+        "description": "Golden-image source for a new VM's root disk.",
+        "properties": {
+          "from_pvc": {
+            "default": false,
+            "description": "Clone directly from a PVC instead of resolving a `DataSource`.",
+            "type": "boolean"
+          },
+          "infer": {
+            "default": true,
+            "description": "Auto-size the VM from the image's instancetype/preference labels (`inferFromVolume`). Default true; ignored if `profile`/`cpus` are given.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "CDI `DataSource` name (default), or a source PVC name when `from_pvc`.",
+            "type": "string"
+          },
+          "namespace": {
+            "default": null,
+            "description": "Namespace holding the catalog (default: `vm-images`).",
+            "nullable": true,
+            "type": "string"
+          },
+          "storage_class": {
+            "default": null,
+            "description": "Storage class for the clone; defaults to the cluster default class.",
+            "nullable": true,
+            "type": "string"
+          },
+          "volume_mode": {
+            "default": null,
+            "description": "`Filesystem` (default) or `Block` for the clone. Defaults to Filesystem to match golden images and get the fast native CSI clone.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CreateVmRequest": {
+        "properties": {
+          "cloud_init": {
+            "nullable": true,
+            "type": "string"
+          },
+          "cloud_init_delivery": {
+            "default": null,
+            "description": "`nocloud` (default) or `configdrive` for `cloudInitConfigDrive` + Cloudbase-Init.",
+            "nullable": true,
+            "type": "string"
+          },
+          "cpus": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "disk_size": {
+            "nullable": true,
+            "type": "string"
+          },
+          "driver_iso": {
+            "default": null,
+            "description": "Kairon: second CD-ROM with drivers (kind iso). Windows templates default to `virtio-win` when that image exists; `\"\"` attaches none.",
+            "nullable": true,
+            "type": "string"
+          },
+          "expose": {
+            "$ref": "#/components/schemas/CreateVmExposeReq",
+            "nullable": true
+          },
+          "force": {
+            "default": false,
+            "description": "Skip the \"does any node advertise this GPU resource\" preflight.",
+            "type": "boolean"
+          },
+          "gpu": {
+            "$ref": "#/components/schemas/CreateVmGpuSugarReq",
+            "description": "GPU shorthand: `{\"gpu\": {\"count\": 1}}` attaches N `nvidia.com/gpu` devices.",
+            "nullable": true
+          },
+          "gpus": {
+            "description": "Explicit GPU devices (KubeVirt `domain.devices.gpus`); wins over `gpu`.",
+            "items": {
+              "$ref": "#/components/schemas/CreateVmGpuReq"
+            },
+            "nullable": true,
+            "type": "array"
+          },
+          "image": {
+            "$ref": "#/components/schemas/CreateVmImageReq",
+            "description": "Boot this VM from a golden image: the root disk is cloned from the catalog rather than created blank. Without it, a Windows template boots an empty disk and there is nothing to install from.",
+            "nullable": true
+          },
+          "instance_type": {
+            "default": null,
+            "description": "Kairon: size the VM from a `MachineInstanceType` (see `GET /instance-types`). Built-in sizes such as `u1.large` are installed into the namespace on first use. An explicit `cpus`/`memory` in the same request overrides the type's size.",
+            "nullable": true,
+            "type": "string"
+          },
+          "iso": {
+            "default": null,
+            "description": "Kairon: install from this catalog ISO (`MachineImage` kind iso) onto a blank root disk of `disk_size` (default: the template's, else 60Gi).",
+            "nullable": true,
+            "type": "string"
+          },
+          "memory": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "nullable": true,
+            "type": "string"
+          },
+          "network_access": {
+            "default": null,
+            "description": "Kairon: what the VM's QEMU process may reach, `{preset, mode, rules}` (see `GET /egress/presets`). Without it, Linux VMs on user-mode networking get the default preset (`VEYRON_VM_DEFAULT_EGRESS_PRESET`), so the guest agent can reach Veyron.",
+            "nullable": true
+          },
+          "profile": {
+            "nullable": true,
+            "type": "string"
+          },
+          "root_volume": {
+            "default": null,
+            "description": "Kairon: PVC (Filesystem mode, empty) to hold the root disk; seeded from `image` or left blank for an `iso` install.",
+            "nullable": true,
+            "type": "string"
+          },
+          "start": {
+            "description": "`false` creates the machine stopped; `true` or omitted creates it running.",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "sysprep_config_map": {
+            "default": null,
+            "nullable": true,
+            "type": "string"
+          },
+          "sysprep_secret": {
+            "default": null,
+            "description": "Refused (`422 SYSPREP_UNSUPPORTED`): a Kairon `Machine` cannot carry a Windows answer file. Still parsed so that it is never silently dropped.",
+            "nullable": true,
+            "type": "string"
+          },
+          "template": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CreateVmResult": {
+        "description": "`data` of `POST /api/v1/vms`.",
+        "properties": {
+          "internet": {
+            "$ref": "#/components/schemas/InternetNote"
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "ssh_port": {
+            "description": "Host port forwarded to guest port 22, when Veyron picked one.",
+            "format": "uint16",
+            "minimum": 0.0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "ssh_user": {
+            "nullable": true,
+            "type": "string"
+          },
+          "started": {
+            "description": "Whether the machine was created powered on; the guest boots asynchronously.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "internet",
+          "message",
+          "name",
+          "namespace",
+          "started"
+        ],
+        "type": "object"
+      },
+      "DeleteSnapshotResult": {
+        "description": "`data` of `POST /api/v1/snapshots/:ns/:name/delete`.",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "note": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "HealthData": {
+        "description": "`data` of `GET /api/v1/health`.",
+        "properties": {
+          "cluster_context": {
+            "type": "string"
+          },
+          "kubevirt_disk_image_registry": {
+            "nullable": true,
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cluster_context",
+          "service",
+          "status",
+          "version"
+        ],
+        "type": "object"
+      },
+      "InternetNote": {
+        "description": "Per-machine internet policy note in the create answer (Kairon machines have none).",
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "skipped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "applied",
+          "skipped"
+        ],
+        "type": "object"
       },
       "Message": {
-        "type": "object",
-        "properties": {"message": {"type": "string"}}
+        "description": "`data` of the routes that only answer with a sentence (start, stop, update, delete).",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "NadChange": {
+        "description": "`data` of the network-attachment create and delete routes (bare JSON, no envelope).",
+        "properties": {
+          "name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "status": {
+            "description": "`created` or `deleted`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "namespace",
+          "status"
+        ],
+        "type": "object"
+      },
+      "NadRecord": {
+        "properties": {
+          "config": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "config",
+          "name",
+          "namespace",
+          "scope"
+        ],
+        "type": "object"
+      },
+      "NodeItem": {
+        "properties": {
+          "age": {
+            "type": "string"
+          },
+          "cpu_allocatable": {
+            "type": "string"
+          },
+          "cpu_capacity": {
+            "type": "string"
+          },
+          "cpu_percent": {
+            "description": "Live usage over allocatable from metrics-server; absent when metrics-server is not installed.",
+            "format": "double",
+            "nullable": true,
+            "type": "number"
+          },
+          "kernel_version": {
+            "type": "string"
+          },
+          "kubelet_version": {
+            "type": "string"
+          },
+          "memory_allocatable": {
+            "type": "string"
+          },
+          "memory_capacity": {
+            "type": "string"
+          },
+          "memory_percent": {
+            "format": "double",
+            "nullable": true,
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "os_image": {
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "type": "string"
+          },
+          "unschedulable": {
+            "description": "True when the node is cordoned (`spec.unschedulable`).",
+            "type": "boolean"
+          },
+          "vm_count": {
+            "description": "VirtualMachineInstances scheduled on this node.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "age",
+          "cpu_allocatable",
+          "cpu_capacity",
+          "kernel_version",
+          "kubelet_version",
+          "memory_allocatable",
+          "memory_capacity",
+          "name",
+          "os_image",
+          "roles",
+          "status",
+          "unschedulable",
+          "vm_count"
+        ],
+        "type": "object"
+      },
+      "PowerOperation": {
+        "description": "A restart or cold resize as the console shows it.",
+        "properties": {
+          "operation": {
+            "description": "`restart` or `resize`.",
+            "type": "string"
+          },
+          "phase": {
+            "description": "`stopping` (still under way) or `failed` (the machine was left off).",
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation",
+          "phase"
+        ],
+        "type": "object"
+      },
+      "RdpSession": {
+        "description": "An RDP remote desktop session to a Windows VM",
+        "properties": {
+          "resolution": {
+            "description": "Display resolution",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "Unique RDP session identifier",
+            "type": "string"
+          },
+          "state": {
+            "description": "Session state",
+            "type": "string"
+          },
+          "vm_name": {
+            "description": "Target VM name",
+            "type": "string"
+          },
+          "websocket_url": {
+            "description": "WebSocket endpoint for this session",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "state",
+          "vm_name"
+        ],
+        "type": "object"
+      },
+      "RestartInProgress": {
+        "description": "`data` of a restart that is still running when the reply window closes (HTTP 202).",
+        "properties": {
+          "in_progress": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "vm": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "in_progress",
+          "message",
+          "namespace",
+          "vm"
+        ],
+        "type": "object"
+      },
+      "RestoreResult": {
+        "description": "`data` of `POST /api/v1/snapshots/:ns/:name/restore`. A checkpoint restores in place (`in_place` true, `status` set); a disk snapshot restores into a new machine (`restored_vm` and `claims` set).",
+        "properties": {
+          "claims": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Disk snapshots only: source volume name to the new claim.",
+            "nullable": true,
+            "type": "object"
+          },
+          "in_place": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "restored_vm": {
+            "description": "Disk snapshots only: the new machine.",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "In-place restores only: `Ready`, `Restoring` or `Unconfirmed`.",
+            "nullable": true,
+            "type": "string"
+          },
+          "vm_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "in_place",
+          "kind",
+          "message",
+          "name",
+          "vm_name"
+        ],
+        "type": "object"
+      },
+      "RestoreSnapshotRequest": {
+        "description": "Optional body of the restore call: disk snapshots restore into a new Machine.",
+        "properties": {
+          "new_name": {
+            "default": null,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "RuntimeControl": {
+        "description": "Why a running VM may not answer control operations.",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "`ControlSocketMissing` (only a power cycle helps) or `RuntimeError`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "SnapshotRecord": {
+        "properties": {
+          "age": {
+            "type": "string"
+          },
+          "consistency": {
+            "description": "Disk snapshots only: what the MachineSnapshot status says, see [`disk_consistency`].",
+            "nullable": true,
+            "type": "string"
+          },
+          "created": {
+            "description": "RFC 3339 creation time when known.",
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "description": "`disk` (MachineSnapshot) or `vm-state` (FluxVM checkpoint).",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "Why the snapshot failed or is stuck (`status.message`), when the controller says.",
+            "nullable": true,
+            "type": "string"
+          },
+          "require_quiesce": {
+            "description": "The stored object carries `spec.requireQuiesce`. Absent when not asked for, or when the cluster's MachineSnapshot CRD is too old to keep it.",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "size": {
+            "description": "Size when the platform reports it (checkpoints, from FluxVM).",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "type": {
+            "description": "Human label of `kind`: \"Disk (CSI)\", \"Checkpoint (RAM+disk)\" or \"Checkpoint (disk only)\".",
+            "type": "string"
+          },
+          "vm_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "age",
+          "kind",
+          "name",
+          "namespace",
+          "ready",
+          "status",
+          "type",
+          "vm_name"
+        ],
+        "type": "object"
+      },
+      "SnapshotResponse": {
+        "description": "Snapshot response",
+        "properties": {
+          "age": {
+            "default": "",
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "vm_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "id",
+          "name",
+          "namespace",
+          "ready",
+          "status",
+          "vm_name"
+        ],
+        "type": "object"
+      },
+      "UpdateVmRequest": {
+        "properties": {
+          "cpus": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "memory": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "VmInfo": {
+        "description": "VM information for display",
+        "properties": {
+          "access": {
+            "description": "How to reach a machine whose `ip` is only the guest's private NAT address (user-mode networking): the node and the forwarded ports, or a note that nothing is forwarded.",
+            "nullable": true,
+            "type": "string"
+          },
+          "age": {
+            "type": "string"
+          },
+          "backend": {
+            "description": "Kairon only: hypervisor backend of the machine (`qemu`, `flux-vm`, ...).",
+            "nullable": true,
+            "type": "string"
+          },
+          "can_fork": {
+            "description": "Kairon only: whether \"Fork live\" can work (FluxVM backend). `None` elsewhere.",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "cdroms": {
+            "description": "Install-media drive names still listed on a Kairon Machine (`spec.cdroms`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "control": {
+            "$ref": "#/components/schemas/RuntimeControl",
+            "description": "Kairon only: set while FluxVM reports an error on a VM it still lists as running or paused (condition `RuntimeControllable=False`).",
+            "nullable": true
+          },
+          "cpu": {
+            "type": "string"
+          },
+          "disk": {
+            "type": "string"
+          },
+          "drift_detected": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "drift_message": {
+            "nullable": true,
+            "type": "string"
+          },
+          "fork_blocker": {
+            "description": "Kairon only: why `can_fork` is false.",
+            "nullable": true,
+            "type": "string"
+          },
+          "gpu_count": {
+            "description": "Passthrough devices attached (`devices.gpus` + `devices.hostDevices`). Non-zero means the VM can never live-migrate.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "guest_agent_connected": {
+            "description": "True when VMI reports AgentConnected=True condition.",
+            "nullable": true,
+            "type": "boolean"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "lease_expires_at": {
+            "description": "`veyron.io/expires-at`: when the machine's lease ends and it is stopped or deleted.",
+            "nullable": true,
+            "type": "string"
+          },
+          "memory": {
+            "type": "string"
+          },
+          "message": {
+            "description": "Kairon's own account of what is wrong (or in progress), `status.message`.",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "default": "",
+            "description": "Kubernetes namespace containing the VirtualMachine",
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "os": {
+            "description": "Template or OS hint from labels, else the container disk image name.",
+            "nullable": true,
+            "type": "string"
+          },
+          "power_operation": {
+            "$ref": "#/components/schemas/PowerOperation",
+            "description": "A restart or cold resize that is still running, or that left the machine off.",
+            "nullable": true
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "veyron_managed": {
+            "description": "Set when a VeyronVM CR exists for this KubeVirt VM (operator-managed).",
+            "nullable": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "age",
+          "cpu",
+          "disk",
+          "ip",
+          "memory",
+          "name",
+          "node",
+          "ready",
+          "status"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "apiKey": {
+        "description": "API key authentication via X-API-Key header",
+        "in": "header",
+        "name": "X-API-Key",
+        "type": "apiKey"
+      },
+      "bearerAuth": {
+        "bearerFormat": "JWT",
+        "description": "Bearer token authentication",
+        "scheme": "bearer",
+        "type": "http"
       }
     }
   },
+  "info": {
+    "description": "Generated by `veyron api-spec` from the server code; do not edit by hand. Most responses are wrapped in the envelope {status, success, data, error, metadata} and the response schemas below describe `data`; operations marked `x-veyron-envelope: false` answer a bare body. Machine, snapshot, node, network-attachment and health schemas are derived from the Rust types the handlers use; the events and RDP operations were listed by hand in src/api/openapi.rs.",
+    "title": "Veyron API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.0.3",
   "paths": {
+    "/api/v1/events": {
+      "get": {
+        "description": "Returns a list of all activity events, optionally filtered by VM",
+        "operationId": "listEvents",
+        "parameters": [
+          {
+            "description": "Filter events by VM name",
+            "in": "query",
+            "name": "vm",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum number of events to return",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityEvent"
+                }
+              }
+            },
+            "description": "List of activity events"
+          }
+        },
+        "summary": "List activity events",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/v1/events/recent": {
+      "get": {
+        "description": "Returns the most recent activity events",
+        "operationId": "listRecentEvents",
+        "parameters": [
+          {
+            "description": "Maximum number of events to return",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityEvent"
+                }
+              }
+            },
+            "description": "List of recent events"
+          }
+        },
+        "summary": "List recent activity events",
+        "tags": [
+          "events"
+        ]
+      }
+    },
     "/api/v1/health": {
       "get": {
-        "operationId": "healthCheck", "summary": "Health check", "tags": ["health"],
-        "responses": {"200": {"description": "Health document", "content": {"application/json": {"schema": {"type": "object"}}}}}
+        "operationId": "healthCheck",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthData"
+                }
+              }
+            },
+            "description": "Health document"
+          }
+        },
+        "summary": "Health check",
+        "tags": [
+          "health"
+        ]
       }
     },
-    "/api/v1/vms": {
+    "/api/v1/network/nads": {
       "get": {
-        "operationId": "listVMs", "summary": "List machines", "tags": ["vms"],
-        "parameters": [{"name": "namespace", "in": "query", "schema": {"type": "string"}}],
-        "responses": {"200": {"description": "Machines", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/VmInfo"}}}}}}
+        "operationId": "listNADs",
+        "parameters": [
+          {
+            "description": "Namespace, or `all` (the default)",
+            "in": "query",
+            "name": "namespace",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NadRecord"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Network attachment definitions"
+          }
+        },
+        "summary": "List network attachment definitions (an empty list when Multus is absent)",
+        "tags": [
+          "network"
+        ],
+        "x-veyron-envelope": false
       },
       "post": {
-        "operationId": "createVM", "summary": "Create a machine", "tags": ["vms"],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateVmRequest"}}}},
-        "responses": {"200": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+        "operationId": "createNAD",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NadChange"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create a network attachment definition",
+        "tags": [
+          "network"
+        ],
+        "x-veyron-envelope": false
       }
     },
-    "/api/v1/vms/{ns}/{name}": {
-      "get": {
-        "operationId": "getVM", "summary": "Get one machine", "tags": ["vms"],
-        "parameters": [
-          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
-          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
-        ],
-        "responses": {"200": {"description": "Machine detail (free-form)", "content": {"application/json": {"schema": {"type": "object"}}}}}
-      },
+    "/api/v1/network/nads/{ns}/{name}": {
       "delete": {
-        "operationId": "deleteVM", "summary": "Delete a machine", "tags": ["vms"],
+        "operationId": "deleteNAD",
         "parameters": [
-          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
-          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
-        "responses": {"200": {"description": "Deleted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NadChange"
+                }
+              }
+            },
+            "description": "Deleted"
+          }
+        },
+        "summary": "Delete a network attachment definition",
+        "tags": [
+          "network"
+        ],
+        "x-veyron-envelope": false
       }
     },
-    "/api/v1/vms/{ns}/{name}/start": {
-      "post": {
-        "operationId": "startVM", "summary": "Start a machine", "tags": ["vms"],
-        "parameters": [
-          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
-          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
-        ],
-        "responses": {"200": {"description": "Started", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+    "/api/v1/nodes": {
+      "get": {
+        "operationId": "listNodes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NodeItem"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Nodes"
+          }
+        },
+        "summary": "List cluster nodes",
+        "tags": [
+          "nodes"
+        ]
       }
     },
-    "/api/v1/vms/{ns}/{name}/stop": {
+    "/api/v1/rdp/sessions": {
+      "get": {
+        "description": "Returns all active Windows RDP sessions",
+        "operationId": "listRdpSessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RdpSession"
+                }
+              }
+            },
+            "description": "List of RDP sessions"
+          }
+        },
+        "summary": "List active RDP sessions",
+        "tags": [
+          "rdp"
+        ]
+      },
       "post": {
-        "operationId": "stopVM", "summary": "Stop a machine", "tags": ["vms"],
-        "parameters": [
-          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
-          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
-        ],
-        "responses": {"200": {"description": "Stopped", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+        "description": "Creates a new RDP session to a Windows VM and returns a WebSocket URL for connection",
+        "operationId": "createRdpSession",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RdpSession"
+                }
+              }
+            },
+            "description": "Created RDP session with WebSocket URL"
+          }
+        },
+        "summary": "Create a new RDP session",
+        "tags": [
+          "rdp"
+        ]
       }
     },
-    "/api/v1/vms/{ns}/{name}/restart": {
-      "post": {
-        "operationId": "restartVM", "summary": "Restart a machine", "tags": ["vms"],
+    "/api/v1/rdp/sessions/{id}": {
+      "delete": {
+        "description": "Terminates and removes an RDP session",
+        "operationId": "deleteRdpSession",
         "parameters": [
-          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
-          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+          {
+            "description": "RDP session ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
-        "responses": {"200": {"description": "Restarted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session deleted"
+          }
+        },
+        "summary": "Delete an RDP session",
+        "tags": [
+          "rdp"
+        ]
+      },
+      "get": {
+        "description": "Returns details for a specific RDP session",
+        "operationId": "getRdpSession",
+        "parameters": [
+          {
+            "description": "RDP session ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RdpSession"
+                }
+              }
+            },
+            "description": "RDP session details"
+          }
+        },
+        "summary": "Get RDP session details",
+        "tags": [
+          "rdp"
+        ]
+      }
+    },
+    "/api/v1/rdp/vms": {
+      "get": {
+        "description": "Returns VMs that support Windows RDP connections",
+        "operationId": "listRdpCapableVms",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "List of RDP-capable VMs"
+          }
+        },
+        "summary": "List RDP-capable VMs",
+        "tags": [
+          "rdp"
+        ]
       }
     },
     "/api/v1/snapshots": {
       "get": {
-        "operationId": "listSnapshots", "summary": "List snapshots in a namespace", "tags": ["snapshots"],
-        "parameters": [{"name": "namespace", "in": "query", "schema": {"type": "string"}}],
-        "responses": {"200": {"description": "Snapshots", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/SnapshotRecord"}}}}}}
-      }
-    },
-    "/api/v1/snapshots/{ns}/{vm}": {
-      "get": {
-        "operationId": "listVMSnapshots", "summary": "List snapshots of one machine", "tags": ["snapshots"],
+        "operationId": "listSnapshots",
         "parameters": [
-          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
-          {"name": "vm", "in": "path", "required": true, "schema": {"type": "string"}}
+          {
+            "description": "Namespace to list (the server default when omitted)",
+            "in": "query",
+            "name": "namespace",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
-        "responses": {"200": {"description": "Snapshots", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/SnapshotRecord"}}}}}}
-      }
-    },
-    "/api/v1/snapshots/{ns}/{vm}/create": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SnapshotRecord"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Snapshots"
+          }
+        },
+        "summary": "List snapshots in a namespace",
+        "tags": [
+          "snapshots"
+        ]
+      },
       "post": {
-        "operationId": "createSnapshot", "summary": "Snapshot a machine", "tags": ["snapshots"],
+        "operationId": "createSnapshotByBody",
         "parameters": [
-          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
-          {"name": "vm", "in": "path", "required": true, "schema": {"type": "string"}}
+          {
+            "description": "Namespace of the machine when the body has none",
+            "in": "query",
+            "name": "namespace",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateSnapshotRequest"}}}},
-        "responses": {"200": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateSnapshotResult"}}}}}
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSnapshotWithVmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotResponse"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Snapshot a machine named in the body (bare response, no envelope)",
+        "tags": [
+          "snapshots"
+        ],
+        "x-veyron-envelope": false
       }
     },
     "/api/v1/snapshots/{ns}/{name}/delete": {
       "post": {
-        "operationId": "deleteSnapshot", "summary": "Delete a snapshot", "tags": ["snapshots"],
+        "operationId": "deleteSnapshot",
         "parameters": [
-          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
-          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
-        "responses": {"200": {"description": "Deleted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteSnapshotResult"
+                }
+              }
+            },
+            "description": "Deleted"
+          }
+        },
+        "summary": "Delete a snapshot",
+        "tags": [
+          "snapshots"
+        ]
       }
     },
     "/api/v1/snapshots/{ns}/{name}/restore": {
       "post": {
-        "operationId": "restoreSnapshot", "summary": "Restore a snapshot", "tags": ["snapshots"],
+        "operationId": "restoreSnapshot",
         "parameters": [
-          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
-          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
-        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RestoreSnapshotRequest"}}}},
-        "responses": {"200": {"description": "Restore started", "content": {"application/json": {"schema": {"type": "object"}}}}}
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreSnapshotRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreResult"
+                }
+              }
+            },
+            "description": "Restored or restore started"
+          }
+        },
+        "summary": "Restore a snapshot",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/{ns}/{vm}": {
+      "get": {
+        "operationId": "listVMSnapshots",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SnapshotRecord"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Snapshots"
+          }
+        },
+        "summary": "List snapshots of one machine",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/{ns}/{vm}/create": {
+      "post": {
+        "operationId": "createSnapshot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSnapshotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateSnapshotResult"
+                }
+              }
+            },
+            "description": "Created (a checkpoint may still be saving: see status)"
+          }
+        },
+        "summary": "Snapshot a machine",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/vms": {
+      "get": {
+        "operationId": "listVMs",
+        "parameters": [
+          {
+            "description": "Namespace to list (the server default when omitted). `ns` is accepted as an alias.",
+            "in": "query",
+            "name": "namespace",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/VmInfo"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Machines"
+          }
+        },
+        "summary": "List machines",
+        "tags": [
+          "vms"
+        ]
+      },
+      "post": {
+        "operationId": "createVM",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateVmResult"
+                }
+              }
+            },
+            "description": "Created; the guest boots asynchronously"
+          }
+        },
+        "summary": "Create a machine",
+        "tags": [
+          "vms"
+        ]
+      }
+    },
+    "/api/v1/vms/{ns}/{name}": {
+      "delete": {
+        "operationId": "deleteVM",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Deleted"
+          }
+        },
+        "summary": "Delete a machine",
+        "tags": [
+          "vms"
+        ]
+      },
+      "get": {
+        "operationId": "getVM",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The full Machine object as stored (free-form, not a stable schema)"
+          }
+        },
+        "summary": "Get one machine",
+        "tags": [
+          "vms"
+        ]
+      },
+      "put": {
+        "operationId": "updateVM",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateVmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Updated"
+          }
+        },
+        "summary": "Hot-plug CPU and/or memory",
+        "tags": [
+          "vms"
+        ]
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/events": {
+      "get": {
+        "description": "Returns activity events filtered by VM name",
+        "operationId": "listVMEvents",
+        "parameters": [
+          {
+            "description": "VM namespace",
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "VM name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityEvent"
+                }
+              }
+            },
+            "description": "List of events for the VM"
+          }
+        },
+        "summary": "List events for a specific VM",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/guest-agent/disable-rdp": {
+      "post": {
+        "description": "Runs PowerShell in the guest via QEMU guest-agent (guest-exec). VM must be Running with AgentConnected.",
+        "operationId": "guestAgentDisableRdp",
+        "parameters": [
+          {
+            "description": "Namespace",
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "VirtualMachine name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Guest exec result"
+          }
+        },
+        "summary": "Disable Windows Remote Desktop in the guest",
+        "tags": [
+          "vms",
+          "rdp"
+        ]
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/guest-agent/enable-rdp": {
+      "post": {
+        "description": "Runs PowerShell in the guest via QEMU guest-agent (guest-exec). VM must be Running with AgentConnected.",
+        "operationId": "guestAgentEnableRdp",
+        "parameters": [
+          {
+            "description": "Namespace",
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "VirtualMachine name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Guest exec result"
+          }
+        },
+        "summary": "Enable Windows Remote Desktop in the guest",
+        "tags": [
+          "vms",
+          "rdp"
+        ]
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/guest-filesystem": {
+      "get": {
+        "description": "Runs df (Linux) or Get-PSDrive (Windows) in the guest via QEMU guest-agent. VM must be Running with AgentConnected.",
+        "operationId": "guestFilesystem",
+        "parameters": [
+          {
+            "description": "Namespace",
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "VirtualMachine name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Mount list with used/avail bytes"
+          }
+        },
+        "summary": "In-guest filesystem usage",
+        "tags": [
+          "vms",
+          "guest-agent"
+        ]
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/rdp-expose": {
+      "delete": {
+        "operationId": "deleteVmRdpExpose",
+        "parameters": [
+          {
+            "description": "Namespace",
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "VirtualMachine name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "RDP Service removed"
+          }
+        },
+        "summary": "Delete RDP NodePort Service",
+        "tags": [
+          "vms",
+          "rdp"
+        ]
+      },
+      "get": {
+        "description": "Returns guest IP, Windows detection, NodePort Service status, and suggested ports.",
+        "operationId": "getVmRdpExpose",
+        "parameters": [
+          {
+            "description": "Namespace",
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "VirtualMachine name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "RDP access status"
+          }
+        },
+        "summary": "Get RDP NodePort exposure status",
+        "tags": [
+          "vms",
+          "rdp"
+        ]
+      },
+      "put": {
+        "description": "Body: { \"enabled\": true, \"service_type\": \"NodePort\", \"node_port\": 30101 }",
+        "operationId": "putVmRdpExpose",
+        "parameters": [
+          {
+            "description": "Namespace",
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "VirtualMachine name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated RDP access status"
+          }
+        },
+        "summary": "Create or remove RDP NodePort exposure",
+        "tags": [
+          "vms",
+          "rdp"
+        ]
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/restart": {
+      "post": {
+        "operationId": "restartVM",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Restarted"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartInProgress"
+                }
+              }
+            },
+            "description": "Still restarting when the reply window closed"
+          }
+        },
+        "summary": "Restart a machine",
+        "tags": [
+          "vms"
+        ]
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/start": {
+      "post": {
+        "operationId": "startVM",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Started"
+          }
+        },
+        "summary": "Start a machine",
+        "tags": [
+          "vms"
+        ]
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/stop": {
+      "post": {
+        "operationId": "stopVM",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ns",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            },
+            "description": "Stopped"
+          }
+        },
+        "summary": "Stop a machine",
+        "tags": [
+          "vms"
+        ]
       }
     }
-  }
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {
+      "apiKey": []
+    }
+  ],
+  "servers": [
+    {
+      "description": "Local development server",
+      "url": "http://localhost:8080"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Health check",
+      "name": "health"
+    },
+    {
+      "description": "Multus network attachment definitions",
+      "name": "network"
+    },
+    {
+      "description": "Cluster nodes",
+      "name": "nodes"
+    },
+    {
+      "description": "Machine snapshots and checkpoints",
+      "name": "snapshots"
+    },
+    {
+      "description": "Machines (Kairon virtual machines)",
+      "name": "vms"
+    },
+    {
+      "description": "Multi-VM blueprint management",
+      "name": "blueprints"
+    },
+    {
+      "description": "Activity event tracking",
+      "name": "events"
+    },
+    {
+      "description": "Resource profile management",
+      "name": "profiles"
+    },
+    {
+      "description": "Windows RDP remote desktop sessions",
+      "name": "rdp"
+    },
+    {
+      "description": "VM template management",
+      "name": "templates"
+    }
+  ]
 }
