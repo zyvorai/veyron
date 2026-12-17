@@ -522,11 +522,11 @@ pub async fn run(mut cli: Cli) -> Result<()> {
 
         // ========== INNOVATIVE FEATURES ==========
         Commands::Profiles { details, output } => {
-            handlers::profiles::handle_profiles(details, output)?;
+            handlers::content_library::profiles(details, output, &cli.namespace).await?;
         }
 
         Commands::Profile { name, output } => {
-            handlers::profiles::handle_profile(name, output)?;
+            handlers::content_library::profile_show(name, output, &cli.namespace).await?;
         }
 
         Commands::ProfileCreate {
@@ -541,7 +541,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             recommended_os,
             from_file,
         } => {
-            handlers::profiles::handle_profile_create(
+            handlers::content_library::profile_create(
                 name,
                 cpus,
                 sockets,
@@ -552,7 +552,9 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 use_cases,
                 recommended_os,
                 from_file,
-            )?;
+                &cli.namespace,
+            )
+            .await?;
         }
 
         Commands::ProfileEdit {
@@ -566,7 +568,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             use_cases,
             recommended_os,
         } => {
-            handlers::profiles::handle_profile_edit(
+            handlers::content_library::profile_edit(
                 name,
                 cpus,
                 sockets,
@@ -576,11 +578,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
                 description,
                 use_cases,
                 recommended_os,
-            )?;
+                &cli.namespace,
+            )
+            .await?;
         }
 
         Commands::ProfileDelete { name, yes } => {
-            handlers::profiles::handle_profile_delete(name, yes)?;
+            handlers::content_library::profile_delete(name, yes, &cli.namespace).await?;
         }
 
         Commands::Blueprints { tag, details } => {
@@ -628,8 +632,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             .await?;
         }
 
-        Commands::BlueprintEdit { name, description } => {
-            handlers::profiles::handle_blueprint_edit(name, description)?;
+        Commands::BlueprintEdit {
+            name,
+            description,
+            from_file,
+        } => {
+            handlers::content_library::blueprint_edit(name, description, from_file, &cli.namespace)
+                .await?;
         }
 
         Commands::BlueprintDelete { name, yes } => {
@@ -637,7 +646,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         Commands::BlueprintValidate { file, detailed } => {
-            handlers::profiles::handle_blueprint_validate(file, detailed)?;
+            handlers::content_library::blueprint_validate(file, detailed, &cli.namespace).await?;
         }
 
         Commands::Health {

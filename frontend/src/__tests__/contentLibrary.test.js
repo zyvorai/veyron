@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { api, destructiveApi } from '../api.js';
-import { applyBody, importBody, parseBundleText, sourceBody, sourceFields, trustInfo } from '../contentLibrary.js';
+import { applyBody, blueprintText, exportBody, exportFields, importBody, parseBlueprintText, parseBundleText, profileBody, profileFields, sourceBody, sourceFields, trustInfo } from '../contentLibrary.js';
 import { CHAPTER_PAGES, FULL_BLEED_PAGES, NAV } from '../resources.js';
 
 describe('content library wording and bodies', () => {
@@ -43,7 +43,7 @@ describe('content library api and navigation', () => {
   it('has the api calls, destructive ones apart', () => {
     expect(typeof api.contentDrafts).toBe('function');
     expect(typeof api.verifyBundle).toBe('function');
-    for (const k of ['promoteContentDraft', 'deleteContentDraft', 'removeContentKey', 'applyBlueprint', 'deleteClusterBlueprint', 'removeGitSource']) {
+    for (const k of ['promoteContentDraft', 'deleteContentDraft', 'removeContentKey', 'applyBlueprint', 'deleteClusterBlueprint', 'deleteClusterProfile', 'removeGitSource']) {
       expect(typeof destructiveApi[k]).toBe('function');
     }
   });
@@ -52,5 +52,30 @@ describe('content library api and navigation', () => {
     expect(NAV.find((g) => g.g === 'Compute').items.some((i) => i[0] === 'contentlibrary')).toBe(true);
     expect(CHAPTER_PAGES.has('contentlibrary')).toBe(true);
     expect(FULL_BLEED_PAGES.has('contentlibrary')).toBe(true);
+  });
+});
+
+describe('profiles, blueprint editing and export', () => {
+  it('builds a profile body with numbers and lists', () => {
+    const f = { name: 'tiny', description: ' d ', cpu_cores: '2', cpu_sockets: '1', cpu_threads: '1', memory: '4Gi', disk_size: '20Gi', use_cases: 'a, b,,', recommended_os: '' };
+    expect(profileBody(f)).toEqual({ name: 'tiny', description: 'd', cpu_cores: 2, cpu_sockets: 1, cpu_threads: 1, memory: '4Gi', disk_size: '20Gi', use_cases: ['a', 'b'], recommended_os: [] });
+    expect(profileBody(f, 'fixed').name).toBe('fixed');
+    const mem = profileFields().find((x) => x.name === 'memory');
+    expect(mem.validate('lots')).not.toBeNull();
+    expect(mem.validate('4Gi')).toBeNull();
+    expect(profileFields({ name: 'x' }).some((x) => x.name === 'name')).toBe(false);
+  });
+
+  it('round-trips blueprint text and never throws on bad text', () => {
+    const bp = { name: 'a', vms: [] };
+    expect(parseBlueprintText(blueprintText(bp))).toEqual({ ok: true, blueprint: bp });
+    expect(parseBlueprintText('{oops').ok).toBe(false);
+    expect(parseBlueprintText('[]').ok).toBe(false);
+  });
+
+  it('exports by name lists and says the bundle is unsigned', () => {
+    expect(exportBody({ name: ' p ', version: '1', publisher: '', blueprints: 'a, b', profiles: '' })).toEqual({ name: 'p', version: '1', blueprints: ['a', 'b'], profiles: [] });
+    expect(exportBody({ name: 'p', version: '1', publisher: 'acme', blueprints: '', profiles: 'x' }).publisher).toBe('acme');
+    expect(exportFields().find((f) => f.name === 'name').validate('Bad Name')).not.toBeNull();
   });
 });

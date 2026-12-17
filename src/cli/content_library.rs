@@ -91,4 +91,41 @@ pub enum ContentCommands {
     },
     /// Upload blueprints from the old local files (<config dir>/veyron/blueprints) to the cluster
     BlueprintImportLocal,
+    /// Upload profiles from the old local files (<config dir>/veyron/profiles) to the cluster
+    ProfileImportLocal,
+    /// Build an UNSIGNED bundle of cluster blueprints and profiles (sign it with bundle-sign)
+    ContentExport {
+        /// Bundle name (lowercase letters, digits, -)
+        name: String,
+        #[arg(long)]
+        version: String,
+        #[arg(long)]
+        publisher: Option<String>,
+        /// A cluster blueprint to include (repeatable)
+        #[arg(long = "blueprint")]
+        blueprints: Vec<String>,
+        /// A cluster profile to include (repeatable)
+        #[arg(long = "profile")]
+        profiles: Vec<String>,
+        /// Write the bundle here (refuses to overwrite); default is stdout
+        #[arg(long)]
+        out: Option<String>,
+    },
+    /// Make a new ed25519 signing key: the private key goes to a file (mode 0600, never overwritten) and only the public key is printed
+    BundleKeygen {
+        /// Where to write the private key file
+        #[arg(long)]
+        out: String,
+    },
+    /// Sign a bundle's manifest with a private key file; the key never leaves this machine
+    BundleSign {
+        /// The bundle file (from content-export)
+        file: String,
+        /// The private key file made by bundle-keygen
+        #[arg(long)]
+        key: String,
+        /// Write the signed bundle here (refuses to overwrite); default is stdout
+        #[arg(long)]
+        out: Option<String>,
+    },
 }

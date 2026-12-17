@@ -1052,6 +1052,15 @@ export const api = {
   recentEvents: async () => listOf(await request('/api/v1/events/recent?namespace=all'), 'events'),
   incidents: async () => unwrap(await request('/api/v1/incidents/timeline?namespace=all')) || {},
   complianceStatus: async () => listOf(await request('/api/v1/compliance/status?namespace=all'), 'frameworks'),
+  clusterBlueprint: async (name) => unwrap(await request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}`)),
+  updateClusterBlueprint: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  /** Read-only: the checks of an apply's dry run; creates nothing. */
+  validateBlueprint: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/validate`, { method: 'POST', body: JSON.stringify(body) }),
+  clusterProfiles: async () => unwrap(await request('/api/v1/cluster-profiles')),
+  createClusterProfile: (body) => request('/api/v1/cluster-profiles', { method: 'POST', body: JSON.stringify(body) }),
+  updateClusterProfile: (name, body) => request(`/api/v1/cluster-profiles/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  /** Builds an UNSIGNED bundle of cluster blueprints and profiles; the server signs nothing. */
+  exportBundle: (body) => request('/api/v1/content-library/export', { method: 'POST', body: JSON.stringify(body) }),
   contentDrafts: async () => unwrap(await request('/api/v1/content-library/drafts')),
   contentKeys: async () => unwrap(await request('/api/v1/content-library/keys')),
   addContentKey: (body) => request('/api/v1/content-library/keys', { method: 'POST', body: JSON.stringify(body) }),
@@ -2099,6 +2108,7 @@ export const destructiveApi = {
   /** Creates throwaway copies of the plan's machines and deletes them again; `confirm` is the plan name. */
   runDrTest: (name, confirm) =>
     request(`/api/v1/dr/plans/${encodeURIComponent(name)}/test`, { method: 'POST', body: JSON.stringify({ dryRun: false, confirm }) }),
+  deleteClusterProfile: (name) => request(`/api/v1/cluster-profiles/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   removeContentKey: (id) => request(`/api/v1/content-library/keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteContentDraft: (id) => request(`/api/v1/content-library/drafts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   promoteContentDraft: (id) => request(`/api/v1/content-library/drafts/${encodeURIComponent(id)}/promote`, { method: 'POST', body: '{}' }),

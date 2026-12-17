@@ -43,6 +43,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/content-library/keys/:id", delete(remove_key))
         .route("/content-library/verify", post(verify_bundle))
         .route("/content-library/import", post(import_bundle))
+        .route("/content-library/export", post(export_bundle))
         .route("/content-library/drafts", get(list_drafts))
         .route(
             "/content-library/drafts/:id",
@@ -60,6 +61,10 @@ pub fn router(state: SharedState) -> Router {
                 .delete(delete_blueprint),
         )
         .route("/cluster-blueprints/:name/apply", post(apply_blueprint))
+        .route(
+            "/cluster-blueprints/:name/validate",
+            post(validate_blueprint),
+        )
         .route("/cluster-profiles", get(list_profiles).post(create_profile))
         .route(
             "/cluster-profiles/:name",
@@ -299,8 +304,8 @@ async fn promote_draft(
 ) -> Response {
     let (b, _) = backend(&state).await;
     match store::promote(&b, &id, &actor(auth)).await {
-        Ok(bp) => ok(
-            json!({ "promoted": id, "blueprint": bp.name, "note": "The blueprint exists now; applying it is still a dry run until confirmed." }),
+        Ok((kind, name)) => ok(
+            json!({ "promoted": id, "kind": kind, "name": name, "note": "It is a cluster item now; applying a blueprint is still a dry run until confirmed." }),
         ),
         Err(e) => reply(e),
     }
@@ -681,4 +686,77 @@ async fn sync_source(
         ),
         Err(e) => reply(e),
     }
+}
+
+async fn export_bundle(
+    State(state): State<SharedState>,
+    auth: Option<Extension<AuthContext>>,
+    Json(req): Json<store::ExportRequest>,
+) -> Response {
+    let (b, _) = backend(&state).await;
+    match store::export(&b, &req, &actor(auth), Utc::now()).await {
+        Ok(bundle) => ok(json!({
+            "notice": NOTICE,
+            "bundle": bundle,
+            "signed": false,
+            "note": "The bundle is NOT signed and the server holds no signing key. Sign it on your own machine with `veyron bundle-sign --key <file>`, then trust the public key on the cluster that imports it.",
+        })),
+        Err(e) => reply(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ValidateBody {
+    /// Namespace the plan is built for. Default `default`.
+    #[serde(default)]
+    namespace: Option<String>,
+    /// A definition to check instead of the stored blueprint.
+    #[serde(default)]
+    blueprint: Option<Value>,
+}
+
+/// Read-only: the checks of an apply's dry run, for the stored blueprint or a definition in the body.
+async fn validate_blueprint(
+    State(state): State<SharedState>,
+    Path(name): Path<String>,
+    body: Option<Json<ValidateBody>>,
+) -> Response {
+    let (b, _) = backend(&state).await;
+    let body = body.map(|b| b.0).unwrap_or(ValidateBody {
+        namespace: None,
+        blueprint: None,
+    });
+    let bp = match body.blueprint {
+        Some(mut v) => {
+            if let Some(o) = v.as_object_mut() {
+                o.entry("name").or_insert_with(|| json!(name));
+            }
+            match parse_bp(&name, v) {
+                Ok(bp) => bp,
+                Err(e) => {
+                    return ok(
+                        json!({ "valid": false, "problems": [e.to_string()], "plan": null, "notice": NOTICE }),
+                    );
+                }
+            }
+        }
+        None => match find_blueprint(&b, &name).await {
+            Ok((bp, _)) => bp,
+            Err(e) => return reply(e),
+        },
+    };
+    let profiles = match store::list_custom::<_, Profile>(&b).await {
+        Ok(p) => p,
+        Err(e) => return reply(e),
+    };
+    let v = plan::validate(
+        &bp,
+        body.namespace.as_deref().unwrap_or("default"),
+        &profiles,
+    );
+    ok(json!({
+        "valid": v.valid, "problems": v.problems, "plan": v.plan, "notice": NOTICE,
+        "note": "Read-only: nothing was created or stored.",
+    }))
 }

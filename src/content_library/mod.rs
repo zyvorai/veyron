@@ -47,6 +47,7 @@ pub const MAX_FILE_BYTES: usize = 64 * 1024;
 pub enum Kind {
     Template,
     Blueprint,
+    Profile,
 }
 
 impl Kind {
@@ -54,12 +55,14 @@ impl Kind {
         match self {
             Kind::Template => "templates",
             Kind::Blueprint => "blueprints",
+            Kind::Profile => "profiles",
         }
     }
     pub fn from_dir(dir: &str) -> Option<Kind> {
         match dir {
             "templates" => Some(Kind::Template),
             "blueprints" => Some(Kind::Blueprint),
+            "profiles" => Some(Kind::Profile),
             _ => None,
         }
     }
@@ -229,13 +232,13 @@ pub fn check_path(path: &str) -> Result<(Kind, String), String> {
     }
     let [dir, file] = segs.as_slice() else {
         return Err(format!(
-            "path '{}' must be templates/<name>.json or blueprints/<name>.json",
+            "path '{}' must be templates/, blueprints/ or profiles/<name>.json",
             short(path)
         ));
     };
     let Some(kind) = Kind::from_dir(dir) else {
         return Err(format!(
-            "path '{}': unknown content directory '{}' (only templates and blueprints)",
+            "path '{}': unknown content directory '{}' (only templates, blueprints and profiles)",
             short(path),
             short(dir)
         ));
@@ -313,6 +316,126 @@ pub fn parse_blueprint(
         .map_err(|e| format!("{what}: not a blueprint: {e}"))?;
     crate::blueprints::validate_blueprint(&bp).map_err(|e| format!("{what}: {e}"))?;
     Ok(bp)
+}
+
+/// One file of an export: its path (`templates/`, `blueprints/` or `profiles/`), kind and text.
+pub struct ExportFile {
+    pub path: String,
+    pub kind: Kind,
+    pub text: String,
+}
+
+/// Assemble an UNSIGNED bundle from files. Checks every path and content and the size limits, so what
+/// is exported is something the verifier accepts. Signing happens elsewhere, with a key the server
+/// never sees.
+pub fn export_bundle(
+    name: &str,
+    version: &str,
+    publisher: Option<&str>,
+    created: &str,
+    files: &[ExportFile],
+) -> Result<Value, String> {
+    if !valid_stem(name) {
+        return Err("the bundle name must be 1-63 lowercase letters, digits and '-'".into());
+    }
+    if version.is_empty() || version.len() > 40 {
+        return Err("the version is required (up to 40 characters)".into());
+    }
+    if files.is_empty() || files.len() > MAX_FILES {
+        return Err(format!("choose 1 to {MAX_FILES} items to export"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut manifest_files = Vec::new();
+    let mut texts = Map::new();
+    for f in files {
+        let (kind, stem) = check_path(&f.path)?;
+        if kind != f.kind || !seen.insert(f.path.clone()) {
+            return Err(format!(
+                "'{}' is listed twice or under the wrong directory",
+                short(&f.path)
+            ));
+        }
+        if f.text.len() > MAX_FILE_BYTES {
+            return Err(format!(
+                "'{}' is larger than {MAX_FILE_BYTES} bytes",
+                short(&f.path)
+            ));
+        }
+        validate_content(kind, &stem, &f.text)?;
+        manifest_files
+            .push(json!({"path": f.path, "sha256": sha256_hex(f.text.as_bytes()), "kind": kind}));
+        texts.insert(f.path.clone(), json!(f.text));
+    }
+    let mut manifest = json!({"name": name, "version": version, "files": manifest_files});
+    if let Some(p) = publisher.filter(|p| !p.is_empty()) {
+        manifest["publisher"] = json!(p);
+    }
+    if !created.is_empty() {
+        manifest["created"] = json!(created);
+    }
+    let bytes = serde_json::to_vec(&manifest).map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err("the manifest is too large".into());
+    }
+    let bundle = json!({"format": BUNDLE_FORMAT, "manifest": B64.encode(&bytes), "files": texts});
+    let size = serde_json::to_vec(&bundle)
+        .map(|b| b.len())
+        .unwrap_or(usize::MAX);
+    if size > MAX_BUNDLE_BYTES {
+        return Err(format!(
+            "the bundle would be {size} bytes; the limit is {MAX_BUNDLE_BYTES}"
+        ));
+    }
+    Ok(bundle)
+}
+
+// ---- client side signing: used by the CLI only, the server never calls these ----
+
+const KEY_FILE_HEADER: &str = "veyron-bundle-signing-key-v1";
+
+/// A new ed25519 key: the private key file text and the public key (base64) with its id.
+pub fn generate_signing_key() -> Result<(String, String, String), String> {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let rng = ring::rand::SystemRandom::new();
+    let pkcs8 =
+        Ed25519KeyPair::generate_pkcs8(&rng).map_err(|_| "could not generate a key".to_string())?;
+    let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref())
+        .map_err(|_| "could not read the new key".to_string())?;
+    let public = kp.public_key().as_ref().to_vec();
+    Ok((
+        format!("{KEY_FILE_HEADER}\n{}\n", B64.encode(pkcs8.as_ref())),
+        B64.encode(&public),
+        key_id(&public),
+    ))
+}
+
+fn read_key_file(text: &str) -> Result<ring::signature::Ed25519KeyPair, String> {
+    let mut lines = text.lines();
+    if lines.next() != Some(KEY_FILE_HEADER) {
+        return Err("not a veyron bundle signing key file".into());
+    }
+    let der = B64
+        .decode(lines.next().unwrap_or("").trim().as_bytes())
+        .map_err(|_| "the key file is damaged".to_string())?;
+    ring::signature::Ed25519KeyPair::from_pkcs8(&der)
+        .map_err(|_| "the key file is damaged".to_string())
+}
+
+/// Sign the exact manifest bytes of `bundle` with the key file's key and set `signature`. Returns the key id.
+/// The private key is never returned, logged or put in an error.
+pub fn sign_bundle(bundle: &mut Value, key_file_text: &str) -> Result<String, String> {
+    use ring::signature::KeyPair;
+    let kp = read_key_file(key_file_text)?;
+    let manifest = bundle
+        .get("manifest")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "the bundle has no manifest".to_string())?;
+    let bytes = B64
+        .decode(manifest.as_bytes())
+        .map_err(|_| "the manifest is not valid base64".to_string())?;
+    let id = key_id(kp.public_key().as_ref());
+    bundle["signature"] = json!({"key_id": id, "algorithm": ALGORITHM, "value": B64.encode(kp.sign(&bytes).as_ref())});
+    Ok(id)
 }
 
 /// Parse a profile object (`cpu_sockets`, `cpu_threads` default to 1, the lists to empty).
@@ -411,6 +534,9 @@ pub fn validate_content(kind: Kind, stem: &str, text: &str) -> Result<Value, Str
         }
         Kind::Blueprint => {
             parse_blueprint(stem, obj.clone())?;
+        }
+        Kind::Profile => {
+            parse_profile(Value::Object(obj.clone())).map_err(|e| format!("{stem}: {e}"))?;
         }
     }
     Ok(v)
@@ -608,7 +734,7 @@ pub(crate) mod testkit {
             "name": "starter-pack", "version": "1.0.0", "publisher": "Zyvor",
             "files": files.iter().map(|(p, t)| json!({
                 "path": p, "sha256": sha256_hex(t.as_bytes()),
-                "kind": if p.starts_with("templates/") { "template" } else { "blueprint" }
+                "kind": if p.starts_with("templates/") { "template" } else if p.starts_with("profiles/") { "profile" } else { "blueprint" }
             })).collect::<Vec<_>>()
         });
         let bytes = serde_json::to_vec(&manifest).unwrap();
@@ -763,6 +889,86 @@ mod tests {
             {"name":"a","template":"t","depends_on":["b"]},{"name":"b","template":"t","depends_on":["a"]}]}).to_string();
         let b = bundle(&[("blueprints/loop.json", cyc)], Some(1));
         assert!(verify(&b, &[trusted(1, "Zyvor")]).is_err());
+    }
+
+    fn exported() -> Value {
+        use super::{ExportFile, export_bundle};
+        let files = [
+            ExportFile { path: "blueprints/stack.json".into(), kind: Kind::Blueprint, text: bp("stack") },
+            ExportFile {
+                path: "profiles/tiny.json".into(),
+                kind: Kind::Profile,
+                text: json!({"name":"tiny","description":"d","cpu_cores":1,"memory":"1Gi","disk_size":"10Gi"}).to_string(),
+            },
+        ];
+        export_bundle(
+            "my-pack",
+            "1.0.0",
+            Some("acme"),
+            "2026-12-17T00:00:00Z",
+            &files,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn an_export_is_unsigned_and_verifies_after_client_side_signing() {
+        let b = exported();
+        assert!(b.get("signature").is_none());
+        assert_eq!(verify(&b, &[]).unwrap().trust, Trust::Unsigned);
+        let (key_text, public, id) = generate_signing_key().unwrap();
+        let mut signed = b.clone();
+        assert_eq!(sign_bundle(&mut signed, &key_text).unwrap(), id);
+        let trusted = TrustedKey {
+            id: id.clone(),
+            label: "me".into(),
+            public_key: public,
+            added_by: "a".into(),
+            added_at: "t".into(),
+        };
+        let v = verify(&signed, std::slice::from_ref(&trusted)).unwrap();
+        assert!(v.trust.is_signed());
+        assert_eq!(v.files.len(), 2);
+        // Signing again with another key, or a changed manifest, does not verify.
+        let (other, _, _) = generate_signing_key().unwrap();
+        let mut forged = b;
+        sign_bundle(&mut forged, &other).unwrap();
+        forged["signature"]["key_id"] = json!(id);
+        assert!(verify(&forged, &[trusted]).is_err());
+    }
+
+    #[test]
+    fn the_key_file_text_never_appears_in_errors() {
+        let (key_text, _, _) = generate_signing_key().unwrap();
+        let secret = key_text.lines().nth(1).unwrap().to_string();
+        let mut bundle = json!({"no": "manifest"});
+        let e = sign_bundle(&mut bundle, &key_text).unwrap_err();
+        assert!(!e.contains(&secret));
+        let e = sign_bundle(&mut exported(), "garbage").unwrap_err();
+        assert!(!e.contains("garbage"));
+        assert!(
+            !serde_json::to_string(&exported())
+                .unwrap()
+                .contains(&secret)
+        );
+    }
+
+    #[test]
+    fn an_export_refuses_what_the_verifier_would_refuse() {
+        use super::{ExportFile, export_bundle};
+        let bad = [ExportFile {
+            path: "../x.json".into(),
+            kind: Kind::Template,
+            text: tpl("x"),
+        }];
+        assert!(export_bundle("p", "1", None, "", &bad).is_err());
+        let bad = [ExportFile {
+            path: "templates/x.json".into(),
+            kind: Kind::Template,
+            text: "{}".into(),
+        }];
+        assert!(export_bundle("p", "1", None, "", &bad).is_err());
+        assert!(export_bundle("Bad Name", "1", None, "", &[]).is_err());
     }
 
     #[test]

@@ -87,6 +87,15 @@ All notable changes to this project are documented here. The format follows
   binary, which the current image does not include (sync answers 501 there). Console: Compute > Content library. No new RBAC.
   Tested with fakes, not verified on a live cluster. Export and signing of bundles and cluster profile CLI commands are not built.
   See docs/content-library.md.
+### Added (content library follow-ups)
+
+- Cluster profiles in the CLI (`profiles`, `profile`, `profile-create`, `profile-edit`, `profile-delete`, `profile-import-local`) and a Profiles
+  tab in the console; blueprint edit (`PUT /cluster-blueprints/:name`, audited with before and after digests) and a read-only validate
+  (`POST /cluster-blueprints/:name/validate`), CLI `blueprint-edit` and `blueprint-validate`, console editor; bundle export
+  (`POST /content-library/export`, Admin, unsigned, profiles travel as `profiles/<name>.json`) with client-side signing: `bundle-keygen`
+  (private key file mode 0600, never overwritten, only the public key printed) and `bundle-sign`. The server never sees a private key.
+  Tested with fakes, not verified on a live cluster. `git` is still not in `Dockerfile.deploy` (git sync answers 501 there). See
+  docs/content-library.md.
 ### Added (compliance frameworks)
 
 - PCI DSS, HIPAA and SOC 2 technical-controls checks (they used to be "not implemented" cluster-wide): each framework is a list of controls
