@@ -115,6 +115,17 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
     schedules, snapshots, snapshot schedules, Velero), `network`, `storage` and `costs`. The group is decided by the
     first path segment. A key with groups gets `403` on every route that is in none of them (users, key management,
     SOC, nodes, ...). Empty means no restriction. Groups, namespaces and the role must all allow a request.
+    `restore` is in `backups`, `network-policies` and `egress` in `network`, `disks` in `storage`.
+    Default deny: every other mounted route (identity and `/auth/*`, SCIM, discovery, remediation, content library and
+    cluster blueprints, status page, state backup, notification channels, webhooks, change requests, maintenance windows,
+    compliance, SLA/SLO, SOC, nodes, the MCP endpoint, ...) is in no group and is listed with its reason in
+    `UNSCOPED` in `src/api/route_groups.rs`. `tests/route_group_coverage.rs` fails CI when a mounted route is neither
+    in a group nor in `UNSCOPED`, so a new route has to be classified.
+  - Body namespaces: a namespace-scoped key is already refused on `POST /api/v1/cluster-blueprints/{name}/apply` (the
+    namespace is not in the path). The handler also compares the body `namespace` with the key's scopes and answers
+    `403` ("API key is scoped to namespaces [...] and cannot apply a blueprint into namespace ...") before reading the
+    blueprint; tenant admission still runs when the VMs are created. Other body or query namespaces (VM create, batch,
+    listings) are only reachable by keys with no namespace scopes, except `GET /vms?namespace=` which is rewritten.
   - A key past its expiry (or revoked) gets `401` with `API key has expired; create a new one` (or `has been revoked`),
     but only after its secret verified; unknown and malformed keys still get the generic `401`.
   - Revoked and expired records stay for audit and are dropped 90 days after they stop working. The store holds at most

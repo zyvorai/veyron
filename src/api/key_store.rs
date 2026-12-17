@@ -263,6 +263,21 @@ pub fn scopes_allow_path(scopes: &[String], path: &str) -> bool {
     path_namespace(path).is_some_and(|ns| scopes.iter().any(|s| s == ns))
 }
 
+/// The namespace scopes of the stored key that made the request, put in the request extensions
+/// by the auth middleware. Handlers that take a namespace from the body (blueprint apply)
+/// check it with [`scope_forbids_namespace`]. Absent for every other kind of credential.
+#[derive(Debug, Clone)]
+pub struct KeyScopes(pub Vec<String>);
+
+/// True when a namespace-scoped key (non-empty scopes without `*`) names a namespace outside
+/// its scopes. Unscoped keys are never refused here.
+pub fn scope_forbids_namespace(scopes: &[String], namespace: &str) -> bool {
+    if scopes.is_empty() || scopes.iter().any(|s| s == "*") {
+        return false;
+    }
+    !scopes.iter().any(|s| s == namespace)
+}
+
 /// The one namespace a scoped key may list VMs of: `GET /api/v1/vms?namespace={ns}` where `{ns}`
 /// is among the key's scopes. Anything else (no namespace, two of them, `ns=`, `all`, `*`, an
 /// unscoped namespace, any other route) is `None` and stays denied. The caller must then replace
@@ -944,5 +959,29 @@ mod tests {
             assert!(store.verify(env_key, Utc::now()).await.is_err());
         }
         assert!(is_store_token("vk_abc_def"));
+    }
+
+    #[test]
+    fn body_namespace_is_checked_against_a_scoped_key() {
+        let one = vec!["team-a".to_string()];
+        assert!(!scope_forbids_namespace(&one, "team-a"));
+        assert!(scope_forbids_namespace(&one, "team-b"));
+        assert!(scope_forbids_namespace(&one, ""));
+        assert!(scope_forbids_namespace(&one, "team-a2"));
+        assert!(!scope_forbids_namespace(&[], "anything"));
+        assert!(!scope_forbids_namespace(&["*".to_string()], "anything"));
+    }
+
+    #[test]
+    fn a_namespace_scoped_key_never_reaches_blueprint_apply_by_path() {
+        let one = vec!["team-a".to_string()];
+        for p in [
+            "/api/v1/cluster-blueprints/web/apply",
+            "/api/v1/veyron/cluster-blueprints/web/apply",
+            "/api/v1/content-library/import",
+            "/api/v1/discovery/sources",
+        ] {
+            assert!(!scopes_allow_path(&one, p), "{p}");
+        }
     }
 }

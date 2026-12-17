@@ -446,12 +446,35 @@ impl VmCreator for ClusterCreator {
     }
 }
 
+/// A namespace-scoped API key may only apply into its own namespaces. The auth middleware
+/// already refuses such a key on this route (no namespace in the path); this is the second lock
+/// for the namespace in the body, so it holds if the route ever becomes reachable.
+fn apply_scope_refusal(scopes: Option<&[String]>, namespace: &str) -> Option<String> {
+    let scopes = scopes?;
+    crate::api::key_store::scope_forbids_namespace(scopes, namespace).then(|| {
+        format!(
+            "API key is scoped to namespaces [{}] and cannot apply a blueprint into namespace '{namespace}'",
+            scopes.join(", ")
+        )
+    })
+}
+
 async fn apply_blueprint(
     State(state): State<SharedState>,
     auth: Option<Extension<AuthContext>>,
+    scopes: Option<Extension<crate::api::key_store::KeyScopes>>,
     Path(name): Path<String>,
     Json(body): Json<ApplyBody>,
 ) -> Response {
+    if let Some(msg) =
+        apply_scope_refusal(scopes.as_ref().map(|s| s.0.0.as_slice()), &body.namespace)
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": msg, "notice": NOTICE })),
+        )
+            .into_response();
+    }
     let (b, kube) = {
         let s = state.read().await;
         (
@@ -759,4 +782,36 @@ async fn validate_blueprint(
         "valid": v.valid, "problems": v.problems, "plan": v.plan, "notice": NOTICE,
         "note": "Read-only: nothing was created or stored.",
     }))
+}
+
+#[cfg(test)]
+mod apply_scope_tests {
+    use super::apply_scope_refusal;
+
+    fn one() -> Vec<String> {
+        vec!["team-a".to_string()]
+    }
+
+    #[test]
+    fn scoped_key_may_apply_into_its_own_namespace() {
+        assert!(apply_scope_refusal(Some(&one()), "team-a").is_none());
+    }
+
+    #[test]
+    fn scoped_key_is_refused_for_another_namespace_with_a_clear_message() {
+        let msg = apply_scope_refusal(Some(&one()), "team-b").unwrap();
+        assert!(msg.contains("team-a") && msg.contains("'team-b'"), "{msg}");
+    }
+
+    #[test]
+    fn scoped_key_is_refused_for_an_empty_namespace() {
+        assert!(apply_scope_refusal(Some(&one()), "").is_some());
+    }
+
+    #[test]
+    fn unscoped_and_non_key_callers_are_not_refused_here() {
+        assert!(apply_scope_refusal(None, "anything").is_none());
+        assert!(apply_scope_refusal(Some(&[]), "anything").is_none());
+        assert!(apply_scope_refusal(Some(&["*".to_string()]), "anything").is_none());
+    }
 }

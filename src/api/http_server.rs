@@ -1110,6 +1110,9 @@ pub mod web {
                                 }
                             }
                             request.extensions_mut().insert(ctx);
+                            request
+                                .extensions_mut()
+                                .insert(crate::api::key_store::KeyScopes(scopes));
                             next.run(request).await.into_response()
                         }
                         Err(resp) => resp.into_response(),
