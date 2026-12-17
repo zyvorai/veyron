@@ -92,6 +92,10 @@ pub const UNSCOPED: &[(&str, &str)] = &[
     ("content-library", CONTENT),
     ("cluster-blueprints", CONTENT),
     ("cluster-profiles", CONTENT),
+    (
+        "custom-templates",
+        "Admin-managed catalog of the cluster's own VM size presets (writes Admin); not tied to a namespace and unreachable by a key limited to route groups",
+    ),
     ("discovery", CONTENT),
     ("remediation", CONTENT),
     ("imports", CONTENT),
