@@ -261,11 +261,31 @@ mod tests {
 
     #[test]
     fn newly_grouped_segments_follow_their_group() {
-        assert!(groups_allow(&g(&["backups"]), &Method::POST, "/api/v1/restore/x"));
-        assert!(groups_allow(&g(&["network"]), &Method::PUT, "/api/v1/network-policies/x"));
-        assert!(groups_allow(&g(&["network"]), &Method::POST, "/api/v1/veyron/egress/x"));
-        assert!(groups_allow(&g(&["storage"]), &Method::GET, "/api/v1/disks"));
-        assert!(!groups_allow(&g(&["storage"]), &Method::GET, "/api/v1/restore/x"));
+        assert!(groups_allow(
+            &g(&["backups"]),
+            &Method::POST,
+            "/api/v1/restore/x"
+        ));
+        assert!(groups_allow(
+            &g(&["network"]),
+            &Method::PUT,
+            "/api/v1/network-policies/x"
+        ));
+        assert!(groups_allow(
+            &g(&["network"]),
+            &Method::POST,
+            "/api/v1/veyron/egress/x"
+        ));
+        assert!(groups_allow(
+            &g(&["storage"]),
+            &Method::GET,
+            "/api/v1/disks"
+        ));
+        assert!(!groups_allow(
+            &g(&["storage"]),
+            &Method::GET,
+            "/api/v1/restore/x"
+        ));
     }
 
     #[test]
