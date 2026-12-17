@@ -51,6 +51,9 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         // Notification channels name where alerts are sent (addresses, hook URLs) and send mail.
         || path.starts_with("/api/v1/notification-channels")
         || path.starts_with("/api/v1/veyron/notification-channels")
+        // Discovery sources hold hypervisor endpoints and credentials, and a migration run
+        // creates machines from them: Admin, reads of the source list included.
+        || is_discovery_admin(path)
         // The status page editor names the machines behind each public component and publishing
         // changes what the world sees: Admin, reads included.
         || path.starts_with("/api/v1/status-page")
@@ -306,6 +309,16 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     }
 
     ApiRole::Write
+}
+
+/// `/discovery/sources...` (list, create, delete, test) and `/discovery/migrate` are Admin; the
+/// read-only scan and the plan are Write.
+fn is_discovery_admin(path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/api/v1/veyron")
+        .or_else(|| path.strip_prefix("/api/v1"))
+        .unwrap_or(path);
+    rest == "/discovery/sources" || rest.starts_with("/discovery/sources/") || rest == "/discovery/migrate"
 }
 
 /// `/restore/preview` (Write), `/restore/start` and `/restore/runs/:id/abort` (Admin), reads (ReadOnly).

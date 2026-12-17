@@ -58,6 +58,7 @@ pub mod compliance_fw;
 pub mod content_library;
 pub mod cost;
 pub mod devexp;
+pub mod discovery;
 pub mod disk;
 pub mod enterprise;
 pub mod finops;
