@@ -543,6 +543,13 @@ mod tests {
                 "/change-requests",
                 "/change-requests/actions",
                 "/change-requests/cr-1",
+            ] {
+                assert_eq!(role(Method::GET, p), ApiRole::ReadOnly, "{p}");
+            }
+        }
+    }
+
+    #[test]
     fn compliance_waivers_are_admin_and_runs_are_write() {
         for prefix in ["/api/v1", "/api/v1/veyron"] {
             let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
