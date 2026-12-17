@@ -862,6 +862,12 @@ export const api = {
   evaluateAutoscalerPolicy: (name) => request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}/evaluate`),
   pauseAutoscalerPolicy: (name, paused) =>
     request(`/api/v1/autoscaler/policies/${encodeURIComponent(name)}/pause`, { method: 'POST', body: JSON.stringify({ paused }) }),
+  ssoConfig: () => request('/api/v1/auth/sso/config', { skipAuth: true }),
+  listSessions: () => request('/api/v1/auth/sessions'),
+  planRevokeAllSessions: () => request('/api/v1/auth/sessions/revoke-all', { method: 'POST', body: '{}' }),
+  scimTokenStatus: () => request('/api/v1/auth/scim-token'),
+  rotateScimToken: () => request('/api/v1/auth/scim-token', { method: 'POST', body: '{}' }),
+  identityDirectory: () => request('/api/v1/auth/directory'),
   stateBackupInfo: () => request('/api/v1/state-backup'),
   createStateBackup: (body) => request('/api/v1/state-backup', { method: 'POST', body: JSON.stringify(body), timeout: 60000 }),
   previewStateRestore: (body) => request('/api/v1/state-backup/preview', { method: 'POST', body: JSON.stringify(body), timeout: 60000 }),
@@ -1870,6 +1876,10 @@ export const healthApi = {
  * (a test enforces it), so no screen can reach one of these without a confirmation dialog.
  */
 export const destructiveApi = {
+  revokeSession: (id) => request(`/api/v1/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  revokeUserSessions: (user) => request('/api/v1/auth/sessions/revoke-user', { method: 'POST', body: JSON.stringify({ user }) }),
+  revokeAllSessions: (body) => request('/api/v1/auth/sessions/revoke-all', { method: 'POST', body: JSON.stringify(body) }),
+  revokeScimToken: () => request('/api/v1/auth/scim-token', { method: 'DELETE' }),
   restoreState: (body) => request('/api/v1/state-backup/restore', { method: 'POST', body: JSON.stringify(body), timeout: 120000 }),
   deleteVm: (ns, name) =>
     request(`/api/v1/vms/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),

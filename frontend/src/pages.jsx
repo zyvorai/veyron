@@ -4,6 +4,8 @@ import { IntentPanel } from './IntentPanel.jsx';
 import { ForecastBand } from './ForecastBand.jsx';
 import { McpServersBox } from './McpServersBox.jsx';
 import { StateBackupBox } from './StateBackupBox.jsx';
+import { IdentityBox } from './IdentityBox.jsx';
+import { SsoButton } from './SsoButton.jsx';
 import { useFocusTrap } from './a11y.js';
 import {
   ChevronRight, ArrowRight, Monitor, Terminal, Archive, Plus, X, Copy, RefreshCw,
@@ -529,6 +531,10 @@ export function SettingsPage({ theme, setTheme, showToast }) {
           <div className="sgroup">
             <h3>AI tools from MCP servers</h3>
             <McpServersBox />
+          </div>
+          <div className="sgroup">
+            <h3>Sign-in and provisioning</h3>
+            <IdentityBox onToast={showToast} />
           </div>
           <div className="sgroup">
             <h3>Backup and restore</h3>
@@ -1342,6 +1348,7 @@ export function Login({ onSubmit, error }) {
           )}
         </div>
         <LoginError message={shown} />
+        <SsoButton />
         <PasswordHelp />
       </form>
     </PremiumLoginShell>

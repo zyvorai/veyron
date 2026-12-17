@@ -53,6 +53,8 @@ pub mod heatmap;
 pub mod helm;
 pub mod hpa;
 #[cfg(feature = "web")]
+pub mod identity_admin;
+#[cfg(feature = "web")]
 pub mod image_capture;
 #[cfg(feature = "web")]
 pub mod import_events;
@@ -120,6 +122,8 @@ pub mod recommendations;
 #[cfg(feature = "web")]
 pub mod relay_ops;
 pub mod scheduling;
+#[cfg(feature = "web")]
+pub mod scim;
 pub mod search;
 pub mod security;
 pub mod self_healing;
@@ -131,6 +135,8 @@ pub mod snapshot_capabilities;
 pub mod snapshot_policy;
 pub mod snapshots;
 pub mod soc;
+#[cfg(feature = "web")]
+pub mod sso;
 pub mod state_api;
 pub mod state_backup;
 pub mod storage;
@@ -190,6 +196,8 @@ pub fn all_routes(
 ) -> axum::Router {
     let router = axum::Router::new()
         .merge(auth::router(state.clone()))
+        .merge(identity_admin::router(state.clone()))
+        .merge(sso::router(state.clone()))
         // Real K8s data handlers (wired to KubeClient via SharedState)
         // NOTE: pods, nodes, events, namespaces, snapshots, templates are served from
         // `http_server.rs` under `/api/v1/...` (ApiResponse envelope); do not merge here or routes duplicate after nest.

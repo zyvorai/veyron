@@ -1,7 +1,7 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 //! Role checks through the real router, with accounts created by the real handlers.
-//! The Kubernetes API is a local mock that only keeps Secrets; every other read is 404.
+//! The Kubernetes API is a local mock that only keeps Secrets and ConfigMaps; every other read is 404.
 #![cfg(feature = "web")]
 use axum::{
     Json, Router,
@@ -20,7 +20,18 @@ type Secrets = Arc<Mutex<BTreeMap<String, Value>>>;
 
 async fn kube(State(secrets): State<Secrets>, req: Request) -> Response {
     let (method, path) = (req.method().clone(), req.uri().path().to_string());
-    if path.contains("/secrets") {
+    if path.contains("/secrets") || path.contains("/configmaps") {
+        if method == Method::DELETE {
+            let name = path.rsplit('/').next().unwrap_or_default();
+            return match secrets.lock().await.remove(name) {
+                Some(gone) => Json(gone).into_response(),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","message":"not found","code":404})),
+                )
+                    .into_response(),
+            };
+        }
         if matches!(method, Method::POST | Method::PUT | Method::PATCH) {
             let body = axum::body::to_bytes(req.into_body(), 1 << 20)
                 .await
@@ -94,6 +105,19 @@ const MUTATING: &[(&str, &str)] = &[
     ("DELETE", "/api/v1/auth/api-keys/:id"),
     ("POST", "/api/v1/auth/login"),
     ("POST", "/api/v1/auth/oidc/token"),
+    ("DELETE", "/api/v1/auth/sessions/:id"),
+    ("POST", "/api/v1/auth/sessions/revoke-user"),
+    ("POST", "/api/v1/auth/sessions/revoke-all"),
+    ("POST", "/api/v1/auth/scim-token"),
+    ("DELETE", "/api/v1/auth/scim-token"),
+    ("POST", "/scim/v2/Users"),
+    ("PUT", "/scim/v2/Users/:id"),
+    ("PATCH", "/scim/v2/Users/:id"),
+    ("DELETE", "/scim/v2/Users/:id"),
+    ("POST", "/scim/v2/Groups"),
+    ("PUT", "/scim/v2/Groups/:id"),
+    ("PATCH", "/scim/v2/Groups/:id"),
+    ("DELETE", "/scim/v2/Groups/:id"),
     ("POST", "/api/v1/auth/users"),
     ("DELETE", "/api/v1/auth/users/:username"),
     ("POST", "/api/v1/auth/users/:username/password"),
@@ -380,6 +404,27 @@ const ADMIN_ONLY: &[(&str, &str)] = &[
     ("POST", "/api/v1/backup-schedules"),
     ("DELETE", "/api/v1/backup-schedules/x/x"),
     ("GET", "/api/v1/auth/users"),
+    ("GET", "/api/v1/auth/sessions"),
+    ("DELETE", "/api/v1/auth/sessions/x"),
+    ("POST", "/api/v1/auth/sessions/revoke-user"),
+    ("POST", "/api/v1/auth/sessions/revoke-all"),
+    ("GET", "/api/v1/auth/scim-token"),
+    ("POST", "/api/v1/auth/scim-token"),
+    ("DELETE", "/api/v1/auth/scim-token"),
+    ("GET", "/api/v1/auth/directory"),
+    ("GET", "/scim/v2/ServiceProviderConfig"),
+    ("GET", "/scim/v2/ResourceTypes"),
+    ("GET", "/scim/v2/Schemas"),
+    ("GET", "/scim/v2/Users"),
+    ("GET", "/scim/v2/Users/x"),
+    ("POST", "/scim/v2/Users"),
+    ("PUT", "/scim/v2/Users/x"),
+    ("PATCH", "/scim/v2/Users/x"),
+    ("DELETE", "/scim/v2/Users/x"),
+    ("GET", "/scim/v2/Groups"),
+    ("POST", "/scim/v2/Groups"),
+    ("PATCH", "/scim/v2/Groups/x"),
+    ("DELETE", "/scim/v2/Groups/x"),
     ("POST", "/api/v1/migrations/batch"),
     ("POST", "/api/v1/migrations/batch/x/abort"),
     ("GET", "/api/v1/state-backup"),
@@ -497,6 +542,29 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
         let mock = Router::new().fallback(kube).with_state(secrets);
         tokio::spawn(axum::serve(listener, mock).into_future());
         let state = WebState::new("veyron-test".into(), 0).await.unwrap();
+        // Sessions as a single-sign-on callback records them: a signed token plus a stored record.
+        let kc = veyron::kube::KubeClient::new().await.unwrap().client();
+        let mut sso: BTreeMap<&str, (String, String)> = BTreeMap::new();
+        for who in ["carol@example.com", "dave@example.com", "erin@example.com"] {
+            let sid = veyron::api::sessions::record_session(
+                &kc,
+                "veyron-test",
+                veyron::api::sessions::NewSession {
+                    subject: who,
+                    role: "write",
+                    source: "sso",
+                    ttl_secs: 600,
+                    ip: "10.9.9.9",
+                    user_agent: "role-matrix",
+                },
+            )
+            .await
+            .unwrap();
+            let token = state
+                .issue_jwt_with(who, "write", 600, 0, Some(&sid), false)
+                .unwrap();
+            sso.insert(who, (sid, token));
+        }
         let app = build_router(Arc::new(RwLock::new(state)));
 
         // No setup code was issued, so this install counts as set up and the wizard routes close,
@@ -679,6 +747,411 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
                 "viewer on {tail}: {status}"
             );
         }
+
+        // ---- identity: session revocation, SCIM scope and deprovisioning ----
+        let ok = |s: StatusCode| s != StatusCode::UNAUTHORIZED && s != StatusCode::FORBIDDEN;
+        let (carol_sid, carol) = sso["carol@example.com"].clone();
+        let (_, dave) = sso["dave@example.com"].clone();
+        let (_, erin) = sso["erin@example.com"].clone();
+        for t in [&carol, &dave, &erin] {
+            let (s, _) = call(&app, "GET", "/api/v1/vms", t, Value::Null).await;
+            assert!(ok(s), "a fresh single-sign-on session works: {s}");
+        }
+        // Listing is Admin only and never contains a token.
+        let (s, _) = call(&app, "GET", "/api/v1/auth/sessions", operator, Value::Null).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let (s, list) = call(
+            &app,
+            "GET",
+            "/api/v1/auth/sessions",
+            &admin_key,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{list}");
+        let text = list.to_string();
+        for t in [&carol, &dave, &erin, viewer, operator] {
+            assert!(!text.contains(t.as_str()), "a session list leaked a token");
+        }
+        let users: Vec<&str> = list["active"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a["user"].as_str())
+            .collect();
+        for who in ["carol@example.com", "test-readonly", "test-write"] {
+            assert!(users.contains(&who), "{who} missing from {users:?}");
+        }
+        assert!(list["active"][0]["ip"].is_string() && list["active"][0]["issued_at"].is_string());
+
+        // Revoking one session ends it at once; the others are untouched.
+        let (s, b) = call(
+            &app,
+            "DELETE",
+            &format!("/api/v1/auth/sessions/{carol_sid}"),
+            &admin_key,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let (s, _) = call(&app, "GET", "/api/v1/vms", &carol, Value::Null).await;
+        assert_eq!(
+            s,
+            StatusCode::UNAUTHORIZED,
+            "a revoked session is rejected on the next request"
+        );
+        let (s, _) = call(&app, "GET", "/api/v1/vms", &dave, Value::Null).await;
+        assert!(ok(s));
+        let (s, _) = call(
+            &app,
+            "DELETE",
+            &format!("/api/v1/auth/sessions/{carol_sid}"),
+            &admin_key,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "already revoked");
+        let (s, _) = call(
+            &app,
+            "DELETE",
+            "/api/v1/auth/sessions/not-a-session-id",
+            &admin_key,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        // All of one user's sessions, whatever the case of the name.
+        let (s, b) = call(
+            &app,
+            "POST",
+            "/api/v1/auth/sessions/revoke-user",
+            &admin_key,
+            json!({"user": "DAVE@example.com"}),
+        )
+        .await;
+        assert_eq!((s, b["revoked"].clone()), (StatusCode::OK, json!(1)), "{b}");
+        let (s, _) = call(&app, "GET", "/api/v1/vms", &dave, Value::Null).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+        // SCIM token: created once, stored hashed, reaches /scim/v2 only.
+        let (s, status0) = call(
+            &app,
+            "GET",
+            "/api/v1/auth/scim-token",
+            &admin_key,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(
+            (s, status0["configured"].clone()),
+            (StatusCode::OK, json!(false))
+        );
+        let (s, made) = call(
+            &app,
+            "POST",
+            "/api/v1/auth/scim-token",
+            &admin_key,
+            json!({}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{made}");
+        let scim = made["token"].as_str().unwrap().to_string();
+        assert!(scim.starts_with("vscim_"));
+        let (_, status1) = call(
+            &app,
+            "GET",
+            "/api/v1/auth/scim-token",
+            &admin_key,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status1["configured"], true);
+        assert!(
+            !status1.to_string().contains(&scim),
+            "the token is shown once only"
+        );
+        let (s, spc) = call(
+            &app,
+            "GET",
+            "/scim/v2/ServiceProviderConfig",
+            &scim,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{spc}");
+        assert_eq!(spc["patch"]["supported"], true);
+        for p in [
+            "/scim/v2/ResourceTypes",
+            "/scim/v2/Schemas",
+            "/scim/v2/Users",
+            "/scim/v2/Groups",
+        ] {
+            let (s, b) = call(&app, "GET", p, &scim, Value::Null).await;
+            assert_eq!(s, StatusCode::OK, "{p}: {b}");
+        }
+        // Everything else is out of reach, by every way a credential can be presented.
+        let outside: &[(&str, &str)] = &[
+            ("GET", "/api/v1/vms"),
+            ("GET", "/api/v1/auth/users"),
+            ("GET", "/api/v1/auth/sessions"),
+            ("GET", "/api/v1/auth/scim-token"),
+            ("POST", "/api/v1/auth/scim-token"),
+            ("POST", "/api/v1/auth/sessions/revoke-all"),
+            ("POST", "/api/v1/auth/api-keys"),
+            ("POST", "/api/v1/auth/users"),
+            ("GET", "/api/v1/state-backup"),
+            ("DELETE", "/api/v1/vms/x/x"),
+            ("POST", "/api/v1/vms/x/x/start"),
+            ("GET", "/api/v1/veyron/vms"),
+            ("GET", "/api/v1/scim/v2/Users"),
+            ("GET", "/scim/v2x"),
+            ("GET", "/scim"),
+            ("POST", "/mcp"),
+            ("POST", "/api/v1/ws/ticket"),
+        ];
+        for (method, path) in outside {
+            let (s, b) = call(&app, method, path, &scim, json!({})).await;
+            assert_eq!(
+                s,
+                StatusCode::FORBIDDEN,
+                "SCIM token on {method} {path}: {s} {b}"
+            );
+            for variant in [
+                format!("{path}?token={scim}"),
+                format!("{path}?ticket={scim}"),
+            ] {
+                let (s, _) = call(&app, method, &variant, "", json!({})).await;
+                assert_eq!(
+                    s,
+                    StatusCode::UNAUTHORIZED,
+                    "token in the query on {variant}"
+                );
+            }
+            let req = Request::builder()
+                .method(*method)
+                .uri(*path)
+                .header("x-api-key", &scim)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            let s = app.clone().oneshot(req).await.unwrap().status();
+            assert_eq!(
+                s,
+                StatusCode::FORBIDDEN,
+                "SCIM token as X-API-Key on {method} {path}"
+            );
+        }
+        // A wrong token, and credentials that are not the SCIM token, on the SCIM routes.
+        let (s, _) = call(
+            &app,
+            "GET",
+            "/scim/v2/Users",
+            "vscim_not-the-token",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        let (s, _) = call(&app, "GET", "/scim/v2/Users", "", Value::Null).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        for (who, t) in [("viewer", viewer), ("operator", operator)] {
+            let (s, _) = call(&app, "GET", "/scim/v2/Users", t, Value::Null).await;
+            assert_eq!(s, StatusCode::FORBIDDEN, "{who} on SCIM");
+        }
+        let (s, _) = call(&app, "GET", "/scim/v2/Users", &erin, Value::Null).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "a write-role SSO session on SCIM");
+        let (s, _) = call(&app, "GET", "/scim/v2/Users", &admin_key, Value::Null).await;
+        assert_eq!(s, StatusCode::OK, "an admin credential may use SCIM too");
+
+        // Provision, look up, deprovision: disabling ends the user's sessions.
+        let (s, created) = call(
+            &app,
+            "POST",
+            "/scim/v2/Users",
+            &scim,
+            json!({
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "userName": "erin@example.com", "displayName": "Erin", "active": true,
+            "emails": [{"value": "erin@example.com", "primary": true}]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{created}");
+        let id = created["id"].as_str().unwrap().to_string();
+        let (s, dup) = call(
+            &app,
+            "POST",
+            "/scim/v2/Users",
+            &scim,
+            json!({"userName": "ERIN@example.com"}),
+        )
+        .await;
+        assert_eq!(
+            (s, dup["scimType"].clone()),
+            (StatusCode::CONFLICT, json!("uniqueness")),
+            "{dup}"
+        );
+        let (s, local) = call(
+            &app,
+            "POST",
+            "/scim/v2/Users",
+            &scim,
+            json!({"userName": "test-readonly"}),
+        )
+        .await;
+        assert_eq!(
+            s,
+            StatusCode::CONFLICT,
+            "a local console account name is taken: {local}"
+        );
+        let (s, found) = call(
+            &app,
+            "GET",
+            "/scim/v2/Users?filter=userName%20eq%20%22ERIN%40example.com%22",
+            &scim,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(
+            (s, found["totalResults"].clone()),
+            (StatusCode::OK, json!(1)),
+            "{found}"
+        );
+        let (s, bad) = call(
+            &app,
+            "GET",
+            "/scim/v2/Users?filter=userName%20co%20%22e%22",
+            &scim,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(
+            (s, bad["scimType"].clone()),
+            (StatusCode::BAD_REQUEST, json!("invalidFilter"))
+        );
+        let (s, _) = call(&app, "GET", "/api/v1/vms", &erin, Value::Null).await;
+        assert!(ok(s), "erin is signed in before deprovisioning");
+        let (s, patched) = call(
+            &app,
+            "PATCH",
+            &format!("/scim/v2/Users/{id}"),
+            &scim,
+            json!({
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "Replace", "path": "active", "value": "False"}]}),
+        )
+        .await;
+        assert_eq!(
+            (s, patched["active"].clone()),
+            (StatusCode::OK, json!(false)),
+            "{patched}"
+        );
+        let (s, _) = call(&app, "GET", "/api/v1/vms", &erin, Value::Null).await;
+        assert_eq!(
+            s,
+            StatusCode::UNAUTHORIZED,
+            "deprovisioning revokes the user's sessions"
+        );
+        let (s, _) = call(
+            &app,
+            "DELETE",
+            &format!("/scim/v2/Users/{id}"),
+            &scim,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        let (s, g) = call(
+            &app,
+            "POST",
+            "/scim/v2/Groups",
+            &scim,
+            json!({"displayName": "veyron-admins", "members": [{"value": id}]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{g}");
+        let (_, dir) = call(
+            &app,
+            "GET",
+            "/api/v1/auth/directory",
+            &admin_key,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(dir["users"][0]["active"], false, "{dir}");
+        assert_eq!(dir["groups"][0]["members"], 1);
+        let (s, _) = call(&app, "GET", "/api/v1/auth/directory", viewer, Value::Null).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+
+        // Revoking the SCIM token cuts the provider off at once.
+        let (s, _) = call(
+            &app,
+            "DELETE",
+            "/api/v1/auth/scim-token",
+            &admin_key,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _) = call(&app, "GET", "/scim/v2/Users", &scim, Value::Null).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        let (s, _) = call(
+            &app,
+            "GET",
+            "/api/v1/auth/scim-token",
+            &admin_key,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+
+        // Emergency revoke-all: a dry run first; only the current plan hash revokes.
+        let (s, plan) = call(
+            &app,
+            "POST",
+            "/api/v1/auth/sessions/revoke-all",
+            &admin_key,
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            (s, plan["dry_run"].clone()),
+            (StatusCode::OK, json!(true)),
+            "{plan}"
+        );
+        let (s, _) = call(&app, "GET", "/api/v1/vms", viewer, Value::Null).await;
+        assert!(ok(s), "a dry run revokes nothing");
+        let (s, _) = call(
+            &app,
+            "POST",
+            "/api/v1/auth/sessions/revoke-all",
+            &admin_key,
+            json!({"confirm": "0000000000000000"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT);
+        let (s, done) = call(
+            &app,
+            "POST",
+            "/api/v1/auth/sessions/revoke-all",
+            &admin_key,
+            json!({"confirm": plan["plan_hash"]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{done}");
+        assert_eq!(done["revoked"], plan["would_revoke"]);
+        for t in [viewer, operator] {
+            let (s, _) = call(&app, "GET", "/api/v1/vms", t, Value::Null).await;
+            assert_eq!(s, StatusCode::UNAUTHORIZED, "revoke-all ends every session");
+        }
+        // The environment admin key is not a session and still works.
+        let (s, _) = call(
+            &app,
+            "GET",
+            "/api/v1/auth/sessions",
+            &admin_key,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
     });
     let _ = std::fs::remove_dir_all(dir);
 }

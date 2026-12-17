@@ -1,0 +1,130 @@
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
+# Identity: single sign-on button, sessions and SCIM
+
+[Docs home](README.md) · [Single sign-on (bearer tokens)](sso.md) · [API](api.md) · [Console coverage](console-coverage.md)
+
+Three things, all server-side and all in Settings > Sign-in and provisioning:
+
+| Feature | What it does | Verification level |
+|---|---|---|
+| **Sign in with your provider** | A button on the console sign-in page: OIDC authorization code flow with PKCE, brokered by the API | Unit-tested against a fake provider on loopback. **Not verified against a real identity provider.** |
+| **Sessions** | List who is signed in, from where; revoke one, all of one user's, or everyone (emergency) | Unit tests plus the in-process router test with an in-memory ConfigMap store. Not run against a live cluster. |
+| **SCIM 2.0** | Your provider creates, updates and disables users and pushes groups | Unit tests plus the router test. **Not verified against Okta, Entra ID or any real provider.** |
+
+No WebAuthn or MFA here: that is a later slice. Where the provider offers MFA, it applies at the provider.
+
+## Sign in with your provider
+
+Set these on the API (the same `VEYRON_OIDC_*` family the bearer-token check in [sso.md](sso.md) uses):
+
+| Variable | Meaning |
+|---|---|
+| `VEYRON_OIDC_ISSUER` | Required. The ID token's `iss` must equal it exactly. |
+| `VEYRON_OIDC_CLIENT_ID` | Required. The ID token's `aud` must contain it (and `azp` must equal it when there are several audiences). |
+| `VEYRON_OIDC_CLIENT_SECRET` | Optional (a public client leaves it out). Server side only: never sent to the browser, never logged. |
+| `VEYRON_OIDC_REDIRECT_URIS` | Required. Comma-separated allow-list, exact match, for example `https://veyron.example.com/api/v1/auth/sso/callback`. `https` only, except `localhost`. Register the same URL at the provider. SSO stays off if this is missing or any entry is invalid. |
+| `VEYRON_OIDC_AUTHORIZATION_URL`, `VEYRON_OIDC_TOKEN_URL`, `VEYRON_OIDC_JWKS_URL` | Optional when the provider publishes `/.well-known/openid-configuration` under the issuer (then discovered, and cached for an hour). Explicit values win. |
+| `VEYRON_OIDC_PROVIDER_NAME` | Button label: "Sign in with *Name*". Default `SSO`. |
+| `VEYRON_OIDC_ROLE_CLAIM` | Claim holding groups. Default `groups`. |
+| `VEYRON_OIDC_GROUP_ADMIN`, `_WRITE`, `_READONLY` | Exact group names (case-insensitive, comma-separated) for each role. Defaults `veyron-admins,cluster-admins`, `veyron-write,veyron-editors`, `veyron-readonly,veyron-viewers`. |
+| `VEYRON_OIDC_ROLE_MAP` | Optional JSON group-to-role map (see [sso.md](sso.md)); only its `*` grants apply to a console session. With a map set, a caller who matches nothing is denied. |
+| `VEYRON_OIDC_DEFAULT_ROLE` | Role for a caller whose groups match nothing. Default `readonly` (least privilege). `deny` refuses them. |
+| `VEYRON_OIDC_SESSION_TTL_SECS` | Session length, 300 to 86400, default 86400. |
+
+The server also needs `VEYRON_JWT_ISSUER` and a session signing key (the same ones password sign-in uses). The sign-in page shows
+the button only when `GET /api/v1/auth/sso/config` says `enabled` (public, no secrets).
+
+How the flow stays safe:
+
+- **PKCE (S256), state and nonce.** The login endpoint seals them into a short-lived `veyron_sso` cookie (AES-256-GCM under a key derived
+  from the session secret; `HttpOnly`, `SameSite=Lax`, `Secure` on https, ten minutes, scoped to `/api/v1/auth/sso`). The verifier is not
+  readable in the cookie.
+- **CSRF on the callback.** `state` in the URL is compared, in constant time, to the one in this browser's cookie. A callback that this
+  browser did not start has no matching cookie and is refused.
+- **Redirect URIs** come only from the allow-list. The post-sign-in target (`return=`) must be a console path: `//host`, other
+  schemes, backslashes, encoded slashes, dot segments and control characters fall back to `/console/`. There is no open redirect.
+- **ID token**: RS256 signature against the provider's JWKS (any other algorithm, including `none` and HMAC, is refused; keys are cached
+  ten minutes and refetched at most every 30 seconds when a token names an unknown `kid`), `iss`, `aud`/`azp`, `exp` and `nbf` (60 s
+  leeway) and `nonce` are all checked. Provider error bodies are never echoed or logged; the console only sees short codes.
+- **Identity** is the verified e-mail, else `preferred_username`, else `sub`.
+- **Role**: from the group claim, plus groups pushed over SCIM for that user. Unmatched: the default role (read-only) or none.
+- The token reaches the browser in the URL fragment (never sent to a server), and the console removes it from the address bar at once.
+  The session is recorded and revocable like any other.
+- The login and callback share the login rate limit (peer address only).
+
+A SCIM-disabled user cannot sign in. A user the provider has not pushed over SCIM can (just-in-time), with the role their groups give.
+
+## Sessions
+
+Every token Veyron issues at sign-in (password or SSO) carries a session id. The record (user, role, how, when, expiry, peer address,
+user agent) lives in ConfigMap `veyron-sessions`; the token itself is never stored or shown. A token with no live record is rejected:
+
+- `GET /api/v1/auth/sessions`: active and recently revoked sessions (Admin).
+- `DELETE /api/v1/auth/sessions/:id`: end one.
+- `POST /api/v1/auth/sessions/revoke-user` `{"user": "name"}`: end all of one user's (name matched case-insensitively).
+- `POST /api/v1/auth/sessions/revoke-all`: **dry run by default**. It returns the count and a `plan_hash`; sending `{"confirm": "<hash>"}`
+  revokes every session, including yours. The hash covers the set of active sessions, so if anyone signs in or out in between you get
+  `409 PLAN_CHANGED` and nothing is revoked.
+- CLI: `veyron sessions`, `veyron session-revoke <id>`, `veyron session-revoke --user NAME`, `veyron session-revoke --all [--confirm HASH]`.
+- Every change writes a SOC audit event (action `session.revoke*`, actor, target; never a token).
+
+A revoked session is rejected on its next request (the console then signs out). On the replica that handled the revoke the effect is
+immediate; other replicas read through a 3-second cache. Records older than their expiry are pruned; at most 1000 are kept (revoked ones go
+first, then the oldest, which signs that person out). If the store cannot be written, sign-in fails (503) rather than issuing an unrevocable
+token. If it cannot be read, a copy up to 60 seconds old is used, then requests are refused.
+
+What is not a session: API keys, bearer tokens from your provider, the environment admin key, WebSocket tickets. Revoke API keys with
+`api-key-delete`. The address shown is the peer address the API saw (an ingress or proxy address when behind one: `X-Forwarded-For` is
+client-controlled and not trusted). Existing sessions from before this version have no record and keep working until they expire, until
+the user's password is reset or their account is deleted.
+
+## SCIM 2.0
+
+Point the provider at `https://<your veyron>/scim/v2` with a bearer token.
+
+**Token.** Settings > Sign-in and provisioning > Create token (or `veyron scim-token rotate`, `POST /api/v1/auth/scim-token`). It has 256 random
+bits, is shown once, and only its SHA-256 is stored (Secret `veyron-scim-token`). Rotating replaces it; `veyron scim-token revoke --yes`
+or `DELETE /api/v1/auth/scim-token` removes it. Comparison is constant-time. Creation, rotation and revocation are audited.
+
+**Scope.** The token works on `/scim/v2` and nowhere else. On every other path it gets `403`, however it is presented (`Authorization`,
+`X-API-Key`), and it is never offered to the API key, session or OIDC checks. In the other direction, API keys and sessions below Admin
+get `403` on `/scim/v2`; an Admin credential may call it. `tests/role_matrix.rs` proves both.
+
+**Supported.** `ServiceProviderConfig`, `ResourceTypes`, `Schemas`; `Users` and `Groups` with `GET` (list, `startIndex`, `count` up to 200,
+`filter=<attribute> eq "<value>"`), `POST`, `PUT`, `PATCH` (add/replace/remove, with or without a path; Azure's string booleans work)
+and `DELETE`. Content type `application/scim+json`.
+
+**Mapping to Veyron.**
+
+- A SCIM user is a Veyron SSO identity: `userName` (matched case-insensitively to the e-mail or username at sign-in, also against `emails`),
+  `externalId`, `displayName`, `name`, `emails`, `active`. They do not appear under `/auth/users` (those are local password accounts).
+  A `userName` that equals a local account is refused with `409`.
+- **Deprovision** (`DELETE`, `PATCH`/`PUT` with `active` false): the user is disabled, sign-in is refused, and their sessions are revoked, all in
+  the request, with a SOC audit event. The record stays (disabled) so the history is kept and a re-sign-in is refused; this differs from RFC 7644,
+  which would 404 afterwards. Setting `active` true again re-enables it.
+- A SCIM group is a **role group**: its `displayName` is matched to a role by the same lists as SSO (`VEYRON_OIDC_GROUP_*`, `VEYRON_OIDC_ROLE_MAP`).
+  A member's role at sign-in is the highest of their token groups and their SCIM groups. A change applies at the member's next sign-in
+  (existing sessions keep their role until they end; revoke them to force it). These groups are separate from the `/groups` records.
+  Settings shows each user's groups and the role those give.
+
+**Not supported.** Bulk, sort, ETags, password changes (passwords are refused: sign-in is through SSO), filter operators other than `eq`
+(and `and`/`or`), nested groups, `/Me`. Unknown attributes are rejected with `invalidPath`; common ones Veyron does not store (`title`,
+`phoneNumbers`, `addresses`, `roles`, ...) are accepted and dropped. The directory holds at most 2000 users and 500 groups (one ConfigMap).
+Changes by the provider on one replica show on others within seconds, not instantly.
+
+## RBAC
+
+No new Kubernetes permissions: ConfigMaps (`veyron-sessions`, `veyron-scim`) and the Secret `veyron-scim-token` use the verbs Veyron already
+has in its own namespace.
+
+## Quick check
+
+```sh
+curl -s https://veyron.example.com/api/v1/auth/sso/config
+veyron scim-token rotate            # prints the token once
+curl -s -H "Authorization: Bearer $SCIM_TOKEN" https://veyron.example.com/scim/v2/ServiceProviderConfig
+curl -s -H "Authorization: Bearer $SCIM_TOKEN" https://veyron.example.com/api/v1/vms   # 403: SCIM tokens reach /scim/v2 only
+veyron sessions
+veyron session-revoke --all          # dry run, prints the plan hash
+```

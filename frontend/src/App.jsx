@@ -55,7 +55,8 @@ const AI_PAGE_COMPONENTS = {
 };
 import { Status } from './status.jsx';
 import { SetupWizard } from './Setup.jsx';
-import { setupApi } from './api.js';
+import { setupApi, setToken, setAuthUser } from './api.js';
+import { consumeSsoHash, takeSsoError } from './identity.js';
 import { shouldShowSetup } from './setupWizard.js';
 import { GlobalNav } from './GlobalNav.jsx';
 import { CommandPalette } from './CommandPalette.jsx';
@@ -272,7 +273,11 @@ export default function App() {
     return () => mq.removeEventListener('change', on);
   }, []);
   const shownTheme = resolveTheme(theme, osDark);
-  const [authed, setAuthed] = useState(() => !!getToken());
+  const [authed, setAuthed] = useState(() => {
+    // Coming back from single sign-on: take the token (or error) out of the address bar first.
+    consumeSsoHash({ setToken, setAuthUser });
+    return !!getToken();
+  });
   // First-run gate: the server says whether the setup wizard is still pending.
   const [setupPending, setSetupPending] = useState(false);
   useEffect(() => {
@@ -284,7 +289,7 @@ export default function App() {
     applyTheme(theme);
   }, [theme, osDark]);
 
-  const [loginErr, setLoginErr] = useState('');
+  const [loginErr, setLoginErr] = useState(() => takeSsoError());
   const [user, setUser] = useState(() => getAuthUser());
   const role = normRole(user?.role);
   const [page, setPage] = useState(pageFromHash);

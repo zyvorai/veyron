@@ -23,6 +23,7 @@ pub mod fencing;
 pub mod finops_cli;
 pub mod gitops;
 pub mod guest_cli;
+pub mod identity;
 pub mod infra;
 pub mod lease;
 pub mod local_state;

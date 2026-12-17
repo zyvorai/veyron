@@ -2974,6 +2974,44 @@ pub enum Commands {
         route_groups: Option<String>,
     },
 
+    /// List active console sessions: who, when and from where (never a token)
+    Sessions {
+        /// Output format
+        #[arg(short, long, default_value = "table", value_parser = ["table", "json"])]
+        output: String,
+    },
+
+    /// Revoke console sessions: one id, all of one user's (--user), or all (--all; dry run
+    /// unless --confirm carries the plan hash). Revoked sessions are rejected at once.
+    SessionRevoke {
+        /// Session id (from `sessions`)
+        id: Option<String>,
+
+        /// Revoke every session of this user
+        #[arg(long)]
+        user: Option<String>,
+
+        /// Emergency: revoke every session (prints a plan hash unless --confirm is given)
+        #[arg(long)]
+        all: bool,
+
+        /// The plan hash printed by `session-revoke --all`
+        #[arg(long)]
+        confirm: Option<String>,
+    },
+
+    /// SCIM provisioning token: status, rotate (prints the new token once) or revoke. It is
+    /// accepted on /scim/v2 only.
+    ScimToken {
+        /// What to do
+        #[arg(default_value = "status", value_parser = ["status", "rotate", "revoke"])]
+        action: String,
+
+        /// Confirm replacing or revoking an existing token
+        #[arg(short, long)]
+        yes: bool,
+    },
+
     /// Verify the tamper-evident hash chain of the stored audit log (exits non-zero if broken)
     AuditVerify {
         /// Output format
