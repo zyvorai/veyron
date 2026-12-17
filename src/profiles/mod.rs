@@ -30,6 +30,13 @@ pub static PROFILES: LazyLock<RwLock<ProfileManager>> =
         }
     });
 
+/// The built-in profiles, sorted by name (the cluster-side store adds its own on top).
+pub fn builtin_list() -> Vec<Profile> {
+    let mut v: Vec<Profile> = builtin::builtin_profiles().into_values().collect();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v
+}
+
 /// Profile represents a pre-configured resource allocation template
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Profile {

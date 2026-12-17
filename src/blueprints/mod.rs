@@ -28,6 +28,13 @@ pub static BLUEPRINTS: LazyLock<RwLock<BlueprintManager>> =
         }
     });
 
+/// The built-in blueprints, sorted by name (the cluster-side store adds its own on top).
+pub fn builtin_list() -> Vec<Blueprint> {
+    let mut v: Vec<Blueprint> = builtin::builtin_blueprints().into_values().collect();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v
+}
+
 /// VMSpec defines a single VM in a blueprint
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VMSpec {

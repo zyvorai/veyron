@@ -55,6 +55,7 @@ pub mod capacity;
 pub mod catalog;
 pub mod compliance;
 pub mod compliance_fw;
+pub mod content_library;
 pub mod cost;
 pub mod devexp;
 pub mod disk;
