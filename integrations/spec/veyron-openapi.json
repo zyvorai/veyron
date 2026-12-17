@@ -1,0 +1,212 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Veyron API (SDK subset)",
+    "version": "1.0.0",
+    "description": "Hand-written snapshot of the Veyron REST routes used by the generated SDKs and the Ansible collection. It is NOT emitted by the server: src/api/openapi.rs covers only a few routes and omits machine lifecycle and snapshot create/delete/restore, so this file was written from the handlers in src/api/http_server/web/vm.rs and resources.rs. Every response is wrapped in the envelope {status, success, data, error, metadata}; the schemas below describe `data`. Fields the handlers do not pin down are left as free objects."
+  },
+  "servers": [{"url": "http://localhost:8080"}],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {"type": "http", "scheme": "bearer"}
+    },
+    "schemas": {
+      "VmInfo": {
+        "type": "object",
+        "description": "One machine in a list.",
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string"},
+          "namespace": {"type": "string"},
+          "status": {"type": "string", "description": "For example Running, Stopped."},
+          "cpu": {"type": "string"},
+          "memory": {"type": "string"},
+          "age": {"type": "string"},
+          "ready": {"type": "boolean"},
+          "disk": {"type": "string"},
+          "ip": {"type": "string"},
+          "node": {"type": "string"}
+        }
+      },
+      "CreateVmRequest": {
+        "type": "object",
+        "description": "Body of POST /api/v1/vms. The server has no dry run for create.",
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string"},
+          "namespace": {"type": "string"},
+          "template": {"type": "string"},
+          "profile": {"type": "string"},
+          "cpus": {"type": "integer"},
+          "memory": {"type": "string"},
+          "disk_size": {"type": "string"},
+          "cloud_init": {"type": "string"},
+          "start": {"type": "boolean", "description": "false creates the machine stopped."}
+        }
+      },
+      "SnapshotRecord": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string"},
+          "vm_name": {"type": "string"},
+          "namespace": {"type": "string"},
+          "status": {"type": "string"},
+          "ready": {"type": "boolean"},
+          "reason": {"type": "string"},
+          "age": {"type": "string"},
+          "kind": {"type": "string", "description": "disk or vm-state."},
+          "type": {"type": "string"},
+          "size": {"type": "string"},
+          "created": {"type": "string"}
+        }
+      },
+      "CreateSnapshotRequest": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string"},
+          "app_consistent": {"type": "boolean"}
+        }
+      },
+      "RestoreSnapshotRequest": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "description": "Name of the new machine a disk snapshot restores into."}
+        }
+      },
+      "CreateSnapshotResult": {
+        "type": "object",
+        "properties": {
+          "message": {"type": "string"},
+          "status": {"type": "string"},
+          "name": {"type": "string"},
+          "vm_name": {"type": "string"},
+          "kind": {"type": "string"},
+          "type": {"type": "string"},
+          "consistency": {"type": "string"}
+        }
+      },
+      "Message": {
+        "type": "object",
+        "properties": {"message": {"type": "string"}}
+      }
+    }
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "operationId": "healthCheck", "summary": "Health check", "tags": ["health"],
+        "responses": {"200": {"description": "Health document", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    },
+    "/api/v1/vms": {
+      "get": {
+        "operationId": "listVMs", "summary": "List machines", "tags": ["vms"],
+        "parameters": [{"name": "namespace", "in": "query", "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "Machines", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/VmInfo"}}}}}}
+      },
+      "post": {
+        "operationId": "createVM", "summary": "Create a machine", "tags": ["vms"],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateVmRequest"}}}},
+        "responses": {"200": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+      }
+    },
+    "/api/v1/vms/{ns}/{name}": {
+      "get": {
+        "operationId": "getVM", "summary": "Get one machine", "tags": ["vms"],
+        "parameters": [
+          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "Machine detail (free-form)", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      },
+      "delete": {
+        "operationId": "deleteVM", "summary": "Delete a machine", "tags": ["vms"],
+        "parameters": [
+          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "Deleted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/start": {
+      "post": {
+        "operationId": "startVM", "summary": "Start a machine", "tags": ["vms"],
+        "parameters": [
+          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "Started", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/stop": {
+      "post": {
+        "operationId": "stopVM", "summary": "Stop a machine", "tags": ["vms"],
+        "parameters": [
+          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "Stopped", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+      }
+    },
+    "/api/v1/vms/{ns}/{name}/restart": {
+      "post": {
+        "operationId": "restartVM", "summary": "Restart a machine", "tags": ["vms"],
+        "parameters": [
+          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "Restarted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+      }
+    },
+    "/api/v1/snapshots": {
+      "get": {
+        "operationId": "listSnapshots", "summary": "List snapshots in a namespace", "tags": ["snapshots"],
+        "parameters": [{"name": "namespace", "in": "query", "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "Snapshots", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/SnapshotRecord"}}}}}}
+      }
+    },
+    "/api/v1/snapshots/{ns}/{vm}": {
+      "get": {
+        "operationId": "listVMSnapshots", "summary": "List snapshots of one machine", "tags": ["snapshots"],
+        "parameters": [
+          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "vm", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "Snapshots", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/SnapshotRecord"}}}}}}
+      }
+    },
+    "/api/v1/snapshots/{ns}/{vm}/create": {
+      "post": {
+        "operationId": "createSnapshot", "summary": "Snapshot a machine", "tags": ["snapshots"],
+        "parameters": [
+          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "vm", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateSnapshotRequest"}}}},
+        "responses": {"200": {"description": "Created", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateSnapshotResult"}}}}}
+      }
+    },
+    "/api/v1/snapshots/{ns}/{name}/delete": {
+      "post": {
+        "operationId": "deleteSnapshot", "summary": "Delete a snapshot", "tags": ["snapshots"],
+        "parameters": [
+          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "Deleted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}}}
+      }
+    },
+    "/api/v1/snapshots/{ns}/{name}/restore": {
+      "post": {
+        "operationId": "restoreSnapshot", "summary": "Restore a snapshot", "tags": ["snapshots"],
+        "parameters": [
+          {"name": "ns", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RestoreSnapshotRequest"}}}},
+        "responses": {"200": {"description": "Restore started", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    }
+  }
+}
