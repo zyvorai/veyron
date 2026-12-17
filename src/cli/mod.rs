@@ -16,6 +16,7 @@ pub mod migrate_batch;
 pub mod notify;
 pub mod patch;
 pub mod restore_guide;
+pub mod sla;
 pub mod state_backup;
 pub mod timeline;
 
@@ -3028,6 +3029,9 @@ pub enum Commands {
     /// PCI DSS, HIPAA and SOC 2 technical-controls checks, reports and waivers (not an audit)
     #[command(flatten)]
     ComplianceFw(compliance_fw::ComplianceFwCommands),
+    /// SLA availability from the Time Machine recording and the public status page builder
+    #[command(flatten)]
+    Sla(sla::SlaCommands),
 
     /// Notification channels (SMTP, Slack, Teams, PagerDuty, webhook), alert tests
     #[command(flatten)]

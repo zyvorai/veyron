@@ -70,6 +70,7 @@ pub mod networking;
 pub mod observability;
 pub mod profiles;
 pub mod security;
+pub mod sla;
 pub mod snapshots;
 pub mod soc;
 pub mod state_backup;
@@ -1593,6 +1594,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Dr(cmd) => handlers::dr::run(cmd, &cli.namespace).await?,
         Commands::Patch(cmd) => handlers::patch::run(cmd, &cli.namespace).await?,
         Commands::ComplianceFw(cmd) => handlers::compliance_fw::run(cmd, &cli.namespace).await?,
+        Commands::Sla(cmd) => handlers::sla::run(cmd, &cli.namespace).await?,
         Commands::MigrateBatch(cmd) => handlers::migrate_batch::run(cmd, &cli.namespace).await?,
         Commands::StateBackup(cmd) => handlers::state_backup::run(cmd).await?,
         Commands::Change(cmd) => handlers::change::run(cmd, &cli.namespace).await?,

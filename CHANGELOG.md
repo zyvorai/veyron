@@ -58,6 +58,23 @@ All notable changes to this project are documented here. The format follows
   `compliance-report` (now the stored cluster report; the per-VM `compliance-report <vm>` was removed), `compliance-waive`,
   `compliance-frameworks`, and Security > Compliance frameworks in the console. Not an audit or a certification; the requirement-to-check
   mapping is Veyron's own. No new RBAC. Unit tested against fake clusters; not run against a live cluster. See docs/compliance-frameworks.md.
+### Added (SLA and status page)
+
+- SLA dashboard from the Time Machine recording: availability per tenant, machine group and machine over 24h, 7d and 30d with
+  the coverage shown next to every number, gaps reported as "no data" (never up or down), a window longer than the recording
+  said so, figures under 50% coverage never judged, targets per group and tenant (ConfigMap `veyron-sla-targets`, admin to
+  change), a breach list and error-budget burn. `GET /sla/report`, `GET/PUT /sla/targets`, `veyron sla-report|sla-targets|sla-target-set`,
+  Operations > SLA. SLOs (the live view) is unchanged.
+- Status page builder: components mapped to a machine, group or tenant, incident notes and manual overrides whose who/when
+  the server stamps; off by default; publishing needs an admin, the previewed plan hash and the page title typed in full.
+  `GET/PUT /status-page`, `POST /status-page/preview|publish|unpublish`, `PUT/DELETE /status-page/components/:id/override`
+  (all admin), `veyron status-page-*`, Operations > Status page with a preview.
+- Two unauthenticated read-only routes, `GET /api/v1/public/status.json` and `.html` (404 until published): only the page title,
+  description, each component's name, status and last update and each incident's title and text; every value escaped, a
+  locked-down CSP on the HTML, a 15 second cache and a 120 per minute cap on top of the per-address limiter. The auth bypass
+  is exactly those two paths, GET/HEAD, and is tested in `tests/role_matrix.rs`. The security-headers middleware now keeps a
+  Content-Security-Policy a handler sets. No new RBAC. Unit and mock-cluster tested; not run on a live cluster or exposed
+  publicly. See docs/sla-status.md.
 ### Added (state backup)
 
 - Veyron configuration backup and restore: `GET/POST /state-backup`, `POST /state-backup/preview`, `POST /state-backup/restore`, CLI

@@ -40,6 +40,7 @@ pub mod patch;
 pub mod profiles;
 pub mod restore_guide;
 pub mod security;
+pub mod sla;
 pub mod state_backup;
 pub mod state_cli;
 #[cfg(feature = "web")]

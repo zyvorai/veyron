@@ -131,6 +131,7 @@ pub mod search;
 pub mod security;
 pub mod self_healing;
 pub mod setup;
+pub mod sla;
 pub mod slo;
 #[cfg(feature = "web")]
 pub mod snapshot_capabilities;
@@ -283,6 +284,7 @@ pub fn all_routes(
         .merge(custom_resources::router(state.clone()))
         .merge(chaos_engineering::router(state.clone()))
         .merge(slo::router(state.clone()))
+        .merge(sla::router(state.clone()))
         .merge(incidents::router(state.clone()))
         .merge(traces::router(state.clone()))
         // RDP (VM discovery + config, proxy requires external gateway)

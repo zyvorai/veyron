@@ -219,6 +219,13 @@ const MUTATING: &[(&str, &str)] = &[
     ("POST", "/api/v1/compliance/runs"),
     ("POST", "/api/v1/compliance/waivers"),
     ("DELETE", "/api/v1/compliance/waivers/:id"),
+    ("PUT", "/api/v1/sla/targets"),
+    ("PUT", "/api/v1/status-page"),
+    ("POST", "/api/v1/status-page/preview"),
+    ("POST", "/api/v1/status-page/publish"),
+    ("POST", "/api/v1/status-page/unpublish"),
+    ("PUT", "/api/v1/status-page/components/:id/override"),
+    ("DELETE", "/api/v1/status-page/components/:id/override"),
     ("POST", "/api/v1/dr/plans"),
     ("PUT", "/api/v1/dr/plans/:name"),
     ("DELETE", "/api/v1/dr/plans/:name"),
@@ -407,6 +414,14 @@ const ADMIN_ONLY: &[(&str, &str)] = &[
     ("POST", "/api/v1/change-requests/x/approve"),
     ("POST", "/api/v1/change-requests/x/reject"),
     ("POST", "/api/v1/change-requests/x/execute"),
+    ("PUT", "/api/v1/sla/targets"),
+    ("GET", "/api/v1/status-page"),
+    ("PUT", "/api/v1/status-page"),
+    ("POST", "/api/v1/status-page/preview"),
+    ("POST", "/api/v1/status-page/publish"),
+    ("POST", "/api/v1/status-page/unpublish"),
+    ("PUT", "/api/v1/status-page/components/x/override"),
+    ("DELETE", "/api/v1/status-page/components/x/override"),
     ("POST", "/api/v1/machine-groups/x/actions/delete"),
     ("POST", "/api/v1/auth/users/x/role"),
     ("POST", "/api/v1/groups"),
@@ -637,6 +652,8 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
             "/api/v1/compliance/frameworks/pci-dss",
             "/api/v1/compliance/runs",
             "/api/v1/compliance/waivers",
+            "/api/v1/sla/report",
+            "/api/v1/sla/targets",
             "/api/v1/dr/plans",
             "/api/v1/dr/plans/x/readiness",
             "/api/v1/dr/plans/x/runbook",
@@ -762,6 +779,67 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
         )
         .await;
         assert!(refused(s), "{s}");
+
+        // The status page editor names the machines behind public components: a viewer may not
+        // even read it.
+        let (s, _) = call(&app, "GET", "/api/v1/status-page", viewer, Value::Null).await;
+        assert_eq!(
+            s,
+            StatusCode::FORBIDDEN,
+            "viewer reading the status page editor"
+        );
+
+        // The public status routes are the only API routes that answer without a key, and only
+        // for GET and HEAD on exactly those two paths. Nothing is published here, so the answer
+        // is a plain 404 that reveals nothing.
+        let anon = |method: &'static str, path: &'static str| {
+            let app = app.clone();
+            async move {
+                let req = Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap();
+                app.oneshot(req).await.unwrap().status()
+            }
+        };
+        for path in ["/api/v1/public/status.json", "/api/v1/public/status.html"] {
+            for method in ["GET", "HEAD"] {
+                assert_eq!(
+                    anon(method, path).await,
+                    StatusCode::NOT_FOUND,
+                    "{method} {path}"
+                );
+            }
+            for method in ["POST", "PUT", "PATCH", "DELETE"] {
+                assert_eq!(
+                    anon(method, path).await,
+                    StatusCode::UNAUTHORIZED,
+                    "{method} {path}"
+                );
+            }
+        }
+        for path in [
+            "/api/v1/veyron/public/status.json",
+            "/api/v1/public/status",
+            "/api/v1/public/status.json/",
+            "/api/v1/public/status.jsonx",
+            "/api/v1/public/status.json/x",
+            "/api/v1/public/",
+            "/api/v1/public/../vms",
+            "/api/v1/public/status.json/../../vms",
+            "/api/v1/vms?/api/v1/public/status.json",
+            "/api/v1/status-page",
+            "/api/v1/status-page/preview",
+            "/api/v1/sla/report",
+            "/api/v1/sla/targets",
+        ] {
+            assert_eq!(
+                anon("GET", path).await,
+                StatusCode::UNAUTHORIZED,
+                "GET {path} must still need a key"
+            );
+        }
 
         // Interactive consoles are GETs, and still not for viewers.
         for tail in ["vnc", "serial", "tunnel"] {

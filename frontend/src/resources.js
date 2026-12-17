@@ -970,6 +970,8 @@ export const NAV = [
       ['costs', 'Costs', 'Estimated monthly run-rate and budgets.'],
       ['recommendations', null, 'Machines whose configuration is worth a change.'],
       ['slo', 'SLOs', 'Availability targets and error-budget burn.'],
+      ['sla', 'SLA', 'Availability per tenant, group and machine over 24h, 7d and 30d from the recording, with coverage, targets and breaches.'],
+      ['statuspage', 'Status page', 'Build the public status page: components, incident notes, manual status, preview and publish.'],
       ['incidents', null, 'Breaches and failures on one timeline.'],
       ['events', null, 'Recent Kubernetes events, cluster-wide.'],
     ],
@@ -1036,12 +1038,13 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['compliancefw', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['compliancefw', 'sla', 'statuspage', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
   'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
   'compliancefw',
+  'sla', 'statuspage',
 ]);
 
 export const CHAPTER_ICONS = {
@@ -1061,6 +1064,8 @@ export const CHAPTER_ICONS = {
   patchcenter: PackageCheck,
   changes: ClipboardCheck,
   mwindows: CalendarClock,
+  sla: Target,
+  statuspage: ShieldCheck,
   gryvia: Cpu,
   costs: Wallet,
   slo: Target,
