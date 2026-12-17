@@ -7,30 +7,60 @@
 Python and Go clients and an Ansible collection for the Veyron REST API. They live in the repository
 under `integrations/` and are not published anywhere (no PyPI, Go proxy tag or Galaxy upload).
 
-**Tested against a fake API, not verified against a live Veyron.** Every test talks to a fake HTTP server written from
-the handler code. Response shapes, status text and error codes have not been compared with a running server.
+**Tested against a fake API, not verified against a live Veyron.** Every test talks to a fake HTTP server. The fake payloads
+are now checked against the schemas derived from the handler types, but nothing has been compared with a running server
+(status text, error codes and the free-form machine detail are unchecked).
 
 | Path | What |
 |---|---|
-| `integrations/spec/veyron-openapi.json` | Hand-written OpenAPI 3.0 snapshot of the routes the clients use |
+| `integrations/spec/veyron-openapi.json` | OpenAPI 3.0.3 document emitted by the server (`veyron api-spec`), checked in; a Rust test fails when it is stale |
 | `integrations/sdk/generate.py` | Deterministic generator: spec to Python and Go models and operations (`--check` fails if they are stale) |
 | `integrations/sdk/python/` | `veyron_sdk`, synchronous, standard library only, pytest |
 | `integrations/sdk/go/` | package `veyron`, standard library only, `go test` with `httptest` |
 | `integrations/ansible/` | collection `zyvorai.veyron`: `veyron_machine`, `veyron_machine_info`, `veyron_snapshot` |
 
-## Why a hand-written spec
+## Where the spec comes from
 
-`GET /api/openapi.json` (`src/api/openapi.rs`) documents only a few routes (health, events, RDP) and none of
-the machine lifecycle or snapshot routes. The snapshot in `integrations/spec` was written from the handlers in
-`src/api/http_server/web/vm.rs` and `resources.rs`. When the server's own document grows to cover those routes,
-point `generate.py` at it. Fields the handlers do not pin down (for example the detail returned by `GET /vms/:ns/:name`)
-are free-form objects.
+The spec is no longer hand-written. `veyron api-spec` (and `GET /api/openapi.json`) emit it from
+`src/api/openapi_contract.rs`. Request and response schemas for machines, snapshots, nodes, network attachments
+and health are derived (schemars) from the Rust types the handlers deserialize and serialize (`CreateVmRequest`,
+`VmInfo`, `SnapshotRecord`, `NodeItem`, `NadRecord`, and the result structs in `src/api/contract_types.rs`, which
+the handlers now return instead of `json!` literals). Events and RDP operations are still listed by hand in
+`src/api/openapi.rs` and merged in; the SDKs do not wrap them.
+
+Rust tests (`cargo test --lib openapi_contract`) fail when:
+
+- a documented path is not mounted in the real router (auth middleware included) or is mounted with different methods
+  (the router's own `Allow` header is compared with the document);
+- `integrations/spec/veyron-openapi.json` differs from the generated document;
+- a real serialized handler value has a key the schema lacks, lacks a required key, or has a wrong scalar type.
+
+Go tests hold the Terraform provider's fake API and its request bodies to the same file
+(`internal/specgate`), so a shape the real handlers do not produce fails there too. The Python and Go SDK tests use
+payloads copied from the real result types.
+
+Fields the handlers leave free-form stay free-form: `GET /vms/:ns/:name` returns the full stored Machine object, and
+the SDKs type nested objects (`expose`, `image`, `control`, ...) as plain maps.
+
+Operations that answer a bare body instead of the `{status, success, data, ...}` envelope carry
+`x-veyron-envelope: false`: network attachments (`/network/nads`) and `POST /snapshots`. Both clients accept either.
+
+## Regenerate
+
+```
+veyron api-spec --format json --output integrations/spec/veyron-openapi.json --force
+python3 integrations/sdk/generate.py
+```
 
 ## Covered operations
 
-Health; list, get, create, delete, start, stop, restart machine; list, create, delete, restore snapshot.
-Everything the API returns is wrapped in `{status, success, data, error, metadata}`; the clients unwrap `data`
+Health; list, get, create, update (hot-plug cpus/memory), delete, start, stop, restart machine; list, create (two routes), delete, restore snapshot; list nodes; list, create, delete network attachment definitions.
+Most of the API wraps answers in `{status, success, data, error, metadata}`; the clients unwrap `data` (or take a bare body)
 and turn `error` into typed errors carrying the HTTP status, code, message and request id.
+
+SDK return types follow the real schemas: `health_check()` returns `HealthData`, `restore_snapshot()` returns `RestoreResult`,
+`create_vm()` returns `CreateVmResult`. Snapshot bodies use the handler's own property names (`snapshot_name`, `new_name`);
+the server also accepts `name` as an alias.
 
 ## Behaviour shared by both SDKs
 

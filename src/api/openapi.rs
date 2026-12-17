@@ -656,33 +656,6 @@ pub fn generate_default_spec() -> OpenApiSpec {
             security: Vec::new(),
         },
     );
-    rdp_list_ops.insert(
-        "post".to_string(),
-        Operation {
-            summary: "Create a new RDP session".to_string(),
-            description: Some(
-                "Creates a new RDP session to a Windows VM and returns a WebSocket URL for connection"
-                    .to_string(),
-            ),
-            operation_id: "createRdpSession".to_string(),
-            tags: vec!["rdp".to_string()],
-            parameters: Vec::new(),
-            responses: {
-                let mut r = HashMap::new();
-                r.insert(
-                    "200".to_string(),
-                    ResponseSpec {
-                        description: "Created RDP session with WebSocket URL".to_string(),
-                        content_type: Some("application/json".to_string()),
-                        schema_ref: Some("#/components/schemas/RdpSession".to_string()),
-                    },
-                );
-                r
-            },
-            security: vec!["bearerAuth".to_string()],
-        },
-    );
-
     spec.add_path(
         "/api/v1/rdp/sessions",
         PathItem {
@@ -721,36 +694,6 @@ pub fn generate_default_spec() -> OpenApiSpec {
             security: Vec::new(),
         },
     );
-    rdp_detail_ops.insert(
-        "delete".to_string(),
-        Operation {
-            summary: "Delete an RDP session".to_string(),
-            description: Some("Terminates and removes an RDP session".to_string()),
-            operation_id: "deleteRdpSession".to_string(),
-            tags: vec!["rdp".to_string()],
-            parameters: vec![Parameter {
-                name: "id".to_string(),
-                location: ParameterLocation::Path,
-                required: true,
-                description: "RDP session ID".to_string(),
-                schema_type: "string".to_string(),
-            }],
-            responses: {
-                let mut r = HashMap::new();
-                r.insert(
-                    "200".to_string(),
-                    ResponseSpec {
-                        description: "Session deleted".to_string(),
-                        content_type: Some("application/json".to_string()),
-                        schema_ref: None,
-                    },
-                );
-                r
-            },
-            security: vec!["bearerAuth".to_string()],
-        },
-    );
-
     spec.add_path(
         "/api/v1/rdp/sessions/{id}",
         PathItem {

@@ -1300,60 +1300,9 @@
         "tags": [
           "rdp"
         ]
-      },
-      "post": {
-        "description": "Creates a new RDP session to a Windows VM and returns a WebSocket URL for connection",
-        "operationId": "createRdpSession",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RdpSession"
-                }
-              }
-            },
-            "description": "Created RDP session with WebSocket URL"
-          }
-        },
-        "summary": "Create a new RDP session",
-        "tags": [
-          "rdp"
-        ]
       }
     },
     "/api/v1/rdp/sessions/{id}": {
-      "delete": {
-        "description": "Terminates and removes an RDP session",
-        "operationId": "deleteRdpSession",
-        "parameters": [
-          {
-            "description": "RDP session ID",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Session deleted"
-          }
-        },
-        "summary": "Delete an RDP session",
-        "tags": [
-          "rdp"
-        ]
-      },
       "get": {
         "description": "Returns details for a specific RDP session",
         "operationId": "getRdpSession",
