@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Added (Terraform provider)
+
+- `integrations/terraform-provider-veyron/`: a Terraform provider (Go, `terraform-plugin-framework`) with resources `veyron_machine`
+  (create, hot-plug cpus/memory, power on/off, import, delete) and `veyron_network_attachment` (Multus NAD), and data sources
+  `veyron_machine`, `veyron_machines` and `veyron_nodes`. Auth by bearer token (`VEYRON_TOKEN`, sensitive, never logged), `VEYRON_URL`,
+  optional CA bundle; `insecure` is off by default. Create waits for Running and ready by default and says plainly when it times out.
+  Deletes are refused until `deletion_protection = false`, because the API has no server-side dry run for them. No API change.
+  Tested against an in-memory fake of the API under a real terraform/tofu binary, not verified against a live Veyron. Not published
+  to a registry. See the provider README.
+
 ### Added (Patch Center and upgrade pre-check)
 
 - Patch Center, plan-only: `GET /patch-center/status` (what is patchable per Machine, why a Machine is gated, last guest read; a
