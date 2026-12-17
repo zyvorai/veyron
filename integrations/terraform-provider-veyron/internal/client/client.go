@@ -240,9 +240,13 @@ type CreateVMRequest struct {
 
 // CreateVMResult is the data of a successful create.
 type CreateVMResult struct {
-	Message string `json:"message"`
-	Name    string `json:"name"`
-	Started bool   `json:"started"`
+	Message   string `json:"message"`
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	Started   bool   `json:"started"`
+	// SSHPort is the host port forwarded to guest port 22, when Veyron picked one.
+	SSHPort *int   `json:"ssh_port"`
+	SSHUser string `json:"ssh_user"`
 }
 
 // ListVMs lists machines in a namespace.
@@ -333,6 +337,11 @@ type Node struct {
 	KernelVersion     string   `json:"kernel_version"`
 	Unschedulable     bool     `json:"unschedulable"`
 	VMCount           int64    `json:"vm_count"`
+	Age               string   `json:"age"`
+	// CPUPercent and MemoryPercent are live usage over allocatable; the API omits them when
+	// metrics-server is not installed. The data source does not expose them (yet).
+	CPUPercent    *float64 `json:"cpu_percent,omitempty"`
+	MemoryPercent *float64 `json:"memory_percent,omitempty"`
 }
 
 // ListNodes lists cluster nodes.

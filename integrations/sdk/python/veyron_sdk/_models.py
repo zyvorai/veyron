@@ -6,24 +6,18 @@ from typing import Any, Dict, Optional
 
 
 @dataclass
-class VmInfo:
-    """One machine in a list."""
+class CreateNadRequest:
+    """CreateNadRequest"""
 
     name: str
+    cidr: Optional[str] = None
+    config: Optional[str] = None
     namespace: Optional[str] = None
-    status: Optional[str] = None
-    cpu: Optional[str] = None
-    memory: Optional[str] = None
-    age: Optional[str] = None
-    ready: Optional[bool] = None
-    disk: Optional[str] = None
-    ip: Optional[str] = None
-    node: Optional[str] = None
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "VmInfo":
-        known = ('name', 'namespace', 'status', 'cpu', 'memory', 'age', 'ready', 'disk', 'ip', 'node')
+    def from_dict(cls, data: Dict[str, Any]) -> "CreateNadRequest":
+        known = ('cidr', 'config', 'name', 'namespace')
         kwargs = {k: data.get(k) for k in known if k in data}
         kwargs.setdefault('name', "")
         extra = {k: v for k, v in data.items() if k not in known}
@@ -31,124 +25,14 @@ class VmInfo:
 
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
+        if self.cidr is not None:
+            out['cidr'] = self.cidr
+        if self.config is not None:
+            out['config'] = self.config
         if self.name is not None:
             out['name'] = self.name
         if self.namespace is not None:
             out['namespace'] = self.namespace
-        if self.status is not None:
-            out['status'] = self.status
-        if self.cpu is not None:
-            out['cpu'] = self.cpu
-        if self.memory is not None:
-            out['memory'] = self.memory
-        if self.age is not None:
-            out['age'] = self.age
-        if self.ready is not None:
-            out['ready'] = self.ready
-        if self.disk is not None:
-            out['disk'] = self.disk
-        if self.ip is not None:
-            out['ip'] = self.ip
-        if self.node is not None:
-            out['node'] = self.node
-        return out
-
-
-@dataclass
-class CreateVmRequest:
-    """Body of POST /api/v1/vms. The server has no dry run for create."""
-
-    name: str
-    namespace: Optional[str] = None
-    template: Optional[str] = None
-    profile: Optional[str] = None
-    cpus: Optional[int] = None
-    memory: Optional[str] = None
-    disk_size: Optional[str] = None
-    cloud_init: Optional[str] = None
-    start: Optional[bool] = None
-    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
-
-    @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "CreateVmRequest":
-        known = ('name', 'namespace', 'template', 'profile', 'cpus', 'memory', 'disk_size', 'cloud_init', 'start')
-        kwargs = {k: data.get(k) for k in known if k in data}
-        kwargs.setdefault('name', "")
-        extra = {k: v for k, v in data.items() if k not in known}
-        return cls(extra=extra, **kwargs)
-
-    def to_dict(self) -> Dict[str, Any]:
-        out: Dict[str, Any] = {}
-        if self.name is not None:
-            out['name'] = self.name
-        if self.namespace is not None:
-            out['namespace'] = self.namespace
-        if self.template is not None:
-            out['template'] = self.template
-        if self.profile is not None:
-            out['profile'] = self.profile
-        if self.cpus is not None:
-            out['cpus'] = self.cpus
-        if self.memory is not None:
-            out['memory'] = self.memory
-        if self.disk_size is not None:
-            out['disk_size'] = self.disk_size
-        if self.cloud_init is not None:
-            out['cloud_init'] = self.cloud_init
-        if self.start is not None:
-            out['start'] = self.start
-        return out
-
-
-@dataclass
-class SnapshotRecord:
-    """SnapshotRecord"""
-
-    name: str
-    vm_name: Optional[str] = None
-    namespace: Optional[str] = None
-    status: Optional[str] = None
-    ready: Optional[bool] = None
-    reason: Optional[str] = None
-    age: Optional[str] = None
-    kind: Optional[str] = None
-    type: Optional[str] = None
-    size: Optional[str] = None
-    created: Optional[str] = None
-    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
-
-    @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "SnapshotRecord":
-        known = ('name', 'vm_name', 'namespace', 'status', 'ready', 'reason', 'age', 'kind', 'type', 'size', 'created')
-        kwargs = {k: data.get(k) for k in known if k in data}
-        kwargs.setdefault('name', "")
-        extra = {k: v for k, v in data.items() if k not in known}
-        return cls(extra=extra, **kwargs)
-
-    def to_dict(self) -> Dict[str, Any]:
-        out: Dict[str, Any] = {}
-        if self.name is not None:
-            out['name'] = self.name
-        if self.vm_name is not None:
-            out['vm_name'] = self.vm_name
-        if self.namespace is not None:
-            out['namespace'] = self.namespace
-        if self.status is not None:
-            out['status'] = self.status
-        if self.ready is not None:
-            out['ready'] = self.ready
-        if self.reason is not None:
-            out['reason'] = self.reason
-        if self.age is not None:
-            out['age'] = self.age
-        if self.kind is not None:
-            out['kind'] = self.kind
-        if self.type is not None:
-            out['type'] = self.type
-        if self.size is not None:
-            out['size'] = self.size
-        if self.created is not None:
-            out['created'] = self.created
         return out
 
 
@@ -156,64 +40,247 @@ class SnapshotRecord:
 class CreateSnapshotRequest:
     """CreateSnapshotRequest"""
 
-    name: Optional[str] = None
     app_consistent: Optional[bool] = None
+    snapshot_name: Optional[str] = None
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "CreateSnapshotRequest":
-        known = ('name', 'app_consistent')
+        known = ('app_consistent', 'snapshot_name')
         kwargs = {k: data.get(k) for k in known if k in data}
         extra = {k: v for k, v in data.items() if k not in known}
         return cls(extra=extra, **kwargs)
 
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
-        if self.name is not None:
-            out['name'] = self.name
         if self.app_consistent is not None:
             out['app_consistent'] = self.app_consistent
-        return out
-
-
-@dataclass
-class RestoreSnapshotRequest:
-    """RestoreSnapshotRequest"""
-
-    name: Optional[str] = None
-    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
-
-    @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "RestoreSnapshotRequest":
-        known = ('name',)
-        kwargs = {k: data.get(k) for k in known if k in data}
-        extra = {k: v for k, v in data.items() if k not in known}
-        return cls(extra=extra, **kwargs)
-
-    def to_dict(self) -> Dict[str, Any]:
-        out: Dict[str, Any] = {}
-        if self.name is not None:
-            out['name'] = self.name
+        if self.snapshot_name is not None:
+            out['snapshot_name'] = self.snapshot_name
         return out
 
 
 @dataclass
 class CreateSnapshotResult:
-    """CreateSnapshotResult"""
+    """`data` of `POST /api/v1/snapshots/:ns/:vm/create`."""
 
-    message: Optional[str] = None
-    status: Optional[str] = None
-    name: Optional[str] = None
-    vm_name: Optional[str] = None
-    kind: Optional[str] = None
-    type: Optional[str] = None
+    kind: str
+    message: str
+    name: str
+    status: str
+    type: str
+    vm_name: str
     consistency: Optional[str] = None
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "CreateSnapshotResult":
-        known = ('message', 'status', 'name', 'vm_name', 'kind', 'type', 'consistency')
+        known = ('consistency', 'kind', 'message', 'name', 'status', 'type', 'vm_name')
         kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('kind', "")
+        kwargs.setdefault('message', "")
+        kwargs.setdefault('name', "")
+        kwargs.setdefault('status', "")
+        kwargs.setdefault('type', "")
+        kwargs.setdefault('vm_name', "")
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.consistency is not None:
+            out['consistency'] = self.consistency
+        if self.kind is not None:
+            out['kind'] = self.kind
+        if self.message is not None:
+            out['message'] = self.message
+        if self.name is not None:
+            out['name'] = self.name
+        if self.status is not None:
+            out['status'] = self.status
+        if self.type is not None:
+            out['type'] = self.type
+        if self.vm_name is not None:
+            out['vm_name'] = self.vm_name
+        return out
+
+
+@dataclass
+class CreateSnapshotWithVmRequest:
+    """Create snapshot request"""
+
+    vm_name: str
+    app_consistent: Optional[bool] = None
+    description: Optional[str] = None
+    name: Optional[str] = None
+    namespace: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "CreateSnapshotWithVmRequest":
+        known = ('app_consistent', 'description', 'name', 'namespace', 'vm_name')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('vm_name', "")
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.app_consistent is not None:
+            out['app_consistent'] = self.app_consistent
+        if self.description is not None:
+            out['description'] = self.description
+        if self.name is not None:
+            out['name'] = self.name
+        if self.namespace is not None:
+            out['namespace'] = self.namespace
+        if self.vm_name is not None:
+            out['vm_name'] = self.vm_name
+        return out
+
+
+@dataclass
+class CreateVmRequest:
+    """CreateVmRequest"""
+
+    name: str
+    cloud_init: Optional[str] = None
+    cloud_init_delivery: Optional[str] = None
+    cpus: Optional[int] = None
+    disk_size: Optional[str] = None
+    driver_iso: Optional[str] = None
+    expose: Optional[Any] = None
+    force: Optional[bool] = None
+    gpu: Optional[Any] = None
+    gpus: Optional[List[Any]] = None
+    image: Optional[Any] = None
+    instance_type: Optional[str] = None
+    iso: Optional[str] = None
+    memory: Optional[str] = None
+    namespace: Optional[str] = None
+    network_access: Optional[Any] = None
+    profile: Optional[str] = None
+    root_volume: Optional[str] = None
+    start: Optional[bool] = None
+    sysprep_config_map: Optional[str] = None
+    sysprep_secret: Optional[str] = None
+    template: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "CreateVmRequest":
+        known = ('cloud_init', 'cloud_init_delivery', 'cpus', 'disk_size', 'driver_iso', 'expose', 'force', 'gpu', 'gpus', 'image', 'instance_type', 'iso', 'memory', 'name', 'namespace', 'network_access', 'profile', 'root_volume', 'start', 'sysprep_config_map', 'sysprep_secret', 'template')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('name', "")
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.cloud_init is not None:
+            out['cloud_init'] = self.cloud_init
+        if self.cloud_init_delivery is not None:
+            out['cloud_init_delivery'] = self.cloud_init_delivery
+        if self.cpus is not None:
+            out['cpus'] = self.cpus
+        if self.disk_size is not None:
+            out['disk_size'] = self.disk_size
+        if self.driver_iso is not None:
+            out['driver_iso'] = self.driver_iso
+        if self.expose is not None:
+            out['expose'] = self.expose
+        if self.force is not None:
+            out['force'] = self.force
+        if self.gpu is not None:
+            out['gpu'] = self.gpu
+        if self.gpus is not None:
+            out['gpus'] = self.gpus
+        if self.image is not None:
+            out['image'] = self.image
+        if self.instance_type is not None:
+            out['instance_type'] = self.instance_type
+        if self.iso is not None:
+            out['iso'] = self.iso
+        if self.memory is not None:
+            out['memory'] = self.memory
+        if self.name is not None:
+            out['name'] = self.name
+        if self.namespace is not None:
+            out['namespace'] = self.namespace
+        if self.network_access is not None:
+            out['network_access'] = self.network_access
+        if self.profile is not None:
+            out['profile'] = self.profile
+        if self.root_volume is not None:
+            out['root_volume'] = self.root_volume
+        if self.start is not None:
+            out['start'] = self.start
+        if self.sysprep_config_map is not None:
+            out['sysprep_config_map'] = self.sysprep_config_map
+        if self.sysprep_secret is not None:
+            out['sysprep_secret'] = self.sysprep_secret
+        if self.template is not None:
+            out['template'] = self.template
+        return out
+
+
+@dataclass
+class CreateVmResult:
+    """`data` of `POST /api/v1/vms`."""
+
+    internet: Any
+    message: str
+    name: str
+    namespace: str
+    started: bool
+    ssh_port: Optional[int] = None
+    ssh_user: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "CreateVmResult":
+        known = ('internet', 'message', 'name', 'namespace', 'ssh_port', 'ssh_user', 'started')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('internet', None)
+        kwargs.setdefault('message', "")
+        kwargs.setdefault('name', "")
+        kwargs.setdefault('namespace', "")
+        kwargs.setdefault('started', None)
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.internet is not None:
+            out['internet'] = self.internet
+        if self.message is not None:
+            out['message'] = self.message
+        if self.name is not None:
+            out['name'] = self.name
+        if self.namespace is not None:
+            out['namespace'] = self.namespace
+        if self.ssh_port is not None:
+            out['ssh_port'] = self.ssh_port
+        if self.ssh_user is not None:
+            out['ssh_user'] = self.ssh_user
+        if self.started is not None:
+            out['started'] = self.started
+        return out
+
+
+@dataclass
+class DeleteSnapshotResult:
+    """`data` of `POST /api/v1/snapshots/:ns/:name/delete`."""
+
+    message: str
+    note: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "DeleteSnapshotResult":
+        known = ('message', 'note')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('message', "")
         extra = {k: v for k, v in data.items() if k not in known}
         return cls(extra=extra, **kwargs)
 
@@ -221,32 +288,60 @@ class CreateSnapshotResult:
         out: Dict[str, Any] = {}
         if self.message is not None:
             out['message'] = self.message
+        if self.note is not None:
+            out['note'] = self.note
+        return out
+
+
+@dataclass
+class HealthData:
+    """`data` of `GET /api/v1/health`."""
+
+    cluster_context: str
+    service: str
+    status: str
+    version: str
+    kubevirt_disk_image_registry: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "HealthData":
+        known = ('cluster_context', 'kubevirt_disk_image_registry', 'service', 'status', 'version')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('cluster_context', "")
+        kwargs.setdefault('service', "")
+        kwargs.setdefault('status', "")
+        kwargs.setdefault('version', "")
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.cluster_context is not None:
+            out['cluster_context'] = self.cluster_context
+        if self.kubevirt_disk_image_registry is not None:
+            out['kubevirt_disk_image_registry'] = self.kubevirt_disk_image_registry
+        if self.service is not None:
+            out['service'] = self.service
         if self.status is not None:
             out['status'] = self.status
-        if self.name is not None:
-            out['name'] = self.name
-        if self.vm_name is not None:
-            out['vm_name'] = self.vm_name
-        if self.kind is not None:
-            out['kind'] = self.kind
-        if self.type is not None:
-            out['type'] = self.type
-        if self.consistency is not None:
-            out['consistency'] = self.consistency
+        if self.version is not None:
+            out['version'] = self.version
         return out
 
 
 @dataclass
 class Message:
-    """Message"""
+    """`data` of the routes that only answer with a sentence (start, stop, update, delete)."""
 
-    message: Optional[str] = None
+    message: str
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Message":
         known = ('message',)
         kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('message', "")
         extra = {k: v for k, v in data.items() if k not in known}
         return cls(extra=extra, **kwargs)
 
@@ -254,5 +349,455 @@ class Message:
         out: Dict[str, Any] = {}
         if self.message is not None:
             out['message'] = self.message
+        return out
+
+
+@dataclass
+class NadChange:
+    """`data` of the network-attachment create and delete routes (bare JSON, no envelope)."""
+
+    namespace: str
+    status: str
+    name: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "NadChange":
+        known = ('name', 'namespace', 'status')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('namespace', "")
+        kwargs.setdefault('status', "")
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.name is not None:
+            out['name'] = self.name
+        if self.namespace is not None:
+            out['namespace'] = self.namespace
+        if self.status is not None:
+            out['status'] = self.status
+        return out
+
+
+@dataclass
+class NadRecord:
+    """NadRecord"""
+
+    config: str
+    name: str
+    namespace: str
+    scope: str
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "NadRecord":
+        known = ('config', 'name', 'namespace', 'scope')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('config', "")
+        kwargs.setdefault('name', "")
+        kwargs.setdefault('namespace', "")
+        kwargs.setdefault('scope', "")
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.config is not None:
+            out['config'] = self.config
+        if self.name is not None:
+            out['name'] = self.name
+        if self.namespace is not None:
+            out['namespace'] = self.namespace
+        if self.scope is not None:
+            out['scope'] = self.scope
+        return out
+
+
+@dataclass
+class NodeItem:
+    """NodeItem"""
+
+    age: str
+    cpu_allocatable: str
+    cpu_capacity: str
+    kernel_version: str
+    kubelet_version: str
+    memory_allocatable: str
+    memory_capacity: str
+    name: str
+    os_image: str
+    roles: List[Any]
+    status: str
+    unschedulable: bool
+    vm_count: int
+    cpu_percent: Optional[float] = None
+    memory_percent: Optional[float] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "NodeItem":
+        known = ('age', 'cpu_allocatable', 'cpu_capacity', 'cpu_percent', 'kernel_version', 'kubelet_version', 'memory_allocatable', 'memory_capacity', 'memory_percent', 'name', 'os_image', 'roles', 'status', 'unschedulable', 'vm_count')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('age', "")
+        kwargs.setdefault('cpu_allocatable', "")
+        kwargs.setdefault('cpu_capacity', "")
+        kwargs.setdefault('kernel_version', "")
+        kwargs.setdefault('kubelet_version', "")
+        kwargs.setdefault('memory_allocatable', "")
+        kwargs.setdefault('memory_capacity', "")
+        kwargs.setdefault('name', "")
+        kwargs.setdefault('os_image', "")
+        kwargs.setdefault('roles', None)
+        kwargs.setdefault('status', "")
+        kwargs.setdefault('unschedulable', None)
+        kwargs.setdefault('vm_count', None)
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.age is not None:
+            out['age'] = self.age
+        if self.cpu_allocatable is not None:
+            out['cpu_allocatable'] = self.cpu_allocatable
+        if self.cpu_capacity is not None:
+            out['cpu_capacity'] = self.cpu_capacity
+        if self.cpu_percent is not None:
+            out['cpu_percent'] = self.cpu_percent
+        if self.kernel_version is not None:
+            out['kernel_version'] = self.kernel_version
+        if self.kubelet_version is not None:
+            out['kubelet_version'] = self.kubelet_version
+        if self.memory_allocatable is not None:
+            out['memory_allocatable'] = self.memory_allocatable
+        if self.memory_capacity is not None:
+            out['memory_capacity'] = self.memory_capacity
+        if self.memory_percent is not None:
+            out['memory_percent'] = self.memory_percent
+        if self.name is not None:
+            out['name'] = self.name
+        if self.os_image is not None:
+            out['os_image'] = self.os_image
+        if self.roles is not None:
+            out['roles'] = self.roles
+        if self.status is not None:
+            out['status'] = self.status
+        if self.unschedulable is not None:
+            out['unschedulable'] = self.unschedulable
+        if self.vm_count is not None:
+            out['vm_count'] = self.vm_count
+        return out
+
+
+@dataclass
+class RestoreResult:
+    """`data` of `POST /api/v1/snapshots/:ns/:name/restore`. A checkpoint restores in place (`in_place` true, `status` set); a disk snapshot restores into a new machine (`restored_vm` and `claims` set)."""
+
+    in_place: bool
+    kind: str
+    message: str
+    name: str
+    vm_name: str
+    claims: Optional[Dict[str, Any]] = None
+    restored_vm: Optional[str] = None
+    status: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "RestoreResult":
+        known = ('claims', 'in_place', 'kind', 'message', 'name', 'restored_vm', 'status', 'vm_name')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('in_place', None)
+        kwargs.setdefault('kind', "")
+        kwargs.setdefault('message', "")
+        kwargs.setdefault('name', "")
+        kwargs.setdefault('vm_name', "")
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.claims is not None:
+            out['claims'] = self.claims
+        if self.in_place is not None:
+            out['in_place'] = self.in_place
+        if self.kind is not None:
+            out['kind'] = self.kind
+        if self.message is not None:
+            out['message'] = self.message
+        if self.name is not None:
+            out['name'] = self.name
+        if self.restored_vm is not None:
+            out['restored_vm'] = self.restored_vm
+        if self.status is not None:
+            out['status'] = self.status
+        if self.vm_name is not None:
+            out['vm_name'] = self.vm_name
+        return out
+
+
+@dataclass
+class RestoreSnapshotRequest:
+    """Optional body of the restore call: disk snapshots restore into a new Machine."""
+
+    new_name: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "RestoreSnapshotRequest":
+        known = ('new_name',)
+        kwargs = {k: data.get(k) for k in known if k in data}
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.new_name is not None:
+            out['new_name'] = self.new_name
+        return out
+
+
+@dataclass
+class SnapshotRecord:
+    """SnapshotRecord"""
+
+    age: str
+    kind: str
+    name: str
+    namespace: str
+    ready: bool
+    status: str
+    type: str
+    vm_name: str
+    consistency: Optional[str] = None
+    created: Optional[str] = None
+    reason: Optional[str] = None
+    require_quiesce: Optional[bool] = None
+    size: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "SnapshotRecord":
+        known = ('age', 'consistency', 'created', 'kind', 'name', 'namespace', 'ready', 'reason', 'require_quiesce', 'size', 'status', 'type', 'vm_name')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('age', "")
+        kwargs.setdefault('kind', "")
+        kwargs.setdefault('name', "")
+        kwargs.setdefault('namespace', "")
+        kwargs.setdefault('ready', None)
+        kwargs.setdefault('status', "")
+        kwargs.setdefault('type', "")
+        kwargs.setdefault('vm_name', "")
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.age is not None:
+            out['age'] = self.age
+        if self.consistency is not None:
+            out['consistency'] = self.consistency
+        if self.created is not None:
+            out['created'] = self.created
+        if self.kind is not None:
+            out['kind'] = self.kind
+        if self.name is not None:
+            out['name'] = self.name
+        if self.namespace is not None:
+            out['namespace'] = self.namespace
+        if self.ready is not None:
+            out['ready'] = self.ready
+        if self.reason is not None:
+            out['reason'] = self.reason
+        if self.require_quiesce is not None:
+            out['require_quiesce'] = self.require_quiesce
+        if self.size is not None:
+            out['size'] = self.size
+        if self.status is not None:
+            out['status'] = self.status
+        if self.type is not None:
+            out['type'] = self.type
+        if self.vm_name is not None:
+            out['vm_name'] = self.vm_name
+        return out
+
+
+@dataclass
+class SnapshotResponse:
+    """Snapshot response"""
+
+    created_at: str
+    id: str
+    name: str
+    namespace: str
+    ready: bool
+    status: str
+    vm_name: str
+    age: Optional[str] = None
+    size_bytes: Optional[int] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "SnapshotResponse":
+        known = ('age', 'created_at', 'id', 'name', 'namespace', 'ready', 'size_bytes', 'status', 'vm_name')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('created_at', "")
+        kwargs.setdefault('id', "")
+        kwargs.setdefault('name', "")
+        kwargs.setdefault('namespace', "")
+        kwargs.setdefault('ready', None)
+        kwargs.setdefault('status', "")
+        kwargs.setdefault('vm_name', "")
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.age is not None:
+            out['age'] = self.age
+        if self.created_at is not None:
+            out['created_at'] = self.created_at
+        if self.id is not None:
+            out['id'] = self.id
+        if self.name is not None:
+            out['name'] = self.name
+        if self.namespace is not None:
+            out['namespace'] = self.namespace
+        if self.ready is not None:
+            out['ready'] = self.ready
+        if self.size_bytes is not None:
+            out['size_bytes'] = self.size_bytes
+        if self.status is not None:
+            out['status'] = self.status
+        if self.vm_name is not None:
+            out['vm_name'] = self.vm_name
+        return out
+
+
+@dataclass
+class UpdateVmRequest:
+    """UpdateVmRequest"""
+
+    cpus: Optional[int] = None
+    memory: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "UpdateVmRequest":
+        known = ('cpus', 'memory')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.cpus is not None:
+            out['cpus'] = self.cpus
+        if self.memory is not None:
+            out['memory'] = self.memory
+        return out
+
+
+@dataclass
+class VmInfo:
+    """VM information for display"""
+
+    age: str
+    cpu: str
+    disk: str
+    ip: str
+    memory: str
+    name: str
+    node: str
+    ready: bool
+    status: str
+    access: Optional[str] = None
+    backend: Optional[str] = None
+    can_fork: Optional[bool] = None
+    cdroms: Optional[List[Any]] = None
+    control: Optional[Any] = None
+    drift_detected: Optional[bool] = None
+    drift_message: Optional[str] = None
+    fork_blocker: Optional[str] = None
+    gpu_count: Optional[int] = None
+    guest_agent_connected: Optional[bool] = None
+    lease_expires_at: Optional[str] = None
+    message: Optional[str] = None
+    namespace: Optional[str] = None
+    os: Optional[str] = None
+    power_operation: Optional[Any] = None
+    veyron_managed: Optional[bool] = None
+    extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "VmInfo":
+        known = ('access', 'age', 'backend', 'can_fork', 'cdroms', 'control', 'cpu', 'disk', 'drift_detected', 'drift_message', 'fork_blocker', 'gpu_count', 'guest_agent_connected', 'ip', 'lease_expires_at', 'memory', 'message', 'name', 'namespace', 'node', 'os', 'power_operation', 'ready', 'status', 'veyron_managed')
+        kwargs = {k: data.get(k) for k in known if k in data}
+        kwargs.setdefault('age', "")
+        kwargs.setdefault('cpu', "")
+        kwargs.setdefault('disk', "")
+        kwargs.setdefault('ip', "")
+        kwargs.setdefault('memory', "")
+        kwargs.setdefault('name', "")
+        kwargs.setdefault('node', "")
+        kwargs.setdefault('ready', None)
+        kwargs.setdefault('status', "")
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(extra=extra, **kwargs)
+
+    def to_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.access is not None:
+            out['access'] = self.access
+        if self.age is not None:
+            out['age'] = self.age
+        if self.backend is not None:
+            out['backend'] = self.backend
+        if self.can_fork is not None:
+            out['can_fork'] = self.can_fork
+        if self.cdroms is not None:
+            out['cdroms'] = self.cdroms
+        if self.control is not None:
+            out['control'] = self.control
+        if self.cpu is not None:
+            out['cpu'] = self.cpu
+        if self.disk is not None:
+            out['disk'] = self.disk
+        if self.drift_detected is not None:
+            out['drift_detected'] = self.drift_detected
+        if self.drift_message is not None:
+            out['drift_message'] = self.drift_message
+        if self.fork_blocker is not None:
+            out['fork_blocker'] = self.fork_blocker
+        if self.gpu_count is not None:
+            out['gpu_count'] = self.gpu_count
+        if self.guest_agent_connected is not None:
+            out['guest_agent_connected'] = self.guest_agent_connected
+        if self.ip is not None:
+            out['ip'] = self.ip
+        if self.lease_expires_at is not None:
+            out['lease_expires_at'] = self.lease_expires_at
+        if self.memory is not None:
+            out['memory'] = self.memory
+        if self.message is not None:
+            out['message'] = self.message
+        if self.name is not None:
+            out['name'] = self.name
+        if self.namespace is not None:
+            out['namespace'] = self.namespace
+        if self.node is not None:
+            out['node'] = self.node
+        if self.os is not None:
+            out['os'] = self.os
+        if self.power_operation is not None:
+            out['power_operation'] = self.power_operation
+        if self.ready is not None:
+            out['ready'] = self.ready
+        if self.status is not None:
+            out['status'] = self.status
+        if self.veyron_managed is not None:
+            out['veyron_managed'] = self.veyron_managed
         return out
 

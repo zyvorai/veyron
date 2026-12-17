@@ -33,8 +33,9 @@ def test_list_vms_typed_and_bearer(fake):
 def test_token_from_env(fake, monkeypatch):
     monkeypatch.setenv("VEYRON_TOKEN", "envtok")
     monkeypatch.setenv("VEYRON_URL", fake.url)
-    fake.on("GET", "/api/v1/health", ok({"ok": True}))
-    assert v.Client().health_check() == {"ok": True}
+    # The real data of GET /health (HealthData in the generated spec), not a made-up {"ok": true}.
+    fake.on("GET", "/api/v1/health", ok({"status": "healthy", "version": "v1", "service": "veyron-api", "cluster_context": "c"}))
+    assert v.Client().health_check().status == "healthy"
     assert fake.requests[0]["auth"] == "Bearer envtok"
 
 
@@ -117,12 +118,13 @@ def test_path_segments_are_escaped(fake):
 def test_snapshots(fake):
     fake.on("GET", "/api/v1/snapshots/n/vm1", ok([{"name": "s1", "vm_name": "vm1", "ready": True, "type": "Disk (CSI)"}]))
     fake.on("POST", "/api/v1/snapshots/n/vm1/create", ok({"name": "s2", "status": "Saving"}))
-    fake.on("POST", "/api/v1/snapshots/n/s1/restore", ok({"message": "restoring"}))
+    fake.on("POST", "/api/v1/snapshots/n/s1/restore", ok({"name": "s1", "vm_name": "vm1", "kind": "disk", "in_place": False, "restored_vm": "vm1-restored", "claims": {"root": "vm1-restored-root"}, "message": "restoring"}))
     fake.on("POST", "/api/v1/snapshots/n/s1/delete", ok({"message": "deleted"}))
     c = client(fake)
     assert c.list_vm_snapshots("n", "vm1")[0].type == "Disk (CSI)"
     assert c.create_snapshot("n", "vm1", {"name": "s2"}).status == "Saving"
-    assert c.restore_snapshot("n", "s1") == {"message": "restoring"}
+    restored = c.restore_snapshot("n", "s1")
+    assert restored.restored_vm == "vm1-restored" and restored.in_place is False and restored.message == "restoring"
     assert c.delete_snapshot("n", "s1").message == "deleted"
     assert fake.requests[2]["body"] == {}  # POST without a body sends {}
 

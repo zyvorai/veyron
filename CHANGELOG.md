@@ -24,6 +24,22 @@ All notable changes to this project are documented here. The format follows
 - Route groups: every mounted route is now classified. `restore` joins `backups`, `network-policies` and `egress` join `network`, `disks` joins `storage`; everything else stays in no group (default deny) and is listed with a reason in `UNSCOPED` (`src/api/route_groups.rs`). Identity, SCIM, discovery, remediation, content library, status page and the other Admin surfaces are not reachable by a key that carries groups. `tests/route_group_coverage.rs` fails CI for any mounted route that is neither grouped nor listed.
 - `POST /cluster-blueprints/{name}/apply` compares the body namespace with a namespace-scoped key's scopes and answers `403` with the allowed namespaces. The auth middleware already denied such keys on this route; this is the second lock. Fake/unit-tested (no cluster).
 
+### Changed (OpenAPI spec comes from the router and handler types)
+
+- `veyron api-spec` and `GET /api/openapi.json` now emit a real OpenAPI 3.0.3 document (sorted, deterministic, with request bodies and
+  `$ref` schemas; the old output was a serialized struct, not OpenAPI) covering health, machines (list, get, create, update, delete,
+  start, stop, restart), snapshots (list, create, delete, restore), nodes and network attachments, plus the events and RDP operations
+  that were already listed. Schemas are derived from the Rust types the handlers use (`schemars`); the `json!` answers of those
+  handlers are now `src/api/contract_types.rs` structs with the same keys. No wire change.
+- Rust tests compare the document with the mounted router (every path and its exact method set), with real serialized values, and with the
+  checked-in `integrations/spec/veyron-openapi.json`, which is now generated (`veyron api-spec --format json --output
+  integrations/spec/veyron-openapi.json --force`, then `python3 integrations/sdk/generate.py`). The Terraform provider's fake API and
+  request bodies are checked against the same file.
+- Fixes found by that comparison: the SDK spec was missing most `POST /vms` fields (`instance_type`, `expose`, `image`, `iso`, GPU, ...),
+  the create, health and restore results, snapshot `consistency`/`require_quiesce`, node `age`/usage fields, the 202 restart answer, `PUT
+  /vms/:ns/:name`, `POST /snapshots`, nodes and NADs. SDK `health_check()` and `restore_snapshot()` now return typed results.
+  The Terraform fake lacked `internet` on create and `name`/`namespace` on NAD delete. See docs/sdks.md.
+
 ### Fixed (content library follow-up)
 
 - The runtime image now includes `git` (`Dockerfile` alpine stage and `Dockerfile.deploy`), so git template sync no longer answers 501 on a freshly built image. The alpine build checks `git --version` and the https remote helper. The git subprocess path itself is still unrun against a real git server.

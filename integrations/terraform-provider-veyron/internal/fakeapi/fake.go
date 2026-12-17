@@ -240,7 +240,7 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(f.NADs[parts[2]], parts[3])
-		bare(w, 200, map[string]any{"status": "deleted"})
+		bare(w, 200, map[string]any{"status": "deleted", "name": parts[3], "namespace": parts[2]})
 	default:
 		envErr(w, 404, "NOT_FOUND", "no such route in the fake")
 	}
@@ -319,7 +319,12 @@ func (f *Fake) createVM(w http.ResponseWriter, body []byte) {
 		v.Status, v.Message = f.FailCreateStatus, "scheduling failed (fake)"
 	}
 	f.VMs[key] = v
-	envelope(w, 200, map[string]any{"message": "created", "name": req.Name, "namespace": req.Namespace, "started": started})
+	// Same keys as the server's CreateVmResult: `internet` is always present, the SSH forward is
+	// null unless Veyron picked a host port.
+	envelope(w, 200, map[string]any{
+		"message": "created", "name": req.Name, "namespace": req.Namespace, "started": started,
+		"internet": map[string]any{"applied": false, "skipped": true}, "ssh_port": nil, "ssh_user": nil,
+	})
 }
 
 func (f *Fake) updateVM(w http.ResponseWriter, ns, name string, body []byte) {

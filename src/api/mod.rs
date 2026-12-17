@@ -10,6 +10,8 @@ pub mod atlas;
 #[cfg(feature = "web")]
 pub mod auth_context;
 #[cfg(feature = "web")]
+pub mod contract_types;
+#[cfg(feature = "web")]
 pub mod dashboard_paths;
 pub mod gateway;
 pub mod handlers;
@@ -32,6 +34,8 @@ pub mod middleware;
 pub mod oidc;
 pub mod oidc_roles;
 pub mod openapi;
+#[cfg(feature = "web")]
+pub mod openapi_contract;
 #[cfg(feature = "web")]
 pub mod opencost;
 pub mod pagination;

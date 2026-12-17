@@ -3,12 +3,12 @@
 page_title: "veyron_nodes Data Source - Veyron"
 subcategory: ""
 description: |-
-  List cluster nodes (GET /api/v1/nodes). A snapshot; live usage percentages are not exposed.
+  List cluster nodes (GET /api/v1/nodes). A snapshot. The API also returns `age` and, with metrics-server, `cpu_percent` and `memory_percent`; this data source does not expose them.
 ---
 
 # veyron_nodes (Data Source)
 
-List cluster nodes (GET /api/v1/nodes). A snapshot; live usage percentages are not exposed.
+List cluster nodes (GET /api/v1/nodes). A snapshot. The API also returns `age` and, with metrics-server, `cpu_percent` and `memory_percent`; this data source does not expose them.
 
 ## Example Usage
 

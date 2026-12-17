@@ -75,7 +75,7 @@ impl ActivityEvent {
 }
 
 /// VM information for display
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct VmInfo {
     pub name: String,
     /// Kubernetes namespace containing the VirtualMachine
@@ -139,7 +139,9 @@ pub struct VmInfo {
 }
 
 /// Why a running VM may not answer control operations.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 pub struct RuntimeControl {
     /// `ControlSocketMissing` (only a power cycle helps) or `RuntimeError`.
     pub reason: String,

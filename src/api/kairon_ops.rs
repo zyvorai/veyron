@@ -61,7 +61,7 @@ fn checkpoint_label(has_memory: Option<bool>) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct SnapshotRecord {
     pub name: String,
     pub vm_name: String,
@@ -1091,14 +1091,17 @@ pub async fn restore_snapshot_with(
         mark_checkpoint(&api, name, Some(STATE_RESTORING), None).await?;
         let (vm, tag) = (m.name().to_string(), name.to_string());
         let answer = move |status: &str, message: String| {
-            serde_json::json!({
-                "name": tag,
-                "vm_name": vm,
-                "kind": KIND_VM_STATE,
-                "in_place": true,
-                "status": status,
-                "message": message,
+            serde_json::to_value(crate::api::contract_types::RestoreResult {
+                name: tag.clone(),
+                vm_name: vm.clone(),
+                kind: KIND_VM_STATE.to_string(),
+                in_place: true,
+                status: Some(status.to_string()),
+                message,
+                restored_vm: None,
+                claims: None,
             })
+            .unwrap_or_default()
         };
         let still = answer(
             "Restoring",
@@ -1200,18 +1203,22 @@ pub async fn restore_snapshot_with(
         .create(&PostParams::default(), &m)
         .await
         .with_context(|| format!("creating Machine {ns}/{new_name}"))?;
-    Ok(serde_json::json!({
-        "name": name,
-        "vm_name": src.name(),
-        "kind": KIND_DISK,
-        "in_place": false,
-        "restored_vm": new_name,
-        "claims": claims,
-        "message": format!(
-            "Snapshot '{name}' restored into new VM '{new_name}'; '{}' is unchanged",
-            src.name()
-        ),
-    }))
+    Ok(
+        serde_json::to_value(crate::api::contract_types::RestoreResult {
+            name: name.to_string(),
+            vm_name: src.name().to_string(),
+            kind: KIND_DISK.to_string(),
+            in_place: false,
+            status: None,
+            message: format!(
+                "Snapshot '{name}' restored into new VM '{new_name}'; '{}' is unchanged",
+                src.name()
+            ),
+            restored_vm: Some(new_name),
+            claims: Some(claims),
+        })
+        .unwrap_or_default(),
+    )
 }
 
 // ---------------------------------------------------------------------------

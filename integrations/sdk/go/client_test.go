@@ -51,7 +51,7 @@ func TestTokenFromEnv(t *testing.T) {
 	var auth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth = r.Header.Get("Authorization")
-		io.WriteString(w, ok(`{"ok":true}`))
+		io.WriteString(w, ok(`{"status":"healthy","version":"v1","service":"veyron-api","cluster_context":"c"}`))
 	}))
 	defer srv.Close()
 	t.Setenv("VEYRON_URL", srv.URL)

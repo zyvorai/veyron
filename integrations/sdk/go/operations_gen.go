@@ -8,78 +8,51 @@ import (
 )
 
 // HealthCheck: Health check (GET /api/v1/health).
-func (c *Client) HealthCheck(ctx context.Context) (map[string]any, error) {
+func (c *Client) HealthCheck(ctx context.Context) (HealthData, error) {
 	path := "/api/v1/health"
 	q := url.Values{}
-	var out map[string]any
+	var out HealthData
 	err := c.do(ctx, "GET", path, q, nil, &out)
 	return out, err
 }
 
-// ListVMs: List machines (GET /api/v1/vms).
+// ListNADs: List network attachment definitions (an empty list when Multus is absent) (GET /api/v1/network/nads).
 // An empty query argument is omitted.
-func (c *Client) ListVMs(ctx context.Context, namespace string) ([]VmInfo, error) {
-	path := "/api/v1/vms"
+func (c *Client) ListNADs(ctx context.Context, namespace string) ([]NadRecord, error) {
+	path := "/api/v1/network/nads"
 	q := url.Values{}
 	if namespace != "" {
 		q.Set("namespace", namespace)
 	}
-	var out []VmInfo
+	var out []NadRecord
 	err := c.do(ctx, "GET", path, q, nil, &out)
 	return out, err
 }
 
-// CreateVM: Create a machine (POST /api/v1/vms).
-func (c *Client) CreateVM(ctx context.Context, body *CreateVmRequest) (Message, error) {
-	path := "/api/v1/vms"
+// CreateNAD: Create a network attachment definition (POST /api/v1/network/nads).
+func (c *Client) CreateNAD(ctx context.Context, body *CreateNadRequest) (NadChange, error) {
+	path := "/api/v1/network/nads"
 	q := url.Values{}
-	var out Message
+	var out NadChange
 	err := c.do(ctx, "POST", path, q, body, &out)
 	return out, err
 }
 
-// GetVM: Get one machine (GET /api/v1/vms/{ns}/{name}).
-func (c *Client) GetVM(ctx context.Context, ns string, name string) (map[string]any, error) {
-	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
+// DeleteNAD: Delete a network attachment definition (DELETE /api/v1/network/nads/{ns}/{name}).
+func (c *Client) DeleteNAD(ctx context.Context, ns string, name string) (NadChange, error) {
+	path := "/api/v1/network/nads/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
 	q := url.Values{}
-	var out map[string]any
-	err := c.do(ctx, "GET", path, q, nil, &out)
-	return out, err
-}
-
-// DeleteVM: Delete a machine (DELETE /api/v1/vms/{ns}/{name}).
-func (c *Client) DeleteVM(ctx context.Context, ns string, name string) (Message, error) {
-	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
-	q := url.Values{}
-	var out Message
+	var out NadChange
 	err := c.do(ctx, "DELETE", path, q, nil, &out)
 	return out, err
 }
 
-// StartVM: Start a machine (POST /api/v1/vms/{ns}/{name}/start).
-func (c *Client) StartVM(ctx context.Context, ns string, name string) (Message, error) {
-	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/start"
+// ListNodes: List cluster nodes (GET /api/v1/nodes).
+func (c *Client) ListNodes(ctx context.Context) ([]NodeItem, error) {
+	path := "/api/v1/nodes"
 	q := url.Values{}
-	var out Message
-	err := c.do(ctx, "POST", path, q, nil, &out)
-	return out, err
-}
-
-// StopVM: Stop a machine (POST /api/v1/vms/{ns}/{name}/stop).
-func (c *Client) StopVM(ctx context.Context, ns string, name string) (Message, error) {
-	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/stop"
-	q := url.Values{}
-	var out Message
-	err := c.do(ctx, "POST", path, q, nil, &out)
-	return out, err
-}
-
-// RestartVM: Restart a machine (POST /api/v1/vms/{ns}/{name}/restart).
-func (c *Client) RestartVM(ctx context.Context, ns string, name string) (Message, error) {
-	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/restart"
-	q := url.Values{}
-	var out Message
-	err := c.do(ctx, "POST", path, q, nil, &out)
+	var out []NodeItem
+	err := c.do(ctx, "GET", path, q, nil, &out)
 	return out, err
 }
 
@@ -93,6 +66,37 @@ func (c *Client) ListSnapshots(ctx context.Context, namespace string) ([]Snapsho
 	}
 	var out []SnapshotRecord
 	err := c.do(ctx, "GET", path, q, nil, &out)
+	return out, err
+}
+
+// CreateSnapshotByBody: Snapshot a machine named in the body (bare response, no envelope) (POST /api/v1/snapshots).
+// An empty query argument is omitted.
+func (c *Client) CreateSnapshotByBody(ctx context.Context, body *CreateSnapshotWithVmRequest, namespace string) (SnapshotResponse, error) {
+	path := "/api/v1/snapshots"
+	q := url.Values{}
+	if namespace != "" {
+		q.Set("namespace", namespace)
+	}
+	var out SnapshotResponse
+	err := c.do(ctx, "POST", path, q, body, &out)
+	return out, err
+}
+
+// DeleteSnapshot: Delete a snapshot (POST /api/v1/snapshots/{ns}/{name}/delete).
+func (c *Client) DeleteSnapshot(ctx context.Context, ns string, name string) (DeleteSnapshotResult, error) {
+	path := "/api/v1/snapshots/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/delete"
+	q := url.Values{}
+	var out DeleteSnapshotResult
+	err := c.do(ctx, "POST", path, q, nil, &out)
+	return out, err
+}
+
+// RestoreSnapshot: Restore a snapshot (POST /api/v1/snapshots/{ns}/{name}/restore).
+func (c *Client) RestoreSnapshot(ctx context.Context, ns string, name string, body *RestoreSnapshotRequest) (RestoreResult, error) {
+	path := "/api/v1/snapshots/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/restore"
+	q := url.Values{}
+	var out RestoreResult
+	err := c.do(ctx, "POST", path, q, body, &out)
 	return out, err
 }
 
@@ -114,20 +118,132 @@ func (c *Client) CreateSnapshot(ctx context.Context, ns string, vm string, body 
 	return out, err
 }
 
-// DeleteSnapshot: Delete a snapshot (POST /api/v1/snapshots/{ns}/{name}/delete).
-func (c *Client) DeleteSnapshot(ctx context.Context, ns string, name string) (Message, error) {
-	path := "/api/v1/snapshots/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/delete"
+// ListVMs: List machines (GET /api/v1/vms).
+// An empty query argument is omitted.
+func (c *Client) ListVMs(ctx context.Context, namespace string) ([]VmInfo, error) {
+	path := "/api/v1/vms"
+	q := url.Values{}
+	if namespace != "" {
+		q.Set("namespace", namespace)
+	}
+	var out []VmInfo
+	err := c.do(ctx, "GET", path, q, nil, &out)
+	return out, err
+}
+
+// CreateVM: Create a machine (POST /api/v1/vms).
+func (c *Client) CreateVM(ctx context.Context, body *CreateVmRequest) (CreateVmResult, error) {
+	path := "/api/v1/vms"
+	q := url.Values{}
+	var out CreateVmResult
+	err := c.do(ctx, "POST", path, q, body, &out)
+	return out, err
+}
+
+// DeleteVM: Delete a machine (DELETE /api/v1/vms/{ns}/{name}).
+func (c *Client) DeleteVM(ctx context.Context, ns string, name string) (Message, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
+	q := url.Values{}
+	var out Message
+	err := c.do(ctx, "DELETE", path, q, nil, &out)
+	return out, err
+}
+
+// GetVM: Get one machine (GET /api/v1/vms/{ns}/{name}).
+func (c *Client) GetVM(ctx context.Context, ns string, name string) (map[string]any, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
+	q := url.Values{}
+	var out map[string]any
+	err := c.do(ctx, "GET", path, q, nil, &out)
+	return out, err
+}
+
+// UpdateVM: Hot-plug CPU and/or memory (PUT /api/v1/vms/{ns}/{name}).
+func (c *Client) UpdateVM(ctx context.Context, ns string, name string, body *UpdateVmRequest) (Message, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name)
+	q := url.Values{}
+	var out Message
+	err := c.do(ctx, "PUT", path, q, body, &out)
+	return out, err
+}
+
+// GuestAgentDisableRdp: Disable Windows Remote Desktop in the guest (POST /api/v1/vms/{ns}/{name}/guest-agent/disable-rdp).
+func (c *Client) GuestAgentDisableRdp(ctx context.Context, ns string, name string) (map[string]any, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/guest-agent/disable-rdp"
+	q := url.Values{}
+	var out map[string]any
+	err := c.do(ctx, "POST", path, q, nil, &out)
+	return out, err
+}
+
+// GuestAgentEnableRdp: Enable Windows Remote Desktop in the guest (POST /api/v1/vms/{ns}/{name}/guest-agent/enable-rdp).
+func (c *Client) GuestAgentEnableRdp(ctx context.Context, ns string, name string) (map[string]any, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/guest-agent/enable-rdp"
+	q := url.Values{}
+	var out map[string]any
+	err := c.do(ctx, "POST", path, q, nil, &out)
+	return out, err
+}
+
+// GuestFilesystem: In-guest filesystem usage (GET /api/v1/vms/{ns}/{name}/guest-filesystem).
+func (c *Client) GuestFilesystem(ctx context.Context, ns string, name string) (map[string]any, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/guest-filesystem"
+	q := url.Values{}
+	var out map[string]any
+	err := c.do(ctx, "GET", path, q, nil, &out)
+	return out, err
+}
+
+// DeleteVmRdpExpose: Delete RDP NodePort Service (DELETE /api/v1/vms/{ns}/{name}/rdp-expose).
+func (c *Client) DeleteVmRdpExpose(ctx context.Context, ns string, name string) (map[string]any, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/rdp-expose"
+	q := url.Values{}
+	var out map[string]any
+	err := c.do(ctx, "DELETE", path, q, nil, &out)
+	return out, err
+}
+
+// GetVmRdpExpose: Get RDP NodePort exposure status (GET /api/v1/vms/{ns}/{name}/rdp-expose).
+func (c *Client) GetVmRdpExpose(ctx context.Context, ns string, name string) (map[string]any, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/rdp-expose"
+	q := url.Values{}
+	var out map[string]any
+	err := c.do(ctx, "GET", path, q, nil, &out)
+	return out, err
+}
+
+// PutVmRdpExpose: Create or remove RDP NodePort exposure (PUT /api/v1/vms/{ns}/{name}/rdp-expose).
+func (c *Client) PutVmRdpExpose(ctx context.Context, ns string, name string) (map[string]any, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/rdp-expose"
+	q := url.Values{}
+	var out map[string]any
+	err := c.do(ctx, "PUT", path, q, nil, &out)
+	return out, err
+}
+
+// RestartVM: Restart a machine (POST /api/v1/vms/{ns}/{name}/restart).
+func (c *Client) RestartVM(ctx context.Context, ns string, name string) (Message, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/restart"
 	q := url.Values{}
 	var out Message
 	err := c.do(ctx, "POST", path, q, nil, &out)
 	return out, err
 }
 
-// RestoreSnapshot: Restore a snapshot (POST /api/v1/snapshots/{ns}/{name}/restore).
-func (c *Client) RestoreSnapshot(ctx context.Context, ns string, name string, body *RestoreSnapshotRequest) (map[string]any, error) {
-	path := "/api/v1/snapshots/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/restore"
+// StartVM: Start a machine (POST /api/v1/vms/{ns}/{name}/start).
+func (c *Client) StartVM(ctx context.Context, ns string, name string) (Message, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/start"
 	q := url.Values{}
-	var out map[string]any
-	err := c.do(ctx, "POST", path, q, body, &out)
+	var out Message
+	err := c.do(ctx, "POST", path, q, nil, &out)
+	return out, err
+}
+
+// StopVM: Stop a machine (POST /api/v1/vms/{ns}/{name}/stop).
+func (c *Client) StopVM(ctx context.Context, ns string, name string) (Message, error) {
+	path := "/api/v1/vms/" + url.PathEscape(ns) + "/" + url.PathEscape(name) + "/stop"
+	q := url.Values{}
+	var out Message
+	err := c.do(ctx, "POST", path, q, nil, &out)
 	return out, err
 }
