@@ -8,6 +8,7 @@ pub mod balancer;
 pub mod change;
 pub mod compliance_fw;
 pub mod content_library;
+pub mod discovery;
 pub mod dr;
 pub mod failover;
 pub mod fencing;
@@ -3056,6 +3057,10 @@ pub enum Commands {
     /// SLA availability from the Time Machine recording and the public status page builder
     #[command(flatten)]
     Sla(sla::SlaCommands),
+
+    /// Multi-hypervisor discovery: sources, scan, plan, migrate (fake-tested)
+    #[command(flatten)]
+    Discovery(discovery::DiscoveryCommands),
 
     /// Notification channels (SMTP, Slack, Teams, PagerDuty, webhook), alert tests
     #[command(flatten)]

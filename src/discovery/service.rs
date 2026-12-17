@@ -28,9 +28,15 @@ pub enum SvcError {
     /// The inventory changed since the plan the caller confirmed.
     Stale(Box<Plan>),
     /// The typed confirmation is missing or wrong.
-    Confirm { expected: String },
+    Confirm {
+        expected: String,
+    },
     /// The batch path refused the request as a whole.
-    Batch { status: u16, code: String, message: String },
+    Batch {
+        status: u16,
+        code: String,
+        message: String,
+    },
 }
 
 impl From<DiscError> for SvcError {
@@ -80,15 +86,25 @@ impl Connector for HttpsConnector {
                 .get(k)
                 .filter(|v| !v.is_empty())
                 .cloned()
-                .ok_or_else(|| DiscError::Invalid(format!("the source's credentials are missing '{k}'")))
+                .ok_or_else(|| {
+                    DiscError::Invalid(format!("the source's credentials are missing '{k}'"))
+                })
         };
-        let (origin, host, addr) = policy::resolve(&rec.source).await.map_err(DiscError::Refused)?;
+        let (origin, host, addr) = policy::resolve(&rec.source)
+            .await
+            .map_err(DiscError::Refused)?;
         let t = HttpsTransport::new(&rec.source, &origin, &host, addr)?;
         Ok(match kind {
-            Kind::Proxmox => {
-                AnyDiscoverer::Proxmox(ProxmoxClient::new(t, &secret("token_id")?, &secret("token_secret")?))
-            }
-            _ => AnyDiscoverer::Vcenter(VcenterClient::new(t, &secret("username")?, &secret("password")?)),
+            Kind::Proxmox => AnyDiscoverer::Proxmox(ProxmoxClient::new(
+                t,
+                &secret("token_id")?,
+                &secret("token_secret")?,
+            )),
+            _ => AnyDiscoverer::Vcenter(VcenterClient::new(
+                t,
+                &secret("username")?,
+                &secret("password")?,
+            )),
         })
     }
 }
@@ -246,7 +262,12 @@ fn source_hypervisor(kind: &str) -> &'static str {
     }
 }
 
-fn batch_item(kind: &str, i: &plan::PlanItem, e: &ExportRef, mapping: &Option<String>) -> Result<BatchItem, String> {
+fn batch_item(
+    kind: &str,
+    i: &plan::PlanItem,
+    e: &ExportRef,
+    mapping: &Option<String>,
+) -> Result<BatchItem, String> {
     serde_json::from_value(json!({
         "name": i.machine,
         "namespace": i.namespace,
@@ -310,9 +331,10 @@ where
         if i.status != "ready" {
             blocked.push(i.machine.clone());
         } else if let Some(e) = req.exports.get(&i.vm) {
-            vms.push(batch_item(&plan.kind, i, e, &plan.options.mapping).map_err(|m| {
-                SvcError::Disc(DiscError::Invalid(format!("{}: {m}", i.vm)))
-            })?);
+            vms.push(
+                batch_item(&plan.kind, i, e, &plan.options.mapping)
+                    .map_err(|m| SvcError::Disc(DiscError::Invalid(format!("{}: {m}", i.vm))))?,
+            );
             importable.push(i.machine.clone());
         } else {
             awaiting.push(i.machine.clone());
@@ -436,8 +458,16 @@ mod tests {
             cpus: 2,
             memory_mib: 4096,
             guest_os: "UBUNTU_64".into(),
-            disks: vec![DiscoveredDisk { label: "d".into(), size_gib: 20, ..Default::default() }],
-            nics: vec![DiscoveredNic { label: "n".into(), model: "virtio".into(), ..Default::default() }],
+            disks: vec![DiscoveredDisk {
+                label: "d".into(),
+                size_gib: 20,
+                ..Default::default()
+            }],
+            nics: vec![DiscoveredNic {
+                label: "n".into(),
+                model: "virtio".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         }
     }
@@ -445,7 +475,11 @@ mod tests {
     fn inv() -> Inventory {
         let mut bad = vm("3", "bad");
         bad.guest_os = "DARWIN_64".into();
-        Inventory { vms: vec![vm("1", "a"), vm("2", "b"), bad], platform: "vcenter".into(), ..Default::default() }
+        Inventory {
+            vms: vec![vm("1", "a"), vm("2", "b"), bad],
+            platform: "vcenter".into(),
+            ..Default::default()
+        }
     }
 
     fn source() -> Record {
@@ -472,10 +506,18 @@ mod tests {
         }
     }
 
-    fn req(dry: bool, hash: Option<String>, confirm: Option<&str>, exports: &[&str]) -> ExecRequest {
+    fn req(
+        dry: bool,
+        hash: Option<String>,
+        confirm: Option<&str>,
+        exports: &[&str],
+    ) -> ExecRequest {
         ExecRequest {
             source: "dc1".into(),
-            options: PlanOptions { namespace: "prod".into(), ..Default::default() },
+            options: PlanOptions {
+                namespace: "prod".into(),
+                ..Default::default()
+            },
             plan_hash: hash,
             dry_run: dry,
             confirm: confirm.map(String::from),
@@ -484,10 +526,17 @@ mod tests {
     }
 
     async fn hash(store: &MemSources, conn: &FakeConn) -> String {
-        make_plan(store, conn, &PlanRequest { source: "dc1".into(), options: req(true, None, None, &[]).options })
-            .await
-            .unwrap()
-            .plan_hash
+        make_plan(
+            store,
+            conn,
+            &PlanRequest {
+                source: "dc1".into(),
+                options: req(true, None, None, &[]).options,
+            },
+        )
+        .await
+        .unwrap()
+        .plan_hash
     }
 
     #[tokio::test]
@@ -500,7 +549,10 @@ mod tests {
         let s = scan(&store, &conn, "dc1", "now").await.unwrap();
         assert_eq!(s.inventory.vms.len(), 3);
         assert_eq!(s.verified, "fake-tested");
-        assert!(matches!(scan(&store, &conn, "nope", "now").await, Err(DiscError::NotFound(_))));
+        assert!(matches!(
+            scan(&store, &conn, "nope", "now").await,
+            Err(DiscError::NotFound(_))
+        ));
     }
 
     #[tokio::test]
@@ -513,7 +565,10 @@ mod tests {
         assert!(t.message.contains("private"));
         assert_eq!(store.0.lock().unwrap()["dc1"].0.last_test_ok, Some(false));
         conn.connect_err = Some(DiscError::NotImplemented("hyperv".into()));
-        assert!(matches!(test_source(&store, &conn, "dc1").await, Err(DiscError::NotImplemented(_))));
+        assert!(matches!(
+            test_source(&store, &conn, "dc1").await,
+            Err(DiscError::NotImplemented(_))
+        ));
     }
 
     #[tokio::test]
@@ -544,7 +599,15 @@ mod tests {
         let conn = FakeConn::new(inv());
         let machines = FakeStore::default();
         let maps = FakeMappings::default();
-        let out = execute(&store, &conn, &machines, &maps, req(true, None, None, &["a"])).await.unwrap();
+        let out = execute(
+            &store,
+            &conn,
+            &machines,
+            &maps,
+            req(true, None, None, &["a"]),
+        )
+        .await
+        .unwrap();
         assert!(out.dry_run);
         assert_eq!(out.importable, ["a"]);
         assert_eq!(out.awaiting_export, ["b"]);
@@ -560,12 +623,38 @@ mod tests {
         let conn = FakeConn::new(inv());
         let machines = FakeStore::default();
         let maps = FakeMappings::default();
-        let e = execute(&store, &conn, &machines, &maps, req(false, None, None, &["a"])).await.unwrap_err();
+        let e = execute(
+            &store,
+            &conn,
+            &machines,
+            &maps,
+            req(false, None, None, &["a"]),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(e, SvcError::Disc(DiscError::Invalid(m)) if m.contains("plan_hash")));
         let h = hash(&store, &conn).await;
-        let e = execute(&store, &conn, &machines, &maps, req(false, Some(h.clone()), None, &["a"])).await.unwrap_err();
-        assert!(matches!(e, SvcError::Confirm { expected } if expected == "migrate 1 vms from dc1"));
-        let e = execute(&store, &conn, &machines, &maps, req(false, Some(h), Some("yes"), &["a"])).await.unwrap_err();
+        let e = execute(
+            &store,
+            &conn,
+            &machines,
+            &maps,
+            req(false, Some(h.clone()), None, &["a"]),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(e, SvcError::Confirm { expected } if expected == "migrate 1 vms from dc1")
+        );
+        let e = execute(
+            &store,
+            &conn,
+            &machines,
+            &maps,
+            req(false, Some(h), Some("yes"), &["a"]),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(e, SvcError::Confirm { .. }));
         assert!(machines.machines.lock().unwrap().is_empty());
     }
@@ -577,9 +666,15 @@ mod tests {
         let machines = FakeStore::default();
         let maps = FakeMappings::default();
         let h = hash(&store, &conn).await;
-        let out = execute(&store, &conn, &machines, &maps, req(false, Some(h), Some("migrate 2 vms from dc1"), &["a", "b"]))
-            .await
-            .unwrap();
+        let out = execute(
+            &store,
+            &conn,
+            &machines,
+            &maps,
+            req(false, Some(h), Some("migrate 2 vms from dc1"), &["a", "b"]),
+        )
+        .await
+        .unwrap();
         let rep = out.report.unwrap();
         assert_eq!((rep.succeeded, rep.failed), (2, 0));
         let m = machines.machines.lock().unwrap();
@@ -598,9 +693,20 @@ mod tests {
         let maps = FakeMappings::default();
         let h = hash(&store, &conn).await;
         conn.inv.lock().unwrap().as_mut().unwrap().vms[0].cpus = 16;
-        let e = execute(&store, &conn, &machines, &maps, req(false, Some(h.clone()), Some("migrate 1 vms from dc1"), &["a"]))
-            .await
-            .unwrap_err();
+        let e = execute(
+            &store,
+            &conn,
+            &machines,
+            &maps,
+            req(
+                false,
+                Some(h.clone()),
+                Some("migrate 1 vms from dc1"),
+                &["a"],
+            ),
+        )
+        .await
+        .unwrap_err();
         match e {
             SvcError::Stale(p) => assert_ne!(p.plan_hash, h),
             other => panic!("{other:?}"),
@@ -615,11 +721,21 @@ mod tests {
         let machines = FakeStore::default();
         let maps = FakeMappings::default();
         let h = hash(&store, &conn).await;
-        let e = execute(&store, &conn, &machines, &maps, req(false, Some(h), Some("migrate 0 vms from dc1"), &["bad"]))
+        let e = execute(
+            &store,
+            &conn,
+            &machines,
+            &maps,
+            req(false, Some(h), Some("migrate 0 vms from dc1"), &["bad"]),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(e, SvcError::Disc(DiscError::Conflict(m)) if m.contains("nothing to migrate"))
+        );
+        let out = execute(&store, &conn, &machines, &maps, req(true, None, None, &[]))
             .await
-            .unwrap_err();
-        assert!(matches!(e, SvcError::Disc(DiscError::Conflict(m)) if m.contains("nothing to migrate")));
-        let out = execute(&store, &conn, &machines, &maps, req(true, None, None, &[])).await.unwrap();
+            .unwrap();
         assert!(out.report.is_none() && out.importable.is_empty());
         assert_eq!(out.awaiting_export, ["a", "b"]);
     }
@@ -653,7 +769,11 @@ mod tests {
             register(&store, input("https://192.168.1.5:8006"), "a", "t").await,
             Err(DiscError::Refused(_))
         ));
-        assert!(register(&store, input("https://pve.example.com:8006"), "a", "t").await.is_ok());
+        assert!(
+            register(&store, input("https://pve.example.com:8006"), "a", "t")
+                .await
+                .is_ok()
+        );
         assert!(matches!(
             register(&store, input("https://pve.example.com:8006"), "a", "t").await,
             Err(DiscError::Conflict(_))

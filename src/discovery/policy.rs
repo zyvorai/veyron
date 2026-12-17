@@ -22,10 +22,17 @@ pub fn check_url(raw: &str, allow_private: bool) -> Result<(String, String, u16)
     let (url, host, port) = parse_target_url(raw, NetPolicy { allow_private })
         .map_err(|e| e.to_string().replace("the URL", "the source URL"))?;
     if url.scheme() != "https" {
-        return Err("the source URL must use https:// (plain http is never allowed for a source)".into());
+        return Err(
+            "the source URL must use https:// (plain http is never allowed for a source)".into(),
+        );
     }
-    if (!url.path().is_empty() && url.path() != "/") || url.query().is_some() || url.fragment().is_some() {
-        return Err("the source URL must be just https://host[:port] (no path, query or fragment)".into());
+    if (!url.path().is_empty() && url.path() != "/")
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(
+            "the source URL must be just https://host[:port] (no path, query or fragment)".into(),
+        );
     }
     let origin = match url.port() {
         Some(p) => format!("https://{host}:{p}"),
@@ -97,10 +104,18 @@ pub fn into_record(input: SourceInput, now: &str, by: &str) -> Result<Record, St
     match kind {
         Kind::Vcenter | Kind::Hyperv => {
             if input.token_id.is_some() || input.token_secret.is_some() {
-                return Err("token_id/token_secret are for proxmox; use username and password".into());
+                return Err(
+                    "token_id/token_secret are for proxmox; use username and password".into(),
+                );
             }
-            secrets.insert("username".to_string(), clean_secret("username", &input.username)?);
-            secrets.insert("password".to_string(), clean_secret("password", &input.password)?);
+            secrets.insert(
+                "username".to_string(),
+                clean_secret("username", &input.username)?,
+            );
+            secrets.insert(
+                "password".to_string(),
+                clean_secret("password", &input.password)?,
+            );
         }
         Kind::Proxmox => {
             if input.username.is_some() || input.password.is_some() {
@@ -111,7 +126,10 @@ pub fn into_record(input: SourceInput, now: &str, by: &str) -> Result<Record, St
                 return Err("token_id must look like user@realm!tokenname".into());
             }
             secrets.insert("token_id".to_string(), id);
-            secrets.insert("token_secret".to_string(), clean_secret("token_secret", &input.token_secret)?);
+            secrets.insert(
+                "token_secret".to_string(),
+                clean_secret("token_secret", &input.token_secret)?,
+            );
         }
     }
     let secret_ref = Some(super::store::secret_name(&input.name));
@@ -202,14 +220,20 @@ mod tests {
 
     #[test]
     fn credentials_must_match_the_kind() {
-        assert!(into_record(input("proxmox", "https://pve.example.com:8006"), "t", "me")
-            .unwrap_err()
-            .contains("proxmox uses an API token"));
+        assert!(
+            into_record(input("proxmox", "https://pve.example.com:8006"), "t", "me")
+                .unwrap_err()
+                .contains("proxmox uses an API token")
+        );
         let mut p = input("proxmox", "https://pve.example.com:8006");
         p.username = None;
         p.password = None;
         p.token_id = Some("root@pam".into());
-        assert!(into_record(p, "t", "me").unwrap_err().contains("user@realm!tokenname"));
+        assert!(
+            into_record(p, "t", "me")
+                .unwrap_err()
+                .contains("user@realm!tokenname")
+        );
         let mut v = vc("https://vc.example.com");
         v.password = None;
         assert!(into_record(v, "t", "me").unwrap_err().contains("password"));

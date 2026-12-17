@@ -1595,6 +1595,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             handlers::api::handle_api_key_delete(key, yes, &cli.namespace).await?
         }
         #[cfg(feature = "web")]
+        Commands::Discovery(cmd) => handlers::discovery::run(cmd, &cli.namespace).await?,
+        #[cfg(feature = "web")]
         Commands::Notify(cmd) => handlers::notify::run(cmd, &cli.namespace).await?,
         #[cfg(feature = "web")]
         #[cfg(feature = "web")]

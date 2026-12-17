@@ -94,7 +94,10 @@ pub fn from_objects(cm: &ConfigMap, secret: Option<&Secret>) -> Option<Record> {
         created_by: d.get("created_by").cloned().unwrap_or_default(),
         last_test_at: d.get("last_test_at").cloned(),
         last_test_ok: d.get("last_test_ok").map(|v| v == "true"),
-        last_test_message: d.get("last_test_message").filter(|m| !m.is_empty()).cloned(),
+        last_test_message: d
+            .get("last_test_message")
+            .filter(|m| !m.is_empty())
+            .cloned(),
     };
     let secrets = secret
         .and_then(|s| s.data.as_ref())
@@ -176,7 +179,12 @@ impl SourceStore for KubeSources {
         let cms: Api<ConfigMap> = Api::namespaced(self.client.clone(), &self.namespace);
         let secrets: Api<Secret> = Api::namespaced(self.client.clone(), &self.namespace);
         let pp = PostParams::default();
-        let exists = || DiscError::Conflict(format!("discovery source '{}' already exists", rec.source.name));
+        let exists = || {
+            DiscError::Conflict(format!(
+                "discovery source '{}' already exists",
+                rec.source.name
+            ))
+        };
         if let Err(e) = secrets.create(&pp, &secret).await {
             return Err(if is_code(&e, 409) {
                 exists()
@@ -206,11 +214,16 @@ impl SourceStore for KubeSources {
         match cms.delete(&cm_name(name), &DeleteParams::default()).await {
             Ok(_) => {}
             Err(e) if is_code(&e, 404) => {
-                return Err(DiscError::NotFound(format!("no discovery source named '{name}'")));
+                return Err(DiscError::NotFound(format!(
+                    "no discovery source named '{name}'"
+                )));
             }
             Err(e) => return Err(other(format!("could not delete '{name}': {e}"))),
         }
-        match secrets.delete(&secret_name(name), &DeleteParams::default()).await {
+        match secrets
+            .delete(&secret_name(name), &DeleteParams::default())
+            .await
+        {
             Ok(_) => Ok(()),
             Err(e) if is_code(&e, 404) => Ok(()),
             Err(e) => Err(other(format!(
@@ -286,7 +299,10 @@ pub(crate) mod fake {
             if m.contains_key(&rec.source.name) {
                 return Err(DiscError::Conflict("exists".into()));
             }
-            m.insert(rec.source.name.clone(), (rec.source.clone(), rec.secrets.clone()));
+            m.insert(
+                rec.source.name.clone(),
+                (rec.source.clone(), rec.secrets.clone()),
+            );
             Ok(())
         }
         async fn delete(&self, name: &str) -> Result<(), DiscError> {
@@ -299,7 +315,9 @@ pub(crate) mod fake {
         }
         async fn record_test(&self, name: &str, ok: bool, message: &str) -> Result<(), DiscError> {
             let mut m = self.0.lock().unwrap();
-            let (s, _) = m.get_mut(name).ok_or_else(|| DiscError::NotFound("none".into()))?;
+            let (s, _) = m
+                .get_mut(name)
+                .ok_or_else(|| DiscError::NotFound("none".into()))?;
             s.last_test_ok = Some(ok);
             s.last_test_message = Some(message.to_string());
             Ok(())
@@ -340,7 +358,10 @@ mod tests {
             "discovery-source-dc1-secret"
         );
         let sec = secret.data.unwrap();
-        assert_eq!(String::from_utf8_lossy(&sec["password"].0), "hunter2-hunter2");
+        assert_eq!(
+            String::from_utf8_lossy(&sec["password"].0),
+            "hunter2-hunter2"
+        );
     }
 
     #[test]

@@ -41,7 +41,10 @@ fn num(v: &Value) -> Option<u64> {
 /// `32G`, `512M`, `1T`, `100K`, bare bytes, to GiB (rounded up).
 pub fn size_gib(s: &str) -> Option<u64> {
     let s = s.trim();
-    let (digits, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(s.len()));
+    let (digits, unit) = s.split_at(
+        s.find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(s.len()),
+    );
     let n: f64 = digits.parse().ok()?;
     let gib = match unit.trim().to_ascii_uppercase().as_str() {
         "T" | "TB" | "TIB" => n * 1024.0,
@@ -78,7 +81,10 @@ fn options(s: &str) -> (String, Vec<(String, String)>) {
     let mut parts = s.split(',');
     let first = parts.next().unwrap_or("").to_string();
     let kv = parts
-        .filter_map(|p| p.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+        .filter_map(|p| {
+            p.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
         .collect();
     (first, kv)
 }
@@ -113,7 +119,9 @@ pub fn apply_config(vm: &mut DiscoveredVm, cfg: &Value) {
     let mut keys: Vec<&String> = map.keys().collect();
     keys.sort();
     for key in keys {
-        let Some(raw) = map[key].as_str() else { continue };
+        let Some(raw) = map[key].as_str() else {
+            continue;
+        };
         if let Some(bus) = disk_bus(key) {
             let (volume, kv) = options(raw);
             let get = |k: &str| kv.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
@@ -183,7 +191,10 @@ fn from_resource(r: &Value) -> Option<DiscoveredVm> {
 }
 
 fn safe_segment(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_')
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_')
 }
 
 impl<T: Transport> Discoverer for ProxmoxClient<T> {
@@ -310,7 +321,10 @@ mod tests {
         assert_eq!(inv.vms.len(), 3);
         assert!(inv.skipped[0].contains("1 LXC"));
         let web = inv.vms.iter().find(|v| v.name == "web01").unwrap();
-        assert_eq!((web.cpus, web.memory_mib, web.power_state.as_str()), (4, 8192, "on"));
+        assert_eq!(
+            (web.cpus, web.memory_mib, web.power_state.as_str()),
+            (4, 8192, "on")
+        );
         assert_eq!(web.host.as_deref(), Some("pve1"));
         assert_eq!(web.firmware.as_deref(), Some("efi"));
         assert_eq!(web.guest_os, "l26");
@@ -352,6 +366,12 @@ mod tests {
     async fn a_non_proxmox_reply_is_called_out() {
         let t = FakeTransport::default().on("GET /api2/json/version", json!({"x": 1}));
         let c = ProxmoxClient::new(t, "a@b!c", "d");
-        assert!(c.test().await.unwrap_err().to_string().contains("not from a Proxmox"));
+        assert!(
+            c.test()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("not from a Proxmox")
+        );
     }
 }

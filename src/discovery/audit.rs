@@ -54,7 +54,14 @@ mod tests {
 
     #[test]
     fn an_event_names_the_actor_action_and_source() {
-        let e = event("alice", "discovery.source.create", "dc1", "success", "high", "TLS verification off");
+        let e = event(
+            "alice",
+            "discovery.source.create",
+            "dc1",
+            "success",
+            "high",
+            "TLS verification off",
+        );
         assert_eq!(e.actor, "alice");
         assert_eq!(e.action, "discovery.source.create");
         assert_eq!(e.target, "dc1");

@@ -44,7 +44,8 @@ impl<T: Transport> VcenterClient<T> {
             .await
             .map_err(|e| match e {
                 DiscError::Upstream(m) if m.contains("HTTP 404") => DiscError::Upstream(
-                    "this endpoint has no /api/session: vCenter 7.0 Update 2 or later is required".into(),
+                    "this endpoint has no /api/session: vCenter 7.0 Update 2 or later is required"
+                        .into(),
                 ),
                 other => other,
             })?;
@@ -72,7 +73,10 @@ impl<T: Transport> VcenterClient<T> {
     }
 
     async fn inventory_with(&self, session: &str) -> Result<Inventory, DiscError> {
-        let list = self.transport.send(Self::get("/api/vcenter/vm", session)).await?;
+        let list = self
+            .transport
+            .send(Self::get("/api/vcenter/vm", session))
+            .await?;
         let rows = list
             .as_array()
             .ok_or_else(|| DiscError::Upstream("unexpected reply from /api/vcenter/vm".into()))?;
@@ -91,7 +95,11 @@ impl<T: Transport> VcenterClient<T> {
 
         // Which host each VM runs on: one list per host. A failure only costs the host column.
         let mut host_of: BTreeMap<String, String> = BTreeMap::new();
-        match self.transport.send(Self::get("/api/vcenter/host", session)).await {
+        match self
+            .transport
+            .send(Self::get("/api/vcenter/host", session))
+            .await
+        {
             Ok(Value::Array(hosts)) => {
                 if hosts.len() > MAX_HOSTS {
                     inv.skipped.push(format!(
@@ -151,7 +159,10 @@ impl<T: Transport> VcenterClient<T> {
 }
 
 fn safe_id(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn power(s: &str) -> &'static str {
@@ -166,7 +177,10 @@ fn power(s: &str) -> &'static str {
 fn from_summary(r: &Value) -> DiscoveredVm {
     let id = r["vm"].as_str().unwrap_or("").to_string();
     DiscoveredVm {
-        name: r["name"].as_str().map(str::to_string).unwrap_or_else(|| id.clone()),
+        name: r["name"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| id.clone()),
         id,
         power_state: power(r["power_state"].as_str().unwrap_or("")).to_string(),
         cpus: r["cpu_count"].as_u64().unwrap_or(1).max(1) as u32,
@@ -215,7 +229,10 @@ pub fn apply_detail(vm: &mut DiscoveredVm, d: &Value) {
             vm.disks.push(DiscoveredDisk {
                 label: disk["label"].as_str().unwrap_or(k).to_string(),
                 size_gib: gib_ceil(disk["capacity"].as_u64().unwrap_or(0)),
-                bus: disk["type"].as_str().unwrap_or("unknown").to_ascii_lowercase(),
+                bus: disk["type"]
+                    .as_str()
+                    .unwrap_or("unknown")
+                    .to_ascii_lowercase(),
                 storage,
                 unsupported,
             });
@@ -230,14 +247,18 @@ pub fn apply_detail(vm: &mut DiscoveredVm, d: &Value) {
                 label: nic["label"].as_str().unwrap_or(k).to_string(),
                 mac: nic["mac_address"].as_str().map(str::to_string),
                 network: nic["backing"]["network_name"].as_str().map(str::to_string),
-                model: nic["type"].as_str().unwrap_or("unknown").to_ascii_lowercase(),
+                model: nic["type"]
+                    .as_str()
+                    .unwrap_or("unknown")
+                    .to_ascii_lowercase(),
             });
         }
     }
     if let Some(cd) = d["cdroms"].as_object()
         && !cd.is_empty()
     {
-        vm.notes.push(format!("{} CD/DVD drive(s) not migrated", cd.len()));
+        vm.notes
+            .push(format!("{} CD/DVD drive(s) not migrated", cd.len()));
     }
     if d["floppies"].as_object().is_some_and(|f| !f.is_empty()) {
         vm.notes.push("floppy drive not migrated".into());
@@ -315,7 +336,10 @@ mod tests {
         assert_eq!(app.guest_os, "RHEL_9_64");
         assert_eq!(app.firmware.as_deref(), Some("efi"));
         assert_eq!(app.disks.len(), 2);
-        assert_eq!((app.disks[0].size_gib, app.disks[0].bus.as_str()), (50, "scsi"));
+        assert_eq!(
+            (app.disks[0].size_gib, app.disks[0].bus.as_str()),
+            (50, "scsi")
+        );
         assert_eq!(app.disks[0].storage.as_deref(), Some("ds-gold"));
         assert_eq!(app.nics[0].network.as_deref(), Some("VM Network"));
         assert_eq!(app.nics[0].model, "vmxnet3");
@@ -335,7 +359,11 @@ mod tests {
         let seen = c.transport.seen.lock().unwrap();
         assert!(seen.iter().all(|s| !s.contains("sess-1")));
         let headers = c.transport.seen_headers.lock().unwrap();
-        assert!(headers[1].iter().any(|(k, v)| k == SESSION_HEADER && v == "sess-1"));
+        assert!(
+            headers[1]
+                .iter()
+                .any(|(k, v)| k == SESSION_HEADER && v == "sess-1")
+        );
     }
 
     #[tokio::test]
@@ -371,7 +399,10 @@ mod tests {
         let t = FakeTransport::default()
             .on("POST /api/session", json!("s"))
             .on("DELETE /api/session", Value::Null)
-            .on("GET /api/vcenter/vm", json!([{"vm": "vm-1", "name": "a", "power_state": "POWERED_ON"}]))
+            .on(
+                "GET /api/vcenter/vm",
+                json!([{"vm": "vm-1", "name": "a", "power_state": "POWERED_ON"}]),
+            )
             .on("GET /api/vcenter/vm/vm-1", json!({"name": "a"}));
         let inv = VcenterClient::new(t, "u", "p").inventory().await.unwrap();
         assert_eq!(inv.vms[0].host, None);

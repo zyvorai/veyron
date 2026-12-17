@@ -155,9 +155,22 @@ pub fn os_family(guest: &str) -> &'static str {
     if g.is_empty() || g.starts_with("other") || g == "unknown" {
         return "unknown";
     }
-    if ["darwin", "macos", "mac_os", "osx", "solaris", "netware", "os2", "openserver", "unixware", "sco", "esx", "vmkernel"]
-        .iter()
-        .any(|k| g.contains(k))
+    if [
+        "darwin",
+        "macos",
+        "mac_os",
+        "osx",
+        "solaris",
+        "netware",
+        "os2",
+        "openserver",
+        "unixware",
+        "sco",
+        "esx",
+        "vmkernel",
+    ]
+    .iter()
+    .any(|k| g.contains(k))
     {
         return "unsupported";
     }
@@ -169,9 +182,21 @@ pub fn os_family(guest: &str) -> &'static str {
 
 fn old_windows(guest: &str) -> bool {
     let g = guest.to_ascii_lowercase();
-    ["xp", "win2k", "2000", "2003", "nt4", "winnt", "win98", "win95", "winme", "windows_me", "windows_3"]
-        .iter()
-        .any(|k| g.contains(k))
+    [
+        "xp",
+        "win2k",
+        "2000",
+        "2003",
+        "nt4",
+        "winnt",
+        "win98",
+        "win95",
+        "winme",
+        "windows_me",
+        "windows_3",
+    ]
+    .iter()
+    .any(|k| g.contains(k))
 }
 
 const KNOWN_NICS: [&str; 9] = [
@@ -223,11 +248,17 @@ fn assess(vm: &DiscoveredVm, name: &str, opts: &PlanOptions, wave: u32) -> PlanI
     if vm.memory_mib == 0 {
         blockers.push(issue("MEMORY_UNKNOWN", "the memory size could not be read"));
     } else if vm.memory_mib > 4 * 1024 * 1024 {
-        warnings.push(issue("LARGE_MEMORY", "more than 4 TiB of memory; check the target node can hold it"));
+        warnings.push(issue(
+            "LARGE_MEMORY",
+            "more than 4 TiB of memory; check the target node can hold it",
+        ));
     }
 
     if vm.disks.is_empty() {
-        blockers.push(issue("NO_DISK", "no disk was found (or the config could not be read)"));
+        blockers.push(issue(
+            "NO_DISK",
+            "no disk was found (or the config could not be read)",
+        ));
     }
     for d in &vm.disks {
         if let Some(why) = &d.unsupported {
@@ -237,16 +268,25 @@ fn assess(vm: &DiscoveredVm, name: &str, opts: &PlanOptions, wave: u32) -> PlanI
             ));
         }
         if d.size_gib == 0 && d.unsupported.is_none() {
-            warnings.push(issue("DISK_SIZE_UNKNOWN", format!("{}: size not known", d.label)));
+            warnings.push(issue(
+                "DISK_SIZE_UNKNOWN",
+                format!("{}: size not known", d.label),
+            ));
         }
     }
-    let usable: Vec<_> = vm.disks.iter().filter(|d| d.unsupported.is_none()).collect();
+    let usable: Vec<_> = vm
+        .disks
+        .iter()
+        .filter(|d| d.unsupported.is_none())
+        .collect();
     let extra = vm.disks.len().saturating_sub(1);
     if extra > 0 {
         if opts.allow_boot_disk_only {
             warnings.push(issue(
                 "EXTRA_DISKS_DROPPED",
-                format!("{extra} additional disk(s) are NOT imported; their data stays on the source"),
+                format!(
+                    "{extra} additional disk(s) are NOT imported; their data stays on the source"
+                ),
             ));
         } else {
             blockers.push(issue(
@@ -270,7 +310,10 @@ fn assess(vm: &DiscoveredVm, name: &str, opts: &PlanOptions, wave: u32) -> PlanI
         if !KNOWN_NICS.contains(&n.model.as_str()) {
             warnings.push(issue(
                 "NIC_MODEL",
-                format!("{}: NIC model {:?} is not known; it becomes virtio", n.label, n.model),
+                format!(
+                    "{}: NIC model {:?} is not known; it becomes virtio",
+                    n.label, n.model
+                ),
             ));
         }
     }
@@ -284,7 +327,10 @@ fn assess(vm: &DiscoveredVm, name: &str, opts: &PlanOptions, wave: u32) -> PlanI
         ));
     }
     if vm.nics.is_empty() {
-        warnings.push(issue("NO_NIC", "no network adapter: the machine will have no network"));
+        warnings.push(issue(
+            "NO_NIC",
+            "no network adapter: the machine will have no network",
+        ));
     }
     if vm.power_state == "on" {
         warnings.push(issue(
@@ -293,7 +339,10 @@ fn assess(vm: &DiscoveredVm, name: &str, opts: &PlanOptions, wave: u32) -> PlanI
         ));
     }
     if vm.firmware.as_deref() == Some("efi") {
-        warnings.push(issue("UEFI", "UEFI guest: check the converted image boots with UEFI firmware"));
+        warnings.push(issue(
+            "UEFI",
+            "UEFI guest: check the converted image boots with UEFI firmware",
+        ));
     }
     for n in &vm.notes {
         warnings.push(issue("SCAN_NOTE", n.clone()));
@@ -313,7 +362,12 @@ fn assess(vm: &DiscoveredVm, name: &str, opts: &PlanOptions, wave: u32) -> PlanI
         repair: family == "windows",
         wave,
         power_state: vm.power_state.clone(),
-        status: if blockers.is_empty() { "ready" } else { "blocked" }.to_string(),
+        status: if blockers.is_empty() {
+            "ready"
+        } else {
+            "blocked"
+        }
+        .to_string(),
         blockers,
         warnings,
     }
@@ -437,7 +491,11 @@ mod tests {
     }
 
     fn codes(i: &PlanItem) -> Vec<&str> {
-        i.blockers.iter().chain(&i.warnings).map(|x| x.code.as_str()).collect()
+        i.blockers
+            .iter()
+            .chain(&i.warnings)
+            .map(|x| x.code.as_str())
+            .collect()
     }
 
     #[test]
@@ -449,7 +507,15 @@ mod tests {
         assert_eq!((i.cpus, i.memory.as_str(), i.boot_disk_gib), (4, "8Gi", 40));
         assert_eq!(i.network.as_deref(), Some("VM Network"));
         assert!(!i.repair);
-        assert_eq!(p.summary, Summary { total: 1, ready: 1, blocked: 0, with_warnings: 0 });
+        assert_eq!(
+            p.summary,
+            Summary {
+                total: 1,
+                ready: 1,
+                blocked: 0,
+                with_warnings: 0
+            }
+        );
         assert!(p.plan_hash.starts_with("sha256:"));
         assert_eq!(p.verified, "fake-tested");
     }
@@ -471,7 +537,9 @@ mod tests {
         let p = plan(
             vec![mac, nodisk, raw, big, tpl, xp],
             PlanOptions {
-                select: ["mac", "nodisk", "raw", "big", "tpl", "xp"].map(String::from).to_vec(),
+                select: ["mac", "nodisk", "raw", "big", "tpl", "xp"]
+                    .map(String::from)
+                    .to_vec(),
                 ..Default::default()
             },
         );
@@ -492,18 +560,34 @@ mod tests {
         tpl.template = true;
         let p = plan(vec![vm("1", "a"), tpl.clone()], PlanOptions::default());
         assert_eq!(p.items.len(), 1);
-        let p = plan(vec![vm("1", "a"), tpl], PlanOptions { select: vec!["tpl".into()], ..Default::default() });
+        let p = plan(
+            vec![vm("1", "a"), tpl],
+            PlanOptions {
+                select: vec!["tpl".into()],
+                ..Default::default()
+            },
+        );
         assert_eq!(p.items[0].status, "blocked");
     }
 
     #[test]
     fn multi_disk_blocks_unless_the_operator_accepts_leaving_data_behind() {
         let mut v = vm("1", "db");
-        v.disks.push(DiscoveredDisk { label: "d1".into(), size_gib: 500, ..Default::default() });
+        v.disks.push(DiscoveredDisk {
+            label: "d1".into(),
+            size_gib: 500,
+            ..Default::default()
+        });
         let p = plan(vec![v.clone()], PlanOptions::default());
         assert_eq!(p.items[0].status, "blocked");
         assert!(codes(&p.items[0]).contains(&"MULTI_DISK"));
-        let p = plan(vec![v], PlanOptions { allow_boot_disk_only: true, ..Default::default() });
+        let p = plan(
+            vec![v],
+            PlanOptions {
+                allow_boot_disk_only: true,
+                ..Default::default()
+            },
+        );
         assert_eq!(p.items[0].status, "ready");
         assert!(codes(&p.items[0]).contains(&"EXTRA_DISKS_DROPPED"));
         assert_eq!(p.items[0].extra_disks, 1);
@@ -515,12 +599,22 @@ mod tests {
         w.guest_os = "WINDOWS_SERVER_2019_64".into();
         w.power_state = "on".into();
         w.firmware = Some("efi".into());
-        w.nics.push(DiscoveredNic { label: "n1".into(), model: "weird".into(), ..Default::default() });
+        w.nics.push(DiscoveredNic {
+            label: "n1".into(),
+            model: "weird".into(),
+            ..Default::default()
+        });
         let p = plan(vec![w], PlanOptions::default());
         let i = &p.items[0];
         assert_eq!(i.status, "ready");
         assert!(i.repair);
-        for c in ["WINDOWS_DRIVERS", "POWERED_ON", "UEFI", "MULTI_NIC", "NIC_MODEL"] {
+        for c in [
+            "WINDOWS_DRIVERS",
+            "POWERED_ON",
+            "UEFI",
+            "MULTI_NIC",
+            "NIC_MODEL",
+        ] {
             assert!(codes(i).contains(&c), "{c}");
         }
     }
@@ -529,7 +623,10 @@ mod tests {
     fn names_are_unique_dns_labels_with_an_optional_prefix() {
         let p = plan(
             vec![vm("1", "App_01"), vm("2", "app-01"), vm("3", "***")],
-            PlanOptions { name_prefix: "Mig".into(), ..Default::default() },
+            PlanOptions {
+                name_prefix: "Mig".into(),
+                ..Default::default()
+            },
         );
         let names: Vec<&str> = p.items.iter().map(|i| i.machine.as_str()).collect();
         assert_eq!(names, ["mig-app-01", "mig-app-01-2", "mig-vm-3"]);
@@ -557,20 +654,42 @@ mod tests {
         assert_eq!(a.plan_hash, b.plan_hash);
         let mut changed = vm("1", "a");
         changed.cpus = 8;
-        assert_ne!(a.plan_hash, plan(vec![changed], PlanOptions::default()).plan_hash);
         assert_ne!(
             a.plan_hash,
-            plan(vec![vm("1", "a")], PlanOptions { namespace: "prod".into(), ..Default::default() }).plan_hash
+            plan(vec![changed], PlanOptions::default()).plan_hash
         );
-        let other = build_plan("dc2", "vcenter", &inv(vec![vm("1", "a")]), &PlanOptions::default()).unwrap();
+        assert_ne!(
+            a.plan_hash,
+            plan(
+                vec![vm("1", "a")],
+                PlanOptions {
+                    namespace: "prod".into(),
+                    ..Default::default()
+                }
+            )
+            .plan_hash
+        );
+        let other = build_plan(
+            "dc2",
+            "vcenter",
+            &inv(vec![vm("1", "a")]),
+            &PlanOptions::default(),
+        )
+        .unwrap();
         assert_ne!(a.plan_hash, other.plan_hash);
     }
 
     #[test]
     fn concurrency_is_bounded() {
-        let bad = PlanOptions { concurrency: 0, ..Default::default() };
+        let bad = PlanOptions {
+            concurrency: 0,
+            ..Default::default()
+        };
         assert!(build_plan("s", "vcenter", &inv(vec![]), &bad).is_err());
-        let bad = PlanOptions { concurrency: 17, ..Default::default() };
+        let bad = PlanOptions {
+            concurrency: 17,
+            ..Default::default()
+        };
         assert!(build_plan("s", "vcenter", &inv(vec![]), &bad).is_err());
     }
 

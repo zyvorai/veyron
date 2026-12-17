@@ -5,8 +5,8 @@
 //! Multi-hypervisor discovery and bulk-migrate planning (vCenter, Proxmox; Hyper-V answers 501).
 //!
 //! * `GET/POST /discovery/sources`, `DELETE /discovery/sources/:name`, `POST .../:name/test`: Admin
-//! * `POST /discovery/scan`      read-only inventory of one source (Write)
-//! * `POST /discovery/plan`      per-VM mapping, compatibility warnings and a `plan_hash` (Write)
+//! * `POST /discovery/scan`      read-only inventory of one source (Admin)
+//! * `POST /discovery/plan`      per-VM mapping, compatibility warnings and a `plan_hash` (Admin)
 //! * `POST /discovery/migrate`   dry run by default; a real run needs the `plan_hash` and the typed
 //!   phrase, then reuses the h2kvm import batch (Admin)
 //!
@@ -29,9 +29,7 @@ use crate::api::auth_context::AuthContext;
 use crate::api::http_server::web::SharedState;
 use crate::discovery::audit as daudit;
 use crate::discovery::model::SourceInput;
-use crate::discovery::service::{
-    self, ExecRequest, HttpsConnector, PlanRequest, SvcError,
-};
+use crate::discovery::service::{self, ExecRequest, HttpsConnector, PlanRequest, SvcError};
 use crate::discovery::store::KubeSources;
 use crate::discovery::transport::DiscError;
 
@@ -80,7 +78,11 @@ pub fn failure(e: SvcError) -> (StatusCode, Value) {
                     "message": format!("type the confirmation phrase to run this for real: {expected}"),
                     "confirm_phrase": expected }),
         ),
-        SvcError::Batch { status, code, message } => (
+        SvcError::Batch {
+            status,
+            code,
+            message,
+        } => (
             StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
             json!({ "error": code, "message": message }),
         ),
@@ -206,7 +208,12 @@ async fn delete_source(
     r
 }
 
-fn dispatch_event(by: &str, action: &str, name: &str, outcome: &str) -> crate::soc::event::SecurityEvent {
+fn dispatch_event(
+    by: &str,
+    action: &str,
+    name: &str,
+    outcome: &str,
+) -> crate::soc::event::SecurityEvent {
     daudit::event(by, action, name, outcome, "low", "")
 }
 
@@ -228,7 +235,12 @@ async fn test_source(
     audit_ev(
         &client,
         &ns,
-        dispatch_event(&by, "discovery.source.test", &name, if ok { "success" } else { "failure" }),
+        dispatch_event(
+            &by,
+            "discovery.source.test",
+            &name,
+            if ok { "success" } else { "failure" },
+        ),
     )
     .await;
     r
@@ -299,7 +311,14 @@ async fn migrate(
         namespace: ns.clone(),
     };
     let (source, dry) = (req.source.clone(), req.dry_run);
-    let r = service::execute(&sources(&client, &ns), &HttpsConnector, &machines, &mappings, req).await;
+    let r = service::execute(
+        &sources(&client, &ns),
+        &HttpsConnector,
+        &machines,
+        &mappings,
+        req,
+    )
+    .await;
     let action = if dry {
         "discovery.migrate.dry-run"
     } else {
@@ -327,7 +346,14 @@ async fn migrate(
     audit_ev(
         &client,
         &ns,
-        daudit::event(&by, action, &source, outcome(&result), if dry { "low" } else { "medium" }, &detail),
+        daudit::event(
+            &by,
+            action,
+            &source,
+            outcome(&result),
+            if dry { "low" } else { "medium" },
+            &detail,
+        ),
     )
     .await;
     result
@@ -355,11 +381,26 @@ mod tests {
     #[test]
     fn errors_map_to_clear_statuses() {
         let code = |e: DiscError| disc_failure(&e);
-        assert_eq!(code(DiscError::NotImplemented("x".into())), (StatusCode::NOT_IMPLEMENTED, "NOT_IMPLEMENTED"));
-        assert_eq!(code(DiscError::Refused("x".into())).0, StatusCode::BAD_REQUEST);
-        assert_eq!(code(DiscError::NotFound("x".into())).0, StatusCode::NOT_FOUND);
-        assert_eq!(code(DiscError::Upstream("x".into())).0, StatusCode::BAD_GATEWAY);
-        assert_eq!(code(DiscError::Conflict("x".into())).0, StatusCode::CONFLICT);
+        assert_eq!(
+            code(DiscError::NotImplemented("x".into())),
+            (StatusCode::NOT_IMPLEMENTED, "NOT_IMPLEMENTED")
+        );
+        assert_eq!(
+            code(DiscError::Refused("x".into())).0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            code(DiscError::NotFound("x".into())).0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            code(DiscError::Upstream("x".into())).0,
+            StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            code(DiscError::Conflict("x".into())).0,
+            StatusCode::CONFLICT
+        );
     }
 
     #[test]
