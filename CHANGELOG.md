@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Added (multi-hypervisor discovery)
+
+- Register vCenter (7.0 U2+, REST) and Proxmox VE (API token) sources, scan their inventory, plan a migration and create Machines
+  through the existing h2kvm import path. Sources are a ConfigMap plus a write-only Secret; HTTPS only, TLS verified by default
+  (a per-source CA, or an explicit and audited INSECURE opt-out), private addresses refused unless allowed per source.
+  Hyper-V registers but scanning answers 501 (not implemented). Everything under `/discovery` is Admin.
+  `veyron discovery-*` commands and Compute > VM discovery in the console. Dry run by default; a real run needs the reviewed
+  `plan_hash` and a typed phrase. Tested with fakes only, not against a real hypervisor. See `docs/multi-hypervisor-discovery.md`.
+
 ### Added (Terraform provider)
 
 - `integrations/terraform-provider-veyron/`: a Terraform provider (Go, `terraform-plugin-framework`) with resources `veyron_machine`

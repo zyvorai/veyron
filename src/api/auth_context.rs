@@ -51,6 +51,9 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         // Notification channels name where alerts are sent (addresses, hook URLs) and send mail.
         || path.starts_with("/api/v1/notification-channels")
         || path.starts_with("/api/v1/veyron/notification-channels")
+        // Discovery sources hold hypervisor endpoints and credentials, and a migration run
+        // creates machines from them: Admin, reads of the source list included.
+        || is_discovery_admin(path)
         // The status page editor names the machines behind each public component and publishing
         // changes what the world sees: Admin, reads included.
         || path.starts_with("/api/v1/status-page")
@@ -308,6 +311,15 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     ApiRole::Write
 }
 
+/// Everything under /discovery is Admin: sources, scan and plan (they use Admin-stored credentials) and migrate.
+fn is_discovery_admin(path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/api/v1/veyron")
+        .or_else(|| path.strip_prefix("/api/v1"))
+        .unwrap_or(path);
+    rest == "/discovery" || rest.starts_with("/discovery/")
+}
+
 /// `/restore/preview` (Write), `/restore/start` and `/restore/runs/:id/abort` (Admin), reads (ReadOnly).
 fn guided_restore_role(method: &Method, path: &str) -> Option<ApiRole> {
     let rest = path
@@ -456,6 +468,19 @@ pub fn query_token_allowed(path: &str, is_ws_upgrade: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_routes_are_all_admin() {
+        for (m, p) in [
+            (Method::GET, "/api/v1/discovery/sources"),
+            (Method::POST, "/api/v1/discovery/scan"),
+            (Method::POST, "/api/v1/veyron/discovery/plan"),
+            (Method::POST, "/api/v1/discovery/migrate"),
+            (Method::DELETE, "/api/v1/discovery/sources/x"),
+        ] {
+            assert_eq!(min_role_for_route(&m, p), ApiRole::Admin, "{m} {p}");
+        }
+    }
     #[test]
     fn groups_are_admin_even_to_read_and_automation_changes_are_admin() {
         let role = |m: Method, p: &str| min_role_for_route(&m, p);

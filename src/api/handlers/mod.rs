@@ -31,6 +31,7 @@ pub mod costs;
 pub mod custom_dashboards;
 pub mod custom_resources;
 pub mod dependencies;
+pub mod discovery;
 pub mod disks;
 pub mod dr_plans;
 pub mod dr_tests;
@@ -332,6 +333,7 @@ pub fn all_routes(
         .merge(vm_fork::router(state.clone()))
         .merge(agent_sessions::router(state.clone()))
         .merge(machine_sets::router(state.clone()))
+        .merge(discovery::router(state.clone()))
 }
 
 /// One-line failure text for a non-2xx reply from an integration we proxy to

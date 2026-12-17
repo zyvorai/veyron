@@ -77,6 +77,7 @@ them back.
 | backup create/list/get/delete/restore, schedules, schedule-create | has UI | `backup verify`: safe to add, not built |
 | migrate, migration status/list, evacuate-node, evacuate-status | has UI | Migrations and Maintenance |
 | restore-preview, restore-start, restore-status, restore-abort | has UI | Storage and network > Guided restore; mock-only, see [guided restore](guided-restore.md) |
+| discovery-source-list, discovery-source-add, discovery-source-delete, discovery-source-test, discovery-scan, discovery-plan, discovery-migrate | has UI | Compute > VM discovery (Admin); fake-tested only, see [multi-hypervisor discovery](multi-hypervisor-discovery.md) |
 | migrate-batch-plan, migrate-batch-run, migrate-batch-status, migrate-batch-abort | has UI | Batch migration; mock-only, see [batch migration](migrate-batch.md) |
 | remediation-status, remediation-rules, remediation-dryrun, remediation-enable, remediation-kill | has UI | Operations > Remediation; mock-only, see [remediation](remediation.md) |
 | fence-status, fence-plan, fence-apply, unfence | has UI | Node fencing; mock-only, see [node fencing](node-fencing.md) |
@@ -258,6 +259,9 @@ Has UI (Storage and network > Protection report, with CSV and JSON export): GET 
 
 ### catalog
 Has UI: GET `/catalog/status`, POST `/catalog/sync`.
+
+### discovery
+Has UI: GET `/discovery/sources`, POST `/discovery/sources`, DELETE `/discovery/sources/:name`, POST `/discovery/sources/:name/test`, POST `/discovery/scan`, POST `/discovery/plan`, POST `/discovery/migrate` (Compute > VM discovery). All Admin. Verification level: unit tests with fake transports, **not verified against a real vCenter, Proxmox or Hyper-V**; see [multi-hypervisor discovery](multi-hypervisor-discovery.md).
 
 ### chaos
 | Route | Status | Why |

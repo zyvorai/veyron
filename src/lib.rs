@@ -58,6 +58,7 @@ pub mod compliance_fw;
 pub mod content_library;
 pub mod cost;
 pub mod devexp;
+pub mod discovery;
 pub mod disk;
 pub mod enterprise;
 pub mod finops;
@@ -1593,6 +1594,8 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::ApiKeyDelete { key, yes } => {
             handlers::api::handle_api_key_delete(key, yes, &cli.namespace).await?
         }
+        #[cfg(feature = "web")]
+        Commands::Discovery(cmd) => handlers::discovery::run(cmd, &cli.namespace).await?,
         #[cfg(feature = "web")]
         Commands::Notify(cmd) => handlers::notify::run(cmd, &cli.namespace).await?,
         #[cfg(feature = "web")]
