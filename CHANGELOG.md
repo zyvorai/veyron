@@ -40,6 +40,19 @@ All notable changes to this project are documented here. The format follows
   /vms/:ns/:name`, `POST /snapshots`, nodes and NADs. SDK `health_check()` and `restore_snapshot()` now return typed results.
   The Terraform fake lacked `internet` on create and `name`/`namespace` on NAD delete. See docs/sdks.md.
 
+### Added (custom template store and apply rollback)
+
+- Server-side custom templates (ConfigMap `veyron-templates`): `GET/POST /custom-templates`, `GET/DELETE /custom-templates/:name` (writes
+  Admin, SOC audit events), validated like a bundle's template file (unknown fields refused); built-in names cannot be used or shadowed.
+  A custom template is a size preset with no boot image (blank disk). Promoting a template draft from a bundle or git sync now stores
+  it as a custom template (it answered 501 before). `POST /vms`, blueprint plans, `GET /templates`, `veyron template-list|show|create|delete`
+  and the console (Content library > Templates, machine-create picker) show them, marked custom. `veyron create --template <custom>` is not built.
+- Blueprint apply records (last 20 per blueprint) with the name and UID of each machine created, and an explicit rollback of a failed
+  apply: `POST /cluster-blueprints/:name/apply/:id/rollback` (Admin; dry run by default listing exactly what would be deleted; a real run
+  needs that plan's hash and the typed phrase). Only machines recorded as created by that apply, with the same UID and the apply's
+  label, are deleted; nothing that existed before is touched; no automatic rollback. `veyron blueprint-applies|blueprint-rollback`,
+  console Roll back button. Tested with fakes (fake creator and deleter), not verified on a live cluster. See `docs/content-library.md`.
+
 ### Fixed (content library follow-up)
 
 - The runtime image now includes `git` (`Dockerfile` alpine stage and `Dockerfile.deploy`), so git template sync no longer answers 501 on a freshly built image. The alpine build checks `git --version` and the https remote helper. The git subprocess path itself is still unrun against a real git server.

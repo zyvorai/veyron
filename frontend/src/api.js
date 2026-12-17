@@ -573,12 +573,13 @@ export function mapTemplate(raw, i) {
   return {
     id: name,
     name,
-    os: raw.os || raw.guest_os || raw.description || '—',
+    os: raw.custom ? `Custom: ${raw.description || 'size preset'}` : raw.os || raw.guest_os || raw.description || '—',
     cpu: raw.cpu ?? raw.cpus ?? '—',
     ram: parseMemGi(raw.memory || raw.ram),
     disk: parseDiskGb(raw.disk || raw.storage),
     uses: raw.uses ?? '—',
     ci: raw.cloud_init ? 'yes' : raw.cloud_init === false ? 'no' : '—',
+    ...(raw.custom ? { custom: true } : {}),
   };
 }
 
@@ -1075,6 +1076,13 @@ export const api = {
   clusterBlueprints: async () => unwrap(await request('/api/v1/cluster-blueprints')),
   /** A dry run unless the body carries dry_run false, the plan hash and the typed name. */
   blueprintApply: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply`, { method: 'POST', body: JSON.stringify(body) }),
+  /** The cluster's custom templates only (built-ins are in `templates`); each row has custom: true. */
+  customTemplates: async () => unwrap(await request('/api/v1/custom-templates')),
+  createCustomTemplate: (body) => request('/api/v1/custom-templates', { method: 'POST', body: JSON.stringify(body) }),
+  /** The recorded applies of a blueprint (last 20), newest first. */
+  blueprintApplies: async (name) => unwrap(await request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/applies`)),
+  /** Dry run only: lists exactly which machines a rollback of a failed apply would delete. Deletes nothing. */
+  blueprintRollbackPlan: (name, id) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply/${encodeURIComponent(id)}/rollback`, { method: 'POST', body: JSON.stringify({ dry_run: true }) }),
   gitSources: async () => unwrap(await request('/api/v1/git-template-sources')),
   addGitSource: (body) => request('/api/v1/git-template-sources', { method: 'POST', body: JSON.stringify(body) }),
   syncGitSource: (name, body) => request(`/api/v1/git-template-sources/${encodeURIComponent(name)}/sync`, { method: 'POST', body: JSON.stringify(body), timeout: 120000 }),
@@ -2126,6 +2134,9 @@ export const destructiveApi = {
   deleteClusterBlueprint: (name) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   /** Creates machines: the body must carry the plan hash and the typed blueprint name. */
   applyBlueprint: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply`, { method: 'POST', body: JSON.stringify(body), timeout: 300000 }),
+  deleteCustomTemplate: (name) => request(`/api/v1/custom-templates/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  /** Deletes the machines of a failed apply: the body carries the rollback plan's hash and the typed phrase. */
+  rollbackBlueprintApply: (name, id, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply/${encodeURIComponent(id)}/rollback`, { method: 'POST', body: JSON.stringify({ ...body, dry_run: false }), timeout: 300000 }),
   removeGitSource: (name) => request(`/api/v1/git-template-sources/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   revokeComplianceWaiver: (id) => request(`/api/v1/compliance/waivers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),

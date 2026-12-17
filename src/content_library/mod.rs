@@ -23,9 +23,11 @@
 //! Tested with fakes, not verified on a live cluster. Export and signing of bundles is not built (the
 //! tests sign with a fixed test key).
 
+pub mod applies;
 pub mod git;
 pub mod plan;
 pub mod store;
+pub mod templates;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;

@@ -7,9 +7,10 @@
 //! they have seen and the blueprint name as a typed confirmation. The plan is built again on the server
 //! when the apply arrives; if it no longer hashes to the same value (a blueprint, template or profile
 //! changed meanwhile) nothing is created. VMs are created in dependency order; a VM whose dependency was
-//! not created is skipped. There is no rollback: VMs that were created stay, and the answer says which.
+//! not created is skipped. Nothing is rolled back automatically: VMs that were created stay, and the answer
+//! says which (name and UID). An explicit, confirmed rollback of a failed apply is in [`super::applies`].
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::blueprints::Blueprint;
 use crate::config::VMConfig;
@@ -85,7 +86,12 @@ pub struct Validation {
 
 /// Check a blueprint definition (structure, dependencies, every template and profile it names) and, when it
 /// is sound, return the plan an apply into `namespace` would build. Creates nothing.
-pub(crate) fn validate(bp: &Blueprint, namespace: &str, custom_profiles: &[Profile]) -> Validation {
+pub(crate) fn validate(
+    bp: &Blueprint,
+    namespace: &str,
+    custom_profiles: &[Profile],
+    custom_templates: &[super::templates::CustomTemplate],
+) -> Validation {
     let invalid = |problems: Vec<String>| Validation {
         valid: false,
         problems,
@@ -100,7 +106,7 @@ pub(crate) fn validate(bp: &Blueprint, namespace: &str, custom_profiles: &[Profi
         &bp.name,
         namespace,
         false,
-        |t| crate::templates::TEMPLATES.get(t),
+        |t| super::templates::resolve(t, custom_templates),
         |n| {
             custom_profiles
                 .iter()
@@ -127,10 +133,12 @@ pub(crate) fn validate(bp: &Blueprint, namespace: &str, custom_profiles: &[Profi
 #[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub created: Vec<String>,
+    /// The same machines with the UID each got, for the apply record (what a rollback may delete).
+    pub created_machines: Vec<super::applies::CreatedVm>,
     pub failed: Vec<Failure>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Failure {
     pub vm: String,
     pub reason: String,
@@ -138,12 +146,18 @@ pub struct Failure {
 
 #[allow(async_fn_in_trait)]
 pub trait VmCreator {
-    async fn create(&self, config: &VMConfig) -> Result<(), String>;
+    /// Create the machine; return its UID (empty when it was created but could not be read back).
+    /// Creating over an existing machine of the same name must fail, never replace it.
+    async fn create(&self, config: &VMConfig) -> Result<String, String>;
 }
 
 /// Create the planned VMs in order. Stops creating nothing: independent VMs are still tried after a
 /// failure, only dependents of a failed VM are skipped.
-pub(crate) async fn apply<C: VmCreator>(steps: &[DeployStep], creator: &C) -> Outcome {
+pub(crate) async fn apply<C: VmCreator>(
+    steps: &[DeployStep],
+    creator: &C,
+    apply_id: &str,
+) -> Outcome {
     let mut out = Outcome::default();
     let mut bad: std::collections::HashSet<String> = std::collections::HashSet::new();
     for s in steps {
@@ -156,8 +170,20 @@ pub(crate) async fn apply<C: VmCreator>(steps: &[DeployStep], creator: &C) -> Ou
             });
             continue;
         }
-        match creator.create(&s.config).await {
-            Ok(()) => out.created.push(vm),
+        // Stamp the apply on the machine so a later rollback can tell it from any other machine.
+        let mut config = s.config.clone();
+        config.labels.insert(
+            super::applies::LABEL_APPLY.to_string(),
+            apply_id.to_string(),
+        );
+        match creator.create(&config).await {
+            Ok(uid) => {
+                out.created_machines.push(super::applies::CreatedVm {
+                    name: vm.clone(),
+                    uid,
+                });
+                out.created.push(vm);
+            }
             Err(e) => {
                 bad.insert(s.spec.name.clone());
                 out.failed.push(Failure { vm, reason: e });
@@ -242,7 +268,7 @@ mod tests {
     fn validation_reports_every_problem_and_creates_nothing() {
         let mut bad = blueprint();
         bad.vms[0].template = "no-such-template-xyz".into();
-        let v = validate(&bad, "dev", &[]);
+        let v = validate(&bad, "dev", &[], &[]);
         assert!(!v.valid && v.plan.is_none());
         assert!(
             v.problems.iter().any(|p| p.contains("template not found")),
@@ -251,7 +277,7 @@ mod tests {
         );
         let mut cyc = blueprint();
         cyc.vms[1].depends_on = vec!["web".into()];
-        assert!(!validate(&cyc, "dev", &[]).valid);
+        assert!(!validate(&cyc, "dev", &[], &[]).valid);
     }
 
     #[test]
@@ -267,12 +293,12 @@ mod tests {
         seen: Mutex<Vec<String>>,
     }
     impl VmCreator for Fake {
-        async fn create(&self, c: &VMConfig) -> Result<(), String> {
+        async fn create(&self, c: &VMConfig) -> Result<String, String> {
             self.seen.lock().unwrap().push(c.name.clone());
             if c.name == self.fail {
                 Err("quota exceeded".into())
             } else {
-                Ok(())
+                Ok(format!("uid-{}", c.name))
             }
         }
     }
@@ -284,7 +310,7 @@ mod tests {
             fail: "x-db",
             seen: Mutex::new(vec![]),
         };
-        let out = apply(&steps, &f).await;
+        let out = apply(&steps, &f, "apl-test").await;
         assert!(out.created.is_empty());
         assert_eq!(out.failed.len(), 2);
         assert!(
@@ -297,7 +323,8 @@ mod tests {
             fail: "none",
             seen: Mutex::new(vec![]),
         };
-        let out = apply(&steps, &f).await;
+        let out = apply(&steps, &f, "apl-test").await;
         assert_eq!(out.created, vec!["x-db", "x-web"]);
+        assert_eq!(out.created_machines[0].uid, "uid-x-db");
     }
 }

@@ -10,8 +10,10 @@ use anyhow::{Context, Result, bail};
 use crate::api::handlers::compliance_fw::ClusterBackend;
 use crate::blueprints::Blueprint;
 use crate::cli::content_library::ContentCommands;
-use crate::content_library::plan::{self, VmCreator};
+use crate::content_library::applies;
+use crate::content_library::plan;
 use crate::content_library::store::{self, GitSourceInput, ImportOptions, SyncOptions};
+use crate::content_library::templates as ctpl;
 use crate::content_library::{self as cl, NOTICE};
 use crate::kube::KubeClient;
 use crate::profiles::Profile;
@@ -25,7 +27,7 @@ fn one_namespace(ns: &str) -> Result<()> {
     Ok(())
 }
 
-async fn backend(ns: &str) -> Result<(ClusterBackend, KubeClient)> {
+pub(super) async fn backend(ns: &str) -> Result<(ClusterBackend, KubeClient)> {
     one_namespace(ns)?;
     let k = KubeClient::new().await.context("connect to cluster")?;
     Ok((ClusterBackend::new(&k, ns), k))
@@ -33,7 +35,7 @@ async fn backend(ns: &str) -> Result<(ClusterBackend, KubeClient)> {
 
 /// For the read-only list and show commands. The built-ins need no cluster, so when none can be reached (a laptop, the CI
 /// smoke tests) say so on stderr and show the built-ins only. Any other failure is still an error.
-async fn backend_or_builtins(ns: &str) -> Result<Option<ClusterBackend>> {
+pub(super) async fn backend_or_builtins(ns: &str) -> Result<Option<ClusterBackend>> {
     one_namespace(ns)?;
     match KubeClient::new().await {
         Ok(k) => Ok(Some(ClusterBackend::new(&k, ns))),
@@ -44,7 +46,7 @@ async fn backend_or_builtins(ns: &str) -> Result<Option<ClusterBackend>> {
     }
 }
 
-fn actor() -> String {
+pub(super) fn actor() -> String {
     format!(
         "cli:{}",
         std::env::var("USER").unwrap_or_else(|_| "unknown".into())
@@ -60,7 +62,7 @@ fn read_json(file: &str) -> Result<serde_json::Value> {
     serde_json::from_str(&text).with_context(|| format!("{file} is not JSON"))
 }
 
-fn show<T: serde::Serialize>(v: &T) -> Result<()> {
+pub(super) fn show<T: serde::Serialize>(v: &T) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(v)?);
     Ok(())
 }
@@ -305,6 +307,53 @@ pub async fn run(cmd: ContentCommands, ns: &str) -> Result<()> {
                 None => println!("{text}"),
             }
         }
+        ContentCommands::TemplateList { output } => {
+            super::template_store::template_list(output, ns).await?;
+        }
+        ContentCommands::TemplateShow { name, output } => {
+            super::template_store::template_show(name, output, ns).await?;
+        }
+        ContentCommands::TemplateCreate {
+            name,
+            from_file,
+            description,
+            cpus,
+            memory,
+            disk_size,
+            os_type,
+            tags,
+        } => {
+            super::template_store::template_create(
+                name,
+                from_file,
+                description,
+                cpus,
+                memory,
+                disk_size,
+                os_type,
+                tags,
+                ns,
+            )
+            .await?;
+        }
+        ContentCommands::TemplateDelete { name, yes } => {
+            super::template_store::template_delete(name, yes, ns).await?;
+        }
+        ContentCommands::BlueprintApplies { blueprint, output } => {
+            super::template_store::blueprint_applies(blueprint, output, ns).await?;
+        }
+        ContentCommands::BlueprintRollback {
+            blueprint,
+            apply_id,
+            apply,
+            plan_hash,
+            confirm,
+        } => {
+            super::template_store::blueprint_rollback(
+                blueprint, apply_id, apply, plan_hash, confirm, ns,
+            )
+            .await?;
+        }
         ContentCommands::BlueprintImportLocal => {
             let (b, _) = backend(ns).await?;
             let local = local_blueprints();
@@ -456,13 +505,6 @@ pub async fn blueprint_delete(name: String, yes: bool, ns: &str) -> Result<()> {
     Ok(())
 }
 
-struct Creator(KubeClient);
-impl VmCreator for Creator {
-    async fn create(&self, c: &crate::config::VMConfig) -> Result<(), String> {
-        self.0.create_vm(c).await.map_err(|e| e.to_string())
-    }
-}
-
 /// Deploy a blueprint: a dry run that prints the plan and its hash, unless `apply` is set together with
 /// the hash and the blueprint name as `confirm`. `api_ns` is where veyron-api keeps its state; `target_ns`
 /// is where the VMs go.
@@ -480,6 +522,7 @@ pub async fn deploy(
     let (b, k) = backend(api_ns).await?;
     let bp = find(&b, &blueprint).await?;
     let custom = store::list_custom::<_, Profile>(&b).await?;
+    let custom_templates = ctpl::list(&b).await?;
     let builtin = crate::profiles::builtin_list();
     let prefix = prefix.unwrap_or_else(|| blueprint.clone());
     let (p, steps) = plan::build(
@@ -487,7 +530,7 @@ pub async fn deploy(
         &prefix,
         target_ns,
         start,
-        |t| crate::templates::TEMPLATES.get(t),
+        |t| ctpl::resolve(t, &custom_templates),
         |n| {
             custom
                 .iter()
@@ -535,7 +578,33 @@ pub async fn deploy(
             p.steps.len()
         );
     }
-    let out = plan::apply(&steps, &Creator(k)).await;
+    let now = chrono::Utc::now();
+    let apply_id = applies::new_id(&blueprint, &p.hash, now);
+    let out = plan::apply(
+        &steps,
+        &crate::api::handlers::content_library::ClusterCreator(k),
+        &apply_id,
+    )
+    .await;
+    let rec = applies::ApplyRecord {
+        id: apply_id.clone(),
+        blueprint: blueprint.clone(),
+        namespace: target_ns.to_string(),
+        prefix: p.prefix.clone(),
+        plan_hash: p.hash.clone(),
+        actor: actor(),
+        at: now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        created: out.created_machines.clone(),
+        failed: out.failed.clone(),
+        rollback: None,
+    };
+    let offered = rec.rollback_offered();
+    if let Err(e) = applies::record(&b, rec).await {
+        eprintln!(
+            "warning: the apply record could not be stored ({e}); a rollback is not possible"
+        );
+    }
+    println!("apply id: {apply_id}");
     for c in &out.created {
         println!("created {c}");
     }
@@ -543,8 +612,13 @@ pub async fn deploy(
         eprintln!("failed {}: {}", f.vm, f.reason);
     }
     if !out.failed.is_empty() {
+        if offered {
+            eprintln!(
+                "Nothing was rolled back. To see what a rollback would delete: veyron blueprint-rollback {blueprint} {apply_id}"
+            );
+        }
         bail!(
-            "{} of {} VM(s) were not created (no rollback: the others stay)",
+            "{} of {} VM(s) were not created (the others stay)",
             out.failed.len(),
             p.steps.len()
         );
@@ -851,7 +925,8 @@ pub async fn blueprint_validate(file: String, detailed: bool, ns: &str) -> Resul
         Err(e) => bail!("invalid: {e}"),
     };
     let custom = store::list_custom::<_, Profile>(&b).await?;
-    let r = plan::validate(&bp, "default", &custom);
+    let templates = ctpl::list(&b).await?;
+    let r = plan::validate(&bp, "default", &custom, &templates);
     if !r.valid {
         bail!("invalid:\n  {}", r.problems.join("\n  "));
     }

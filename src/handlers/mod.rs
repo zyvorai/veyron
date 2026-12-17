@@ -47,6 +47,7 @@ pub mod security;
 pub mod sla;
 pub mod state_backup;
 pub mod state_cli;
+pub mod template_store;
 #[cfg(feature = "web")]
 pub mod timeline;
 pub mod users;

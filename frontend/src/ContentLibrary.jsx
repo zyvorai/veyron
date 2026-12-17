@@ -6,7 +6,7 @@ import { downloadText } from './fleetReports.js';
 import { askForm } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
-import { CL_NOTE, EXPORT_NOTE, GIT_NOTE, applyBody, blueprintText, exportBody, exportFields, parseBlueprintText, profileBody, profileFields, importBody, parseBundleText, sourceBody, sourceFields, trustInfo } from './contentLibrary.js';
+import { CL_NOTE, EXPORT_NOTE, GIT_NOTE, TEMPLATE_NOTE, applyBody, rollbackBody, rollbackOffer, templateBody, templateFields, blueprintText, exportBody, exportFields, parseBlueprintText, profileBody, profileFields, importBody, parseBundleText, sourceBody, sourceFields, trustInfo } from './contentLibrary.js';
 import './maintenance.css';
 
 /** Content library: signed bundles imported as drafts, cluster blueprints, and git template sources. */
@@ -19,6 +19,10 @@ export function ContentLibraryPage({ role, onToast }) {
   const [blueprints, setBlueprints] = useState([]);
   const [sources, setSources] = useState([]);
   const [profiles, setProfiles] = useState([]);
+  const [templates, setTemplates] = useState([]);
+  const [applyResult, setApplyResult] = useState(null);
+  const [rbPlan, setRbPlan] = useState(null);
+  const [applies, setApplies] = useState(null);
   const [editor, setEditor] = useState(null);
   const [report, setReport] = useState(null);
   const [text, setText] = useState('');
@@ -32,12 +36,13 @@ export function ContentLibraryPage({ role, onToast }) {
   const load = useCallback(async () => {
     setBusy('load');
     try {
-      const [d, k, b, s, p] = await Promise.all([api.contentDrafts(), api.contentKeys(), api.clusterBlueprints(), api.gitSources(), api.clusterProfiles()]);
+      const [d, k, b, s, p, t] = await Promise.all([api.contentDrafts(), api.contentKeys(), api.clusterBlueprints(), api.gitSources(), api.clusterProfiles(), api.customTemplates()]);
       setDrafts(d.drafts || []);
       setKeys(k.keys || []);
       setBlueprints(b.blueprints || []);
       setSources(s.sources || []);
       setProfiles(p.profiles || []);
+      setTemplates(t.templates || []);
       setErr('');
     } catch (e) {
       setErr(e.message || String(e));
@@ -112,12 +117,84 @@ export function ContentLibraryPage({ role, onToast }) {
     }
   };
 
-  const applyPlan = () =>
-    destroy(
-      `Create ${plan.steps.length} machine(s) from ${plan.name}?`,
-      `Plan ${plan.hash.slice(0, 12)} in namespace ${plan.namespace}. There is no rollback: machines created before a failure stay.`,
-      (d) => d.applyBlueprint(plan.name, applyBody(plan.namespace, plan, plan.name, true)),
-    );
+  const applyPlan = async () => {
+    try {
+      let result = null;
+      const done = await confirmDestroy(
+        {
+          title: `Create ${plan.steps.length} machine(s) from ${plan.name}?`,
+          message: `Plan ${plan.hash.slice(0, 12)} in namespace ${plan.namespace}. Nothing is rolled back automatically: machines created before a failure stay, and an admin can then ask for a rollback.`,
+        },
+        async (d) => {
+          result = await d.applyBlueprint(plan.name, applyBody(plan.namespace, plan, plan.name, true));
+        },
+      );
+      if (done) {
+        setApplyResult({ ...result, name: plan.name });
+        setRbPlan(null);
+        await load();
+      }
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const showApplies = async (name) => {
+    try {
+      const r = await api.blueprintApplies(name);
+      setApplies({ name, rows: r.applies || [] });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const planRollback = async (name, id) => {
+    try {
+      const r = await api.blueprintRollbackPlan(name, id);
+      setRbPlan({ ...r.plan, name });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const runRollback = async () => {
+    const f = await askForm({
+      title: `Roll back apply ${rbPlan.apply_id}`,
+      message: `This deletes ${rbPlan.will_delete.length} machine(s) listed in the plan. Type the phrase to confirm.`,
+      confirmLabel: 'Delete machines',
+      fields: [{ name: 'phrase', label: `Type: ${rbPlan.confirm_phrase}`, validate: (v) => (String(v).trim() === rbPlan.confirm_phrase ? null : 'Type the phrase exactly') }],
+    });
+    if (!f) return;
+    try {
+      let result = null;
+      const done = await confirmDestroy(
+        { title: `Delete ${rbPlan.will_delete.length} machine(s)?`, message: `Only machines apply ${rbPlan.apply_id} created, with the recorded UID, are deleted. Plan ${rbPlan.hash.slice(0, 12)}.`, confirmLabel: 'Delete machines' },
+        async (d) => {
+          result = await d.rollbackBlueprintApply(rbPlan.name, rbPlan.apply_id, rollbackBody(rbPlan, f.phrase));
+        },
+      );
+      if (done) {
+        onToast?.(`Rolled back: ${(result.outcome.deleted || []).length} deleted, ${(result.outcome.skipped || []).length} left alone.`);
+        setRbPlan(null);
+        setApplyResult(null);
+        setApplies(null);
+        await load();
+      }
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const addTemplate = async () => {
+    const f = await askForm({ title: 'New custom template', message: TEMPLATE_NOTE, confirmLabel: 'Create', fields: templateFields() });
+    if (!f) return;
+    try {
+      await api.createCustomTemplate(templateBody(f));
+      await load();
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   const addSource = async () => {
     const f = await askForm({ title: 'Add a git template source', message: GIT_NOTE, confirmLabel: 'Add source', fields: sourceFields() });
@@ -216,7 +293,7 @@ export function ContentLibraryPage({ role, onToast }) {
       {err && <div className="ops-err page-err">{err}</div>}
       <div className="mt-inner">
         <div className="snap-banner-acts" role="tablist" aria-label="Content library">
-          {[['drafts', 'Drafts'], ['import', 'Import bundle'], ['keys', 'Trusted keys'], ['blueprints', 'Cluster blueprints'], ['git', 'Git sources'], ['profiles', 'Profiles'], ['export', 'Export']].map(([id, label]) => (
+          {[['drafts', 'Drafts'], ['import', 'Import bundle'], ['keys', 'Trusted keys'], ['blueprints', 'Cluster blueprints'], ['templates', 'Templates'], ['git', 'Git sources'], ['profiles', 'Profiles'], ['export', 'Export']].map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} className={`btn sm ${tab === id ? '' : 'secondary'}`} onClick={() => setTab(id)}>{label}</button>
           ))}
         </div>
@@ -239,6 +316,7 @@ export function ContentLibraryPage({ role, onToast }) {
                         <td>{d.source}</td>
                         <td>
                           {admin && d.kind === 'blueprint' && <button type="button" className="btn sm secondary" onClick={() => destroy(`Make ${d.name} a cluster blueprint?`, 'The blueprint is stored; deploying it stays a dry run until confirmed.', (x) => x.promoteContentDraft(d.id))}>Promote</button>}
+                          {admin && d.kind === 'template' && <button type="button" className="btn sm secondary" onClick={() => destroy(`Make ${d.name} a custom template?`, 'It is stored as a custom template (a size preset with no boot image) and can then be used to create machines.', (x) => x.promoteContentDraft(d.id))}>Promote</button>}
                           {admin && <button type="button" className="btn sm secondary" onClick={() => destroy(`Delete draft ${d.name}?`, 'The draft is removed from the cluster.', (x) => x.deleteContentDraft(d.id))}>Delete</button>}
                         </td>
                       </tr>
@@ -247,7 +325,7 @@ export function ContentLibraryPage({ role, onToast }) {
                 </tbody>
               </table>
             )}
-            <p className="mt-hint">Template drafts are kept for review: this build has no server-side template store, so promoting one answers "not implemented".</p>
+            <p className="mt-hint">Promoting a template draft stores it as a custom template (admin). Built-in template names are refused.</p>
           </section>
         )}
 
@@ -313,6 +391,7 @@ export function ContentLibraryPage({ role, onToast }) {
                     <td>
                       {canWrite && <button type="button" className="btn sm secondary" onClick={() => showPlan(b.name)}>Plan…</button>}
                       {canWrite && <button type="button" className="btn sm secondary" onClick={() => validateStored(b.name)}>Validate</button>}
+                      {canWrite && <button type="button" className="btn sm secondary" onClick={() => showApplies(b.name)}>Applies…</button>}
                       {canWrite && !b.builtin && <button type="button" className="btn sm secondary" onClick={() => openEditor(b.name)}>Edit…</button>}
                       {canWrite && !b.builtin && <button type="button" className="btn sm secondary" onClick={() => destroy(`Delete blueprint ${b.name}?`, 'Machines already created from it stay.', (x) => x.deleteClusterBlueprint(b.name))}>Delete</button>}
                     </td>
@@ -334,6 +413,53 @@ export function ContentLibraryPage({ role, onToast }) {
                   : <div className="ops-err" role="alert">{(report.problems || []).map((p) => <div key={p}>{p}</div>)}</div>)}
               </div>
             )}
+            {applyResult && (
+              <div role="status">
+                <h4>Apply of {applyResult.name}: {applyResult.complete ? 'complete' : 'failed in part'}</h4>
+                <p>Created {(applyResult.outcome?.created || []).length}: {(applyResult.outcome?.created || []).join(', ') || 'none'}</p>
+                {(applyResult.outcome?.failed || []).map((f) => <div key={f.vm} className="ops-err">{f.vm}: {f.reason}</div>)}
+                {applyResult.recorded === false && <div className="ops-err">The apply record could not be stored ({applyResult.recordError}); a rollback is not possible.</div>}
+                {rollbackOffer(applyResult) && (
+                  <>
+                    <p className="mt-hint">Nothing was rolled back. The machines that were created stay until you roll back this apply (apply {applyResult.applyId}).</p>
+                    {admin && <button type="button" className="btn sm secondary" onClick={() => planRollback(applyResult.name, applyResult.applyId)}>Roll back…</button>}
+                    {!admin && <p className="mt-hint">Only an admin can roll back.</p>}
+                  </>
+                )}
+              </div>
+            )}
+            {applies && (
+              <div>
+                <h4>Recent applies of {applies.name}</h4>
+                {applies.rows.length === 0 && <p className="mt-hint">None recorded.</p>}
+                {applies.rows.length > 0 && (
+                  <table className="mt-table">
+                    <thead><tr><th>Id</th><th>When</th><th>Namespace</th><th>Created</th><th>Failed</th><th /></tr></thead>
+                    <tbody>
+                      {applies.rows.map((r) => (
+                        <tr key={r.id}>
+                          <td className="mono">{r.id}</td><td>{r.at}</td><td>{r.namespace}</td><td>{r.created.length}</td><td>{r.failed.length}</td>
+                          <td>
+                            {r.rollback && <span className="badge-pill warn">Rolled back</span>}
+                            {admin && r.rollbackOffered && <button type="button" className="btn sm secondary" onClick={() => planRollback(applies.name, r.id)}>Roll back…</button>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+            {rbPlan && (
+              <div role="status">
+                <h4>Rollback of {rbPlan.apply_id} (plan {rbPlan.hash.slice(0, 12)})</h4>
+                <p>Dry run: nothing has been deleted. Only the machines below are removed, and only if they still have the recorded UID and this apply's label.</p>
+                <ul>{rbPlan.will_delete.map((c) => <li key={c.name}>Will delete <span className="mono">{c.name}</span> (uid {c.uid.slice(0, 8)})</li>)}</ul>
+                {rbPlan.skipped.length > 0 && <ul>{rbPlan.skipped.map((s) => <li key={s.vm}>Leaves <span className="mono">{s.vm}</span>: {s.reason}</li>)}</ul>}
+                {admin && rbPlan.will_delete.length > 0 && <button type="button" className="btn sm" onClick={runRollback}>Delete these machines…</button>}
+                <button type="button" className="btn sm secondary" onClick={() => setRbPlan(null)}>Close</button>
+              </div>
+            )}
             {plan && (
               <div>
                 <h4>Plan for {plan.name} (hash {plan.hash.slice(0, 12)})</h4>
@@ -342,6 +468,28 @@ export function ContentLibraryPage({ role, onToast }) {
                 {canWrite && <button type="button" className="btn sm" onClick={applyPlan}>Create these machines…</button>}
               </div>
             )}
+          </section>
+        )}
+
+        {tab === 'templates' && (
+          <section className="mt-card">
+            <h3>Custom templates</h3>
+            <p className="mt-hint">{TEMPLATE_NOTE}</p>
+            {templates.length === 0 && <p className="mt-hint">No custom templates. The built-in templates are listed under Machines &gt; Create.</p>}
+            {templates.length > 0 && (
+              <table className="mt-table">
+                <thead><tr><th>Name</th><th>Origin</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Description</th><th /></tr></thead>
+                <tbody>
+                  {templates.map((t) => (
+                    <tr key={t.name}>
+                      <td className="mono">{t.name}</td><td><span className="badge-pill warn">Custom</span></td><td>{t.cpu}</td><td>{t.memory}</td><td>{t.disk}</td><td>{t.description}</td>
+                      <td>{admin && <button type="button" className="btn sm secondary" onClick={() => destroy(`Delete custom template ${t.name}?`, 'Machines already made from it stay; blueprints that name it can no longer be planned.', (x) => x.deleteCustomTemplate(t.name))}>Delete</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {admin ? <div className="snap-banner-acts"><button type="button" className="btn sm secondary" onClick={addTemplate}>New template…</button></div> : <p className="mt-hint">Only an admin can create or delete templates.</p>}
           </section>
         )}
 

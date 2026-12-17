@@ -1,6 +1,47 @@
 export const CL_NOTE = 'Tested with fakes, not verified on a live cluster. Imported bundles and git files are stored as drafts; nothing is applied automatically.';
 export const GIT_NOTE = 'Read-only pull over https of templates/ and blueprints/, pinned to a commit and stored as unsigned drafts. Needs git in the API image; without it sync answers "not implemented".';
 
+export const TEMPLATE_NOTE = 'A custom template is a size preset with no boot image: a machine made from it gets these vCPUs, this memory and one blank disk. Built-in template names cannot be used. Tested with fakes, not verified on a live cluster.';
+
+const SIZE = /^\d+(Mi|Gi|Ti|M|G|T)$/;
+
+export function templateFields() {
+  return [
+    { name: 'name', label: 'Name (lowercase letters, digits, -)', validate: (v) => (/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(String(v).trim()) ? null : 'Use lowercase letters, digits and -') },
+    { name: 'description', label: 'Description', validate: (v) => (String(v).trim() ? null : 'Required') },
+    { name: 'cpus', label: 'vCPUs (1-256)', defaultValue: '2', validate: (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 256 ? null : 'A whole number from 1 to 256') },
+    { name: 'memory', label: 'Memory (4Gi, 512Mi)', defaultValue: '4Gi', validate: (v) => (SIZE.test(String(v).trim()) ? null : 'Like 4Gi') },
+    { name: 'disk_size', label: 'Disk size (40Gi, 500G)', defaultValue: '40Gi', validate: (v) => (SIZE.test(String(v).trim()) ? null : 'Like 40Gi') },
+    { name: 'os_type', label: 'OS type (optional, e.g. linux, windows)' },
+    { name: 'tags', label: 'Tags (comma separated)' },
+  ];
+}
+
+export function templateBody(f) {
+  const body = {
+    name: String(f.name).trim(),
+    description: String(f.description).trim(),
+    cpus: Number(f.cpus),
+    memory: String(f.memory).trim(),
+    disk_size: String(f.disk_size).trim(),
+  };
+  if (String(f.os_type || '').trim()) body.os_type = String(f.os_type).trim();
+  const tags = String(f.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
+  if (tags.length) body.tags = tags;
+  return body;
+}
+
+/** Whether an apply result carries a rollback offer (only a failed apply that created something does). */
+export function rollbackOffer(result) {
+  if (!result || result.dryRun !== false || !result.rollback?.offered || !result.applyId) return null;
+  return { id: result.applyId, created: result.outcome?.created || [], failed: result.outcome?.failed || [] };
+}
+
+/** The body of a real rollback: the plan's hash and its typed phrase; never sent without both. */
+export function rollbackBody(plan, typed) {
+  return { plan_hash: plan.hash, confirm: String(typed || '').trim() };
+}
+
 /** Parse a pasted or uploaded bundle. Never throws. */
 export function parseBundleText(text) {
   const t = String(text || '').trim();

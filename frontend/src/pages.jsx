@@ -875,7 +875,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                       <OsBadge name={t.name} size={34} />
                       <span>
                         <b>{info.label}</b>
-                        <small>{info.version}</small>
+                        <small>{t.custom ? 'custom template' : info.version}</small>
                       </span>
                     </button>
                   );
