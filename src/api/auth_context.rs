@@ -332,6 +332,8 @@ fn is_identity_admin_path(path: &str) -> bool {
     .iter()
     .any(|x| p == *x || p.starts_with(&format!("{x}/")))
         || crate::api::scim_token::is_scim_path(path)
+}
+
 /// Any change to `/maintenance-windows`, and `POST /change-requests/:id/approve|reject|execute`.
 fn is_governance_admin(method: &Method, path: &str) -> bool {
     let rest = path
