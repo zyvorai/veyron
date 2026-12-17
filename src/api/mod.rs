@@ -56,7 +56,12 @@ pub mod tenant_admission;
 pub mod tenant_scope;
 #[cfg(feature = "web")]
 pub mod vm_backend;
+pub mod webauthn_attest;
 pub mod webauthn_core;
+#[cfg(test)]
+mod webauthn_vectors;
+#[cfg(test)]
+mod webauthn_vectors_data;
 pub mod webhooks;
 pub mod websocket;
 #[cfg(feature = "web")]

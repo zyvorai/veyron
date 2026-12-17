@@ -1,0 +1,18 @@
+// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
+
+//! Fixed test vectors generated once with OpenSSL (independent of this code); no private key is kept.
+//! Used by the WebAuthn unit tests (src/api/webauthn_vectors.rs).
+
+/// RSA 2048 RSAPublicKey (PKCS#1 DER), base64.
+pub const RSA_RSAPUBLICKEY_B64: &str = "MIIBCgKCAQEAxvodiw/m5BzFJYo6vvKSSJSaALaOmVq/fZ2s06UvJ2luOm/hriRrGLW2X0gf5gHjXPt8q+n06UW02QaO6uh0A5NIzrtleLKjB1uxBtKhMGHMPcRnXHug1aTj/zvn0MFtS8xJouJeSZXlo6g02Zzw1Di9n7tCzov6EUISYDChDnsj+vIcmm6CEhEKhyZTaPnIAJnFUKCLM0sTGzrpH6IoqsmKAC5DuUluOBKkqk047hgcfkXWKjbb9xpl5SjTHd4Qyzj5g7UrbyVgo/bYemq+IVKWVYGiEMscX794j+C5eLOUfici+oMKvNKm9bAm4dimWt/Qo/Ga8PFGiPUJqmzm6wIDAQAB";
+/// RS256 assertion over RSA_AD_B64 || SHA-256(RSA_CD): rp veyron.example.com, flags UP, counter 5.
+pub const RSA_AD_B64: &str = "7cksyUm6m4zpuZ7LICTSemWb+ddEcaxu+kpak1wOeJoBAAAABQ==";
+pub const RSA_SIG_B64: &str = "vr2U+NcxMDqqxoMYjcpzjEdoZoVSIVObyIa3F9mQ3x6Zju/mxCv3hIerpxQxACTJ5WcfMX/vqnY37H/51j6rRDOil1tV+vY6bKOjOKt1rmaYdSaVjzDpszj7K3T9u6c9YOv4bdptY3nHd4sxbcbaImGNx23wLLoqSD+rzb0Yyc961AxEC4iCfgUBjZ2m/p1plBiw5Rrxs2W9BY1smFAHYClKkIQhROYhdt6C9dCPaIfWycSm9mbXnMZE3M9SLoctXeXLRY/2o47hjhWRMP4yOaCIzX4MBD1Ag6Htcf4IdsSdL6qX5dPtFUImAHwM7qDKX3LLk0zldIAlIrM+G/qAyg==";
+pub const RSA_CD: &str = "{\"type\":\"webauthn.get\",\"challenge\":\"rs256-fixed-challenge\",\"origin\":\"https://veyron.example.com\",\"crossOrigin\":false}";
+pub const EC_CERT_B64: &str = "MIIBVTCB/KADAgECAhRo31qp4RMagMx1Zun9ICabiUVy0TAKBggqhkjOPQQDAjARMQ8wDQYDVQQDDAZlYy1hdHQwHhcNMjYxMjE3MDkyMzM2WhcNMzYxMjE0MDkyMzM2WjARMQ8wDQYDVQQDDAZlYy1hdHQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQVp2ETy+5sTq0i4rPOUghvoPZ9AnOsbC5/gxcnEKPShd4f6Ec5ruo4ckudnZHHqfuApzaw7JG5DQWM4ENX6H2QozIwMDAdBgNVHQ4EFgQUjXLhvMpLcPEL8fzC13E3pNJH3i0wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiBLQoQ9TNs+vcjr55o8agqeibxc24DPQTE2HaycaY4t+gIhAPUsr53y6Tvc4dcmgHfbzvSUl07MFgMNiXQd/AI1pHe6";
+pub const RSA_CERT_B64: &str = "MIIC5DCCAcygAwIBAgIUOm5WDllCeqkEU/TSZ+mQB/flm5UwDQYJKoZIhvcNAQELBQAwEjEQMA4GA1UEAwwHcnNhLWF0dDAeFw0yNjEyMTcwOTIzMzZaFw0zNjEyMTQwOTIzMzZaMBIxEDAOBgNVBAMMB3JzYS1hdHQwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCqpcCMDrZW+KTik4LVqCJgqyR4dk6p0+9iICTZDh7MBqX+F8rVfONbCCURsx8ITMxhxr5SIs0Lvq0BLYcXYDL1R4gnTKiCda03vpoL+G4DfouU1WvjzDUYNyIrr54K7oPmepXU5MBDy9S8j0fTOxnxmCkZD/N2HK/SQ8Jj8jKFxLAJfCXaxkcFPrNn7slOHTPwzIroVHUX25KE+nLL1c51N8A9Qcmav1FvhDNkYUSGMzeyGhvm2EXcAUK7AIrOATLgCE+NKwTiHT2QmVepI07a1HgY/HwXbkWp+Kb4idimBLR6lXdrdzAbhMap/JQhNYINnkKx0qPR5GoK3yy1p9NPAgMBAAGjMjAwMB0GA1UdDgQWBBRwmU8WiPt5oq/092cnTscte7XxgzAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBAQBYXOMecoOw8bGtASjxUumoWed/w2Og3Bl6KJx6KP61oPQHXm9RLEsF1Ml4h/swIaJkd/I7FhjqFVTQcWxTKrMSeBPp1AV85qLQpILVk0lrTro4owXEo+0Xf6j1+17YqwJ4TtNOKfLr3j0jjtgLiOab7MAkdmJMZP3ezzRD5lRPjtM5FkqTbmU+CsH7hxiUtcNhEbCR7Kn8PAWZEltgrI19nelDfttnJchrkQgZwa4j1BZ11p6d1uvivKUxXzBOS566dWAyxR+Lt0s1+2AImLhfxp5PL0A8IDKyasLfKyCpqbYQEW1F+HXLjBIHcf01OyoV8gMGjG7s2ifQmm8xbaA5";
+pub const EC_SPKI_B64: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEFadhE8vubE6tIuKzzlIIb6D2fQJzrGwuf4MXJxCj0oXeH+hHOa7qOHJLnZ2Rx6n7gKc2sOyRuQ0FjOBDV+h9kA==";
+/// Signature of RSA_MSG (RSASSA-PKCS1-v1_5, SHA-256) under the same key.
+pub const RSA_MSG_SIG_B64: &str = "M4z3v3s8+ztZ+LzEZj1rG7SftUnJd+0GVihLYMVTlPwAkQfKpq/WXnWliuEQMradRBcaW9jDx/tVV5GJgVAD3di2MV8YF/e3rVunLrX4Q1mwCGaqxophaAUn8rJtZ19xes8QLLRPXdCXaeWcWGP/8SWrX80IlSe9Xe4Rxa2ri8vyBREoYdFwe/hgYd8lbjgAzf4gCsMsW0dSrQsL95ahiOiQgKVY0D5rmhysOF8pTIWa6HRvJJrHLj8gAWLERyOCUAldH0nvB902ElC0AogBboTR7JXqTMzN5fgdmaDu07oxIyRx7qRVBUmTO+3BnBGo+UUub64MziH8HRzJxkK10Q==";
+pub const RSA_MSG: &[u8] = b"veyron webauthn rs256 known answer";

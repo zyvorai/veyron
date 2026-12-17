@@ -145,12 +145,15 @@ struct Authenticator {
 
 impl Authenticator {
     fn new() -> Self {
+        Self::with_tag("first")
+    }
+    fn with_tag(tag: &str) -> Self {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
         Self {
             pair: EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
                 .unwrap(),
-            cred_id: sha(format!("cred-{}", std::process::id()).as_bytes())[..20].to_vec(),
+            cred_id: sha(format!("cred-{tag}-{}", std::process::id()).as_bytes())[..20].to_vec(),
         }
     }
     fn client_data(kind: &str, challenge: &str, origin: &str) -> Vec<u8> {
@@ -193,6 +196,28 @@ impl Authenticator {
             head(5, 0),
             tstr("authData"),
             bstr(&self.auth_data(rp, 0x41, 0, true)),
+        ]
+        .concat()
+    }
+    /// `fmt: "packed"` self attestation: a signature by the credential key itself.
+    fn attestation_packed_self(&self, rp: &str, cd: &[u8]) -> Vec<u8> {
+        let ad = self.auth_data(rp, 0x41, 0, true);
+        let sig = self
+            .pair
+            .sign(&SystemRandom::new(), &[ad.clone(), sha(cd)].concat())
+            .unwrap();
+        [
+            head(5, 3),
+            tstr("fmt"),
+            tstr("packed"),
+            tstr("attStmt"),
+            head(5, 2),
+            tstr("alg"),
+            int(-7),
+            tstr("sig"),
+            bstr(sig.as_ref()),
+            tstr("authData"),
+            bstr(&ad),
         ]
         .concat()
     }
@@ -344,7 +369,10 @@ fn passkey_registration_sign_in_replay_clone_lockout_and_removal() {
         });
         let (s, b) = call(&app, "POST", finish, &ann, body.clone()).await;
         assert_eq!(s, StatusCode::OK, "{b}");
-        assert_eq!(b["credential"]["attestation"], "unverified");
+        assert_eq!(b["credential"]["attestation"], "none");
+        assert!(b["credential"]["attestation_label"].as_str().unwrap().contains("not verified"));
+        assert_eq!(b["credential"]["attestation_chain_validated"], false);
+        assert_eq!(b["credential"]["algorithm"], "ES256");
         assert!(b["note"].as_str().unwrap().contains("Not verified on hardware"));
         let cred_id = b["credential"]["id"].as_str().unwrap().to_string();
         assert_eq!(cred_id, B64.encode(&dev.cred_id));
@@ -413,6 +441,110 @@ fn passkey_registration_sign_in_replay_clone_lockout_and_removal() {
         // the counter moves forward again
         let ((s, b), _) = sign_in(10, 0x01, ORIGIN, false).await;
         assert_eq!(s, StatusCode::OK, "{b}");
+
+        // One passkey sign-in is ONE attempt (login + one slot shared by begin and finish = 2 of the
+        // 10 per client and user), so five fit in the window where three used to. A failed finish
+        // still spends an extra slot. Fixed client address 200 for the successes.
+        CLIENT.store(200, std::sync::atomic::Ordering::Relaxed);
+        let fixed_ip_sign_in = |counter: u32, flip: bool| {
+            let (app, dev, cred_id) = (app.clone(), &dev, cred_id.clone());
+            async move {
+                let (s, b) = call(&app, "POST", "/api/v1/auth/login", "", json!({"username": "ann", "password": "ann-local-password"})).await;
+                if s != StatusCode::OK {
+                    return s;
+                }
+                let tok = b["mfa_token"].as_str().unwrap().to_string();
+                let (s, b) = call(&app, "POST", "/api/v1/auth/mfa/webauthn/assert/begin", "", json!({"mfa_token": tok})).await;
+                if s != StatusCode::OK {
+                    return s;
+                }
+                let ch = b["public_key"]["challenge"].as_str().unwrap().to_string();
+                let cd = Authenticator::client_data("webauthn.get", &ch, ORIGIN);
+                let (ad, mut sig) = dev.sign(RP, 0x01, &cd, counter);
+                if flip {
+                    let n = sig.len() - 1;
+                    sig[n] ^= 1;
+                }
+                let req = json!({
+                    "mfa_token": tok, "challenge_id": b["challenge_id"], "id": cred_id,
+                    "clientDataJSON": B64.encode(&cd), "authenticatorData": B64.encode(&ad),
+                    "signature": B64.encode(&sig),
+                });
+                call(&app, "POST", "/api/v1/auth/mfa/webauthn/assert/finish", "", req).await.0
+            }
+        };
+        for counter in 11..16 {
+            assert_eq!(fixed_ip_sign_in(counter, false).await, StatusCode::OK, "sign-in {counter}");
+        }
+        assert_eq!(
+            fixed_ip_sign_in(16, false).await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "the sixth passkey sign-in in the window is limited"
+        );
+        // Two failed finishes (3 slots each), then room for exactly two successful sign-ins.
+        CLIENT.store(201, std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..2 {
+            assert_eq!(fixed_ip_sign_in(16, true).await, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(fixed_ip_sign_in(16, false).await, StatusCode::OK);
+        assert_eq!(fixed_ip_sign_in(17, false).await, StatusCode::OK);
+        assert_eq!(fixed_ip_sign_in(18, false).await, StatusCode::TOO_MANY_REQUESTS, "failed finishes were counted");
+        CLIENT.store(210, std::sync::atomic::Ordering::Relaxed);
+
+        // Admin policy `require_attestation` (default off): registration then asks for a direct
+        // attestation and refuses a statement without a checked certificate signature.
+        let policy = "/api/v1/auth/mfa/admin/policy";
+        let (_, b) = call(&app, "GET", policy, &admin_key, Value::Null).await;
+        assert_eq!(b["policy"]["require_attestation"], false, "{b}");
+        let (s, b) = call(&app, "PUT", policy, &admin_key, json!({"require_roles": [], "require_attestation": true})).await;
+        assert_eq!((s, b["require_attestation"].clone()), (StatusCode::OK, json!(true)), "{b}");
+        let (s, b) = call(&app, "POST", begin, &ann, json!({"code": recovery[5]})).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert_eq!(b["public_key"]["attestation"], "direct");
+        assert_eq!(b["public_key"]["pubKeyCredParams"].as_array().unwrap().len(), 3);
+        let (cid, ch) = (b["challenge_id"].clone(), b["public_key"]["challenge"].as_str().unwrap().to_string());
+        let dev2 = Authenticator::with_tag("second");
+        let cd = Authenticator::client_data("webauthn.create", &ch, ORIGIN);
+        let (s, b) = call(&app, "POST", finish, &ann, json!({
+            "challenge_id": cid, "name": "k2", "clientDataJSON": B64.encode(&cd),
+            "attestationObject": B64.encode(dev2.attestation_packed_self(RP, &cd)),
+        })).await;
+        assert_eq!((s, b["error"].clone()), (StatusCode::BAD_REQUEST, json!("WEBAUTHN_ATTESTATION_REQUIRED")), "{b}");
+        // an absent field keeps the setting; an explicit false turns it off again
+        let (s, _) = call(&app, "PUT", policy, &admin_key, json!({"require_roles": []})).await;
+        assert_eq!(s, StatusCode::OK);
+        let (_, b) = call(&app, "GET", policy, &admin_key, Value::Null).await;
+        assert_eq!(b["policy"]["require_attestation"], true, "an absent field keeps the setting: {b}");
+        let (s, _) = call(&app, "PUT", policy, &admin_key, json!({"require_roles": [], "require_attestation": false})).await;
+        assert_eq!(s, StatusCode::OK);
+        let (_, b) = call(&app, "GET", policy, &admin_key, Value::Null).await;
+        assert_eq!(b["policy"]["require_attestation"], false, "{b}");
+        let (_, b) = call(&app, "POST", begin, &ann, json!({"code": recovery[6]})).await;
+        assert_eq!(b["public_key"]["attestation"], "none");
+        let (cid, ch) = (b["challenge_id"].clone(), b["public_key"]["challenge"].as_str().unwrap().to_string());
+        let cd = Authenticator::client_data("webauthn.create", &ch, ORIGIN);
+        let mut statement = dev2.attestation_packed_self(RP, &cd);
+        // a statement with a bad signature is refused, not stored as unverified
+        let sig_at = statement.windows(3).position(|w| w == b"sig").unwrap() + 5;
+        statement[sig_at] ^= 1;
+        let (s, b) = call(&app, "POST", finish, &ann, json!({
+            "challenge_id": cid, "name": "k2", "clientDataJSON": B64.encode(&cd),
+            "attestationObject": B64.encode(&statement),
+        })).await;
+        assert_eq!((s, b["error"].clone()), (StatusCode::BAD_REQUEST, json!("WEBAUTHN_ATTESTATION_INVALID")), "{b}");
+        let (_, b) = call(&app, "POST", begin, &ann, json!({"code": recovery[7]})).await;
+        let (cid, ch) = (b["challenge_id"].clone(), b["public_key"]["challenge"].as_str().unwrap().to_string());
+        let cd = Authenticator::client_data("webauthn.create", &ch, ORIGIN);
+        let (s, b) = call(&app, "POST", finish, &ann, json!({
+            "challenge_id": cid, "name": "k2", "clientDataJSON": B64.encode(&cd),
+            "attestationObject": B64.encode(dev2.attestation_packed_self(RP, &cd)),
+        })).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert_eq!(b["credential"]["attestation"], "packed-self");
+        assert!(b["credential"]["attestation_label"].as_str().unwrap().contains("no device identity"));
+        let dev2_id = b["credential"]["id"].as_str().unwrap().to_string();
+        let (s, _) = call(&app, "POST", "/api/v1/auth/mfa/webauthn/remove", &ann, json!({"id": dev2_id, "code": recovery[8]})).await;
+        assert_eq!(s, StatusCode::OK);
 
         // Without the password step there is no challenge to answer.
         let (s, _) = call(&app, "POST", "/api/v1/auth/mfa/webauthn/assert/begin", "", json!({"mfa_token": "x.y"})).await;

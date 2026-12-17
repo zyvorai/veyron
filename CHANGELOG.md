@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Added (WebAuthn attestation, EdDSA and RS256)
+
+- Passkey attestation statements are now checked: `none` is recorded as `none`; `packed` (with an `x5c` leaf certificate, or self attestation) and
+  `fido-u2f` have their signature verified (leaf key read with a small DER reader, no new dependency); other formats are stored as `unverified:<fmt>`,
+  never as verified. A statement that is present, of a checked format and wrong refuses the registration. The certificate chain is **not** validated to
+  a vendor root and certificate validity, extensions and revocation are not examined, so the console says "attestation signature valid (chain not
+  validated)". New Admin policy field `require_attestation` (default off; `PUT /auth/mfa/admin/policy`, absent keeps the value) refuses credentials without a
+  checked certificate signature.
+- Algorithms: EdDSA (-8) and RS256 (-257, 2048 to 8192 bit keys) for registration and assertion next to ES256. Credentials store their algorithm
+  (older ones are ES256).
+- A passkey sign-in now spends one login rate-limit slot for its begin and finish steps together (the single-use challenge is the key); a failed finish
+  still spends another and the per-user lockout is unchanged. About five passkey sign-ins per 5 minutes instead of three.
+- Console: Settings > Security shows each passkey's algorithm and attestation status, and the admin attestation switch. Tested against a software fake
+  authenticator, fixed OpenSSL RS256 vectors and the RFC 8032 Ed25519 vector only: **still not verified on hardware**. See `docs/mfa.md`.
+
 ### Fixed (scoped API keys)
 
 - Route groups: every mounted route is now classified. `restore` joins `backups`, `network-policies` and `egress` join `network`, `disks` joins `storage`; everything else stays in no group (default deny) and is listed with a reason in `UNSCOPED` (`src/api/route_groups.rs`). Identity, SCIM, discovery, remediation, content library, status page and the other Admin surfaces are not reachable by a key that carries groups. `tests/route_group_coverage.rs` fails CI for any mounted route that is neither grouped nor listed.

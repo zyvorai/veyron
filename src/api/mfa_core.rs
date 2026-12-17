@@ -43,6 +43,11 @@ pub struct MfaDoc {
 pub struct Policy {
     #[serde(default)]
     pub require_roles: Vec<String>,
+    /// Registering a passkey needs an attestation statement with a checked certificate signature
+    /// (`packed` with x5c, or `fido-u2f`). Default off. The chain is still not validated to a vendor
+    /// root, so this is a consistency check, not proof of a genuine device.
+    #[serde(default)]
+    pub require_attestation: bool,
     #[serde(default)]
     pub updated_by: String,
     #[serde(default)]

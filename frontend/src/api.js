@@ -612,8 +612,11 @@ export const api = {
   mfaPasskeys: () => request('/api/v1/auth/mfa/webauthn'),
   mfaAddPasskey: (code, name) => addPasskey((p, b) => mfaPost(p, b), navigator.credentials, code, name),
   mfaPolicy: () => request('/api/v1/auth/mfa/admin/policy'),
-  mfaSetPolicy: (require_roles) =>
-    request('/api/v1/auth/mfa/admin/policy', { method: 'PUT', body: JSON.stringify({ require_roles }) }),
+  mfaSetPolicy: (require_roles, require_attestation) =>
+    request('/api/v1/auth/mfa/admin/policy', {
+      method: 'PUT',
+      body: JSON.stringify(require_attestation === undefined ? { require_roles } : { require_roles, require_attestation }),
+    }),
   mfaUsers: () => request('/api/v1/auth/mfa/admin/users'),
   /** Dry run: what a reset would remove. Nothing changes. */
   mfaResetPreview: (user) => mfaPost(`admin/users/${encodeURIComponent(user)}/reset`, { dry_run: true }),

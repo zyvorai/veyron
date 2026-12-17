@@ -22,12 +22,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::mfa::{
-    Resp, audit, challenge_user, ctx_of, err, locked, now, peer_of, self_user, session_response,
-    step_up, store_down, ua_of,
+    Resp, audit, challenge_user, challenge_user_with, ctx_of, err, locked, now, peer_of,
+    rate_limited, self_user, session_response, step_up, store_down, ua_of,
 };
 use crate::api::auth_context::AuthContext;
 use crate::api::http_server::web::SharedState;
 use crate::api::mfa_core as core;
+use crate::api::webauthn_attest as att;
 use crate::api::webauthn_core::{self as wa, WaChallenge, WaConfig, WaCred, WaError};
 
 pub fn routes() -> Router<SharedState> {
@@ -69,6 +70,10 @@ fn summary(c: &WaCred) -> Value {
     json!({
         "id": c.id, "name": c.name, "added_at": c.added_at, "last_used": c.last_used,
         "user_verified_at_registration": c.uv, "attestation": c.attestation,
+        "attestation_label": att::status_label(&c.attestation),
+        "attestation_signature_valid": matches!(c.attestation.as_str(), "packed-basic" | "packed-self" | "fido-u2f"),
+        "attestation_chain_validated": false,
+        "algorithm": att::alg_name(c.algorithm()),
         "sign_count": c.sign_count,
     })
 }
@@ -97,6 +102,9 @@ async fn status(State(state): State<SharedState>, Extension(auth): Extension<Aut
             "rp_id": cfg.as_ref().ok().and_then(|c| c.as_ref()).map(|c| c.rp_id.clone()),
             "config_error": cfg.err(),
             "credentials": creds,
+            "require_attestation": doc.policy.require_attestation,
+            "attestation_chain_validated": false,
+            "algorithms": att::SUPPORTED_ALGS.iter().map(|a| att::alg_name(*a)).collect::<Vec<_>>(),
             "verified_on_hardware": false,
             "note": wa::WEBAUTHN_NOTE,
         })),
@@ -145,6 +153,7 @@ async fn register_begin(
         return r;
     }
     let existing = m.webauthn.clone();
+    let direct = doc.policy.require_attestation;
     let challenge = wa::new_challenge();
     let rec = WaChallenge {
         id: wa::new_challenge_id(),
@@ -167,7 +176,7 @@ async fn register_begin(
         StatusCode::OK,
         Json(json!({
             "challenge_id": rec.id,
-            "public_key": wa::registration_options(&cfg, &user.username, &user.display_name, &existing, &challenge),
+            "public_key": wa::registration_options(&cfg, &user.username, &user.display_name, &existing, &challenge, direct),
             "expires_in": wa::CHALLENGE_TTL_SECS,
             "note": wa::WEBAUTHN_NOTE,
         })),
@@ -222,7 +231,13 @@ async fn register_finish(
             else {
                 return Err(WaError::Challenge);
             };
-            let new = wa::verify_registration(&cfg, &ch.challenge, &cd, &ao)?;
+            let new = wa::verify_registration_with(
+                &cfg,
+                &ch.challenge,
+                &cd,
+                &ao,
+                doc.policy.require_attestation,
+            )?;
             if doc
                 .users
                 .values()
@@ -240,10 +255,11 @@ async fn register_finish(
                 id: new.id,
                 name: name.clone(),
                 public_key: new.public_key,
+                alg: new.alg,
                 sign_count: new.sign_count,
                 aaguid: new.aaguid,
                 uv: new.uv,
-                attestation: "unverified".into(),
+                attestation: new.attestation,
                 added_at: chrono::Utc::now().to_rfc3339(),
                 last_used: String::new(),
             };
@@ -418,6 +434,13 @@ struct AssertFinish {
     signature: String,
 }
 
+/// A passkey sign-in spends one login rate-limit slot (at begin; the finish of the same ceremony
+/// shares it, keyed by the single-use challenge). A failed finish spends another so guessing is
+/// still throttled. Returns false when the limit is exhausted.
+async fn charge_failed_finish(state: &SharedState, ip: &str, username: &str) -> bool {
+    state.read().await.check_login_rate_limit(ip, username)
+}
+
 enum Outcome {
     Ok,
     Bad { err: WaError, locked_now: bool },
@@ -439,7 +462,9 @@ async fn assert_finish(
     let c = ctx_of(&state).await;
     let ip = peer_of(peer);
     let ua = ua_of(&headers);
-    let user = match challenge_user(&state, &c, &req.mfa_token, "verify", &ip).await {
+    // The begin step of this ceremony already spent the login rate-limit slot (one passkey sign-in is
+    // one attempt); only a finish that fails is charged again, below.
+    let user = match challenge_user_with(&state, &c, &req.mfa_token, "verify", &ip, false).await {
         Ok(u) => u,
         Err(r) => return r,
     };
@@ -496,8 +521,14 @@ async fn assert_finish(
         .await;
     match res {
         Err(e) => store_down(e),
-        Ok(Outcome::Locked(until)) => locked(until),
+        Ok(Outcome::Locked(until)) => {
+            if !charge_failed_finish(&state, &ip, &user.username).await {
+                return rate_limited();
+            }
+            locked(until)
+        }
         Ok(Outcome::Bad { err: e, locked_now }) => {
+            let within_limit = charge_failed_finish(&state, &ip, &user.username).await;
             audit(
                 &c.client,
                 &c.ns,
@@ -531,6 +562,9 @@ async fn assert_finish(
                     "high",
                 )
                 .await;
+            }
+            if !within_limit {
+                return rate_limited();
             }
             wa_err(&e)
         }
