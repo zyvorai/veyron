@@ -75,6 +75,55 @@ pub(crate) fn build(
     Ok((plan, deploy))
 }
 
+/// The answer of a blueprint validation: the same checks as an apply's dry run, with no side effects.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Validation {
+    pub valid: bool,
+    pub problems: Vec<String>,
+    pub plan: Option<Plan>,
+}
+
+/// Check a blueprint definition (structure, dependencies, every template and profile it names) and, when it
+/// is sound, return the plan an apply into `namespace` would build. Creates nothing.
+pub(crate) fn validate(bp: &Blueprint, namespace: &str, custom_profiles: &[Profile]) -> Validation {
+    let invalid = |problems: Vec<String>| Validation {
+        valid: false,
+        problems,
+        plan: None,
+    };
+    if let Err(e) = crate::blueprints::validate_blueprint(bp) {
+        return invalid(vec![e.to_string()]);
+    }
+    let builtin = crate::profiles::builtin_list();
+    match build(
+        bp,
+        &bp.name,
+        namespace,
+        false,
+        |t| crate::templates::TEMPLATES.get(t),
+        |n| {
+            custom_profiles
+                .iter()
+                .chain(builtin.iter())
+                .find(|p| p.name == n)
+                .cloned()
+        },
+    ) {
+        Ok((plan, _)) => Validation {
+            valid: true,
+            problems: vec![],
+            plan: Some(plan),
+        },
+        Err(e) => invalid(
+            e.to_string()
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect(),
+        ),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub created: Vec<String>,
@@ -187,6 +236,22 @@ mod tests {
                 .0
                 .hash
         );
+    }
+
+    #[test]
+    fn validation_reports_every_problem_and_creates_nothing() {
+        let mut bad = blueprint();
+        bad.vms[0].template = "no-such-template-xyz".into();
+        let v = validate(&bad, "dev", &[]);
+        assert!(!v.valid && v.plan.is_none());
+        assert!(
+            v.problems.iter().any(|p| p.contains("template not found")),
+            "{:?}",
+            v.problems
+        );
+        let mut cyc = blueprint();
+        cyc.vms[1].depends_on = vec!["web".into()];
+        assert!(!validate(&cyc, "dev", &[]).valid);
     }
 
     #[test]

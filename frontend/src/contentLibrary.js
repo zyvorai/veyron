@@ -62,3 +62,70 @@ export function sourceFields() {
     { name: 'allowPrivate', label: 'Allow private or internal addresses? type yes or leave empty' },
   ];
 }
+
+export const EXPORT_NOTE = 'The bundle is NOT signed and the server holds no signing key. Sign it on your own machine: veyron bundle-keygen --out key.pem (prints the public key), then veyron bundle-sign bundle.json --key key.pem --out signed.json. Trust the public key on the cluster that imports it.';
+
+const list = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+
+export function exportFields() {
+  return [
+    { name: 'name', label: 'Bundle name (lowercase letters, digits, -)', validate: (v) => (/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(String(v).trim()) ? null : 'Use lowercase letters, digits and -') },
+    { name: 'version', label: 'Version', validate: (v) => (String(v).trim() ? null : 'Required') },
+    { name: 'publisher', label: 'Publisher (optional)' },
+    { name: 'blueprints', label: 'Cluster blueprints to include (comma separated)' },
+    { name: 'profiles', label: 'Cluster profiles to include (comma separated)' },
+  ];
+}
+
+export function exportBody(f) {
+  const body = { name: String(f.name).trim(), version: String(f.version).trim(), blueprints: list(f.blueprints), profiles: list(f.profiles) };
+  if (String(f.publisher || '').trim()) body.publisher = String(f.publisher).trim();
+  return body;
+}
+
+const num = (v) => (/^\d+$/.test(String(v).trim()) ? null : 'A whole number');
+
+export function profileFields(p) {
+  const d = p || {};
+  return [
+    ...(p ? [] : [{ name: 'name', label: 'Name (lowercase letters, digits, -)', validate: (v) => (/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(String(v).trim()) ? null : 'Use lowercase letters, digits and -') }]),
+    { name: 'description', label: 'Description', defaultValue: d.description, validate: (v) => (String(v).trim() ? null : 'Required') },
+    { name: 'cpu_cores', label: 'CPU cores', defaultValue: d.cpu_cores !== undefined ? String(d.cpu_cores) : '2', validate: num },
+    { name: 'cpu_sockets', label: 'CPU sockets', defaultValue: d.cpu_sockets !== undefined ? String(d.cpu_sockets) : '1', validate: num },
+    { name: 'cpu_threads', label: 'Threads per core', defaultValue: d.cpu_threads !== undefined ? String(d.cpu_threads) : '1', validate: num },
+    { name: 'memory', label: 'Memory (4Gi, 512Mi)', defaultValue: d.memory, validate: (v) => (/^\d+(Mi|Gi|Ti|M|G|T)$/.test(String(v).trim()) ? null : 'Like 4Gi') },
+    { name: 'disk_size', label: 'Disk size (20Gi, 500G)', defaultValue: d.disk_size, validate: (v) => (/^\d+(Mi|Gi|Ti|M|G|T)$/.test(String(v).trim()) ? null : 'Like 20Gi') },
+    { name: 'use_cases', label: 'Use cases (comma separated)', defaultValue: (d.use_cases || []).join(', ') },
+    { name: 'recommended_os', label: 'Recommended OS (comma separated)', defaultValue: (d.recommended_os || []).join(', ') },
+  ];
+}
+
+export function profileBody(f, name) {
+  const body = {
+    description: String(f.description).trim(),
+    cpu_cores: Number(f.cpu_cores),
+    cpu_sockets: Number(f.cpu_sockets),
+    cpu_threads: Number(f.cpu_threads),
+    memory: String(f.memory).trim(),
+    disk_size: String(f.disk_size).trim(),
+    use_cases: list(f.use_cases),
+    recommended_os: list(f.recommended_os),
+  };
+  body.name = name || String(f.name).trim();
+  return body;
+}
+
+/** The editor text of a blueprint, and back. Never throws. */
+export function blueprintText(bp) {
+  return JSON.stringify(bp, null, 2);
+}
+
+export function parseBlueprintText(text) {
+  try {
+    const bp = JSON.parse(String(text));
+    if (!bp || typeof bp !== 'object' || Array.isArray(bp)) return { ok: false, error: 'A blueprint is a JSON object.' };
+    return { ok: true, blueprint: bp };
+  } catch (e) {
+    return { ok: false, error: `Not valid JSON: ${e.message}` };
+  }
+}

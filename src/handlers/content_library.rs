@@ -223,6 +223,75 @@ pub async fn run(cmd: ContentCommands, ns: &str) -> Result<()> {
                 }
             );
         }
+        ContentCommands::ProfileImportLocal => {
+            let (b, _) = backend(ns).await?;
+            let local = local_profiles();
+            if local.is_empty() {
+                println!("No local profile files to import.");
+            }
+            for p in local {
+                let name = p.name.clone();
+                match store::create_item(&b, p, &actor()).await {
+                    Ok(_) => println!("Imported profile {name}"),
+                    Err(e) => println!("Skipped {name}: {e}"),
+                }
+            }
+        }
+        ContentCommands::ContentExport {
+            name,
+            version,
+            publisher,
+            blueprints,
+            profiles,
+            out,
+        } => {
+            let (b, _) = backend(ns).await?;
+            let req = store::ExportRequest {
+                name,
+                version,
+                publisher,
+                blueprints,
+                profiles,
+            };
+            let bundle = store::export(&b, &req, &actor(), now()).await?;
+            let text = serde_json::to_string_pretty(&bundle)?;
+            match out {
+                Some(path) => {
+                    write_new(&path, &text, false)?;
+                    eprintln!(
+                        "Wrote the UNSIGNED bundle to {path}. Sign it: veyron bundle-sign {path} --key <key file> --out <signed file>"
+                    );
+                }
+                None => println!("{text}"),
+            }
+        }
+        ContentCommands::BundleKeygen { out } => {
+            let (key_text, public, id) = cl::generate_signing_key().map_err(anyhow::Error::msg)?;
+            write_new(&out, &key_text, true)?;
+            println!(
+                "Wrote the private key to {out} (mode 0600). Keep it secret; it is never printed."
+            );
+            println!("public key: {public}");
+            println!("key id:     {id}");
+            println!(
+                "Trust it on a cluster with: veyron content-key-add --public-key {public} --label <label>"
+            );
+        }
+        ContentCommands::BundleSign { file, key, out } => {
+            check_key_permissions(&key)?;
+            let key_text = std::fs::read_to_string(&key)
+                .with_context(|| format!("read the key file {key}"))?;
+            let mut bundle = read_json(&file)?;
+            let id = cl::sign_bundle(&mut bundle, &key_text).map_err(anyhow::Error::msg)?;
+            let text = serde_json::to_string_pretty(&bundle)?;
+            match out {
+                Some(path) => {
+                    write_new(&path, &text, false)?;
+                    eprintln!("Signed with key {id}; wrote {path}.");
+                }
+                None => println!("{text}"),
+            }
+        }
         ContentCommands::BlueprintImportLocal => {
             let (b, _) = backend(ns).await?;
             let local = local_blueprints();
@@ -456,6 +525,315 @@ pub async fn deploy(
             out.failed.len(),
             p.steps.len()
         );
+    }
+    Ok(())
+}
+
+/// Write a new file; never overwrite. `private` makes it mode 0600 from the start.
+fn write_new(path: &str, text: &str, private: bool) -> Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let mut f = o
+        .open(path)
+        .with_context(|| format!("create {path} (it must not exist already)"))?;
+    f.write_all(text.as_bytes())
+        .with_context(|| format!("write {path}"))
+}
+
+/// A signing key that other users can read is refused.
+fn check_key_permissions(path: &str) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)
+            .with_context(|| format!("read the key file {path}"))?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            bail!(
+                "the key file {path} is readable by others (mode {:o}); run chmod 600 on it",
+                mode & 0o777
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+/// Custom profiles in the old local files; empty when there are none.
+pub fn local_profiles() -> Vec<Profile> {
+    crate::profiles::PROFILES
+        .read()
+        .map(|m| {
+            m.list()
+                .into_iter()
+                .filter(|p| !m.is_builtin(&p.name))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn split_list(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(|x| x.trim().to_string())
+        .filter(|x| !x.is_empty())
+        .collect()
+}
+
+pub async fn profiles(details: bool, output: String, ns: &str) -> Result<()> {
+    let (b, _) = backend(ns).await?;
+    let mut all: Vec<(Profile, bool)> = crate::profiles::builtin_list()
+        .into_iter()
+        .map(|p| (p, true))
+        .collect();
+    all.extend(
+        store::list_custom::<_, Profile>(&b)
+            .await?
+            .into_iter()
+            .map(|p| (p, false)),
+    );
+    if output == "json" || output == "yaml" {
+        let rows: Vec<_> = all
+            .iter()
+            .map(|(p, builtin)| serde_json::json!({"profile": p, "builtin": builtin}))
+            .collect();
+        if output == "json" {
+            return show(&rows);
+        }
+        println!("{}", serde_yml::to_string(&rows)?.trim_end());
+        return Ok(());
+    }
+    for (p, builtin) in &all {
+        println!(
+            "{} {:<20} {}",
+            if *builtin { "•" } else { "★" },
+            p.name,
+            p.description
+        );
+        if details {
+            println!(
+                "    {} cores ({} sockets, {} threads), memory {}, disk {}",
+                p.cpu_cores, p.cpu_sockets, p.cpu_threads, p.memory, p.disk_size
+            );
+            println!(
+                "    use cases: {}; recommended OS: {}",
+                p.use_cases.join(", "),
+                p.recommended_os.join(", ")
+            );
+        }
+    }
+    println!(
+        "★ = cluster profile, • = built in. Profiles are kept in the cluster (--namespace = where veyron-api runs)."
+    );
+    if !local_profiles().is_empty() {
+        eprintln!(
+            "Note: {} profile file(s) exist only on this machine. Run `veyron profile-import-local` to move them to the cluster.",
+            local_profiles().len()
+        );
+    }
+    Ok(())
+}
+
+pub async fn profile_show(name: String, output: String, ns: &str) -> Result<()> {
+    let (b, _) = backend(ns).await?;
+    let p = crate::profiles::builtin_list()
+        .into_iter()
+        .chain(store::list_custom::<_, Profile>(&b).await?)
+        .find(|p| p.name == name)
+        .with_context(|| format!("no profile '{name}'"))?;
+    if output == "json" {
+        show(&p)
+    } else {
+        println!("{}", serde_yml::to_string(&p)?.trim_end());
+        Ok(())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn profile_create(
+    name: String,
+    cpus: Option<u32>,
+    sockets: u32,
+    threads: u32,
+    memory: Option<String>,
+    disk_size: Option<String>,
+    description: Option<String>,
+    use_cases: Option<String>,
+    recommended_os: Option<String>,
+    from_file: Option<String>,
+    ns: &str,
+) -> Result<()> {
+    let (b, _) = backend(ns).await?;
+    let profile = if let Some(path) = from_file {
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("cannot read the profile file '{path}'"))?;
+        let v: serde_json::Value =
+            serde_yml::from_str(&text).with_context(|| format!("'{path}' is not valid YAML"))?;
+        let p = cl::parse_profile(v).map_err(anyhow::Error::msg)?;
+        if p.name != name {
+            bail!(
+                "the profile file defines '{}' but NAME is '{name}'; make them match",
+                p.name
+            );
+        }
+        p
+    } else {
+        Profile {
+            description: description.unwrap_or_else(|| format!("Custom profile: {name}")),
+            name: name.clone(),
+            cpu_cores: cpus.context("--cpus is required unless --from-file is given")?,
+            cpu_sockets: sockets,
+            cpu_threads: threads,
+            memory: memory.context("--memory is required unless --from-file is given")?,
+            disk_size: disk_size.context("--disk-size is required unless --from-file is given")?,
+            use_cases: use_cases.map(|s| split_list(&s)).unwrap_or_default(),
+            recommended_os: recommended_os.map(|s| split_list(&s)).unwrap_or_default(),
+        }
+    };
+    store::create_item(&b, profile, &actor()).await?;
+    println!("Profile '{name}' stored in the cluster.");
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn profile_edit(
+    name: String,
+    cpus: Option<u32>,
+    sockets: Option<u32>,
+    threads: Option<u32>,
+    memory: Option<String>,
+    disk_size: Option<String>,
+    description: Option<String>,
+    use_cases: Option<String>,
+    recommended_os: Option<String>,
+    ns: &str,
+) -> Result<()> {
+    let (b, _) = backend(ns).await?;
+    let mut p = store::list_custom::<_, Profile>(&b)
+        .await?
+        .into_iter()
+        .find(|p| p.name == name)
+        .with_context(|| {
+            format!("no cluster profile '{name}' (built-in profiles cannot be edited)")
+        })?;
+    if let Some(v) = cpus {
+        p.cpu_cores = v;
+    }
+    if let Some(v) = sockets {
+        p.cpu_sockets = v;
+    }
+    if let Some(v) = threads {
+        p.cpu_threads = v;
+    }
+    if let Some(v) = memory {
+        p.memory = v;
+    }
+    if let Some(v) = disk_size {
+        p.disk_size = v;
+    }
+    if let Some(v) = description {
+        p.description = v;
+    }
+    if let Some(v) = use_cases {
+        p.use_cases = split_list(&v);
+    }
+    if let Some(v) = recommended_os {
+        p.recommended_os = split_list(&v);
+    }
+    store::replace_item(&b, p, &actor()).await?;
+    println!("Profile '{name}' updated.");
+    Ok(())
+}
+
+pub async fn profile_delete(name: String, yes: bool, ns: &str) -> Result<()> {
+    let (b, _) = backend(ns).await?;
+    if !super::proceed(yes, &format!("Delete cluster profile '{name}'?"))? {
+        println!("Cancelled.");
+        return Ok(());
+    }
+    store::delete_item::<_, Profile>(&b, &name, &actor()).await?;
+    println!("Deleted profile '{name}'.");
+    Ok(())
+}
+
+/// Replace a cluster blueprint: a new description, or a whole definition from a file.
+pub async fn blueprint_edit(
+    name: String,
+    description: Option<String>,
+    from_file: Option<String>,
+    ns: &str,
+) -> Result<()> {
+    let (b, _) = backend(ns).await?;
+    let mut bp = store::list_custom::<_, Blueprint>(&b)
+        .await?
+        .into_iter()
+        .find(|x| x.name == name)
+        .with_context(|| {
+            format!("no cluster blueprint '{name}' (built-in blueprints cannot be edited)")
+        })?;
+    if let Some(path) = from_file {
+        let text = std::fs::read_to_string(&path).with_context(|| format!("read {path}"))?;
+        let mut v: serde_json::Value =
+            serde_yml::from_str(&text).context("parse blueprint YAML")?;
+        if let Some(o) = v.as_object_mut() {
+            o.insert("name".into(), name.clone().into());
+        }
+        let serde_json::Value::Object(map) = v else {
+            bail!("the blueprint file must be a mapping")
+        };
+        bp = cl::parse_blueprint(&name, map).map_err(anyhow::Error::msg)?;
+    }
+    if let Some(d) = description {
+        bp.description = d;
+    }
+    store::replace_item(&b, bp, &actor()).await?;
+    println!("Blueprint '{name}' updated (the change is in the audit log).");
+    Ok(())
+}
+
+/// Validate a blueprint file against this cluster (templates, profiles, dependencies). Creates nothing.
+pub async fn blueprint_validate(file: String, detailed: bool, ns: &str) -> Result<()> {
+    let (b, _) = backend(ns).await?;
+    let text = std::fs::read_to_string(&file).with_context(|| format!("read {file}"))?;
+    let v: serde_json::Value = serde_yml::from_str(&text).context("parse blueprint YAML")?;
+    let hint = v
+        .get("name")
+        .and_then(|n| n.as_str())
+        .unwrap_or("blueprint")
+        .to_string();
+    let serde_json::Value::Object(map) = v else {
+        bail!("the blueprint file must be a mapping")
+    };
+    let bp = match cl::parse_blueprint(&hint, map) {
+        Ok(bp) => bp,
+        Err(e) => bail!("invalid: {e}"),
+    };
+    let custom = store::list_custom::<_, Profile>(&b).await?;
+    let r = plan::validate(&bp, "default", &custom);
+    if !r.valid {
+        bail!("invalid:\n  {}", r.problems.join("\n  "));
+    }
+    println!(
+        "Blueprint '{}' is valid ({} VM(s)). Nothing was created.",
+        bp.name,
+        bp.vms.len()
+    );
+    if detailed && let Some(p) = r.plan {
+        for s in p.steps {
+            println!(
+                "  {} from {} ({} cpu, {}, disk {})",
+                s.spec, s.template, s.cpus, s.memory, s.disk
+            );
+        }
     }
     Ok(())
 }

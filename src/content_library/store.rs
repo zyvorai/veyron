@@ -543,6 +543,85 @@ pub async fn delete_item<B: Backend, T: Item>(
     Ok(())
 }
 
+// ------------------------------------------------------------------ export
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportRequest {
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub publisher: Option<String>,
+    #[serde(default)]
+    pub blueprints: Vec<String>,
+    #[serde(default)]
+    pub profiles: Vec<String>,
+}
+
+/// Assemble an UNSIGNED bundle of the chosen cluster blueprints and profiles (the built-in ones are not
+/// exported). The server signs nothing and holds no signing key: sign the result on your own machine
+/// (`veyron bundle-sign`).
+pub async fn export<B: Backend>(
+    b: &B,
+    req: &ExportRequest,
+    actor: &str,
+    now: DateTime<Utc>,
+) -> Result<Value, StoreError> {
+    let mut files = Vec::new();
+    let bps: Vec<Blueprint> = list_custom(b).await?;
+    for n in &req.blueprints {
+        let item = bps.iter().find(|x| &x.name == n).ok_or_else(|| {
+            if Blueprint::builtin_names().contains(n) {
+                bad(format!("'{n}' is built in and is not exported"))
+            } else {
+                StoreError::NotFound(format!("no cluster blueprint '{n}'"))
+            }
+        })?;
+        files.push(super::ExportFile {
+            path: format!("blueprints/{n}.json"),
+            kind: Kind::Blueprint,
+            text: serde_json::to_string_pretty(item).map_err(cluster)?,
+        });
+    }
+    let profs: Vec<Profile> = list_custom(b).await?;
+    for n in &req.profiles {
+        let item = profs.iter().find(|x| &x.name == n).ok_or_else(|| {
+            if Profile::builtin_names().contains(n) {
+                bad(format!("'{n}' is built in and is not exported"))
+            } else {
+                StoreError::NotFound(format!("no cluster profile '{n}'"))
+            }
+        })?;
+        files.push(super::ExportFile {
+            path: format!("profiles/{n}.json"),
+            kind: Kind::Profile,
+            text: serde_json::to_string_pretty(item).map_err(cluster)?,
+        });
+    }
+    let bundle = super::export_bundle(
+        &req.name,
+        &req.version,
+        req.publisher.as_deref(),
+        &stamp(now),
+        &files,
+    )
+    .map_err(bad)?;
+    b.audit(
+        actor,
+        "content.export",
+        "success",
+        format!(
+            "exported {}@{}: {} blueprint(s), {} profile(s), unsigned",
+            req.name,
+            req.version,
+            req.blueprints.len(),
+            req.profiles.len()
+        ),
+    )
+    .await;
+    Ok(bundle)
+}
+
 // ------------------------------------------------------------------ git template sources
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1089,31 +1168,69 @@ mod tests {
         let m = Mem::default();
         let mut b: Blueprint = serde_json::from_value(serde_json::json!({
             "name": "mine", "description": "d", "tags": [],
-            "vms": [{"name":"a","template":"t","depends_on":[],"labels":{}}]})).unwrap();
+            "vms": [{"name":"a","template":"t","depends_on":[],"labels":{}}]}))
+        .unwrap();
         create_item(&m, b.clone(), "ann").await.unwrap();
         b.description = "new".into();
         replace_item(&m, b.clone(), "bob").await.unwrap();
         replace_item(&m, b, "bob").await.unwrap();
         let a = m.audits.lock().unwrap().join("\n");
-        assert!(a.contains("bob blueprint.update success updated blueprint mine (content"), "{a}");
+        assert!(
+            a.contains("bob blueprint.update success updated blueprint mine (content"),
+            "{a}"
+        );
         assert!(a.contains("unchanged"), "{a}");
     }
 
     #[tokio::test]
     async fn export_sign_verify_import_round_trip() {
-        use crate::content_library::{ExportFile, export_bundle, generate_signing_key, sign_bundle};
+        use crate::content_library::{
+            ExportFile, export_bundle, generate_signing_key, sign_bundle,
+        };
         let m = Mem::default();
         let bpv: Blueprint = serde_json::from_value(serde_json::json!({
             "name": "mine", "description": "d", "tags": ["x"],
-            "vms": [{"name":"a","template":"t","depends_on":[],"labels":{"k":"v"}}]})).unwrap();
+            "vms": [{"name":"a","template":"t","depends_on":[],"labels":{"k":"v"}}]}))
+        .unwrap();
         create_item(&m, bpv, "ann").await.unwrap();
-        let prof = Profile { name: "tiny".into(), description: "d".into(), cpu_cores: 1, cpu_sockets: 1, cpu_threads: 1, memory: "1Gi".into(), disk_size: "10Gi".into(), use_cases: vec![], recommended_os: vec![] };
+        let prof = Profile {
+            name: "tiny".into(),
+            description: "d".into(),
+            cpu_cores: 1,
+            cpu_sockets: 1,
+            cpu_threads: 1,
+            memory: "1Gi".into(),
+            disk_size: "10Gi".into(),
+            use_cases: vec![],
+            recommended_os: vec![],
+        };
         create_item(&m, prof, "ann").await.unwrap();
         let files = [
-            ExportFile { path: "blueprints/mine.json".into(), kind: Kind::Blueprint, text: serde_json::to_string_pretty(&list_custom::<_, Blueprint>(&m).await.unwrap()[0]).unwrap() },
-            ExportFile { path: "profiles/tiny.json".into(), kind: Kind::Profile, text: serde_json::to_string_pretty(&list_custom::<_, Profile>(&m).await.unwrap()[0]).unwrap() },
+            ExportFile {
+                path: "blueprints/mine.json".into(),
+                kind: Kind::Blueprint,
+                text: serde_json::to_string_pretty(
+                    &list_custom::<_, Blueprint>(&m).await.unwrap()[0],
+                )
+                .unwrap(),
+            },
+            ExportFile {
+                path: "profiles/tiny.json".into(),
+                kind: Kind::Profile,
+                text: serde_json::to_string_pretty(
+                    &list_custom::<_, Profile>(&m).await.unwrap()[0],
+                )
+                .unwrap(),
+            },
         ];
-        let mut bundle = export_bundle("round-trip", "1.0.0", Some("acme"), "2026-12-17T00:00:00Z", &files).unwrap();
+        let mut bundle = export_bundle(
+            "round-trip",
+            "1.0.0",
+            Some("acme"),
+            "2026-12-17T00:00:00Z",
+            &files,
+        )
+        .unwrap();
         let (key_text, public, _) = generate_signing_key().unwrap();
         sign_bundle(&mut bundle, &key_text).unwrap();
         // A different cluster: trust the public key, verify, import as drafts, promote.
@@ -1121,14 +1238,55 @@ mod tests {
         add_key(&n, &public, "acme", "admin", now()).await.unwrap();
         let v = verify(&bundle, &list_keys(&n).await.unwrap()).unwrap();
         assert!(v.trust.is_signed());
-        let drafts = import(&n, &v, &ImportOptions::default(), "admin", now()).await.unwrap();
+        let drafts = import(&n, &v, &ImportOptions::default(), "admin", now())
+            .await
+            .unwrap();
         assert_eq!(drafts.len(), 2);
         assert!(list_custom::<_, Blueprint>(&n).await.unwrap().is_empty());
         for d in &drafts {
             promote(&n, &d.id, "admin").await.unwrap();
         }
-        assert_eq!(list_custom::<_, Blueprint>(&n).await.unwrap()[0].vms.len(), 1);
+        assert_eq!(
+            list_custom::<_, Blueprint>(&n).await.unwrap()[0].vms.len(),
+            1
+        );
         assert_eq!(list_custom::<_, Profile>(&n).await.unwrap()[0].name, "tiny");
+    }
+
+    #[tokio::test]
+    async fn export_takes_only_cluster_items_and_is_unsigned() {
+        let m = Mem::default();
+        let bpv: Blueprint = serde_json::from_value(serde_json::json!({
+            "name": "mine", "description": "d", "tags": [],
+            "vms": [{"name":"a","template":"t","depends_on":[],"labels":{}}]}))
+        .unwrap();
+        create_item(&m, bpv, "ann").await.unwrap();
+        let req = |bp: &str| ExportRequest {
+            name: "p".into(),
+            version: "1".into(),
+            publisher: None,
+            blueprints: vec![bp.into()],
+            profiles: vec![],
+        };
+        let b = export(&m, &req("mine"), "admin", now()).await.unwrap();
+        assert!(b.get("signature").is_none());
+        assert!(verify(&b, &[]).is_ok());
+        assert!(matches!(
+            export(&m, &req("nope"), "admin", now()).await,
+            Err(StoreError::NotFound(_))
+        ));
+        let builtin = crate::blueprints::builtin_list()[0].name.clone();
+        assert!(matches!(
+            export(&m, &req(&builtin), "admin", now()).await,
+            Err(StoreError::BadRequest(_))
+        ));
+        assert!(
+            m.audits
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|a| a.contains("content.export success"))
+        );
     }
 
     #[tokio::test]

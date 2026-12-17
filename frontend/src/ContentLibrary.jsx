@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Library } from 'lucide-react';
 import { api } from './api.js';
 import { PageHero } from './PageHero.jsx';
+import { downloadText } from './fleetReports.js';
 import { askForm } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
-import { CL_NOTE, GIT_NOTE, applyBody, importBody, parseBundleText, sourceBody, sourceFields, trustInfo } from './contentLibrary.js';
+import { CL_NOTE, EXPORT_NOTE, GIT_NOTE, applyBody, blueprintText, exportBody, exportFields, parseBlueprintText, profileBody, profileFields, importBody, parseBundleText, sourceBody, sourceFields, trustInfo } from './contentLibrary.js';
 import './maintenance.css';
 
 /** Content library: signed bundles imported as drafts, cluster blueprints, and git template sources. */
@@ -17,6 +18,9 @@ export function ContentLibraryPage({ role, onToast }) {
   const [keys, setKeys] = useState([]);
   const [blueprints, setBlueprints] = useState([]);
   const [sources, setSources] = useState([]);
+  const [profiles, setProfiles] = useState([]);
+  const [editor, setEditor] = useState(null);
+  const [report, setReport] = useState(null);
   const [text, setText] = useState('');
   const [checked, setChecked] = useState(null);
   const [allowUnsigned, setAllowUnsigned] = useState(false);
@@ -28,11 +32,12 @@ export function ContentLibraryPage({ role, onToast }) {
   const load = useCallback(async () => {
     setBusy('load');
     try {
-      const [d, k, b, s] = await Promise.all([api.contentDrafts(), api.contentKeys(), api.clusterBlueprints(), api.gitSources()]);
+      const [d, k, b, s, p] = await Promise.all([api.contentDrafts(), api.contentKeys(), api.clusterBlueprints(), api.gitSources(), api.clusterProfiles()]);
       setDrafts(d.drafts || []);
       setKeys(k.keys || []);
       setBlueprints(b.blueprints || []);
       setSources(s.sources || []);
+      setProfiles(p.profiles || []);
       setErr('');
     } catch (e) {
       setErr(e.message || String(e));
@@ -138,13 +143,80 @@ export function ContentLibraryPage({ role, onToast }) {
     }
   };
 
+  const openEditor = async (name) => {
+    try {
+      const r = await api.clusterBlueprint(name);
+      setReport(null);
+      setEditor({ name, text: blueprintText(r.blueprint) });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const checkEditor = async () => {
+    const p = parseBlueprintText(editor.text);
+    if (!p.ok) return setReport({ valid: false, problems: [p.error] });
+    try {
+      setReport(await api.validateBlueprint(editor.name, { blueprint: p.blueprint }));
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const saveEditor = async () => {
+    const p = parseBlueprintText(editor.text);
+    if (!p.ok) return setReport({ valid: false, problems: [p.error] });
+    try {
+      await api.updateClusterBlueprint(editor.name, p.blueprint);
+      onToast?.('Blueprint saved. The change is in the audit log.');
+      setEditor(null);
+      setReport(null);
+      await load();
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const validateStored = async (name) => {
+    try {
+      const r = await api.validateBlueprint(name, {});
+      onToast?.(r.valid ? `${name} is valid. Nothing was created.` : `${name}: ${r.problems.join('; ')}`, !r.valid);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const editProfile = async (p) => {
+    const f = await askForm({ title: p ? `Edit profile ${p.name}` : 'New profile', message: 'Profiles are kept in the cluster; the change is written to the audit log.', confirmLabel: p ? 'Save' : 'Create', fields: profileFields(p) });
+    if (!f) return;
+    try {
+      if (p) await api.updateClusterProfile(p.name, profileBody(f, p.name));
+      else await api.createClusterProfile(profileBody(f));
+      await load();
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const exportNow = async () => {
+    const f = await askForm({ title: 'Export a bundle', message: EXPORT_NOTE, confirmLabel: 'Download unsigned bundle', fields: exportFields() });
+    if (!f) return;
+    try {
+      const r = await api.exportBundle(exportBody(f));
+      downloadText(`${r.bundle ? String(f.name).trim() : 'bundle'}.unsigned.json`, `${JSON.stringify(r.bundle, null, 2)}\n`, 'application/json');
+      onToast?.('Downloaded an UNSIGNED bundle. Sign it with the CLI before sharing.');
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   return (
     <div className="chapter-page mt-page">
       <PageHero kicker="Fleet" title="Content library" lede={CL_NOTE} onRefresh={load} busy={busy !== ''} />
       {err && <div className="ops-err page-err">{err}</div>}
       <div className="mt-inner">
         <div className="snap-banner-acts" role="tablist" aria-label="Content library">
-          {[['drafts', 'Drafts'], ['import', 'Import bundle'], ['keys', 'Trusted keys'], ['blueprints', 'Cluster blueprints'], ['git', 'Git sources']].map(([id, label]) => (
+          {[['drafts', 'Drafts'], ['import', 'Import bundle'], ['keys', 'Trusted keys'], ['blueprints', 'Cluster blueprints'], ['git', 'Git sources'], ['profiles', 'Profiles'], ['export', 'Export']].map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} className={`btn sm ${tab === id ? '' : 'secondary'}`} onClick={() => setTab(id)}>{label}</button>
           ))}
         </div>
@@ -240,12 +312,28 @@ export function ContentLibraryPage({ role, onToast }) {
                     <td className="mono">{b.name}</td><td>{b.vms}</td><td>{b.builtin ? 'Built in' : 'Cluster'}</td><td>{b.description}</td>
                     <td>
                       {canWrite && <button type="button" className="btn sm secondary" onClick={() => showPlan(b.name)}>Plan…</button>}
+                      {canWrite && <button type="button" className="btn sm secondary" onClick={() => validateStored(b.name)}>Validate</button>}
+                      {canWrite && !b.builtin && <button type="button" className="btn sm secondary" onClick={() => openEditor(b.name)}>Edit…</button>}
                       {canWrite && !b.builtin && <button type="button" className="btn sm secondary" onClick={() => destroy(`Delete blueprint ${b.name}?`, 'Machines already created from it stay.', (x) => x.deleteClusterBlueprint(b.name))}>Delete</button>}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            {editor && (
+              <div>
+                <h4>Edit {editor.name}</h4>
+                <textarea aria-label="Blueprint JSON" rows={16} value={editor.text} onChange={(e) => { setEditor({ ...editor, text: e.target.value }); setReport(null); }} />
+                <div className="snap-banner-acts">
+                  <button type="button" className="btn sm secondary" onClick={checkEditor}>Validate</button>
+                  <button type="button" className="btn sm" onClick={saveEditor}>Save</button>
+                  <button type="button" className="btn sm secondary" onClick={() => { setEditor(null); setReport(null); }}>Cancel</button>
+                </div>
+                {report && (report.valid
+                  ? <p className="mt-hint">Valid. Nothing was created or stored.</p>
+                  : <div className="ops-err" role="alert">{(report.problems || []).map((p) => <div key={p}>{p}</div>)}</div>)}
+              </div>
+            )}
             {plan && (
               <div>
                 <h4>Plan for {plan.name} (hash {plan.hash.slice(0, 12)})</h4>
@@ -254,6 +342,35 @@ export function ContentLibraryPage({ role, onToast }) {
                 {canWrite && <button type="button" className="btn sm" onClick={applyPlan}>Create these machines…</button>}
               </div>
             )}
+          </section>
+        )}
+
+        {tab === 'profiles' && (
+          <section className="mt-card">
+            <h3>Cluster profiles</h3>
+            <table className="mt-table">
+              <thead><tr><th>Name</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Origin</th><th /></tr></thead>
+              <tbody>
+                {profiles.map(({ profile: p, builtin }) => (
+                  <tr key={p.name}>
+                    <td className="mono">{p.name}</td><td>{p.cpu_cores}</td><td>{p.memory}</td><td>{p.disk_size}</td><td>{builtin ? 'Built in' : 'Cluster'}</td>
+                    <td>
+                      {canWrite && !builtin && <button type="button" className="btn sm secondary" onClick={() => editProfile(p)}>Edit…</button>}
+                      {canWrite && !builtin && <button type="button" className="btn sm secondary" onClick={() => destroy(`Delete profile ${p.name}?`, 'Blueprints that name it can no longer be planned.', (x) => x.deleteClusterProfile(p.name))}>Delete</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {canWrite && <div className="snap-banner-acts"><button type="button" className="btn sm secondary" onClick={() => editProfile(null)}>New profile…</button></div>}
+          </section>
+        )}
+
+        {tab === 'export' && (
+          <section className="mt-card">
+            <h3>Export a bundle</h3>
+            <p className="mt-hint">{EXPORT_NOTE}</p>
+            {admin ? <div className="snap-banner-acts"><button type="button" className="btn sm secondary" onClick={exportNow}>Export unsigned bundle…</button></div> : <p className="mt-hint">Only an admin can export.</p>}
           </section>
         )}
 

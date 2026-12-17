@@ -1056,7 +1056,7 @@ pub enum Commands {
         description: Option<String>,
     },
 
-    /// Edit a custom blueprint
+    /// Edit a cluster blueprint (a new description, or a whole definition from a file)
     BlueprintEdit {
         /// Blueprint name
         name: String,
@@ -1064,6 +1064,10 @@ pub enum Commands {
         /// Blueprint description
         #[arg(long)]
         description: Option<String>,
+
+        /// Replace the definition from a YAML file (the name is kept)
+        #[arg(long)]
+        from_file: Option<String>,
     },
 
     /// Delete a custom blueprint

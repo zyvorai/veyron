@@ -666,6 +666,14 @@ mod tests {
             );
             assert_eq!(role(Method::POST, "/content-library/keys"), ApiRole::Admin);
             assert_eq!(
+                role(Method::POST, "/content-library/export"),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                role(Method::POST, "/cluster-blueprints/x/validate"),
+                ApiRole::Write
+            );
+            assert_eq!(
                 role(Method::DELETE, "/content-library/keys/k1"),
                 ApiRole::Admin
             );
