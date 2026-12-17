@@ -1991,7 +1991,21 @@ async fn create_vm(state: SharedState, req: CreateVmRequest) -> impl IntoRespons
 
     // Start with template or blank config
     let mut builder = if let Some(ref tpl_name) = req.template {
-        if let Some(tpl_config) = TEMPLATES.get(tpl_name) {
+        // Built-ins first (they cannot be shadowed), then the cluster's custom templates.
+        let found = match TEMPLATES.get(tpl_name) {
+            Some(c) => Some(c),
+            None => match crate::api::handlers::custom_templates::custom_list(&state).await {
+                Ok(list) => crate::content_library::templates::resolve(tpl_name, &list),
+                Err(e) => {
+                    return err_json(
+                        502,
+                        "TEMPLATE_STORE_UNREADABLE",
+                        &format!("cannot read the custom templates: {e}"),
+                    );
+                }
+            },
+        };
+        if let Some(tpl_config) = found {
             let mut b = VMConfigBuilder::new(&req.name);
             b = b.namespace(ns);
             b = b.cpu(

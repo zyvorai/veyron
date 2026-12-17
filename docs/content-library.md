@@ -7,14 +7,13 @@ The real `git` subprocess has not been run against a git server.
 
 - **Signed bundles imported as drafts.** A bundle is one JSON file (`veyron-content-bundle/v1`): a base64 manifest, a detached
   ed25519 signature over the exact manifest bytes, and the files. The manifest lists every file with its SHA-256 and kind.
-- **Cluster blueprints and profiles.** Kept in the cluster (ConfigMaps `veyron-blueprints`, `veyron-profiles`) instead of local
-  files. Built-in ones stay in the binary and cannot be changed.
+- **Cluster blueprints, profiles and custom templates.** Kept in the cluster (ConfigMaps `veyron-blueprints`, `veyron-profiles`,
+  `veyron-templates`) instead of local files. Built-in ones stay in the binary and cannot be changed or shadowed.
 - **Git template sync.** A read-only pull of `templates/` and `blueprints/` from an https git repository, pinned to a commit,
   stored as unsigned drafts.
 
-Nothing imported is ever applied by itself. A draft is a stored, validated record. An Admin can promote a blueprint draft to a
-cluster blueprint; applying a blueprint is a separate dry-run-by-default step. Template drafts cannot be promoted (this build has no
-server-side template store; the API answers 501) and are kept for review.
+Nothing imported is ever applied by itself. A draft is a stored, validated record. An Admin can promote a blueprint, profile or
+template draft (a template draft becomes a custom template); applying a blueprint is a separate dry-run-by-default step.
 
 ## Bundle format and checks
 
@@ -44,9 +43,54 @@ SOC audit event. Trusted keys are managed by an Admin (`veyron-content-keys`). B
 `POST /cluster-blueprints/:name/apply {namespace, prefix?, start?, dry_run (default true), plan_hash?, confirm?}`. A dry run returns the
 plan (VM names, templates, sizes, order) and its hash. A real apply needs `dry_run:false`, the hash of the plan the server builds now
 (a changed blueprint, template or profile changes the hash and the apply is refused with 409), and the blueprint name typed in
-`confirm`. VMs are created in dependency order; dependents of a failed VM are skipped. There is no rollback. The CLI `veyron deploy`
+`confirm`. VMs are created in dependency order; dependents of a failed VM are skipped. Nothing is rolled back automatically (see
+[Rollback of a failed apply](#rollback-of-a-failed-apply)). The CLI `veyron deploy`
 behaves the same: a dry run unless `--apply --plan-hash <h> --confirm <name>`; `--vm-namespace` is where the VMs go and `--namespace`
 is the namespace veyron-api runs in.
+
+## Rollback of a failed apply
+
+Every real apply writes an **apply record** (ConfigMap `veyron-blueprint-applies`, the last 20 per blueprint, oldest dropped first)
+with the name and UID of every machine the apply created, and stamps each machine with the label `veyron.io/blueprint-apply=<apply id>`.
+The apply answer carries `applyId`; `GET /cluster-blueprints/:name/applies` lists the records. A create over an existing machine of the
+same name fails (the backend uses a plain create, never an apply), and such a machine is not recorded as created.
+
+There is no automatic rollback. When an apply fails in part, an Admin may ask for one as an explicit follow-up:
+
+`POST /cluster-blueprints/:name/apply/:id/rollback {dry_run (default true), plan_hash?, confirm?}`
+
+- The dry run reads the cluster and lists exactly what would be deleted (`will_delete`, name and UID) and what it leaves alone
+  (`skipped`, with the reason), plus a plan hash and the phrase to type, `rollback <apply id>`.
+- A real run (`dry_run:false`) needs that hash (recomputed now: if the cluster changed, 409) and the typed phrase.
+- A machine is deleted only if the live machine of that name still has the UID the apply recorded AND carries this apply's label. It is
+  checked again right before the delete, and the delete carries a UID precondition. Anything else is skipped: a machine that existed
+  before the apply (even with the same name), one that was deleted and re-created (different UID), one that lost the label, one whose UID
+  was not recorded. Nothing outside the record is ever deleted.
+- Offered only for an apply that failed and created something, and only once. Every attempt, denied or run, is a SOC audit event
+  (`blueprint.rollback`).
+
+CLI: `blueprint-applies BLUEPRINT`, `blueprint-rollback BLUEPRINT APPLY_ID [--apply --plan-hash H --confirm "rollback APPLY_ID"]`; `deploy`
+prints the apply id and the follow-up command. Console: Cluster blueprints, after a failed apply the result shows a Roll back button
+(Admin), and Applies on each blueprint lists recent applies. Limits: the record is written when the apply finishes, so an API crash
+in the middle of an apply leaves no record (the machines still carry the label); the rollback deletes machines, not their snapshots,
+backups or other objects made after the apply.
+
+## Custom templates
+
+Built-in templates live in the binary and carry a boot image. The cluster can add **custom templates** (ConfigMap `veyron-templates`, up
+to 200): `POST /custom-templates` with a template file's fields (`name`, `description`, `cpus`, `memory`, `disk_size`, optional `os_type`,
+`tags`). The checks are those of a bundle import: unknown fields refused, the same limits. A name that is a built-in template (aliases
+included) is refused, and lookups try the built-ins first, so a built-in can never be shadowed.
+
+A custom template has **no boot image**: a machine made from it gets the stated vCPUs and memory and one blank disk, like a machine made
+with no template, so install media or an image has to be attached afterwards. `os_type: windows` adds the `os=windows` label. Machines
+made from one carry the label `veyron.io/custom-template=<name>`.
+
+Where they show up: `POST /vms {template}` (a built-in name first, then a custom one), blueprint plans, validation and apply
+(`template` in a VM spec), `GET /templates` (custom rows have `custom: true`), `veyron template-list`, and the console's Templates tab
+and machine-create picker (marked custom). Promoting a template draft (bundle or git) stores it as a custom template. Every create and
+delete is a SOC audit event (`template.create`, `template.delete`); there is no update, delete and create again.
+Not built: `veyron create --template <custom name>` on the CLI (it only knows the built-ins; use the API or console), editing in place.
 
 ## Git sources
 
@@ -61,15 +105,15 @@ per command, at most 50 MiB fetched). Both `Dockerfile` (alpine, the image `depl
 
 | Route | Role |
 |---|---|
-| GET `/content-library`, `/keys`, `/drafts`, `/drafts/:id`, `/cluster-blueprints[/:name]`, `/cluster-profiles[/:name]`, `/git-template-sources` | ReadOnly |
+| GET `/content-library`, `/keys`, `/drafts`, `/drafts/:id`, `/cluster-blueprints[/:name]`, `/cluster-blueprints/:name/applies`, `/cluster-profiles[/:name]`, `/custom-templates[/:name]`, `/git-template-sources` | ReadOnly |
 | POST `/content-library/verify` | Write |
 | POST/PUT/DELETE `/cluster-blueprints`, `/cluster-profiles`, POST `/cluster-blueprints/:name/apply`, POST `/cluster-blueprints/:name/validate` (read-only) | Write |
-| POST/DELETE `/content-library/keys`, POST `/content-library/import`, POST `/content-library/export`, DELETE `/drafts/:id`, POST `/drafts/:id/promote`, all changes under `/git-template-sources` | Admin |
+| POST/DELETE `/content-library/keys`, POST `/content-library/import`, POST `/content-library/export`, DELETE `/drafts/:id`, POST `/drafts/:id/promote`, all changes under `/git-template-sources`, POST/DELETE `/custom-templates`, POST `/cluster-blueprints/:name/apply/:id/rollback` (dry run too) | Admin |
 
 ## CLI
 
 `content-keys`, `content-key-add`, `content-key-remove`, `content-verify`, `content-import`, `content-drafts`, `content-draft-delete`,
-`content-draft-promote`, `git-source-list|add|remove|sync`, `blueprint-import-local`, `profile-import-local`, `content-export`, `bundle-keygen`, `bundle-sign`. `blueprints`, `blueprint`, `blueprint-create`,
+`content-draft-promote`, `template-list|show|create|delete`, `blueprint-applies`, `blueprint-rollback`, `git-source-list|add|remove|sync`, `blueprint-import-local`, `profile-import-local`, `content-export`, `bundle-keygen`, `bundle-sign`. `blueprints`, `blueprint`, `blueprint-create`,
 `blueprint-delete` and `deploy` now use the cluster store (and print a hint when old local blueprint files exist; move them with
 `blueprint-import-local`). `profiles`, `profile`, `profile-create`, `profile-edit` and `profile-delete` use the cluster store too (hint and `profile-import-local` for old local files).
 

@@ -30,6 +30,7 @@ pub mod cost_ops;
 pub mod costs;
 pub mod custom_dashboards;
 pub mod custom_resources;
+pub mod custom_templates;
 pub mod dependencies;
 pub mod discovery;
 pub mod disks;
@@ -271,6 +272,7 @@ pub fn all_routes(
         .merge(compliance::router(state.clone()))
         .merge(compliance_fw::router(state.clone()))
         .merge(content_library::router(state.clone()))
+        .merge(custom_templates::router(state.clone()))
         .merge(monitoring::router(state.clone()))
         // K8s-wired handlers (Phase 2 batch 2)
         .merge(autoscaler::router(state.clone()))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { api, destructiveApi } from '../api.js';
-import { applyBody, blueprintText, exportBody, exportFields, importBody, parseBlueprintText, parseBundleText, profileBody, profileFields, sourceBody, sourceFields, trustInfo } from '../contentLibrary.js';
+import { applyBody, blueprintText, rollbackBody, rollbackOffer, templateBody, templateFields, exportBody, exportFields, importBody, parseBlueprintText, parseBundleText, profileBody, profileFields, sourceBody, sourceFields, trustInfo } from '../contentLibrary.js';
 import { CHAPTER_PAGES, FULL_BLEED_PAGES, NAV } from '../resources.js';
 
 describe('content library wording and bodies', () => {
@@ -77,5 +77,33 @@ describe('profiles, blueprint editing and export', () => {
     expect(exportBody({ name: ' p ', version: '1', publisher: '', blueprints: 'a, b', profiles: '' })).toEqual({ name: 'p', version: '1', blueprints: ['a', 'b'], profiles: [] });
     expect(exportBody({ name: 'p', version: '1', publisher: 'acme', blueprints: '', profiles: 'x' }).publisher).toBe('acme');
     expect(exportFields().find((f) => f.name === 'name').validate('Bad Name')).not.toBeNull();
+  });
+});
+
+describe('custom templates and apply rollback', () => {
+  it('builds a template body and validates the fields like the server', () => {
+    expect(templateBody({ name: ' web ', description: ' d ', cpus: '2', memory: '4Gi', disk_size: '40Gi', os_type: '', tags: 'a, b' })).toEqual({ name: 'web', description: 'd', cpus: 2, memory: '4Gi', disk_size: '40Gi', tags: ['a', 'b'] });
+    const f = templateFields();
+    expect(f.find((x) => x.name === 'cpus').validate('0')).not.toBeNull();
+    expect(f.find((x) => x.name === 'memory').validate('lots')).not.toBeNull();
+    expect(f.find((x) => x.name === 'name').validate('Bad_Name')).not.toBeNull();
+    expect(f.find((x) => x.name === 'disk_size').validate('40Gi')).toBeNull();
+  });
+
+  it('offers a rollback only on a failed real apply, and sends hash and phrase together', () => {
+    const failed = { dryRun: false, applyId: 'apl-1', rollback: { offered: true }, outcome: { created: ['x-a'], failed: [{ vm: 'x-b', reason: 'boom' }] } };
+    expect(rollbackOffer(failed).id).toBe('apl-1');
+    expect(rollbackOffer({ ...failed, rollback: { offered: false } })).toBeNull();
+    expect(rollbackOffer({ ...failed, dryRun: true })).toBeNull();
+    expect(rollbackOffer(null)).toBeNull();
+    expect(rollbackBody({ hash: 'h' }, ' rollback apl-1 ')).toEqual({ plan_hash: 'h', confirm: 'rollback apl-1' });
+  });
+
+  it('keeps the destructive calls behind destructiveApi', () => {
+    expect(typeof destructiveApi.deleteCustomTemplate).toBe('function');
+    expect(typeof destructiveApi.rollbackBlueprintApply).toBe('function');
+    expect(api.deleteCustomTemplate).toBeUndefined();
+    expect(api.rollbackBlueprintApply).toBeUndefined();
+    expect(typeof api.blueprintRollbackPlan).toBe('function');
   });
 });

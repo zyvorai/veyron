@@ -5,7 +5,7 @@
 //!
 //! * `veyron-content-keys`: trusted ed25519 public keys (Admin manages them)
 //! * `veyron-content-drafts`: imported templates and blueprints, never applied until promoted
-//! * `veyron-blueprints`, `veyron-profiles`: the cluster's own blueprints and profiles (the built-in ones stay in the binary)
+//! * `veyron-blueprints`, `veyron-profiles`, `veyron-templates`: the cluster's own blueprints, profiles and templates (the built-in ones stay in the binary)
 //! * `veyron-git-sources`: git repositories templates are pulled from, each pinned to a commit
 //!
 //! Every change writes a SOC audit event, including an import that is refused for lack of trust. All
@@ -337,19 +337,13 @@ pub async fn import<B: Backend>(
     Ok(new)
 }
 
-/// Turn a blueprint or profile draft into a cluster blueprint or profile. Template drafts have nowhere to
-/// go: this build has no server-side template store, so the answer is 501 and the draft stays.
+/// Turn a draft into a cluster blueprint, profile or custom template.
 pub async fn promote<B: Backend>(
     b: &B,
     id: &str,
     actor: &str,
 ) -> Result<(Kind, String), StoreError> {
     let d = get_draft(b, id).await?;
-    if d.kind == Kind::Template {
-        return Err(StoreError::Unavailable(
-            "template drafts cannot be promoted: this build has no server-side template store. The draft is kept for review".into(),
-        ));
-    }
     let Value::Object(map) = d.content.clone() else {
         return Err(bad("draft is not an object"));
     };
@@ -357,6 +351,10 @@ pub async fn promote<B: Backend>(
         Kind::Profile => {
             let p = super::parse_profile(Value::Object(map)).map_err(bad)?;
             create_item(b, p, actor).await?;
+        }
+        Kind::Template => {
+            let t = super::templates::parse_template(Value::Object(map)).map_err(bad)?;
+            create_item(b, t, actor).await?;
         }
         _ => {
             let bp: Blueprint = super::parse_blueprint(&d.name, map).map_err(bad)?;
@@ -427,7 +425,7 @@ impl Item for Profile {
     }
 }
 
-fn valid_name(n: &str) -> bool {
+pub fn valid_name(n: &str) -> bool {
     !n.is_empty()
         && n.len() <= 63
         && n.chars()
@@ -1109,7 +1107,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_blueprint_draft_is_promoted_on_request_and_a_template_draft_answers_501() {
+    async fn blueprint_and_template_drafts_are_promoted_on_request() {
         let m = Mem::default();
         trust(&m, 1).await;
         let v = verify(&pack(), &list_keys(&m).await.unwrap()).unwrap();
@@ -1118,14 +1116,20 @@ mod tests {
             .unwrap();
         let t = drafts.iter().find(|d| d.kind == Kind::Template).unwrap();
         let bpd = drafts.iter().find(|d| d.kind == Kind::Blueprint).unwrap();
-        assert!(matches!(
-            promote(&m, &t.id, "admin").await,
-            Err(StoreError::Unavailable(_))
-        ));
+        // A template draft becomes a custom template; the pack's template is a built-in-free name.
+        let made = promote(&m, &t.id, "admin").await.unwrap();
+        assert_eq!(made.0, Kind::Template);
+        assert_eq!(
+            list_custom::<_, crate::content_library::templates::CustomTemplate>(&m)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
         let promoted = promote(&m, &bpd.id, "admin").await.unwrap();
         assert_eq!(promoted, (Kind::Blueprint, "stack".to_string()));
         assert_eq!(list_custom::<_, Blueprint>(&m).await.unwrap().len(), 1);
-        assert_eq!(list_drafts(&m).await.unwrap().len(), 1);
+        assert!(list_drafts(&m).await.unwrap().is_empty());
     }
 
     #[tokio::test]

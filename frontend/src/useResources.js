@@ -112,6 +112,8 @@ const LOADERS = {
     const rows = (raw || []).map((t, i) =>
       t.family != null || t.tags != null ? mapCatalogTemplate(t, i, sizing) : mapTemplate(t, i),
     );
+    // The cluster's custom templates always show, marked custom, even when the CRD catalog is listed.
+    if (raw === catalog) rows.push(...(builtin || []).filter((t) => t.custom).map((t, i) => mapTemplate(t, rows.length + i)));
     return { rows, extra: await extraP };
   },
   // MachineMigrations across all namespaces.

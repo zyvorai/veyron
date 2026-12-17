@@ -83,8 +83,8 @@ pub(super) async fn openapi_handler() -> impl IntoResponse {
     )
 }
 
-pub(super) async fn list_templates_handler() -> impl IntoResponse {
-    let templates: Vec<serde_json::Value> = TEMPLATES
+pub(super) async fn list_templates_handler(State(state): State<SharedState>) -> impl IntoResponse {
+    let mut templates: Vec<serde_json::Value> = TEMPLATES
         .list()
         .iter()
         .filter_map(|name| {
@@ -98,12 +98,27 @@ pub(super) async fn list_templates_handler() -> impl IntoResponse {
                     "default_cpus": t.cpu.cores,
                     "default_memory": t.memory.size,
                     "default_disk_size": disk,
+                    "custom": false,
                 })
             })
         })
         .collect();
+    // The cluster's custom templates follow the built-ins, marked custom. An unreadable store is
+    // reported next to the built-ins, never as "no custom templates".
+    let mut custom_error = None;
+    match crate::api::handlers::custom_templates::custom_list(&state).await {
+        Ok(c) => templates.extend(c.iter().map(crate::api::handlers::custom_templates::row)),
+        Err(e) => custom_error = Some(e.to_string()),
+    }
+    if let Some(e) = custom_error {
+        let ctx = req_ctx(HttpMethod::GET, "/api/v1/templates");
+        let mut body = serde_json::to_value(ApiResponse::success(&templates, &ctx.request_id))
+            .unwrap_or_default();
+        body["customTemplatesError"] = serde_json::Value::String(e);
+        return (StatusCode::OK, Json(body)).into_response();
+    }
     let ctx = req_ctx(HttpMethod::GET, "/api/v1/templates");
-    ok_json(&ApiResponse::success(&templates, &ctx.request_id))
+    ok_json(&ApiResponse::success(&templates, &ctx.request_id)).into_response()
 }
 
 // ── Snapshot Endpoints ────────────────────────────────────────

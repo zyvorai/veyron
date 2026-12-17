@@ -10,6 +10,7 @@
 //! * `POST /content-library/import` (Admin): verify, then store as drafts
 //! * `GET /content-library/drafts[/:id]`, `DELETE /content-library/drafts/:id`, `POST .../promote` (Admin)
 //! * `GET/POST /cluster-blueprints`, `GET/PUT/DELETE /cluster-blueprints/:name`, `POST /cluster-blueprints/:name/apply`
+//! * `GET /cluster-blueprints/:name/applies`, `POST /cluster-blueprints/:name/apply/:id/rollback` (Admin; dry run by default)
 //! * `GET/POST /cluster-profiles`, `GET/PUT/DELETE /cluster-profiles/:name`
 //! * `GET/POST /git-template-sources`, `DELETE /git-template-sources/:name`, `POST /git-template-sources/:name/sync` (Admin)
 //!
@@ -19,9 +20,11 @@ use crate::api::auth_context::AuthContext;
 use crate::api::handlers::compliance_fw::ClusterBackend;
 use crate::api::http_server::web::SharedState;
 use crate::blueprints::Blueprint;
+use crate::content_library::applies::{self, Live, MachineGate};
 use crate::content_library::git::SystemGit;
 use crate::content_library::plan::{self, VmCreator};
 use crate::content_library::store::{self, GitSourceInput, ImportOptions, StoreError, SyncOptions};
+use crate::content_library::templates as ctpl;
 use crate::content_library::{self as cl, NOTICE};
 use crate::kube::KubeClient;
 use crate::profiles::Profile;
@@ -61,6 +64,11 @@ pub fn router(state: SharedState) -> Router {
                 .delete(delete_blueprint),
         )
         .route("/cluster-blueprints/:name/apply", post(apply_blueprint))
+        .route("/cluster-blueprints/:name/applies", get(list_applies))
+        .route(
+            "/cluster-blueprints/:name/apply/:id/rollback",
+            post(rollback_apply),
+        )
         .route(
             "/cluster-blueprints/:name/validate",
             post(validate_blueprint),
@@ -438,11 +446,60 @@ fn yes() -> bool {
     true
 }
 
-struct ClusterCreator(KubeClient);
+pub(crate) struct ClusterCreator(pub(crate) KubeClient);
+
+fn machines(k: &KubeClient, ns: &str) -> kube::Api<crate::kairon::Machine> {
+    kube::Api::namespaced(k.client(), ns)
+}
 
 impl VmCreator for ClusterCreator {
-    async fn create(&self, config: &crate::config::VMConfig) -> Result<(), String> {
-        self.0.create_vm(config).await.map_err(|e| e.to_string())
+    /// A create over an existing machine fails (the backend uses a plain create, never an apply); the UID is
+    /// read back so a rollback can tell this machine from any other of the same name.
+    async fn create(&self, config: &crate::config::VMConfig) -> Result<String, String> {
+        self.0
+            .create_vm(config)
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(machines(&self.0, &config.namespace)
+            .get(&config.name)
+            .await
+            .ok()
+            .and_then(|m| m.metadata.uid)
+            .unwrap_or_default())
+    }
+}
+
+/// The live side of a rollback: a machine is only ever deleted with a UID precondition.
+pub(crate) struct ClusterGate(pub(crate) KubeClient);
+
+impl MachineGate for ClusterGate {
+    async fn inspect(&self, namespace: &str, name: &str) -> Result<Option<Live>, String> {
+        let m = machines(&self.0, namespace)
+            .get_opt(name)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(m.map(|m| Live {
+            uid: m.metadata.uid.clone().unwrap_or_default(),
+            apply_label: m
+                .metadata
+                .labels
+                .as_ref()
+                .and_then(|l| l.get(applies::LABEL_APPLY).cloned()),
+        }))
+    }
+    async fn delete(&self, namespace: &str, name: &str, uid: &str) -> Result<(), String> {
+        let dp = kube::api::DeleteParams {
+            preconditions: Some(kube::api::Preconditions {
+                uid: Some(uid.to_string()),
+                resource_version: None,
+            }),
+            ..Default::default()
+        };
+        machines(&self.0, namespace)
+            .delete(name, &dp)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -491,6 +548,10 @@ async fn apply_blueprint(
         Ok(p) => p,
         Err(e) => return reply(e),
     };
+    let custom_templates = match ctpl::list(&b).await {
+        Ok(t) => t,
+        Err(e) => return reply(e),
+    };
     let builtin_profiles = crate::profiles::builtin_list();
     let profile = |n: &str| {
         custom_profiles
@@ -505,7 +566,7 @@ async fn apply_blueprint(
         &prefix,
         &body.namespace,
         body.start,
-        |t| crate::templates::TEMPLATES.get(t),
+        |t| ctpl::resolve(t, &custom_templates),
         profile,
     ) {
         Ok(x) => x,
@@ -516,7 +577,7 @@ async fn apply_blueprint(
             "dryRun": true,
             "plan": plan,
             "notice": NOTICE,
-            "note": "Nothing was created. To apply, send dry_run=false with this plan_hash and confirm=<blueprint name>. There is no rollback: VMs created before a failure stay.",
+            "note": "Nothing was created. To apply, send dry_run=false with this plan_hash and confirm=<blueprint name>. Nothing is rolled back automatically: VMs created before a failure stay. After a failed apply an Admin can ask for a rollback (a dry run of its own).",
         }));
     }
     if body.plan_hash.as_deref() != Some(plan.hash.as_str()) {
@@ -544,7 +605,23 @@ async fn apply_blueprint(
             plan.steps.len()
         )));
     }
-    let outcome = plan::apply(&steps, &ClusterCreator(kube)).await;
+    let now = Utc::now();
+    let apply_id = applies::new_id(&name, &plan.hash, now);
+    let outcome = plan::apply(&steps, &ClusterCreator(kube), &apply_id).await;
+    let rec = applies::ApplyRecord {
+        id: apply_id.clone(),
+        blueprint: name.clone(),
+        namespace: body.namespace.clone(),
+        prefix: prefix.clone(),
+        plan_hash: plan.hash.clone(),
+        actor: who.clone(),
+        at: now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        created: outcome.created_machines.clone(),
+        failed: outcome.failed.clone(),
+        rollback: None,
+    };
+    let offered = rec.rollback_offered();
+    let recorded = applies::record(&b, rec).await;
     {
         use crate::compliance_fw::store::Backend;
         b.audit(
@@ -556,7 +633,7 @@ async fn apply_blueprint(
                 "partial"
             },
             format!(
-                "{name} in {}: {} created, {} failed (plan {})",
+                "{name} in {}: {} created, {} failed (apply {apply_id}, plan {})",
                 body.namespace,
                 outcome.created.len(),
                 outcome.failed.len(),
@@ -570,8 +647,105 @@ async fn apply_blueprint(
         "plan": plan,
         "outcome": outcome,
         "complete": outcome.failed.is_empty(),
+        "applyId": apply_id,
+        "recorded": recorded.is_ok(),
+        "recordError": recorded.err().map(|e| e.to_string()),
+        "rollback": if offered { json!({
+            "offered": true,
+            "request": format!("POST /cluster-blueprints/{name}/apply/{apply_id}/rollback"),
+            "note": "Not automatic. Send it with dry_run=true (the default) to see exactly which machines would be deleted, then again with dry_run=false, that plan's hash and the typed phrase.",
+        }) } else { json!({ "offered": false }) },
         "notice": NOTICE,
     }))
+}
+
+async fn list_applies(State(state): State<SharedState>, Path(name): Path<String>) -> Response {
+    let (b, _) = backend(&state).await;
+    match applies::list(&b, &name).await {
+        Ok(r) => ok(json!({
+            "blueprint": name,
+            "applies": r.iter().map(|x| {
+                let mut v = serde_json::to_value(x).unwrap_or_default();
+                v["rollbackOffered"] = json!(x.rollback_offered());
+                v
+            }).collect::<Vec<_>>(),
+            "keeps": applies::MAX_PER_BLUEPRINT,
+            "notice": NOTICE,
+        })),
+        Err(e) => reply(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RollbackBody {
+    /// Defaults to true: only the plan is returned.
+    #[serde(default = "yes")]
+    dry_run: bool,
+    #[serde(default)]
+    plan_hash: Option<String>,
+    /// The phrase from the plan, typed.
+    #[serde(default)]
+    confirm: Option<String>,
+}
+
+/// The explicit follow-up to a failed apply. Dry run by default; a real run needs the hash of that dry
+/// run's plan and the typed phrase, and deletes only machines this apply created (UID and label checked).
+async fn rollback_apply(
+    State(state): State<SharedState>,
+    auth: Option<Extension<AuthContext>>,
+    Path((name, id)): Path<(String, String)>,
+    body: Option<Json<RollbackBody>>,
+) -> Response {
+    let (b, kube) = {
+        let s = state.read().await;
+        (
+            ClusterBackend::new(&s.kube_client, &s.namespace),
+            s.kube_client.clone(),
+        )
+    };
+    let body = body.map(|b| b.0).unwrap_or(RollbackBody {
+        dry_run: true,
+        plan_hash: None,
+        confirm: None,
+    });
+    let gate = ClusterGate(kube);
+    if body.dry_run {
+        let rec = match applies::get(&b, &name, &id).await {
+            Ok(r) => r,
+            Err(e) => return reply(e),
+        };
+        return match applies::plan_rollback(&rec, &gate).await {
+            Ok(plan) => ok(json!({
+                "dryRun": true,
+                "plan": plan,
+                "notice": NOTICE,
+                "note": "Nothing was deleted. Only the machines under will_delete are removed, and only if they still have the recorded UID and this apply's label. To run it, send dry_run=false with this plan_hash and confirm set to the confirm_phrase.",
+            })),
+            Err(e) => reply(e),
+        };
+    }
+    match applies::run_rollback(
+        &b,
+        &gate,
+        &name,
+        &id,
+        body.plan_hash.as_deref(),
+        body.confirm.as_deref(),
+        &actor(auth),
+        Utc::now(),
+    )
+    .await
+    {
+        Ok((plan, out)) => ok(json!({
+            "dryRun": false,
+            "plan": plan,
+            "outcome": out,
+            "complete": out.failed.is_empty(),
+            "notice": NOTICE,
+        })),
+        Err(e) => reply(e),
+    }
 }
 
 // ------------------------------------------------------------------ cluster profiles
@@ -773,10 +947,15 @@ async fn validate_blueprint(
         Ok(p) => p,
         Err(e) => return reply(e),
     };
+    let templates = match ctpl::list(&b).await {
+        Ok(t) => t,
+        Err(e) => return reply(e),
+    };
     let v = plan::validate(
         &bp,
         body.namespace.as_deref().unwrap_or("default"),
         &profiles,
+        &templates,
     );
     ok(json!({
         "valid": v.valid, "problems": v.problems, "plan": v.plan, "notice": NOTICE,

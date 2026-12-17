@@ -339,7 +339,8 @@ fn guided_restore_role(method: &Method, path: &str) -> Option<ApiRole> {
 }
 
 /// `/content-library/*` and `/git-template-sources/*`: reads are ReadOnly, `POST /content-library/verify`
-/// is Write, every other change is Admin. (Cluster blueprints and profiles follow the default: Write.)
+/// is Write, every other change is Admin. `/custom-templates` writes and a blueprint apply's rollback are Admin too.
+/// (Cluster blueprints and profiles follow the default: Write.)
 fn content_library_role(method: &Method, path: &str) -> Option<ApiRole> {
     let rest = path
         .strip_prefix("/api/v1/veyron")
@@ -347,7 +348,12 @@ fn content_library_role(method: &Method, path: &str) -> Option<ApiRole> {
     let ours = rest == "/content-library"
         || rest.starts_with("/content-library/")
         || rest == "/git-template-sources"
-        || rest.starts_with("/git-template-sources/");
+        || rest.starts_with("/git-template-sources/")
+        || rest == "/custom-templates"
+        || rest.starts_with("/custom-templates/")
+        || (rest.starts_with("/cluster-blueprints/")
+            && rest.contains("/apply/")
+            && rest.ends_with("/rollback"));
     if !ours {
         return None;
     }
@@ -734,7 +740,19 @@ mod tests {
                 ApiRole::Write
             );
             assert_eq!(role(Method::PUT, "/cluster-profiles/x"), ApiRole::Write);
+            assert_eq!(role(Method::POST, "/custom-templates"), ApiRole::Admin);
+            assert_eq!(
+                role(Method::DELETE, "/custom-templates/web"),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                role(Method::POST, "/cluster-blueprints/x/apply/apl-1/rollback"),
+                ApiRole::Admin
+            );
             for p in [
+                "/custom-templates",
+                "/custom-templates/web",
+                "/cluster-blueprints/x/applies",
                 "/content-library",
                 "/content-library/keys",
                 "/content-library/drafts",
