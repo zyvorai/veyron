@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Fixed (scoped API keys)
+
+- Route groups: every mounted route is now classified. `restore` joins `backups`, `network-policies` and `egress` join `network`, `disks` joins `storage`; everything else stays in no group (default deny) and is listed with a reason in `UNSCOPED` (`src/api/route_groups.rs`). Identity, SCIM, discovery, remediation, content library, status page and the other Admin surfaces are not reachable by a key that carries groups. `tests/route_group_coverage.rs` fails CI for any mounted route that is neither grouped nor listed.
+- `POST /cluster-blueprints/{name}/apply` compares the body namespace with a namespace-scoped key's scopes and answers `403` with the allowed namespaces. The auth middleware already denied such keys on this route; this is the second lock. Fake/unit-tested (no cluster).
+
 ### Fixed (content library follow-up)
 
 - The runtime image now includes `git` (`Dockerfile` alpine stage and `Dockerfile.deploy`), so git template sync no longer answers 501 on a freshly built image. The alpine build checks `git --version` and the https remote helper. The git subprocess path itself is still unrun against a real git server.

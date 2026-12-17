@@ -260,6 +260,36 @@ mod tests {
     }
 
     #[test]
+    fn newly_grouped_segments_follow_their_group() {
+        assert!(groups_allow(&g(&["backups"]), &Method::POST, "/api/v1/restore/x"));
+        assert!(groups_allow(&g(&["network"]), &Method::PUT, "/api/v1/network-policies/x"));
+        assert!(groups_allow(&g(&["network"]), &Method::POST, "/api/v1/veyron/egress/x"));
+        assert!(groups_allow(&g(&["storage"]), &Method::GET, "/api/v1/disks"));
+        assert!(!groups_allow(&g(&["storage"]), &Method::GET, "/api/v1/restore/x"));
+    }
+
+    #[test]
+    fn admin_surfaces_stay_unreachable_with_every_group() {
+        let all = g(ROUTE_GROUPS);
+        for p in [
+            "/api/v1/discovery/sources",
+            "/api/v1/remediation/plans",
+            "/api/v1/content-library/import",
+            "/api/v1/cluster-blueprints/x/apply",
+            "/api/v1/status-page",
+            "/api/v1/auth/mfa/admin/policy",
+            "/scim/v2/Users",
+            "/api/v1/change-requests",
+            "/api/v1/maintenance-windows",
+            "/api/v1/compliance/x",
+            "/api/v1/sla",
+        ] {
+            assert!(!groups_allow(&all, &Method::GET, p), "{p}");
+            assert!(!groups_allow(&all, &Method::POST, p), "{p}");
+        }
+    }
+
+    #[test]
     fn group_names_are_validated() {
         assert!(valid_group("vms:read") && valid_group("costs"));
         assert!(!valid_group("admin") && !valid_group("vms"));
