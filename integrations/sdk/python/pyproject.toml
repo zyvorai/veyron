@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "veyron-sdk"
+version = "0.1.0"
+description = "Python client for the Veyron REST API (generated; tested against a fake API only)"
+requires-python = ">=3.9"
+license = { text = "LicenseRef-Zyvor-Production-2.0" }
+dependencies = []
+
+[tool.setuptools]
+packages = ["veyron_sdk"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

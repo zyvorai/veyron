@@ -1,0 +1,3 @@
+plugins/modules/veyron_machine.py validate-modules:missing-gplv3-license
+plugins/modules/veyron_machine_info.py validate-modules:missing-gplv3-license
+plugins/modules/veyron_snapshot.py validate-modules:missing-gplv3-license

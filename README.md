@@ -332,7 +332,7 @@ certification.
 | Single sign-on | [docs/sso.md](docs/sso.md) |
 | Migrate VMs from VMware, Hyper-V, Azure | [docs/migrate.md](docs/migrate.md) |
 | GPU · Windows · multi-site | [docs/gpu.md](docs/gpu.md) · [docs/windows.md](docs/windows.md) · [docs/multi-site.md](docs/multi-site.md) |
-| SOC and integrations | [docs/soc.md](docs/soc.md) · [docs/integrations.md](docs/integrations.md) |
+| SOC and integrations | [docs/soc.md](docs/soc.md) · [docs/integrations.md](docs/integrations.md) · [SDKs and Ansible](docs/sdks.md) |
 | Veyron AI, MCP, Copilot agent | [docs/ai.md](docs/ai.md) · [docs/COPILOT_AGENT.md](docs/COPILOT_AGENT.md) |
 | Kairon operations, fork, eBPF | [docs/kairon-ops.md](docs/kairon-ops.md) · [docs/fork.md](docs/fork.md) · [docs/ebpf.md](docs/ebpf.md) |
 | Enterprise workflows (durable power ops, tenant quotas, namespace authorization) | [docs/enterprise-workflows.md](docs/enterprise-workflows.md) |

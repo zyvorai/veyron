@@ -18,6 +18,16 @@ All notable changes to this project are documented here. The format follows
   hardware. See docs/patch-center.md.
 ## [Unreleased]
 
+### Added (Python and Go SDKs, Ansible collection)
+
+- `integrations/sdk/generate.py` turns `integrations/spec/veyron-openapi.json` (a hand-written snapshot, because `src/api/openapi.rs`
+  does not cover machine lifecycle or snapshots) into typed Python and Go clients; `--check` detects stale output.
+- Python SDK `veyron_sdk` and Go package `veyron`: bearer token from an argument or `VEYRON_TOKEN` (never logged), timeout, GET-only
+  retry with backoff, CA bundle, typed errors. 23 pytest and 11 `go test` cases against a fake server.
+- Ansible collection `zyvorai.veyron` 0.1.0: `veyron_machine` (present, absent, started, stopped), `veyron_machine_info`, `veyron_snapshot`;
+  check mode reads only; idempotent. 22 unit tests, `ansible-test sanity` clean apart from the GPLv3 header exception. Nothing is published.
+  Tested against a fake API, not verified against a live Veyron. See docs/sdks.md.
+
 ### Added (identity: SSO button, sessions, SCIM)
 
 - Console sign-in page shows "Sign in with <provider>" when OIDC is configured (`VEYRON_OIDC_REDIRECT_URIS` is new and required): authorization

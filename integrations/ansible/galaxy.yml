@@ -1,0 +1,19 @@
+namespace: zyvorai
+name: veyron
+version: 0.1.0
+readme: README.md
+authors:
+  - Zyvor AI Labs
+description: Manage Veyron machines and snapshots through the Veyron REST API (tested against a fake API, not verified against a live Veyron).
+license:
+  - LicenseRef-Zyvor-Production-2.0
+tags:
+  - virtualization
+  - veyron
+repository: https://github.com/zyvorai/veyron
+documentation: https://github.com/zyvorai/veyron/tree/main/integrations/ansible
+homepage: https://github.com/zyvorai/veyron
+issues: https://github.com/zyvorai/veyron/issues
+build_ignore:
+  - tests/output
+  - "*.tar.gz"

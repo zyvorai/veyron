@@ -10,6 +10,8 @@ API.
 
 Nothing on this page was part of the [live test](reference.md#what-has-been-tested).
 
+Looking for client libraries? See [SDKs and Ansible collection](sdks.md) (Python, Go, `zyvorai.veyron`; fake-API tested only).
+
 ## How to configure
 
 - **Automatic:** during `deploy-remote.sh`, `scripts/lib/bootstrap-integrations.sh` finds
