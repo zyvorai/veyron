@@ -7,6 +7,7 @@ pub mod autoscale;
 pub mod balancer;
 pub mod change;
 pub mod compliance_fw;
+pub mod content_library;
 pub mod dr;
 pub mod failover;
 pub mod fencing;
@@ -1018,7 +1019,9 @@ pub enum Commands {
         yes: bool,
     },
 
-    /// List multi-VM blueprints (LAMP, Kubernetes, 3-tier, etc.)
+    /// List multi-VM blueprints (LAMP, Kubernetes, 3-tier, etc.), kept in the cluster
+    ///
+    /// Needs --namespace set to the namespace veyron-api runs in (usually veyron-system).
     Blueprints {
         /// Filter by tag
         #[arg(short, long)]
@@ -1096,9 +1099,25 @@ pub enum Commands {
         #[arg(long)]
         start: bool,
 
-        /// Dry run - show what would be created
+        /// Dry run (the default): show the plan and its hash, create nothing
         #[arg(long)]
         dry_run: bool,
+
+        /// Create the VMs; needs --plan-hash and --confirm
+        #[arg(long)]
+        apply: bool,
+
+        /// The plan hash printed by the dry run
+        #[arg(long)]
+        plan_hash: Option<String>,
+
+        /// The blueprint name, typed
+        #[arg(long)]
+        confirm: Option<String>,
+
+        /// Namespace the VMs are created in (--namespace is where veyron-api keeps blueprints)
+        #[arg(long, default_value = "default")]
+        vm_namespace: String,
     },
 
     /// Run health check on a VM configuration or running VM
@@ -3022,6 +3041,10 @@ pub enum Commands {
     /// Patch Center (plan-only) and the upgrade pre-check
     #[command(flatten)]
     Patch(patch::PatchCommands),
+
+    /// Content library (signed bundles imported as drafts), git template sources
+    #[command(flatten)]
+    Content(content_library::ContentCommands),
 
     /// Disaster recovery plans: RPO/RTO targets, readiness, restore tests, runbooks
     #[command(flatten)]

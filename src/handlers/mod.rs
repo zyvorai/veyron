@@ -14,6 +14,7 @@ pub mod balancer;
 pub mod catalog;
 pub mod change;
 pub mod compliance_fw;
+pub mod content_library;
 pub mod copilot;
 pub mod cost;
 pub mod crds;

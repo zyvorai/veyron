@@ -55,6 +55,7 @@ pub mod capacity;
 pub mod catalog;
 pub mod compliance;
 pub mod compliance_fw;
+pub mod content_library;
 pub mod cost;
 pub mod devexp;
 pub mod disk;
@@ -582,25 +583,32 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         Commands::Blueprints { tag, details } => {
-            handlers::profiles::handle_blueprints(tag, details)?;
+            handlers::content_library::blueprints(tag, details, &cli.namespace).await?;
         }
 
         Commands::Blueprint { name, output } => {
-            handlers::profiles::handle_blueprint(name, output)?;
+            handlers::content_library::blueprint_show(name, output, &cli.namespace).await?;
         }
 
         Commands::Deploy {
             blueprint,
             prefix,
             start,
-            dry_run,
+            dry_run: _,
+            apply,
+            plan_hash,
+            confirm,
+            vm_namespace,
         } => {
-            handlers::profiles::handle_deploy(
+            handlers::content_library::deploy(
                 blueprint,
                 prefix,
                 start,
-                dry_run,
-                cli.namespace.clone(),
+                apply,
+                plan_hash,
+                confirm,
+                &cli.namespace,
+                &vm_namespace,
             )
             .await?;
         }
@@ -610,7 +618,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             from_file,
             description,
         } => {
-            handlers::profiles::handle_blueprint_create(name, from_file, description)?;
+            handlers::content_library::blueprint_create(
+                name,
+                from_file,
+                description,
+                &cli.namespace,
+            )
+            .await?;
         }
 
         Commands::BlueprintEdit { name, description } => {
@@ -618,7 +632,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         Commands::BlueprintDelete { name, yes } => {
-            handlers::profiles::handle_blueprint_delete(name, yes)?;
+            handlers::content_library::blueprint_delete(name, yes, &cli.namespace).await?;
         }
 
         Commands::BlueprintValidate { file, detailed } => {
@@ -1593,6 +1607,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Mgroup(cmd) => handlers::mgroup::run(cmd, &cli.namespace).await?,
         Commands::Dr(cmd) => handlers::dr::run(cmd, &cli.namespace).await?,
         Commands::Patch(cmd) => handlers::patch::run(cmd, &cli.namespace).await?,
+        Commands::Content(cmd) => handlers::content_library::run(cmd, &cli.namespace).await?,
         Commands::ComplianceFw(cmd) => handlers::compliance_fw::run(cmd, &cli.namespace).await?,
         Commands::Sla(cmd) => handlers::sla::run(cmd, &cli.namespace).await?,
         Commands::MigrateBatch(cmd) => handlers::migrate_batch::run(cmd, &cli.namespace).await?,

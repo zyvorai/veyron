@@ -24,6 +24,7 @@ pub mod compliance_fw;
 pub mod compute;
 #[cfg(feature = "web")]
 pub mod containers;
+pub mod content_library;
 pub mod copilot;
 pub mod cost_ops;
 pub mod costs;
@@ -268,6 +269,7 @@ pub fn all_routes(
         .merge(soc::router(state.clone()))
         .merge(compliance::router(state.clone()))
         .merge(compliance_fw::router(state.clone()))
+        .merge(content_library::router(state.clone()))
         .merge(monitoring::router(state.clone()))
         // K8s-wired handlers (Phase 2 batch 2)
         .merge(autoscaler::router(state.clone()))

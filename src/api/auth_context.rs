@@ -200,6 +200,11 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path.starts_with("/api/v1/compliance/waivers") {
         return ApiRole::Admin;
     }
+    // Content library and git template sources: trusting keys, importing, promoting and pulling from git
+    // are Admin; checking a bundle (it stores nothing) is Write.
+    if let Some(role) = content_library_role(method, path) {
+        return role;
+    }
     // Deleting every machine in a group is an Admin decision, even as a dry run (the plan lists the machines).
     if path.starts_with("/api/v1/machine-groups/") && path.ends_with("/actions/delete") {
         return ApiRole::Admin;
@@ -315,6 +320,28 @@ fn guided_restore_role(method: &Method, path: &str) -> Option<ApiRole> {
     Some(if *method == Method::GET {
         ApiRole::ReadOnly
     } else if rest == "/restore/preview" {
+        ApiRole::Write
+    } else {
+        ApiRole::Admin
+    })
+}
+
+/// `/content-library/*` and `/git-template-sources/*`: reads are ReadOnly, `POST /content-library/verify`
+/// is Write, every other change is Admin. (Cluster blueprints and profiles follow the default: Write.)
+fn content_library_role(method: &Method, path: &str) -> Option<ApiRole> {
+    let rest = path
+        .strip_prefix("/api/v1/veyron")
+        .or_else(|| path.strip_prefix("/api/v1"))?;
+    let ours = rest == "/content-library"
+        || rest.starts_with("/content-library/")
+        || rest == "/git-template-sources"
+        || rest.starts_with("/git-template-sources/");
+    if !ours {
+        return None;
+    }
+    Some(if *method == Method::GET {
+        ApiRole::ReadOnly
+    } else if rest == "/content-library/verify" {
         ApiRole::Write
     } else {
         ApiRole::Admin
@@ -623,6 +650,62 @@ mod tests {
                 "/compliance/runs",
                 "/compliance/runs/cr-pci-dss-1",
                 "/compliance/waivers",
+            ] {
+                assert_eq!(role(Method::GET, p), ApiRole::ReadOnly, "{p}");
+            }
+        }
+    }
+
+    #[test]
+    fn content_library_changes_are_admin_and_verify_is_write() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
+            assert_eq!(
+                role(Method::POST, "/content-library/import"),
+                ApiRole::Admin
+            );
+            assert_eq!(role(Method::POST, "/content-library/keys"), ApiRole::Admin);
+            assert_eq!(
+                role(Method::DELETE, "/content-library/keys/k1"),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                role(Method::DELETE, "/content-library/drafts/d1"),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                role(Method::POST, "/content-library/drafts/d1/promote"),
+                ApiRole::Admin
+            );
+            assert_eq!(role(Method::POST, "/git-template-sources"), ApiRole::Admin);
+            assert_eq!(
+                role(Method::POST, "/git-template-sources/s/sync"),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                role(Method::DELETE, "/git-template-sources/s"),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                role(Method::POST, "/content-library/verify"),
+                ApiRole::Write
+            );
+            // Cluster blueprints and profiles: Write to change and to apply, ReadOnly to read.
+            assert_eq!(role(Method::POST, "/cluster-blueprints"), ApiRole::Write);
+            assert_eq!(
+                role(Method::POST, "/cluster-blueprints/x/apply"),
+                ApiRole::Write
+            );
+            assert_eq!(role(Method::PUT, "/cluster-profiles/x"), ApiRole::Write);
+            for p in [
+                "/content-library",
+                "/content-library/keys",
+                "/content-library/drafts",
+                "/content-library/drafts/d1",
+                "/git-template-sources",
+                "/cluster-blueprints",
+                "/cluster-blueprints/x",
+                "/cluster-profiles",
             ] {
                 assert_eq!(role(Method::GET, p), ApiRole::ReadOnly, "{p}");
             }

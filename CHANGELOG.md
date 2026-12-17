@@ -67,6 +67,17 @@ All notable changes to this project are documented here. The format follows
   approvals and Maintenance windows. Removed the unwired in-memory `change_approval` module; the TUI Approvals view no longer shows
   recent activity as pending change requests. Tested against a fake cluster only, not verified on hardware. No new RBAC. See
   docs/change-approvals.md.
+### Added (content library)
+
+- Content library: signed template and blueprint bundles (JSON, manifest with per-file SHA-256, detached ed25519 signature) are verified
+  against trusted keys kept in the cluster and imported as drafts only; path traversal, oversized and unknown content are refused;
+  unsigned or unknown-key bundles need an Admin to allow unsigned with the bundle name typed. Cluster blueprints and profiles move from
+  local files to ConfigMaps (`/cluster-blueprints`, `/cluster-profiles`; the CLI `blueprints`, `blueprint*` and `deploy` use them and
+  hint at `blueprint-import-local`); applying a blueprint is a dry run with a plan hash unless confirmed. Git template sync pulls
+  `templates/` and `blueprints/` over https (SSRF guard, no credentials, pinned to a commit) as unsigned drafts through the `git`
+  binary, which the current image does not include (sync answers 501 there). Console: Compute > Content library. No new RBAC.
+  Tested with fakes, not verified on a live cluster. Export and signing of bundles and cluster profile CLI commands are not built.
+  See docs/content-library.md.
 ### Added (compliance frameworks)
 
 - PCI DSS, HIPAA and SOC 2 technical-controls checks (they used to be "not implemented" cluster-wide): each framework is a list of controls
