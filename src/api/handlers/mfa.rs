@@ -181,23 +181,57 @@ pub async fn login_gate(client: &KubeClient, ns: &str, user: &UserAccount) -> Op
     ))
 }
 
-async fn session_response(state: &SharedState, user: &UserAccount, extra: Value) -> Resp {
+async fn session_response(
+    state: &SharedState,
+    c: &Ctx,
+    user: &UserAccount,
+    ip: &str,
+    ua: &str,
+    extra: Value,
+) -> Resp {
     let ttl = crate::api::handlers::auth::LOGIN_TOKEN_TTL_SECS;
-    let token =
-        match state
-            .read()
-            .await
-            .issue_jwt(&user.username, &user.role, ttl, user.token_version)
-        {
-            Ok(t) => t,
-            Err(e) => {
-                return err(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "AUTH_NOT_CONFIGURED",
-                    format!("Username/password login is not fully configured on the server: {e}"),
-                );
-            }
-        };
+    // Same as password login: the token needs a live, revocable session record.
+    let sid = match crate::api::sessions::record_session(
+        &c.client.home_or_self().await.client(),
+        &c.ns,
+        crate::api::sessions::NewSession {
+            subject: &user.username,
+            role: &user.role,
+            source: "password+mfa",
+            ttl_secs: ttl,
+            ip,
+            user_agent: ua,
+        },
+    )
+    .await
+    {
+        Ok(sid) => sid,
+        Err(e) => {
+            log::error!("mfa: could not record the session: {e}");
+            return err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SESSION_STORE_UNAVAILABLE",
+                "The session store could not be written; try again shortly",
+            );
+        }
+    };
+    let token = match state.read().await.issue_jwt_with(
+        &user.username,
+        &user.role,
+        ttl,
+        user.token_version,
+        Some(&sid),
+        true,
+    ) {
+        Ok(t) => t,
+        Err(e) => {
+            return err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "AUTH_NOT_CONFIGURED",
+                format!("Username/password login is not fully configured on the server: {e}"),
+            );
+        }
+    };
     let mut body = json!({
         "token": token,
         "role": user.role,
@@ -271,6 +305,15 @@ async fn challenge_user(
     }
 }
 
+fn ua_of(h: &axum::http::HeaderMap) -> String {
+    h.get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect()
+}
+
 fn peer_of(peer: Option<ConnectInfo<std::net::SocketAddr>>) -> String {
     peer.map(|ConnectInfo(a)| a.ip().to_string())
         .unwrap_or_else(|| "unknown".to_string())
@@ -286,10 +329,13 @@ struct VerifyReq {
 async fn verify(
     State(state): State<SharedState>,
     peer: Option<ConnectInfo<std::net::SocketAddr>>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<VerifyReq>,
 ) -> Resp {
     let c = ctx_of(&state).await;
-    let user = match challenge_user(&state, &c, &req.mfa_token, "verify", &peer_of(peer)).await {
+    let ip = peer_of(peer);
+    let ua = ua_of(&headers);
+    let user = match challenge_user(&state, &c, &req.mfa_token, "verify", &ip).await {
         Ok(u) => u,
         Err(r) => return r,
     };
@@ -318,7 +364,7 @@ async fn verify(
                 }
                 _ => json!({}),
             };
-            session_response(&state, &user, extra).await
+            session_response(&state, &c, &user, &ip, &ua, extra).await
         }
         Ok(Attempt::Bad { locked_now }) => {
             audit(
@@ -523,10 +569,13 @@ async fn enrol_begin(
 async fn enrol_confirm(
     State(state): State<SharedState>,
     peer: Option<ConnectInfo<std::net::SocketAddr>>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<EnrolConfirmReq>,
 ) -> Resp {
     let c = ctx_of(&state).await;
-    let user = match challenge_user(&state, &c, &req.mfa_token, "enrol", &peer_of(peer)).await {
+    let ip = peer_of(peer);
+    let ua = ua_of(&headers);
+    let user = match challenge_user(&state, &c, &req.mfa_token, "enrol", &ip).await {
         Ok(u) => u,
         Err(r) => return r,
     };
@@ -534,7 +583,10 @@ async fn enrol_confirm(
         Ok(codes) => {
             session_response(
                 &state,
+                &c,
                 &user,
+                &ip,
+                &ua,
                 json!({ "recovery_codes": codes, "recovery_note": "Shown once. Each code works one time." }),
             )
             .await

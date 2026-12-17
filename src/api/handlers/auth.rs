@@ -167,6 +167,12 @@ async fn login(
         );
     }
 
+    // Second factor (TOTP) when enabled for this user or required for their role.
+    if let Some(resp) = crate::api::handlers::mfa::login_gate(&kube_client, &namespace, &user).await
+    {
+        return resp;
+    }
+
     // Record the session so it can be listed and revoked; a token without a live record is
     // rejected, so a store that cannot be written fails the sign-in.
     let ua = headers
@@ -198,13 +204,6 @@ async fn login(
         }
     };
     let token = match state.read().await.issue_jwt_with(
-    // Second factor (TOTP) when enabled for this user or required for their role.
-    if let Some(resp) = crate::api::handlers::mfa::login_gate(&kube_client, &namespace, &user).await
-    {
-        return resp;
-    }
-
-    let token = match state.read().await.issue_jwt(
         &user.username,
         &user.role,
         LOGIN_TOKEN_TTL_SECS,
