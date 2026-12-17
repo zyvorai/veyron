@@ -14,7 +14,7 @@
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::OnceLock;
 use tokio::sync::Mutex;
 
@@ -735,10 +735,8 @@ mod tests {
     }
 
     async fn trust(m: &Mem, seed: u8) {
-        use base64::Engine;
         let k = trusted(seed, "Zyvor");
         add_key(m, &k.public_key, "Zyvor", "admin", now()).await.unwrap();
-        let _ = base64::engine::general_purpose::STANDARD;
     }
 
     fn pack() -> serde_json::Value {

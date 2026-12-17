@@ -40,7 +40,7 @@ pub struct Plan {
 
 /// Resolve the blueprint into creatable VMs (every unknown template, profile or dependency is reported
 /// together) and hash the result.
-pub fn build(
+pub(crate) fn build(
     bp: &Blueprint,
     prefix: &str,
     namespace: &str,
@@ -94,7 +94,7 @@ pub trait VmCreator {
 
 /// Create the planned VMs in order. Stops creating nothing: independent VMs are still tried after a
 /// failure, only dependents of a failed VM are skipped.
-pub async fn apply<C: VmCreator>(steps: &[DeployStep], creator: &C) -> Outcome {
+pub(crate) async fn apply<C: VmCreator>(steps: &[DeployStep], creator: &C) -> Outcome {
     let mut out = Outcome::default();
     let mut bad: std::collections::HashSet<String> = std::collections::HashSet::new();
     for s in steps {
