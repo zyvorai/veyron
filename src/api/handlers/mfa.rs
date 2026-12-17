@@ -1,8 +1,8 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! Second factor for console sign-in (TOTP + recovery codes). WebAuthn is not built; see
-//! [`crate::api::mfa_core::WEBAUTHN_STATUS`].
+//! Second factor for console sign-in (TOTP + recovery codes, and WebAuthn in
+//! [`super::webauthn`], not verified on hardware).
 //!
 //! Scope: MFA applies to username+password sign-in (`POST /auth/login`). It does NOT apply to
 //! API keys, SCIM/automation tokens, or SSO/OIDC sign-in (the identity provider owns that
@@ -11,7 +11,7 @@
 //! Routes (all under `/api/v1/auth/mfa/`):
 //! - public, carrying the signed `mfa_token` from login: `verify`, `enrol/begin`, `enrol/confirm`
 //! - any signed-in console account: `status`, `totp/begin`, `totp/confirm`, `disable`,
-//!   `recovery/regenerate`, `webauthn` (501)
+//!   `recovery/regenerate`, `webauthn/*` (register, remove)
 //! - Admin: `admin/policy` (GET/PUT), `admin/users`, `admin/users/:user/reset`
 
 use axum::{
@@ -25,17 +25,15 @@ use serde_json::{Value, json};
 
 use crate::api::auth_context::AuthContext;
 use crate::api::http_server::web::SharedState;
-use crate::api::mfa_core::{
-    self as core, Attempt, CHALLENGE_TTL_SECS, Challenge, Gate, UserMfa, WEBAUTHN_STATUS,
-};
+use crate::api::mfa_core::{self as core, Attempt, CHALLENGE_TTL_SECS, Challenge, Gate, UserMfa};
 use crate::kube::KubeClient;
 use crate::kube::user_store::UserAccount;
 
-type Resp = (StatusCode, Json<Value>);
+pub(super) type Resp = (StatusCode, Json<Value>);
 
 const ISSUER: &str = "Veyron";
 
-fn err(status: StatusCode, code: &str, message: impl Into<String>) -> Resp {
+pub(super) fn err(status: StatusCode, code: &str, message: impl Into<String>) -> Resp {
     (
         status,
         Json(json!({ "error": code, "message": message.into() })),
@@ -50,7 +48,7 @@ fn bad_code() -> Resp {
     )
 }
 
-fn locked(until: i64) -> Resp {
+pub(super) fn locked(until: i64) -> Resp {
     err(
         StatusCode::TOO_MANY_REQUESTS,
         "MFA_LOCKED",
@@ -63,7 +61,7 @@ fn locked(until: i64) -> Resp {
     )
 }
 
-fn store_down(e: impl std::fmt::Display) -> Resp {
+pub(super) fn store_down(e: impl std::fmt::Display) -> Resp {
     log::error!("mfa: store error: {e}");
     err(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -82,7 +80,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/auth/mfa/totp/confirm", post(totp_confirm))
         .route("/auth/mfa/disable", post(disable))
         .route("/auth/mfa/recovery/regenerate", post(regenerate))
-        .route("/auth/mfa/webauthn", get(webauthn).post(webauthn))
+        .merge(super::webauthn::routes())
         .route("/auth/mfa/admin/policy", get(policy_get).put(policy_put))
         .route("/auth/mfa/admin/users", get(admin_users))
         .route("/auth/mfa/admin/users/:user/reset", post(admin_reset))
@@ -91,7 +89,7 @@ pub fn router(state: SharedState) -> Router {
 
 // ---------- audit ----------
 
-async fn audit(
+pub(super) async fn audit(
     client: &KubeClient,
     ns: &str,
     actor: &str,
@@ -116,7 +114,7 @@ async fn audit(
 
 // ---------- login hook ----------
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
@@ -136,6 +134,25 @@ pub async fn login_gate(client: &KubeClient, ns: &str, user: &UserAccount) -> Op
     if gate == Gate::Proceed {
         return None;
     }
+    let passkeys = gate == Gate::Verify
+        && crate::api::webauthn_core::WaConfig::from_env()
+            .ok()
+            .flatten()
+            .is_some()
+        && doc
+            .users
+            .get(&user.username)
+            .is_some_and(|u| !u.webauthn.is_empty());
+    let methods = if passkeys {
+        json!(["totp", "recovery_code", "webauthn"])
+    } else {
+        json!(["totp", "recovery_code"])
+    };
+    let webauthn_note = if passkeys {
+        crate::api::webauthn_core::WEBAUTHN_NOTE
+    } else {
+        "no passkey registered for this account (or WebAuthn is not configured)"
+    };
     let Some(key) = sign_key() else {
         return Some(err(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -174,14 +191,14 @@ pub async fn login_gate(client: &KubeClient, ns: &str, user: &UserAccount) -> Op
             flag: true,
             "mfa_token": token,
             "expires_in": CHALLENGE_TTL_SECS,
-            "methods": ["totp", "recovery_code"],
-            "webauthn": WEBAUTHN_STATUS,
+            "methods": methods,
+            "webauthn": webauthn_note,
             "message": msg,
         })),
     ))
 }
 
-async fn session_response(
+pub(super) async fn session_response(
     state: &SharedState,
     c: &Ctx,
     user: &UserAccount,
@@ -244,12 +261,12 @@ async fn session_response(
     (StatusCode::OK, Json(body))
 }
 
-struct Ctx {
-    client: KubeClient,
-    ns: String,
+pub(super) struct Ctx {
+    pub(super) client: KubeClient,
+    pub(super) ns: String,
 }
 
-async fn ctx_of(state: &SharedState) -> Ctx {
+pub(super) async fn ctx_of(state: &SharedState) -> Ctx {
     let s = state.read().await;
     Ctx {
         client: s.kube_client.clone(),
@@ -259,7 +276,7 @@ async fn ctx_of(state: &SharedState) -> Ctx {
 
 /// Resolves a challenge token to its account (the account must still exist, with the same
 /// token version, i.e. no password reset since).
-async fn challenge_user(
+pub(super) async fn challenge_user(
     state: &SharedState,
     c: &Ctx,
     token: &str,
@@ -305,7 +322,7 @@ async fn challenge_user(
     }
 }
 
-fn ua_of(h: &axum::http::HeaderMap) -> String {
+pub(super) fn ua_of(h: &axum::http::HeaderMap) -> String {
     h.get(axum::http::header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
@@ -314,7 +331,7 @@ fn ua_of(h: &axum::http::HeaderMap) -> String {
         .collect()
 }
 
-fn peer_of(peer: Option<ConnectInfo<std::net::SocketAddr>>) -> String {
+pub(super) fn peer_of(peer: Option<ConnectInfo<std::net::SocketAddr>>) -> String {
     peer.map(|ConnectInfo(a)| a.ip().to_string())
         .unwrap_or_else(|| "unknown".to_string())
 }
@@ -408,7 +425,10 @@ async fn code_attempt(
     let t = now();
     c.client
         .mfa_update(&c.ns, move |doc| match doc.users.get_mut(&name) {
-            Some(u) => core::attempt(u, &code, t, allow_recovery),
+            // Sign-in and step-up (allow_recovery) only ever check an enrolled factor: a pending
+            // seed that was never confirmed must not sign anyone in.
+            Some(u) if u.enabled || !allow_recovery => core::attempt(u, &code, t, allow_recovery),
+            Some(_) => Attempt::Bad { locked_now: false },
             None => Attempt::Bad { locked_now: false },
         })
         .await
@@ -597,7 +617,10 @@ async fn enrol_confirm(
 
 // ---------- self service (signed-in console accounts) ----------
 
-async fn self_user(state: &SharedState, auth: &AuthContext) -> Result<(Ctx, UserAccount), Resp> {
+pub(super) async fn self_user(
+    state: &SharedState,
+    auth: &AuthContext,
+) -> Result<(Ctx, UserAccount), Resp> {
     let c = ctx_of(state).await;
     match c.client.get_user(&c.ns, &auth.subject).await {
         Ok(Some(u)) => Ok((c, u)),
@@ -630,8 +653,14 @@ async fn status(State(state): State<SharedState>, Extension(auth): Extension<Aut
             "recovery_codes_remaining": u.map(|u| u.recovery.len()).unwrap_or(0),
             "locked": u.is_some_and(|u| u.locked(now())),
             "required_by_policy": doc.policy.require_roles.contains(&user.role),
-            "methods": { "totp": true, "recovery_codes": true },
-            "webauthn": { "built": false, "note": WEBAUTHN_STATUS },
+            "methods": { "totp": true, "recovery_codes": true, "webauthn": u.is_some_and(|u| !u.webauthn.is_empty()) },
+            "webauthn": {
+                "built": true,
+                "configured": matches!(crate::api::webauthn_core::WaConfig::from_env(), Ok(Some(_))),
+                "credentials": u.map(|u| u.webauthn.len()).unwrap_or(0),
+                "verified_on_hardware": false,
+                "note": crate::api::webauthn_core::WEBAUTHN_NOTE,
+            },
             "scope": "Applies to username+password sign-in. API keys, SCIM/automation tokens and SSO sign-in are not affected.",
         })),
     )
@@ -682,7 +711,12 @@ async fn totp_confirm(
 
 /// Step-up: a signed-in user changing their own MFA must give a current code (or a recovery
 /// code), so a stolen session cannot switch the second factor off.
-async fn step_up(c: &Ctx, user: &UserAccount, code: &str, action: &str) -> Result<(), Resp> {
+pub(super) async fn step_up(
+    c: &Ctx,
+    user: &UserAccount,
+    code: &str,
+    action: &str,
+) -> Result<(), Resp> {
     match code_attempt(c, &user.username, code, true).await? {
         Attempt::Ok { recovery } => {
             if recovery {
@@ -832,15 +866,6 @@ async fn regenerate(
         Json(
             json!({ "recovery_codes": codes, "recovery_note": "Shown once. The previous codes no longer work." }),
         ),
-    )
-}
-
-/// `/auth/mfa/webauthn` — not built.
-async fn webauthn() -> Resp {
-    err(
-        StatusCode::NOT_IMPLEMENTED,
-        "NOT_IMPLEMENTED",
-        WEBAUTHN_STATUS,
     )
 }
 
@@ -1049,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn webauthn_is_labelled_not_built() {
-        assert!(WEBAUTHN_STATUS.starts_with("not built"));
+    fn webauthn_is_labelled_not_verified_on_hardware() {
+        assert!(crate::api::webauthn_core::WEBAUTHN_NOTE.contains("Not verified on hardware"));
     }
 }

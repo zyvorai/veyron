@@ -21,7 +21,7 @@ type Secrets = Arc<Mutex<BTreeMap<String, Value>>>;
 
 async fn kube(State(secrets): State<Secrets>, req: Request) -> Response {
     let (method, path) = (req.method().clone(), req.uri().path().to_string());
-    if path.contains("/secrets") {
+    if path.contains("/secrets") || path.contains("/configmaps") {
         if matches!(method, Method::POST | Method::PUT | Method::PATCH) {
             let body = axum::body::to_bytes(req.into_body(), 1 << 20)
                 .await

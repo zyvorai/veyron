@@ -162,6 +162,8 @@ pub mod vm_manifest;
 pub mod vm_media;
 #[cfg(feature = "web")]
 pub mod vm_resize;
+#[cfg(feature = "web")]
+pub mod webauthn;
 pub mod webhooks;
 pub mod window_guard;
 pub mod windows;

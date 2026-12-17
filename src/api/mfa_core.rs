@@ -8,18 +8,13 @@
 //! policy. Nothing here touches Kubernetes or the clock on its own (callers pass `now`), so
 //! every rule is unit-tested with known vectors.
 //!
-//! WebAuthn / passkeys are NOT built: see [`WEBAUTHN_STATUS`].
+//! WebAuthn / passkeys: see [`crate::api::webauthn_core`] (not verified on hardware).
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::hmac;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-/// Said wherever the API, console, CLI or docs mention WebAuthn.
-pub const WEBAUTHN_STATUS: &str = "not built: WebAuthn/passkeys need a vetted attestation \
-verifier (webauthn-rs links the system OpenSSL, which Veyron does not ship) and cannot be \
-verified without a real authenticator. TOTP and recovery codes are the available second factors.";
 
 pub const TOTP_STEP_SECS: i64 = 30;
 pub const TOTP_DIGITS: u32 = 6;
@@ -38,6 +33,9 @@ pub struct MfaDoc {
     pub policy: Policy,
     #[serde(default)]
     pub users: BTreeMap<String, UserMfa>,
+    /// Pending WebAuthn challenges (single use, short lived).
+    #[serde(default)]
+    pub challenges: Vec<crate::api::webauthn_core::WaChallenge>,
 }
 
 /// Roles that must use a second factor at password sign-in. Default: none (nobody is locked out).
@@ -51,7 +49,7 @@ pub struct Policy {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct UserMfa {
     /// Base32 TOTP seed. Lives only in the Secret; never logged, never returned after enrolment.
     pub totp_secret: String,
@@ -70,6 +68,23 @@ pub struct UserMfa {
     pub failures: u32,
     #[serde(default)]
     pub locked_until: i64,
+    /// Registered passkeys / security keys (public keys only). Not verified on hardware.
+    #[serde(default)]
+    pub webauthn: Vec<crate::api::webauthn_core::WaCred>,
+}
+
+/// Never prints the seed or the recovery hashes, so a stray `{:?}` cannot leak them.
+impl std::fmt::Debug for UserMfa {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UserMfa")
+            .field("totp_secret", &"<redacted>")
+            .field("enabled", &self.enabled)
+            .field("recovery_codes", &self.recovery.len())
+            .field("passkeys", &self.webauthn.len())
+            .field("failures", &self.failures)
+            .field("locked_until", &self.locked_until)
+            .finish()
+    }
 }
 
 impl UserMfa {
@@ -187,6 +202,58 @@ pub fn qr_svg(uri: &str) -> Option<String> {
     )
 }
 
+/// A fresh 256-bit key for sealing seeds.
+pub fn random_key() -> [u8; 32] {
+    random_bytes::<32>()
+}
+
+// ---------- seed encryption at rest ----------
+
+/// Prefix of a sealed seed. A value without it is a legacy plaintext seed (read, then re-sealed
+/// on the next write).
+pub const SEALED_PREFIX: &str = "enc1:";
+
+/// AES-256-GCM seal of a TOTP seed. `aad` (the username) binds the ciphertext to its owner so a
+/// seed cannot be moved to another account by editing the Secret. Output: `enc1:` + base64url
+/// of `nonce(12) || ciphertext || tag`.
+pub fn seal_seed(key: &[u8; 32], aad: &str, plain: &str) -> Option<String> {
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+    let k = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
+    let nonce_bytes = random_bytes::<12>();
+    let mut buf = plain.as_bytes().to_vec();
+    k.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce_bytes),
+        Aad::from(aad.as_bytes()),
+        &mut buf,
+    )
+    .ok()?;
+    let mut out = nonce_bytes.to_vec();
+    out.extend_from_slice(&buf);
+    Some(format!("{SEALED_PREFIX}{}", URL_SAFE_NO_PAD.encode(out)))
+}
+
+/// Reverse of [`seal_seed`]. `None` for a wrong key, wrong owner or tampered value.
+pub fn open_seed(key: &[u8; 32], aad: &str, sealed: &str) -> Option<String> {
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+    let raw = URL_SAFE_NO_PAD
+        .decode(sealed.strip_prefix(SEALED_PREFIX)?)
+        .ok()?;
+    if raw.len() < 12 + 16 {
+        return None;
+    }
+    let (n, ct) = raw.split_at(12);
+    let k = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
+    let mut buf = ct.to_vec();
+    let plain = k
+        .open_in_place(
+            Nonce::try_assume_unique_for_key(n).ok()?,
+            Aad::from(aad.as_bytes()),
+            &mut buf,
+        )
+        .ok()?;
+    String::from_utf8(plain.to_vec()).ok()
+}
+
 // ---------- recovery codes ----------
 
 const RECOVERY_ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
@@ -199,15 +266,25 @@ pub fn normalize_recovery(code: &str) -> String {
         .collect()
 }
 
-/// One code, `xxxxx-xxxxx` (about 50 bits).
+/// Characters in a recovery code (without dashes): 16 of 31 symbols, about 79 bits.
+const RECOVERY_LEN: usize = 16;
+
+/// One code, `xxxx-xxxx-xxxx-xxxx`. Rejection sampling keeps every symbol equally likely.
 fn new_recovery_code() -> String {
     let mut s = String::new();
-    for (i, b) in random_bytes::<10>().iter().enumerate() {
-        if i == 5 {
-            s.push('-');
+    let mut n = 0;
+    while n < RECOVERY_LEN {
+        for b in random_bytes::<32>() {
+            // 31 * 8 = 248: bytes 248..=255 would favour the first symbols, so they are skipped.
+            if b >= 248 || n == RECOVERY_LEN {
+                continue;
+            }
+            if n > 0 && n % 4 == 0 {
+                s.push('-');
+            }
+            s.push(RECOVERY_ALPHABET[(b as usize) % RECOVERY_ALPHABET.len()] as char);
+            n += 1;
         }
-        // 31 symbols; rejection sampling is not needed at this strength, bias is < 1 bit/char.
-        s.push(RECOVERY_ALPHABET[(*b as usize) % RECOVERY_ALPHABET.len()] as char);
     }
     s
 }
@@ -234,7 +311,7 @@ pub fn new_recovery_set() -> (Vec<String>, Vec<String>) {
 /// Removes and returns true for the stored hash that matches `code`. Single use.
 pub fn consume_recovery(hashes: &mut Vec<String>, code: &str) -> bool {
     let norm = normalize_recovery(code);
-    if norm.len() != 10 {
+    if norm.len() != RECOVERY_LEN {
         return false;
     }
     let mut found = None;
@@ -275,6 +352,18 @@ pub enum Attempt {
     },
 }
 
+/// Counts one failed second-factor attempt (TOTP, recovery code or passkey); returns true when
+/// it locks the account.
+pub fn register_failure(u: &mut UserMfa, now: i64) -> bool {
+    u.failures += 1;
+    let locked_now = u.failures >= MAX_FAILURES;
+    if locked_now {
+        u.failures = 0;
+        u.locked_until = now + LOCKOUT_SECS;
+    }
+    locked_now
+}
+
 /// Checks one code attempt against `u` and updates its counters. A TOTP code is accepted once
 /// (replay); a recovery code is consumed; [`MAX_FAILURES`] consecutive failures lock the account
 /// for [`LOCKOUT_SECS`] (a locked account refuses even a correct code).
@@ -303,15 +392,9 @@ pub fn attempt(u: &mut UserMfa, code: &str, now: i64, allow_recovery: bool) -> A
             u.failures = 0;
             Attempt::Ok { recovery }
         }
-        None => {
-            u.failures += 1;
-            let locked_now = u.failures >= MAX_FAILURES;
-            if locked_now {
-                u.failures = 0;
-                u.locked_until = now + LOCKOUT_SECS;
-            }
-            Attempt::Bad { locked_now }
-        }
+        None => Attempt::Bad {
+            locked_now: register_failure(u, now),
+        },
     }
 }
 
@@ -487,7 +570,7 @@ mod tests {
         assert_eq!(codes.len(), 10);
         assert_eq!(hashes.len(), 10);
         for (c, h) in codes.iter().zip(&hashes) {
-            assert_eq!(c.len(), 11);
+            assert_eq!(c.len(), 19);
             assert!(!h.contains(&normalize_recovery(c)));
         }
         let c = codes[3].clone();
@@ -496,7 +579,7 @@ mod tests {
         assert!(consume_recovery(&mut hashes, &typed));
         assert_eq!(hashes.len(), 9);
         assert!(!consume_recovery(&mut hashes, &c), "second use refused");
-        assert!(!consume_recovery(&mut hashes, "aaaaa-bbbbb"));
+        assert!(!consume_recovery(&mut hashes, "aaaa-bbbb-cccc-dddd"));
         assert!(!consume_recovery(&mut hashes, ""));
         assert_eq!(hashes.len(), 9);
     }
@@ -646,5 +729,84 @@ mod tests {
         assert!(ct_eq(b"abc", b"abc"));
         assert!(!ct_eq(b"abc", b"abd"));
         assert!(!ct_eq(b"abc", b"ab"));
+    }
+
+    #[test]
+    fn sealed_seed_roundtrips_and_is_bound_to_owner_and_key() {
+        let key = random_key();
+        let seed = generate_secret();
+        let sealed = seal_seed(&key, "alice", &seed).unwrap();
+        assert!(sealed.starts_with(SEALED_PREFIX));
+        assert!(!sealed.contains(&seed));
+        assert_eq!(open_seed(&key, "alice", &sealed).as_deref(), Some(&*seed));
+        // a different nonce each time
+        assert_ne!(sealed, seal_seed(&key, "alice", &seed).unwrap());
+        // moved to another account, wrong key, tampered: all refused
+        assert_eq!(open_seed(&key, "bob", &sealed), None);
+        assert_eq!(open_seed(&random_key(), "alice", &sealed), None);
+        let mut t = sealed.clone();
+        t.pop();
+        t.push(if sealed.ends_with('A') { 'B' } else { 'A' });
+        assert_eq!(open_seed(&key, "alice", &t), None);
+        assert_eq!(open_seed(&key, "alice", "enc1:AAAA"), None);
+        assert_eq!(open_seed(&key, "alice", &seed), None);
+    }
+
+    #[test]
+    fn debug_output_never_shows_the_seed_or_hashes() {
+        let u = UserMfa {
+            totp_secret: "JBSWY3DPEHPK3PXP".into(),
+            recovery: vec!["aa$bb".into()],
+            ..Default::default()
+        };
+        let d = format!("{u:?}");
+        assert!(
+            !d.contains("JBSWY3DPEHPK3PXP") && !d.contains("aa$bb"),
+            "{d}"
+        );
+    }
+
+    #[test]
+    fn recovery_codes_are_long_single_use_and_stored_hashed() {
+        let (codes, mut hashes) = new_recovery_set();
+        assert_eq!(codes.len(), RECOVERY_CODE_COUNT);
+        for c in &codes {
+            assert_eq!(c.len(), 19, "{c}");
+            assert_eq!(c.matches('-').count(), 3);
+        }
+        assert!(
+            hashes
+                .iter()
+                .all(|h| !codes.iter().any(|c| h.contains(&normalize_recovery(c))))
+        );
+        let first = codes[0].to_uppercase();
+        assert!(consume_recovery(&mut hashes, &first));
+        assert!(!consume_recovery(&mut hashes, &first), "single use");
+        assert_eq!(hashes.len(), RECOVERY_CODE_COUNT - 1);
+        // the old 10-character shape no longer matches anything
+        assert!(!consume_recovery(&mut hashes, "abcde-fghjk"));
+    }
+
+    #[test]
+    fn pending_seed_cannot_sign_in_but_can_confirm() {
+        // attempt() itself accepts a pending seed (that is how enrolment is confirmed); the
+        // handler layer refuses it for sign-in. Here: a correct code on a pending seed works
+        // once only.
+        let seed = generate_secret();
+        let key = decode_secret(&seed).unwrap();
+        let now = 1_700_000_000;
+        let mut u = UserMfa {
+            totp_secret: seed,
+            ..Default::default()
+        };
+        let code = totp_code(&key, now);
+        assert_eq!(
+            attempt(&mut u, &code, now, false),
+            Attempt::Ok { recovery: false }
+        );
+        assert_eq!(
+            attempt(&mut u, &code, now, false),
+            Attempt::Bad { locked_now: false }
+        );
     }
 }

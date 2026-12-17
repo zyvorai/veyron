@@ -4,11 +4,12 @@
 //! `veyron mfa-status` and `veyron mfa-reset`: the same `veyron-mfa` Secret the API uses.
 //! `mfa-reset` is the break-glass for a lost authenticator when no admin can sign in; it needs
 //! cluster access (the Secret), which is the trust boundary, and writes a SOC audit event.
-//! Only TOTP and recovery codes exist; WebAuthn is not built.
+//! TOTP, recovery codes and WebAuthn (not verified on hardware).
 
 use anyhow::{Context, Result, bail};
 
-use crate::api::mfa_core::{UserMfa, WEBAUTHN_STATUS};
+use crate::api::mfa_core::UserMfa;
+use crate::api::webauthn_core::WEBAUTHN_NOTE;
 use crate::kube::KubeClient;
 use crate::output::table::CliTable;
 
@@ -56,7 +57,7 @@ pub async fn status(namespace: &str) -> Result<()> {
         ]);
     }
     t.print();
-    println!("WebAuthn/passkeys: {WEBAUTHN_STATUS}");
+    println!("WebAuthn/passkeys: {WEBAUTHN_NOTE}");
     Ok(())
 }
 

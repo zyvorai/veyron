@@ -34,6 +34,8 @@ pub fn is_mfa_public_path(path: &str) -> bool {
         "/api/v1/auth/mfa/verify"
             | "/api/v1/auth/mfa/enrol/begin"
             | "/api/v1/auth/mfa/enrol/confirm"
+            | "/api/v1/auth/mfa/webauthn/assert/begin"
+            | "/api/v1/auth/mfa/webauthn/assert/finish"
     )
 }
 
@@ -216,13 +218,23 @@ mod tests {
         assert!(!is_auth_exempt_path("/api/v1/vms"));
         assert!(!is_auth_exempt_path("/api/v1/auth/users"));
         // Only the three sign-in steps are public; policy, reset and self-service need a session.
-        for p in ["verify", "enrol/begin", "enrol/confirm"] {
+        for p in [
+            "verify",
+            "enrol/begin",
+            "enrol/confirm",
+            "webauthn/assert/begin",
+            "webauthn/assert/finish",
+        ] {
             assert!(is_auth_exempt_path(&format!("/api/v1/auth/mfa/{p}")), "{p}");
         }
         for p in [
             "status",
             "totp/begin",
             "disable",
+            "webauthn",
+            "webauthn/register/begin",
+            "webauthn/register/finish",
+            "webauthn/remove",
             "admin/policy",
             "admin/users/x/reset",
         ] {
