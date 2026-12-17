@@ -12,6 +12,7 @@ pub mod backup;
 #[cfg(feature = "web")]
 pub mod balancer;
 pub mod catalog;
+pub mod change;
 pub mod copilot;
 pub mod cost;
 pub mod crds;

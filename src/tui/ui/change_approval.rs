@@ -30,7 +30,7 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
         Style::default().fg(Color::Rgb(128, 128, 128)),
     ));
     header_spans.push(Span::styled(
-        "Change Approval Workflow",
+        "Recent changes (approvals: veyron change-list)",
         Style::default()
             .fg(Color::Rgb(255, 145, 115))
             .add_modifier(Modifier::BOLD),
@@ -70,10 +70,10 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
         .enumerate()
         .map(|(i, event)| {
             let elapsed = event.elapsed_display();
-            let status = "Pending";
-            let status_color = Color::Rgb(255, 200, 0);
+            let status = "Recorded";
+            let status_color = Color::Rgb(50, 205, 50);
             Row::new(vec![
-                Cell::from(format!("CR-{:03}", i + 1))
+                Cell::from(format!("{}", i + 1))
                     .style(Style::default().fg(Color::Rgb(222, 115, 86))),
                 Cell::from(event.action.as_str()),
                 Cell::from(event.vm_name.as_str()),
@@ -117,7 +117,7 @@ pub fn render(f: &mut Frame, area: Rect, state: &AppState) {
 
     if let Some(latest) = state.recent_activity.last() {
         details.push(Line::from(Span::styled(
-            format!("  CR-001: {} {}", latest.action, latest.vm_name),
+            format!("  Latest: {} {}", latest.action, latest.vm_name),
             Style::default()
                 .fg(Color::Rgb(222, 115, 86))
                 .add_modifier(Modifier::BOLD),

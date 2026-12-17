@@ -93,7 +93,6 @@ pub mod advanced_filter;
 pub mod ai_troubleshoot;
 pub mod audit_trail;
 pub mod autoscaler;
-pub mod change_approval;
 pub mod cluster_health;
 pub mod console_panel;
 pub mod dependency_graph;
@@ -1610,6 +1609,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Patch(cmd) => handlers::patch::run(cmd, &cli.namespace).await?,
         Commands::MigrateBatch(cmd) => handlers::migrate_batch::run(cmd, &cli.namespace).await?,
         Commands::StateBackup(cmd) => handlers::state_backup::run(cmd).await?,
+        Commands::Change(cmd) => handlers::change::run(cmd, &cli.namespace).await?,
         Commands::Fencing(cmd) => handlers::fencing::run(cmd, &cli.namespace).await?,
         Commands::RestoreGuide(cmd) => handlers::restore_guide::run(cmd, &cli.namespace).await?,
         Commands::WebhookList {

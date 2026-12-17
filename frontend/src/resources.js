@@ -961,6 +961,8 @@ export const NAV = [
     tone: 'emerald',
     items: [
       ['enterprise', 'Workflow center', 'Readiness assessments and durable VM power requests.'],
+      ['changes', 'Change approvals', 'File a disruptive change, a different admin approves it, then it is re-checked and run. Not verified on hardware.'],
+      ['mwindows', 'Maintenance windows', 'When disruptive changes are meant to happen; advisory unless an admin enforces it. Not verified on hardware.'],
       ['health', 'Health', 'Is everything working? Plain-English checks with one-click fixes.'],
       ['patchcenter', 'Patch Center', 'What is patchable, a patch plan with a rollback snapshot first, and read-only upgrade checks. Plan-only.'],
       ['mhealth', 'Machine health', 'A 0 to 100 score per machine, why, and what to try.'],
@@ -1033,11 +1035,11 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
-  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
+  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
 ]);
 
 export const CHAPTER_ICONS = {
@@ -1055,6 +1057,8 @@ export const CHAPTER_ICONS = {
   protectionreport: ShieldCheck,
   drplans: ShieldCheck,
   patchcenter: PackageCheck,
+  changes: ClipboardCheck,
+  mwindows: CalendarClock,
   gryvia: Cpu,
   costs: Wallet,
   slo: Target,

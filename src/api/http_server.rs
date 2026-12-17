@@ -1588,6 +1588,11 @@ pub mod web {
         Router::new()
             .merge(long_lived_ws)
             .merge(timed_rest)
+            // Innermost, so a refusal is audited like any other failed call.
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::api::handlers::window_guard::guard,
+            ))
             // Layers applied in reverse order (outermost = last .layer() call)
             .layer(middleware::from_fn(security_headers_middleware))
             .layer(middleware::from_fn_with_state(
@@ -1665,6 +1670,7 @@ pub mod web {
             crate::migration::fleet_kube::spawn(kube.clone(), ns.clone());
             crate::timeline::worker::spawn(kube.clone(), ns.clone());
             crate::api::handlers::node_fencing_kube::spawn(kube.clone(), ns.clone());
+            crate::api::handlers::change_requests::spawn(kube.clone(), ns.clone());
             crate::api::handlers::guided_restore::spawn(kube, ns);
         }
         let schedule_state = state.clone();

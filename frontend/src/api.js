@@ -928,6 +928,28 @@ export const api = {
   patchCheck: async (ns, name) => unwrap(await request(`/api/v1/patch-center/machines/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/check`, { method: 'POST', body: '{}', timeout: 150000 })),
   patchPlan: async (body) => unwrap(await request('/api/v1/patch-center/plan', { method: 'POST', body: JSON.stringify(body), timeout: 30000 })),
   upgradeCheck: async (query) => unwrap(await request(`/api/v1/upgrade-check?${query}`, { timeout: 60000 })),
+  listChangeRequests: async () => unwrap(await request('/api/v1/change-requests')) || {},
+  changeActions: async () => unwrap(await request('/api/v1/change-requests/actions')) || {},
+  fileChangeRequest: async (body) => unwrap(await request('/api/v1/change-requests', { method: 'POST', body: JSON.stringify(body) })),
+  approveChange: (id, comment) =>
+    request(`/api/v1/change-requests/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ comment }) }),
+  rejectChange: (id, comment) =>
+    request(`/api/v1/change-requests/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify({ comment }) }),
+  cancelChange: (id) => request(`/api/v1/change-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: '{}' }),
+  /** The execute step's re-checks. Nothing runs: dryRun defaults to true on the server. */
+  checkChange: async (id) =>
+    unwrap(await request(`/api/v1/change-requests/${encodeURIComponent(id)}/execute`, { method: 'POST', body: JSON.stringify({ dryRun: true }), timeout: 30000 })),
+  listMaintenanceWindows: async () => unwrap(await request('/api/v1/maintenance-windows')) || {},
+  createMaintenanceWindow: (body) => request('/api/v1/maintenance-windows', { method: 'POST', body: JSON.stringify(body) }),
+  updateMaintenanceWindow: (name, body) =>
+    request(`/api/v1/maintenance-windows/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  checkMaintenanceWindow: async ({ namespace, node, label } = {}) => {
+    const q = new URLSearchParams();
+    if (namespace) q.set('namespace', namespace);
+    if (node) q.set('node', node);
+    if (label) q.set('label', label);
+    return unwrap(await request(`/api/v1/maintenance-windows/check?${q}`));
+  },
   failoverHeadroom: async (node) => unwrap(await request(`/api/v1/failover/headroom${node ? `?node=${encodeURIComponent(node)}` : ''}`, { timeout: 30000 })),
   timelineFrames: async (from, to) => unwrap(await request(`/api/v1/timeline/frames?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { timeout: 30000 })),
   timelineAt: async (time) => unwrap(await request(`/api/v1/timeline/at?time=${encodeURIComponent(time)}`, { timeout: 30000 })),
@@ -1962,6 +1984,10 @@ export const destructiveApi = {
       method: 'POST',
       body: JSON.stringify({ dryRun: false, confirm }),
     }),
+  executeChange: (id, body) =>
+    request(`/api/v1/change-requests/${encodeURIComponent(id)}/execute`, { method: 'POST', body: JSON.stringify(body), timeout: 120000 }),
+  deleteMaintenanceWindow: (name) => request(`/api/v1/maintenance-windows/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  setWindowPolicy: (mode) => request('/api/v1/maintenance-windows/policy', { method: 'PUT', body: JSON.stringify({ mode }) }),
   fenceNode: (node, body) =>
     request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/fence`, { method: 'POST', body: JSON.stringify(body) }),
   unfenceNode: (node, body) =>
