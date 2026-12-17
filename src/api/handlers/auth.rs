@@ -30,7 +30,7 @@ use crate::kube::user_store;
 use crate::kube::user_store::UserAccount;
 
 /// Session token lifetime for username+password logins.
-const LOGIN_TOKEN_TTL_SECS: i64 = 24 * 60 * 60;
+pub(crate) const LOGIN_TOKEN_TTL_SECS: i64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct LoginRequest {
@@ -165,6 +165,12 @@ async fn login(
             "UNAUTHORIZED",
             "Invalid username or password",
         );
+    }
+
+    // Second factor (TOTP) when enabled for this user or required for their role.
+    if let Some(resp) = crate::api::handlers::mfa::login_gate(&kube_client, &namespace, &user).await
+    {
+        return resp;
     }
 
     // Record the session so it can be listed and revoked; a token without a live record is

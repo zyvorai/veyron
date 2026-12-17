@@ -31,6 +31,7 @@ pub mod lease;
 pub mod local_state;
 pub mod machine_sets;
 pub mod machine_view;
+pub mod mfa_cli;
 pub mod mgroup;
 pub mod migrate_batch;
 pub mod multitenancy;

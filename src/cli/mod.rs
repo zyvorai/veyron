@@ -3074,6 +3074,19 @@ pub enum Commands {
     /// Guided restore into a new Machine: preview, confirm with the hash, follow, abort
     #[command(flatten)]
     RestoreGuide(restore_guide::RestoreGuideCommands),
+    /// Who has a second factor (TOTP) and the MFA policy; applies to console sign-in (pass -n <namespace Veyron runs in>)
+    MfaStatus,
+    /// Remove a user's second factor (lost authenticator). Dry run unless --apply --confirm <user>
+    MfaReset {
+        /// Console username
+        user: String,
+        /// Actually reset (without it this only shows what would happen)
+        #[arg(long)]
+        apply: bool,
+        /// Type the username again to confirm
+        #[arg(long)]
+        confirm: Option<String>,
+    },
 
     /// List webhook registrations (the same ones `GET /api/v1/webhooks` returns)
     WebhookList {

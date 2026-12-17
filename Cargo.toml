@@ -53,6 +53,9 @@ indicatif = "0.17"
 rand = "0.8"
 argon2 = "0.5"
 base64 = "0.22"
+# Second factor (src/api/mfa_core.rs): base32 seeds and the otpauth QR code; HMAC/SHA-1 come from ring.
+data-encoding = "2"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 http = "1.1"
 # Ed25519 keygen for src/bin/trial-tool.rs (verification goes through jsonwebtoken,
 # which already depends on ring internally — this just exposes keygen directly). Also the AES-256-GCM

@@ -105,6 +105,19 @@ All notable changes to this project are documented here. The format follows
   and a bounded history for every decision. `GET /remediation/status|decisions|rules` (ReadOnly), `POST /remediation/dryrun` (Write),
   `POST /remediation/kill|enable`, `PUT /remediation/config`, `PUT|DELETE /remediation/rules/:name` (Admin), CLI `remediation-status|rules|
   dryrun|enable|kill`, Operations > Remediation. Runs in the snapshot-scheduler Lease loop. No new RBAC. See docs/remediation.md.
+### Added (MFA)
+
+- Second factor for console sign-in: TOTP (RFC 6238) with a QR code and `otpauth://` URI shown once, 10 single-use recovery codes
+  (salted hashes), per-user lockout after 5 wrong codes, TOTP replay protection and constant-time comparison. Admins can require MFA for
+  roles (default off; users in a required role enrol at their next sign-in, so nobody is locked out; admins cannot require it for `admin`
+  without having it themselves). Admin reset is a dry run until `confirm` is the username. SOC audit events for enrol, failure, lockout,
+  recovery use, removal, policy and reset. `veyron mfa-status` / `mfa-reset`, Settings > Security. Applies to password sign-in only: API keys,
+  SCIM/automation tokens and SSO are not affected. State in the `veyron-mfa` Secret (no new RBAC). TOTP seeds are sealed at rest
+  (AES-256-GCM, key from `VEYRON_MFA_KEY` or the `veyron-mfa-key` Secret); an unreadable MFA store fails closed (503), never "no MFA";
+  recovery codes are 16 characters. WebAuthn / passkeys (ES256, attestation not verified) are built but **not verified on hardware**:
+  tested only against a software fake authenticator, off until `VEYRON_WEBAUTHN_RP_ID` / `VEYRON_WEBAUTHN_ORIGINS` are set, server-side
+  single-use challenges, origin and rp id checks, signature counter. Verified sign-in records a revocable session like a password sign-in.
+  See docs/mfa.md.
 
 ### Added (state backup)
 

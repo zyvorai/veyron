@@ -43,6 +43,9 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         || path.starts_with("/api/v1/veyron/auth/api-keys")
         // Sessions, the SCIM token and the SCIM directory (and the SCIM API itself): identity administration.
         || is_identity_admin_path(path)
+        // MFA policy and resetting another user's second factor (self-service /auth/mfa/* stays ReadOnly).
+        || path.starts_with("/api/v1/auth/mfa/admin")
+        || path.starts_with("/api/v1/veyron/auth/mfa/admin")
         // Groups list usernames, so they are Admin to read as well as to change.
         || is_groups_path(path)
         // Notification channels name where alerts are sent (addresses, hook URLs) and send mail.
@@ -109,6 +112,12 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         || path == "/api/v1/enterprise/placement"
         || path == "/api/v1/enterprise/blueprints/validate"
     {
+        return ApiRole::ReadOnly;
+    }
+
+    // Your own second factor (the /auth/mfa/admin routes were already caught above as Admin):
+    // any console account manages its own, a read-only viewer included.
+    if path.starts_with("/api/v1/auth/mfa/") {
         return ApiRole::ReadOnly;
     }
 
@@ -1339,6 +1348,28 @@ mod tests {
         ] {
             assert_eq!(min_role_for_route(&m, path), ApiRole::Admin, "{m} {path}");
         }
+    }
+
+    #[test]
+    fn mfa_admin_routes_are_admin_and_self_service_is_not() {
+        for (m, path) in [
+            (Method::GET, "/api/v1/auth/mfa/admin/policy"),
+            (Method::PUT, "/api/v1/auth/mfa/admin/policy"),
+            (Method::GET, "/api/v1/auth/mfa/admin/users"),
+            (Method::POST, "/api/v1/auth/mfa/admin/users/alice/reset"),
+            (Method::PUT, "/api/v1/veyron/auth/mfa/admin/policy"),
+        ] {
+            assert_eq!(min_role_for_route(&m, path), ApiRole::Admin, "{m} {path}");
+        }
+        // Enrolling or removing your own second factor needs a console session, not a role.
+        assert_eq!(
+            min_role_for_route(&Method::GET, "/api/v1/auth/mfa/status"),
+            ApiRole::ReadOnly
+        );
+        assert_eq!(
+            min_role_for_route(&Method::POST, "/api/v1/auth/mfa/totp/begin"),
+            ApiRole::ReadOnly
+        );
     }
 
     #[test]

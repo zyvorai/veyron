@@ -26,6 +26,7 @@ pub mod key_store;
 pub mod kryton;
 #[cfg(feature = "web")]
 pub mod loki;
+pub mod mfa_core;
 pub mod middleware;
 #[cfg(feature = "web")]
 pub mod oidc;
@@ -55,6 +56,7 @@ pub mod tenant_admission;
 pub mod tenant_scope;
 #[cfg(feature = "web")]
 pub mod vm_backend;
+pub mod webauthn_core;
 pub mod webhooks;
 pub mod websocket;
 #[cfg(feature = "web")]

@@ -1601,6 +1601,12 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::Fencing(cmd) => handlers::fencing::run(cmd, &cli.namespace).await?,
         Commands::Remediation(cmd) => handlers::remediation::run(cmd, &cli.namespace).await?,
         Commands::RestoreGuide(cmd) => handlers::restore_guide::run(cmd, &cli.namespace).await?,
+        Commands::MfaStatus => handlers::mfa_cli::status(&cli.namespace).await?,
+        Commands::MfaReset {
+            user,
+            apply,
+            confirm,
+        } => handlers::mfa_cli::reset(&user, apply, confirm, &cli.namespace).await?,
         Commands::WebhookList {
             active_only,
             output,
