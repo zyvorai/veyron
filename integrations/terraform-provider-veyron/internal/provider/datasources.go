@@ -225,7 +225,7 @@ func (d *nodesDS) Metadata(_ context.Context, req datasource.MetadataRequest, re
 func (d *nodesDS) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	s := func(desc string) schema.Attribute { return schema.StringAttribute{Computed: true, Description: desc} }
 	resp.Schema = schema.Schema{
-		Description: "List cluster nodes (GET /api/v1/nodes). A snapshot; live usage percentages are not exposed.",
+		Description: "List cluster nodes (GET /api/v1/nodes). A snapshot. The API also returns `age` and, with metrics-server, `cpu_percent` and `memory_percent`; this data source does not expose them.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, Description: "Always \"nodes\"."},
 			"nodes": schema.ListNestedAttribute{Computed: true, NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
