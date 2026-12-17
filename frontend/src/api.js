@@ -994,6 +994,15 @@ export const api = {
   recentEvents: async () => listOf(await request('/api/v1/events/recent?namespace=all'), 'events'),
   incidents: async () => unwrap(await request('/api/v1/incidents/timeline?namespace=all')) || {},
   complianceStatus: async () => listOf(await request('/api/v1/compliance/status?namespace=all'), 'frameworks'),
+  complianceFrameworks: async () => unwrap(await request('/api/v1/compliance/frameworks')),
+  complianceFramework: async (id) => unwrap(await request(`/api/v1/compliance/frameworks/${encodeURIComponent(id)}`)),
+  /** Reads the cluster, stores the run and returns it. Changes nothing else. */
+  runCompliance: (framework) => request('/api/v1/compliance/runs', { method: 'POST', body: JSON.stringify({ framework }), timeout: 120000 }),
+  complianceRuns: async (framework) => unwrap(await request(`/api/v1/compliance/runs?framework=${encodeURIComponent(framework)}`)),
+  complianceRun: async (id) => unwrap(await request(`/api/v1/compliance/runs/${encodeURIComponent(id)}`)),
+  complianceRunCsv: (id) => request(`/api/v1/compliance/runs/${encodeURIComponent(id)}?format=csv`, { rawText: true }),
+  complianceWaivers: async () => unwrap(await request('/api/v1/compliance/waivers')),
+  createComplianceWaiver: (body) => request('/api/v1/compliance/waivers', { method: 'POST', body: JSON.stringify(body) }),
   complianceReports: async () => listOf(await request('/api/v1/compliance/reports?namespace=all'), 'reports'),
   auditTrail: async () => listOf(await request('/api/v1/audit/trail?namespace=all'), 'entries'),
   auditStats: async () => unwrap(await request('/api/v1/audit/stats?namespace=all')) || {},
@@ -2002,6 +2011,7 @@ export const destructiveApi = {
   /** Creates throwaway copies of the plan's machines and deletes them again; `confirm` is the plan name. */
   runDrTest: (name, confirm) =>
     request(`/api/v1/dr/plans/${encodeURIComponent(name)}/test`, { method: 'POST', body: JSON.stringify({ dryRun: false, confirm }) }),
+  revokeComplianceWaiver: (id) => request(`/api/v1/compliance/waivers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteLimitRange: (ns, name) => request(`/api/v1/limit-ranges/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),

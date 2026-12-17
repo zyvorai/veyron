@@ -13,6 +13,7 @@ pub mod backup;
 pub mod balancer;
 pub mod catalog;
 pub mod change;
+pub mod compliance_fw;
 pub mod copilot;
 pub mod cost;
 pub mod crds;

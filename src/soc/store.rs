@@ -72,7 +72,7 @@ pub async fn save_events(client: &kube::Client, namespace: &str, events: &[Secur
 }
 
 #[cfg(feature = "web")]
-async fn try_load_events(
+pub async fn try_load_events(
     client: &kube::Client,
     namespace: &str,
 ) -> Result<Vec<SecurityEvent>, kube::Error> {

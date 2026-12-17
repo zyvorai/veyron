@@ -183,6 +183,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path.starts_with("/api/v1/backup-schedules") {
         return ApiRole::Admin;
     }
+    // A waiver accepts a failing compliance control on record: Admin, to record or revoke.
+    if path.starts_with("/api/v1/compliance/waivers") {
+        return ApiRole::Admin;
+    }
     // Deleting every machine in a group is an Admin decision, even as a dry run (the plan lists the machines).
     if path.starts_with("/api/v1/machine-groups/") && path.ends_with("/actions/delete") {
         return ApiRole::Admin;
@@ -539,6 +543,28 @@ mod tests {
                 "/change-requests",
                 "/change-requests/actions",
                 "/change-requests/cr-1",
+            ] {
+                assert_eq!(role(Method::GET, p), ApiRole::ReadOnly, "{p}");
+            }
+        }
+    }
+
+    #[test]
+    fn compliance_waivers_are_admin_and_runs_are_write() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
+            assert_eq!(role(Method::POST, "/compliance/waivers"), ApiRole::Admin);
+            assert_eq!(
+                role(Method::DELETE, "/compliance/waivers/wv-1"),
+                ApiRole::Admin
+            );
+            assert_eq!(role(Method::POST, "/compliance/runs"), ApiRole::Write);
+            for p in [
+                "/compliance/frameworks",
+                "/compliance/frameworks/pci-dss",
+                "/compliance/runs",
+                "/compliance/runs/cr-pci-dss-1",
+                "/compliance/waivers",
             ] {
                 assert_eq!(role(Method::GET, p), ApiRole::ReadOnly, "{p}");
             }

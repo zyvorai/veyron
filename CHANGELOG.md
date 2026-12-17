@@ -47,6 +47,17 @@ All notable changes to this project are documented here. The format follows
   approvals and Maintenance windows. Removed the unwired in-memory `change_approval` module; the TUI Approvals view no longer shows
   recent activity as pending change requests. Tested against a fake cluster only, not verified on hardware. No new RBAC. See
   docs/change-approvals.md.
+### Added (compliance frameworks)
+
+- PCI DSS, HIPAA and SOC 2 technical-controls checks (they used to be "not implemented" cluster-wide): each framework is a list of controls
+  that map to 14 automated checks (encryption at rest, RBAC, audit hash chain and retention, SIEM forwarding, TLS, SSO, API key expiry,
+  backup recency, network policy, egress, secrets in Machine definitions, image provenance) or are manual with guidance and never passed.
+  Results are pass, fail, manual or not applicable with evidence and remediation; the score counts automated controls only and the manual
+  count is shown apart. `POST /compliance/runs`, `GET /compliance/frameworks|runs|runs/:id[?format=csv]`, waivers (`/compliance/waivers`,
+  admin; reason, approver, expiry, SOC audit event), history in ConfigMaps (newest 20 per framework), CLI `compliance-run`,
+  `compliance-report` (now the stored cluster report; the per-VM `compliance-report <vm>` was removed), `compliance-waive`,
+  `compliance-frameworks`, and Security > Compliance frameworks in the console. Not an audit or a certification; the requirement-to-check
+  mapping is Veyron's own. No new RBAC. Unit tested against fake clusters; not run against a live cluster. See docs/compliance-frameworks.md.
 ### Added (state backup)
 
 - Veyron configuration backup and restore: `GET/POST /state-backup`, `POST /state-backup/preview`, `POST /state-backup/restore`, CLI

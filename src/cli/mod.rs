@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 pub mod autoscale;
 pub mod balancer;
 pub mod change;
+pub mod compliance_fw;
 pub mod dr;
 pub mod failover;
 pub mod fencing;
@@ -1751,24 +1752,6 @@ pub enum Commands {
         output: String,
     },
 
-    /// Generate a compliance report now (reports are not stored)
-    ComplianceReport {
-        /// VM name
-        vm: String,
-
-        /// Compliance framework (pci-dss, hipaa, soc2)
-        #[arg(short, long, default_value = "pci-dss")]
-        framework: String,
-
-        /// Not supported: stored reports are not implemented, so any value is an error
-        #[arg(short, long)]
-        report_id: Option<String>,
-
-        /// Output format (yaml, json)
-        #[arg(short, long, default_value = "yaml")]
-        output: String,
-    },
-
     /// List audit events from local audit files in <config dir>/veyron/audit (not the cluster audit trail)
     AuditList {
         /// VM name (optional, shows all if not provided)
@@ -3041,6 +3024,10 @@ pub enum Commands {
     /// Disaster recovery plans: RPO/RTO targets, readiness, restore tests, runbooks
     #[command(flatten)]
     Dr(dr::DrCommands),
+
+    /// PCI DSS, HIPAA and SOC 2 technical-controls checks, reports and waivers (not an audit)
+    #[command(flatten)]
+    ComplianceFw(compliance_fw::ComplianceFwCommands),
 
     /// Notification channels (SMTP, Slack, Teams, PagerDuty, webhook), alert tests
     #[command(flatten)]

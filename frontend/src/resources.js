@@ -951,6 +951,7 @@ export const NAV = [
       ['hunting', 'Threat hunting', 'Hunts, playbooks, attack surface and SIEM export.'],
       ['findings', null, 'Configuration risks in VM specs, plus scanner CVEs when a scan ran.'],
       ['compliance', 'Compliance', 'CIS and framework scores with reports.'],
+      ['compliancefw', 'Compliance frameworks', 'PCI DSS, HIPAA and SOC 2 technical-controls checks with manual controls, history, export and waivers.'],
       ['audit', null, 'Changes made through Veyron and who made them. kubectl changes are not recorded here.'],
       ['users', 'Users and roles', 'Console accounts and Kubernetes RBAC.'],
       ['tenancy', 'Tenants and groups', 'Tenants, groups of accounts, the three roles, and stored automation.'],
@@ -1035,11 +1036,12 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['compliancefw', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
   'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
+  'compliancefw',
 ]);
 
 export const CHAPTER_ICONS = {
@@ -1063,6 +1065,7 @@ export const CHAPTER_ICONS = {
   costs: Wallet,
   slo: Target,
   compliance: ClipboardCheck,
+  compliancefw: ClipboardCheck,
   hunting: Crosshair,
   users: Users,
   tenancy: Users,
