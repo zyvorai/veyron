@@ -304,7 +304,10 @@ pub async fn promote<B: Backend>(b: &B, id: &str, actor: &str) -> Result<Bluepri
             "template drafts cannot be promoted: this build has no server-side template store. The draft is kept for review".into(),
         ));
     }
-    let bp: Blueprint = serde_json::from_value(d.content.clone()).map_err(|e| bad(format!("draft is not a blueprint: {e}")))?;
+    let Value::Object(map) = d.content.clone() else {
+        return Err(bad("draft is not a blueprint"));
+    };
+    let bp: Blueprint = super::parse_blueprint(&d.name, map).map_err(bad)?;
     create_item(b, bp.clone(), actor).await?;
     delete_draft(b, id, actor).await.ok();
     b.audit(actor, "content.draft.promote", "success", format!("draft {id} became blueprint {}", bp.name)).await;
