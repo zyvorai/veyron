@@ -1038,17 +1038,13 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['compliancefw', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['compliancefw', 'sla', 'statuspage', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
   'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
   'compliancefw',
-export const CHAPTER_PAGES = new Set(['monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'sla', 'statuspage', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
-
-/** Story pages that render full-bleed, without the local toolbar. */
-export const FULL_BLEED_PAGES = new Set([
-  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'sla', 'statuspage', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
+  'sla', 'statuspage',
 ]);
 
 export const CHAPTER_ICONS = {
