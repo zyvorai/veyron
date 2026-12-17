@@ -31,6 +31,19 @@ async fn backend(ns: &str) -> Result<(ClusterBackend, KubeClient)> {
     Ok((ClusterBackend::new(&k, ns), k))
 }
 
+/// For the read-only list and show commands. The built-ins need no cluster, so when none can be reached (a laptop, the CI
+/// smoke tests) say so on stderr and show the built-ins only. Any other failure is still an error.
+async fn backend_or_builtins(ns: &str) -> Result<Option<ClusterBackend>> {
+    one_namespace(ns)?;
+    match KubeClient::new().await {
+        Ok(k) => Ok(Some(ClusterBackend::new(&k, ns))),
+        Err(e) => {
+            eprintln!("note: no cluster reachable ({e}); showing the built-ins only");
+            Ok(None)
+        }
+    }
+}
+
 fn actor() -> String {
     format!(
         "cli:{}",
@@ -336,17 +349,19 @@ pub fn local_hint() {
 // ---- cluster blueprints for the existing blueprint commands -------------------------------
 
 pub async fn blueprints(tag: Option<String>, details: bool, ns: &str) -> Result<()> {
-    let (b, _) = backend(ns).await?;
+    let b = backend_or_builtins(ns).await?;
     let mut all: Vec<(Blueprint, bool)> = crate::blueprints::builtin_list()
         .into_iter()
         .map(|x| (x, true))
         .collect();
-    all.extend(
-        store::list_custom::<_, Blueprint>(&b)
-            .await?
-            .into_iter()
-            .map(|x| (x, false)),
-    );
+    if let Some(b) = &b {
+        all.extend(
+            store::list_custom::<_, Blueprint>(b)
+                .await?
+                .into_iter()
+                .map(|x| (x, false)),
+        );
+    }
     for (bp, builtin) in all
         .iter()
         .filter(|(bp, _)| tag.as_ref().is_none_or(|t| bp.tags.contains(t)))
@@ -388,8 +403,16 @@ pub async fn find(b: &ClusterBackend, name: &str) -> Result<Blueprint> {
 }
 
 pub async fn blueprint_show(name: String, output: String, ns: &str) -> Result<()> {
-    let (b, _) = backend(ns).await?;
-    let bp = find(&b, &name).await?;
+    let bp = match crate::blueprints::builtin_list()
+        .into_iter()
+        .find(|x| x.name == name)
+    {
+        Some(x) => x,
+        None => {
+            let (b, _) = backend(ns).await?;
+            find(&b, &name).await?
+        }
+    };
     if output == "json" {
         show(&bp)
     } else {
@@ -590,17 +613,19 @@ fn split_list(s: &str) -> Vec<String> {
 }
 
 pub async fn profiles(details: bool, output: String, ns: &str) -> Result<()> {
-    let (b, _) = backend(ns).await?;
+    let b = backend_or_builtins(ns).await?;
     let mut all: Vec<(Profile, bool)> = crate::profiles::builtin_list()
         .into_iter()
         .map(|p| (p, true))
         .collect();
-    all.extend(
-        store::list_custom::<_, Profile>(&b)
-            .await?
-            .into_iter()
-            .map(|p| (p, false)),
-    );
+    if let Some(b) = &b {
+        all.extend(
+            store::list_custom::<_, Profile>(b)
+                .await?
+                .into_iter()
+                .map(|p| (p, false)),
+        );
+    }
     if output == "json" || output == "yaml" {
         let rows: Vec<_> = all
             .iter()
@@ -644,12 +669,20 @@ pub async fn profiles(details: bool, output: String, ns: &str) -> Result<()> {
 }
 
 pub async fn profile_show(name: String, output: String, ns: &str) -> Result<()> {
-    let (b, _) = backend(ns).await?;
-    let p = crate::profiles::builtin_list()
+    let p = match crate::profiles::builtin_list()
         .into_iter()
-        .chain(store::list_custom::<_, Profile>(&b).await?)
         .find(|p| p.name == name)
-        .with_context(|| format!("no profile '{name}'"))?;
+    {
+        Some(p) => p,
+        None => {
+            let (b, _) = backend(ns).await?;
+            store::list_custom::<_, Profile>(&b)
+                .await?
+                .into_iter()
+                .find(|p| p.name == name)
+                .with_context(|| format!("no profile '{name}'"))?
+        }
+    };
     if output == "json" {
         show(&p)
     } else {
