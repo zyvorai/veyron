@@ -42,6 +42,16 @@ All notable changes to this project are documented here. The format follows
   hardware. See docs/patch-center.md.
 ## [Unreleased]
 
+### Added (remediation: maintenance windows and per-rule limits)
+
+- The remediation engine consults the maintenance-window policy before a restart, start, repair or scale. Advisory: it acts and the decision carries a
+  warning. Enforce: outside an open window the action is `deferred` ("deferred: outside maintenance window"), not a failure, not counted by the
+  breaker or the rate limits, and retried while the signal persists. Unreadable windows defer in enforce mode. Dry run and preview record what they
+  would defer. `notify` and approval proposals are not held back.
+- Rules take optional `max_per_hour` and `breaker_failures` (validated 1-100; `cooldown_secs` already existed per rule). A rule breaker switches only that rule
+  off. Defaults unchanged. Console Remediation page shows deferred decisions, warnings and the per-rule limits; `remediation-rules` lists them.
+  Tested against a fake cluster and a fake clock; not verified on hardware. See docs/remediation.md.
+
 ### Added (Python and Go SDKs, Ansible collection)
 
 - `integrations/sdk/generate.py` turns `integrations/spec/veyron-openapi.json` (a hand-written snapshot, because `src/api/openapi.rs`

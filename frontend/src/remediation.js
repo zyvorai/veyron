@@ -32,6 +32,7 @@ const OUTCOME = {
   skipped: ['Skipped', 'warn'],
   verified: ['Helped', 'ok'],
   engine: ['Engine', 'err'],
+  deferred: ['Deferred', 'warn'],
 };
 
 export function outcomeInfo(outcome) {
@@ -41,6 +42,10 @@ export function outcomeInfo(outcome) {
 
 const WHY = {
   protected: 'Protected',
+  outside_window: 'Outside maintenance window',
+  window_unreadable: 'Windows unreadable',
+  rate_rule: 'Rule hourly limit',
+  rule_breaker: 'Rule breaker',
   not_applicable: 'Does not apply',
   cooldown: 'Cooldown',
   rate_machine: 'Machine limit',
@@ -75,6 +80,18 @@ export const enableBody = (mode, form) =>
 
 /** The rule as the API takes it, with the switch flipped. */
 export const toggledRule = (row, enabled) => ({ ...row.rule, enabled });
+
+/** The per-rule limits a rule sets itself, in words ('' when it sets none: the global limits apply). */
+export function ruleLimits(rule) {
+  const bits = [];
+  if (rule?.max_per_hour != null) bits.push(`${rule.max_per_hour}/hour`);
+  if (rule?.cooldown_secs != null) bits.push(`${rule.cooldown_secs}s cooldown`);
+  if (rule?.breaker_failures != null) {
+    const n = rule.failures_in_a_row || 0;
+    bits.push(`breaker after ${rule.breaker_failures} failure(s)${n ? ` (${n} so far)` : ''}`);
+  }
+  return bits.join(', ');
+}
 
 export function engineLine(engine) {
   if (!engine) return '';
