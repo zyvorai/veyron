@@ -7,7 +7,7 @@ import { canMutate, normRole } from './roles.js';
 import { PageHero } from './PageHero.jsx';
 import {
   REMEDIATION_NOTE, REMEDIATION_WARNING, enableBody, enableFields, engineInfo, engineLine, outcomeInfo, toggledRule,
-  whyLabel,
+  ruleLimits, whyLabel,
 } from './remediation.js';
 import './maintenance.css';
 
@@ -157,7 +157,7 @@ export function RemediationPage({ role, onToast }) {
             <p className="mt-hint">{preview.note}</p>
             {preview.report.decisions.length === 0 && <p>Nothing would happen right now.</p>}
             {preview.report.decisions.map((d) => (
-              <p key={d.id}><span className="mono">{d.namespace}/{d.name}</span> {d.detail}</p>
+              <p key={d.id}><span className="mono">{d.namespace}/{d.name}</span> {d.detail}{d.warning ? ` Warning: ${d.warning}` : ''}</p>
             ))}
             {preview.report.waiting.map((w) => (
               <p key={`${w.rule}${w.machine}`} className="mt-hint">
@@ -174,7 +174,7 @@ export function RemediationPage({ role, onToast }) {
           )}
           {data && data.rules.length > 0 && (
             <table className="mt-table">
-              <thead><tr><th>Rule</th><th>When</th><th>Then</th><th>Approval</th><th>Scope</th><th>On</th><th /></tr></thead>
+              <thead><tr><th>Rule</th><th>When</th><th>Then</th><th>Approval</th><th>Scope</th><th>Own limits</th><th>On</th><th /></tr></thead>
               <tbody>
                 {data.rules.map((r) => (
                   <tr key={r.name}>
@@ -183,6 +183,7 @@ export function RemediationPage({ role, onToast }) {
                     <td>{r.action}</td>
                     <td>{r.approval_required ? 'required' : '—'}</td>
                     <td>{r.namespaces.length ? r.namespaces.join(', ') : 'all'}</td>
+                    <td>{ruleLimits(r) || '—'}</td>
                     <td><span className={`badge-pill ${r.enabled ? 'ok' : 'info'}`}>{r.enabled ? 'On' : 'Off'}</span></td>
                     <td>
                       {admin && (
@@ -217,13 +218,13 @@ export function RemediationPage({ role, onToast }) {
                 {data.decisions.map((d) => {
                   const o = outcomeInfo(d.outcome);
                   return (
-                    <tr key={d.id} className={d.outcome === 'skipped' ? 'skipped' : ''}>
+                    <tr key={d.id} className={d.outcome === 'skipped' || d.outcome === 'deferred' ? 'skipped' : ''}>
                       <td>{d.at}</td>
                       <td><span className={`badge-pill ${o.tone}`}>{o.label}</span>{d.dry_run ? ' (dry run)' : ''}</td>
                       <td>{whyLabel(d.code)}</td>
                       <td className="mono">{d.rule || '—'}</td>
                       <td className="mono">{d.name ? `${d.namespace}/${d.name}` : '—'}</td>
-                      <td>{d.detail}</td>
+                      <td>{d.detail}{d.warning ? <span className="mt-hint"> Warning: {d.warning}</span> : null}</td>
                     </tr>
                   );
                 })}

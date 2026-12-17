@@ -308,6 +308,13 @@ pub struct Rule {
     pub namespaces: Vec<String>,
     #[serde(default)]
     pub cooldown_secs: Option<i64>,
+    /// At most this many actions by this rule per hour (all machines). Unset: only the global limits apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_per_hour: Option<u32>,
+    /// Failures in a row (action failed, or the signal stayed) after which this rule switches ITSELF off.
+    /// Unset: only the engine-wide breaker applies. The engine-wide breaker still counts every failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breaker_failures: Option<u32>,
     #[serde(default)]
     pub updated_by: String,
     #[serde(default)]
@@ -377,6 +384,16 @@ impl Rule {
         {
             return Err("cooldown_secs must be between 60 and 86400".into());
         }
+        if let Some(n) = self.max_per_hour
+            && !(1..=100).contains(&n)
+        {
+            return Err("max_per_hour must be between 1 and 100".into());
+        }
+        if let Some(n) = self.breaker_failures
+            && !(1..=100).contains(&n)
+        {
+            return Err("breaker_failures must be between 1 and 100".into());
+        }
         if self.namespaces.len() > 50 || self.namespaces.iter().any(|n| n.trim().is_empty()) {
             return Err("namespaces holds an empty name or more than 50 entries".into());
         }
@@ -406,6 +423,9 @@ pub struct Signal {
     pub alerts: Vec<String>,
     /// `start` or `restart`: the first runnable step of its guided repair.
     pub repair: Option<String>,
+    /// The machine's labels and node: a maintenance window can be scoped to them.
+    pub labels: BTreeMap<String, String>,
+    pub node: Option<String>,
 }
 
 fn is_stopped_phase(p: &str) -> bool {
@@ -493,6 +513,9 @@ pub struct EngineState {
     /// `rule|namespace/name` -> (skip code, when it was last recorded).
     #[serde(default)]
     pub last_skip: BTreeMap<String, (String, String)>,
+    /// rule -> failures in a row, for rules that set their own `breaker_failures`.
+    #[serde(default)]
+    pub rule_failures: BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -512,6 +535,8 @@ pub enum Outcome {
     Verified,
     /// The engine itself changed state (breaker tripped).
     Engine,
+    /// Held back by the maintenance-window policy. Not a failure; retried while the signal persists.
+    Deferred,
 }
 
 impl Outcome {
@@ -524,6 +549,7 @@ impl Outcome {
             Outcome::Skipped => "skipped",
             Outcome::Verified => "verified",
             Outcome::Engine => "engine",
+            Outcome::Deferred => "deferred",
         }
     }
 }
@@ -539,7 +565,8 @@ pub struct Decision {
     pub action: String,
     pub outcome: Outcome,
     /// Machine-readable reason: `protected`, `cooldown`, `rate_global`, `rate_machine`,
-    /// `max_concurrent`, `not_applicable`, `dry_run`, `approval`, `breaker`, `no_improvement`, ...
+    /// `max_concurrent`, `rate_rule`, `outside_window`, `window_unreadable`, `not_applicable`, `dry_run`, `approval`,
+    /// `breaker`, `rule_breaker`, `no_improvement`, ...
     pub code: String,
     pub detail: String,
     /// `rule|namespace/name|episode start|attempt`: the same key never acts twice.
@@ -547,6 +574,9 @@ pub struct Decision {
     pub dry_run: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposal_id: Option<String>,
+    /// Advisory maintenance-window warning: the action ran (or would run) outside a window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 impl Decision {
@@ -600,6 +630,14 @@ pub trait Env: Send + Sync {
         s: &Signal,
         rule: &Rule,
     ) -> impl Future<Output = Result<String, String>> + Send;
+    /// The maintenance-window policy for this machine and action (`remediation.restart`, ...). `Err` only when
+    /// the policy is `enforce` and the windows could not be read: the engine then defers (fails closed).
+    fn window_check(
+        &self,
+        s: &Signal,
+        action: &str,
+        now: DateTime<Utc>,
+    ) -> impl Future<Output = Result<WindowCheck, String>> + Send;
     /// Newest first.
     fn history(&self) -> impl Future<Output = Result<Vec<Decision>, String>> + Send;
     /// Append to the bounded history ConfigMap and write one SOC audit event each.
@@ -612,6 +650,44 @@ pub trait Env: Send + Sync {
         outcome: &str,
         detail: &str,
     ) -> impl Future<Output = ()> + Send;
+}
+
+// ── Maintenance windows ────────────────────────────────────────────
+
+/// What the maintenance-window policy says about one action on one machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowCheck {
+    /// No window covers it, a covering window is open, or there is no policy.
+    Allowed,
+    /// A covering window exists and none is open. `enforce` is the policy mode.
+    Outside { enforce: bool, reason: String },
+}
+
+/// The same evaluation the stop/delete/migrate paths use (`maintenance_windows::evaluate`), for one signal.
+pub fn check_windows(
+    windows: &[super::maintenance_windows::Window],
+    mode: super::maintenance_windows::Mode,
+    s: &Signal,
+    now: DateTime<Utc>,
+) -> WindowCheck {
+    use super::maintenance_windows as mw;
+    if windows.is_empty() {
+        return WindowCheck::Allowed;
+    }
+    let target = mw::Target {
+        namespace: Some(s.namespace.clone()),
+        labels: s.labels.clone(),
+        node: s.node.clone(),
+    };
+    let d = mw::evaluate(windows, &target, mode, now);
+    if d.allowed {
+        WindowCheck::Allowed
+    } else {
+        WindowCheck::Outside {
+            enforce: mode == mw::Mode::Enforce,
+            reason: d.reason,
+        }
+    }
 }
 
 // ── The loop ───────────────────────────────────────────────────────
@@ -669,6 +745,7 @@ impl Ctx<'_> {
             key: key.to_string(),
             dry_run: self.cfg.dry_run || !self.live,
             proposal_id: None,
+            warning: None,
         }
     }
 }
@@ -716,6 +793,8 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
     };
     let mut out: Vec<Decision> = Vec::new();
     let mut cfg_now = cfg.clone();
+    // Rules whose own breaker tripped during this pass: they act no more in it.
+    let mut tripped_rules: HashSet<String> = HashSet::new();
 
     // 1. Did the earlier actions help?
     if live {
@@ -735,6 +814,7 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
             let key = format!("{}|verify", subject_key(&p.rule, sig));
             if fires(rule, sig) {
                 state.consecutive_failures += 1;
+                *state.rule_failures.entry(rule.name.clone()).or_insert(0) += 1;
                 out.push(cx.decision(
                     rule,
                     sig,
@@ -752,6 +832,7 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
                 ));
             } else {
                 state.consecutive_failures = 0;
+                state.rule_failures.remove(&rule.name);
                 out.push(cx.decision(
                     rule,
                     sig,
@@ -768,6 +849,12 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
             }
         }
         state.pending = keep;
+        for rule in &rules {
+            if rule_breaker_due(rule, &state) {
+                trip_rule(env, rule, &mut state, now, &mut out, &mut cx).await?;
+                tripped_rules.insert(rule.name.clone());
+            }
+        }
         if state.consecutive_failures >= cfg.breaker_failures
             && trip(
                 env,
@@ -788,6 +875,9 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
     let mut seen: HashSet<String> = HashSet::new();
     'rules: for rule in &rules {
         for s in &signals {
+            if tripped_rules.contains(&rule.name) {
+                break;
+            }
             let sk = subject_key(&rule.name, s);
             if !rule.in_scope(&s.namespace) {
                 continue;
@@ -855,6 +945,21 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
                     return Some((
                         "cooldown",
                         format!("The machine was acted on less than {cool}s ago."),
+                    ));
+                }
+                if let Some(limit) = rule.max_per_hour
+                    && state
+                        .actions
+                        .iter()
+                        .filter(|a| a.rule == rule.name && within(a, now, 3600))
+                        .count()
+                        >= limit as usize
+                {
+                    return Some((
+                        "rate_rule",
+                        format!(
+                            "This rule already acted {limit} time(s) in the last hour (its max_per_hour)."
+                        ),
                     ));
                 }
                 if mine.iter().filter(|a| within(a, now, 3600)).count()
@@ -925,8 +1030,67 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
                 a => a.word().to_string(),
             };
 
+            // Maintenance windows: the same policy the stop, delete and migrate paths consult. `notify`
+            // changes nothing and an approval proposal is only a request, so neither is held back.
+            let mut warning: Option<String> = None;
+            if !matches!(action, Action::Notify { .. }) && !rule.approval_required {
+                let verdict = env
+                    .window_check(s, &format!("remediation.{}", rule.action.word()), now)
+                    .await;
+                let hold = match verdict {
+                    Ok(WindowCheck::Allowed) => None,
+                    Ok(WindowCheck::Outside {
+                        enforce: false,
+                        reason,
+                    }) => {
+                        warning = Some(format!(
+                            "Outside its maintenance window (advisory; the action goes ahead). {reason}"
+                        ));
+                        None
+                    }
+                    Ok(WindowCheck::Outside {
+                        enforce: true,
+                        reason,
+                    }) => Some((
+                        "outside_window",
+                        format!("deferred: outside maintenance window. {reason}"),
+                    )),
+                    Err(e) => Some((
+                        "window_unreadable",
+                        format!(
+                            "deferred: outside maintenance window (the windows could not be read and the policy is enforce: {e})"
+                        ),
+                    )),
+                };
+                if let Some((code, why)) = hold {
+                    // Not a failure, not counted by the breaker or the rate limits, and the key is
+                    // left unused so the next pass tries again while the signal persists.
+                    let repeat = state.last_skip.get(&sk).is_some_and(|(c, at)| {
+                        c == code
+                            && parse_t(at).is_some_and(|t| {
+                                now.signed_duration_since(t)
+                                    < Duration::minutes(SKIP_REPEAT_MINUTES)
+                            })
+                    });
+                    if !repeat || !live {
+                        if live {
+                            state
+                                .last_skip
+                                .insert(sk.clone(), (code.to_string(), stamp(now)));
+                        }
+                        let why = if live && !cfg.dry_run {
+                            why
+                        } else {
+                            format!("Would be {why}")
+                        };
+                        out.push(cx.decision(rule, s, &what, Outcome::Deferred, code, why, &key));
+                    }
+                    continue;
+                }
+            }
+
             if !live {
-                out.push(cx.decision(
+                let mut d = cx.decision(
                     rule,
                     s,
                     &what,
@@ -939,12 +1103,14 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
                         rule.trigger.summary()
                     ),
                     &key,
-                ));
+                );
+                d.warning = warning;
+                out.push(d);
                 continue;
             }
             if cfg.dry_run {
                 state.done.push(key.clone());
-                out.push(cx.decision(
+                let mut d = cx.decision(
                     rule,
                     s,
                     &what,
@@ -957,7 +1123,9 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
                         rule.trigger.summary()
                     ),
                     &key,
-                ));
+                );
+                d.warning = warning;
+                out.push(d);
                 continue;
             }
             if rule.approval_required {
@@ -1018,7 +1186,7 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
                             check_after: stamp(now + Duration::seconds(cfg.verify_after_secs)),
                         });
                     }
-                    out.push(cx.decision(
+                    let mut d = cx.decision(
                         rule,
                         s,
                         &what,
@@ -1026,10 +1194,13 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
                         "acted",
                         format!("{note} ({})", rule.trigger.summary()),
                         &key,
-                    ));
+                    );
+                    d.warning = warning;
+                    out.push(d);
                 }
                 Err(e) => {
                     state.consecutive_failures += 1;
+                    *state.rule_failures.entry(rule.name.clone()).or_insert(0) += 1;
                     out.push(cx.decision(
                         rule,
                         s,
@@ -1039,6 +1210,10 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
                         format!("{what} {}/{} failed: {e}", s.namespace, s.name),
                         &key,
                     ));
+                    if rule_breaker_due(rule, &state) {
+                        trip_rule(env, rule, &mut state, now, &mut out, &mut cx).await?;
+                        tripped_rules.insert(rule.name.clone());
+                    }
                     if state.consecutive_failures >= cfg.breaker_failures
                         && trip(
                             env,
@@ -1063,6 +1238,43 @@ pub async fn tick<E: Env>(env: &E, now: DateTime<Utc>, mode: Mode) -> Result<Rep
         state.attempts.retain(|k, _| seen.contains(k));
     }
     finish(env, state, out, report, now, live).await
+}
+
+fn rule_breaker_due(rule: &Rule, state: &EngineState) -> bool {
+    rule.breaker_failures
+        .is_some_and(|n| state.rule_failures.get(&rule.name).copied().unwrap_or(0) >= n)
+}
+
+/// Switch ONE rule off after its own breaker count of failures in a row. The engine keeps running.
+async fn trip_rule<E: Env>(
+    env: &E,
+    rule: &Rule,
+    state: &mut EngineState,
+    now: DateTime<Utc>,
+    out: &mut Vec<Decision>,
+    cx: &mut Ctx<'_>,
+) -> Result<(), String> {
+    let failures = state.rule_failures.remove(&rule.name).unwrap_or(0);
+    let mut off = rule.clone();
+    off.enabled = false;
+    off.updated_by = "remediation-engine".into();
+    off.updated_at = stamp(now);
+    env.put_rule(&off).await?;
+    let mut d = cx.decision(
+        rule,
+        &Signal::default(),
+        "rule",
+        Outcome::Engine,
+        "rule_breaker",
+        format!(
+            "Rule {} switched itself off after {failures} failure(s) in a row (its breaker_failures). The engine keeps running; an Admin enables the rule again.",
+            rule.name
+        ),
+        &format!("{}|breaker", rule.name),
+    );
+    d.trigger = rule.trigger.summary();
+    out.push(d);
+    Ok(())
 }
 
 /// Switch the engine off. Returns whether it did.
@@ -1096,6 +1308,8 @@ async fn trip<E: Env>(
         approval_required: false,
         namespaces: vec![],
         cooldown_secs: None,
+        max_per_hour: None,
+        breaker_failures: None,
         updated_by: String::new(),
         updated_at: String::new(),
     };
@@ -1307,7 +1521,10 @@ pub async fn status<E: Env>(env: &E, now: DateTime<Utc>) -> Result<Value, String
                 "name": r.name, "description": r.description, "enabled": r.enabled,
                 "trigger": r.trigger.summary(), "action": r.action.word(),
                 "approval_required": r.approval_required, "namespaces": r.namespaces,
-                "cooldown_secs": r.cooldown_secs, "rule": r,
+                "cooldown_secs": r.cooldown_secs, "max_per_hour": r.max_per_hour,
+                "breaker_failures": r.breaker_failures,
+                "failures_in_a_row": state.rule_failures.get(&r.name).copied().unwrap_or(0),
+                "rule": r,
             })
         })
         .collect();
@@ -1337,7 +1554,7 @@ pub async fn status<E: Env>(env: &E, now: DateTime<Utc>) -> Result<Value, String
         },
         "allowed_actions": ["restart", "start", "repair", "scale", "notify"],
         "never": ["delete", "fence", "migrate"],
-        "maintenance_windows": "No maintenance-window API exists in this version, so rules do not look at one. Switch the engine off or protect machines instead.",
+        "maintenance_windows": "Before a restart, start, repair or scale the engine consults the maintenance-window policy. Advisory (the default): it acts and the decision carries a warning. Enforce: outside an open window the action is deferred (not a failure, not counted by the breaker) and retried while the signal persists. notify and approval proposals are not held back.",
         "rules": summaries,
         "decisions": history.into_iter().take(50).collect::<Vec<_>>(),
     }))

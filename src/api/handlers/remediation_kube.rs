@@ -15,7 +15,7 @@ use kube::api::{Api, ListParams, Patch, PatchParams};
 
 use super::remediation::{
     Action, Config, Decision, EngineState, Env, MOCK_ONLY, Mode, OPT_OUT_LABEL, Outcome,
-    PROTECTED_LABEL, Rule, Signal, merge_history, tick,
+    PROTECTED_LABEL, Rule, Signal, WindowCheck, check_windows, merge_history, tick,
 };
 use crate::kube::KubeClient;
 
@@ -170,7 +170,12 @@ impl Env for KubeEnv {
                 .into_iter()
                 .map(|r| r.kind)
                 .find(|k| k == "start" || k == "restart");
+                let facts = serde_json::to_value(m)
+                    .map(|v| super::window_guard::machine_facts(&v))
+                    .unwrap_or_default();
                 Some(Signal {
+                    labels: facts.labels,
+                    node: facts.node,
                     namespace: h.namespace.clone(),
                     name: h.name.clone(),
                     phase: h.phase.clone(),
@@ -191,6 +196,33 @@ impl Env for KubeEnv {
                 })
             })
             .collect())
+    }
+
+    async fn window_check(
+        &self,
+        s: &Signal,
+        action: &str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<WindowCheck, String> {
+        use super::maintenance_windows as mw;
+        let client = self.kube.client();
+        // Same rules as the API guard: an unreadable policy never blocks in advisory mode, and in
+        // enforce mode an unreadable window list fails closed.
+        let mode = match mw::get_mode(client.clone(), &self.namespace).await {
+            Ok((m, _)) => m,
+            Err(e) => {
+                log::warn!("maintenance windows: policy unreadable, not checking {action}: {e}");
+                return Ok(WindowCheck::Allowed);
+            }
+        };
+        match mw::list_windows(client, &self.namespace).await {
+            Ok(windows) => Ok(check_windows(&windows, mode, s, now)),
+            Err(e) if mode == mw::Mode::Enforce => Err(e.to_string()),
+            Err(e) => {
+                log::warn!("maintenance windows: not checking {action}: {e}");
+                Ok(WindowCheck::Allowed)
+            }
+        }
     }
 
     async fn execute(&self, action: &Action, s: &Signal, rule: &Rule) -> Result<String, String> {

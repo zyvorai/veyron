@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  REMEDIATION_CONFIRM, REMEDIATION_NOTE, enableBody, enableFields, engineInfo, engineLine, outcomeInfo, toggledRule, whyLabel,
+  REMEDIATION_CONFIRM, REMEDIATION_NOTE, enableBody, enableFields, engineInfo, engineLine, outcomeInfo, ruleLimits, toggledRule, whyLabel,
 } from '../remediation.js';
 import { validateForm, normalizeField } from '../dialogCore.js';
 
@@ -29,6 +29,15 @@ describe('remediation', () => {
     expect(outcomeInfo('skipped').tone).toBe('warn');
     expect(whyLabel('rate_global')).toBe('Hourly limit');
     expect(whyLabel('whatever')).toBe('whatever');
+  });
+
+  it('words deferred decisions and the per-rule limits', () => {
+    expect(outcomeInfo('deferred')).toEqual({ label: 'Deferred', tone: 'warn' });
+    expect(whyLabel('outside_window')).toBe('Outside maintenance window');
+    expect(whyLabel('rate_rule')).toBe('Rule hourly limit');
+    expect(ruleLimits({})).toBe('');
+    expect(ruleLimits({ max_per_hour: 2, cooldown_secs: 1800, breaker_failures: 3, failures_in_a_row: 1 }))
+      .toBe('2/hour, 1800s cooldown, breaker after 3 failure(s) (1 so far)');
   });
 
   it('flips a rule without touching the rest of it', () => {

@@ -66,6 +66,7 @@ fn print_rules(rules: &[rem::Rule]) {
         "ACTION",
         "APPROVAL",
         "NAMESPACES",
+        "OWN LIMITS",
     ]);
     for r in rules {
         t.add_row(vec![
@@ -78,6 +79,23 @@ fn print_rules(rules: &[rem::Rule]) {
                 "all".into()
             } else {
                 r.namespaces.join(",")
+            },
+            {
+                let mut bits = Vec::new();
+                if let Some(n) = r.max_per_hour {
+                    bits.push(format!("{n}/h"));
+                }
+                if let Some(c) = r.cooldown_secs {
+                    bits.push(format!("cooldown {c}s"));
+                }
+                if let Some(n) = r.breaker_failures {
+                    bits.push(format!("breaker {n}"));
+                }
+                if bits.is_empty() {
+                    "-".to_string()
+                } else {
+                    bits.join(", ")
+                }
             },
         ]);
     }

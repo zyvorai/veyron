@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 use chrono::TimeZone;
 
+use super::super::maintenance_windows as mw;
+
 use super::*;
 
 fn t0() -> DateTime<Utc> {
@@ -32,6 +34,12 @@ struct World {
     signals_error: bool,
     /// Flip the kill switch while the first action runs (an Admin pressing it mid-pass).
     kill_during_execute: bool,
+    /// The maintenance-window policy the fake cluster holds.
+    windows: Vec<mw::Window>,
+    window_mode: mw::Mode,
+    /// The windows cannot be read (in advisory mode that never blocks, as on the real cluster).
+    window_error: bool,
+    window_calls: Vec<String>,
 }
 
 #[derive(Default)]
@@ -110,6 +118,25 @@ impl Env for Fake {
             Ok(format!("p{}", w.proposals.len()))
         })
     }
+    async fn window_check(
+        &self,
+        s: &Signal,
+        action: &str,
+        now: DateTime<Utc>,
+    ) -> Result<WindowCheck, String> {
+        self.with(|w| {
+            w.window_calls
+                .push(format!("{action} {}/{}", s.namespace, s.name));
+            if w.window_error {
+                return if w.window_mode == mw::Mode::Enforce {
+                    Err("windows unreadable".into())
+                } else {
+                    Ok(WindowCheck::Allowed)
+                };
+            }
+            Ok(check_windows(&w.windows, w.window_mode, s, now))
+        })
+    }
     async fn history(&self) -> Result<Vec<Decision>, String> {
         Ok(self.with(|w| w.history.clone()))
     }
@@ -150,6 +177,8 @@ fn rule(name: &str, action: Action) -> Rule {
         approval_required: false,
         namespaces: vec![],
         cooldown_secs: None,
+        max_per_hour: None,
+        breaker_failures: None,
         updated_by: String::new(),
         updated_at: String::new(),
     }
@@ -783,6 +812,358 @@ async fn status_reports_state_limits_decisions_and_the_mock_only_label() {
         v["maintenance_windows"]
             .as_str()
             .unwrap()
-            .contains("No maintenance-window API")
+            .contains("maintenance-window policy")
     );
+}
+
+// ── Maintenance windows ────────────────────────────────────────────
+
+/// A UTC window on Sunday (the fake clock starts Sunday 10:00).
+fn window(name: &str, start: &str, minutes: u32, scope: mw::Scope) -> mw::Window {
+    mw::validate(
+        &mw::WindowInput {
+            name: name.into(),
+            kind: "recurring".into(),
+            start_time: start.into(),
+            duration_minutes: minutes,
+            days: vec!["sun".into()],
+            scope,
+            ..Default::default()
+        },
+        "test",
+        t0(),
+    )
+    .unwrap()
+}
+
+fn with_window(f: &Fake, mode: mw::Mode, start: &str, minutes: u32) {
+    f.with(|w| {
+        w.window_mode = mode;
+        w.windows = vec![window("sun", start, minutes, mw::Scope::default())];
+    });
+}
+
+#[tokio::test]
+async fn advisory_mode_acts_outside_a_window_and_records_a_warning() {
+    let f = fixture(live());
+    with_window(&f, mw::Mode::Advisory, "11:00", 60);
+    run(&f, 0).await;
+    let r = run(&f, 6).await;
+    assert_eq!(codes(&r), vec!["taken:acted"]);
+    assert!(
+        r.decisions[0]
+            .warning
+            .as_deref()
+            .unwrap()
+            .contains("Outside its maintenance window")
+    );
+    f.with(|w| {
+        assert_eq!(w.executed, vec!["restart dev/web"]);
+        assert_eq!(w.window_calls, vec!["remediation.restart dev/web"]);
+    });
+}
+
+#[tokio::test]
+async fn enforce_mode_defers_outside_a_window_and_acts_once_it_opens() {
+    let f = fixture(Config {
+        breaker_failures: 1,
+        ..live()
+    });
+    with_window(&f, mw::Mode::Enforce, "10:30", 60);
+    run(&f, 0).await;
+    let r = run(&f, 6).await;
+    assert_eq!(codes(&r), vec!["deferred:outside_window"]);
+    assert!(
+        r.decisions[0]
+            .detail
+            .starts_with("deferred: outside maintenance window")
+    );
+    f.with(|w| {
+        // Not a failure, not an action, no key used: the breaker (set to 1) is untouched.
+        assert!(w.executed.is_empty());
+        assert_eq!(w.state.consecutive_failures, 0);
+        assert!(w.state.actions.is_empty() && w.state.done.is_empty());
+        assert!(w.state.attempts.is_empty());
+        assert!(w.cfg.enabled);
+    });
+    // The same deferral is not recorded again on the next minute.
+    assert!(run(&f, 7).await.decisions.is_empty());
+    f.with(|w| assert!(w.executed.is_empty()));
+    // 10:40: the window is open, the signal persisted, the engine acts.
+    let r = run(&f, 40).await;
+    assert_eq!(codes(&r), vec!["taken:acted"]);
+    assert!(r.decisions[0].warning.is_none());
+    f.with(|w| assert_eq!(w.executed, vec!["restart dev/web"]));
+}
+
+#[tokio::test]
+async fn enforce_mode_acts_inside_an_open_window() {
+    let f = fixture(live());
+    with_window(&f, mw::Mode::Enforce, "09:00", 180);
+    run(&f, 0).await;
+    assert_eq!(codes(&run(&f, 6).await), vec!["taken:acted"]);
+}
+
+#[tokio::test]
+async fn a_window_scoped_elsewhere_does_not_hold_the_action() {
+    let f = fixture(live());
+    f.with(|w| {
+        w.window_mode = mw::Mode::Enforce;
+        w.windows = vec![window(
+            "prod-only",
+            "23:00",
+            30,
+            mw::Scope {
+                namespaces: vec!["prod".into()],
+                ..Default::default()
+            },
+        )];
+    });
+    run(&f, 0).await;
+    assert_eq!(codes(&run(&f, 6).await), vec!["taken:acted"]);
+}
+
+#[tokio::test]
+async fn a_window_scoped_by_label_holds_only_machines_with_that_label() {
+    let f = fixture(live());
+    f.with(|w| {
+        w.window_mode = mw::Mode::Enforce;
+        w.windows = vec![window(
+            "db",
+            "23:00",
+            30,
+            mw::Scope {
+                labels: [("tier".to_string(), "db".to_string())].into(),
+                ..Default::default()
+            },
+        )];
+        let mut db = sig("dev", "db1", "Running", 20);
+        db.labels = [("tier".to_string(), "db".to_string())].into();
+        w.signals.push(db);
+    });
+    run(&f, 0).await;
+    let r = run(&f, 6).await;
+    assert_eq!(codes(&r), vec!["taken:acted", "deferred:outside_window"]);
+    f.with(|w| assert_eq!(w.executed, vec!["restart dev/web"]));
+}
+
+#[tokio::test]
+async fn dry_run_and_preview_record_what_they_would_defer() {
+    let f = fixture(Config {
+        dry_run: true,
+        ..live()
+    });
+    with_window(&f, mw::Mode::Enforce, "11:00", 60);
+    run(&f, 0).await;
+    let r = run(&f, 6).await;
+    assert_eq!(codes(&r), vec!["deferred:outside_window"]);
+    assert!(r.decisions[0].dry_run);
+    assert!(r.decisions[0].detail.starts_with("Would be deferred"));
+    f.with(|w| assert!(w.state.done.is_empty() && w.executed.is_empty()));
+    // Preview, even with the engine off.
+    let f = fixture(Config::default());
+    with_window(&f, mw::Mode::Enforce, "11:00", 60);
+    f.with(|w| {
+        w.state
+            .first_seen
+            .insert("heal|dev/web".into(), stamp(t0()))
+    });
+    let r = tick(&f, mins(6), Mode::Preview).await.unwrap();
+    assert_eq!(codes(&r), vec!["deferred:outside_window"]);
+    f.with(|w| assert!(w.executed.is_empty()));
+}
+
+#[tokio::test]
+async fn unreadable_windows_defer_in_enforce_mode_and_never_block_in_advisory_mode() {
+    let f = fixture(live());
+    with_window(&f, mw::Mode::Enforce, "09:00", 180);
+    f.with(|w| w.window_error = true);
+    run(&f, 0).await;
+    let r = run(&f, 6).await;
+    assert_eq!(codes(&r), vec!["deferred:window_unreadable"]);
+    f.with(|w| assert_eq!(w.state.consecutive_failures, 0));
+    f.with(|w| w.window_mode = mw::Mode::Advisory);
+    assert_eq!(codes(&run(&f, 40).await), vec!["taken:acted"]);
+}
+
+#[tokio::test]
+async fn notify_and_approval_proposals_are_not_held_back_by_a_window() {
+    let f = fixture(live());
+    with_window(&f, mw::Mode::Enforce, "11:00", 60);
+    f.with(|w| {
+        w.rules = vec![rule("tell", Action::Notify { message: None })];
+    });
+    run(&f, 0).await;
+    assert_eq!(codes(&run(&f, 6).await), vec!["taken:acted"]);
+    let f = fixture(live());
+    with_window(&f, mw::Mode::Enforce, "11:00", 60);
+    f.with(|w| w.rules[0].approval_required = true);
+    run(&f, 0).await;
+    assert_eq!(codes(&run(&f, 6).await), vec!["proposed:approval"]);
+    f.with(|w| assert!(w.window_calls.is_empty()));
+}
+
+#[test]
+fn check_windows_uses_the_shared_evaluation() {
+    let s = sig("dev", "web", "Running", 20);
+    let w = window("sun", "11:00", 60, mw::Scope::default());
+    assert_eq!(
+        check_windows(&[], mw::Mode::Enforce, &s, t0()),
+        WindowCheck::Allowed
+    );
+    assert_eq!(
+        check_windows(std::slice::from_ref(&w), mw::Mode::Enforce, &s, mins(70)),
+        WindowCheck::Allowed
+    );
+    assert!(matches!(
+        check_windows(std::slice::from_ref(&w), mw::Mode::Enforce, &s, t0()),
+        WindowCheck::Outside { enforce: true, .. }
+    ));
+    assert!(matches!(
+        check_windows(&[w], mw::Mode::Advisory, &s, t0()),
+        WindowCheck::Outside { enforce: false, .. }
+    ));
+}
+
+// ── Per-rule limits ────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_rule_can_cap_its_own_actions_per_hour() {
+    let f = fixture(Config {
+        max_concurrent: 10,
+        ..live()
+    });
+    f.with(|w| {
+        w.rules[0].max_per_hour = Some(1);
+        w.rules.push(rule("other", Action::Restart));
+        w.signals.push(sig("dev", "api", "Running", 20));
+    });
+    run(&f, 0).await;
+    let r = run(&f, 6).await;
+    // heal: web acts, api is held by heal's cap. other: web is in cooldown, api acts.
+    assert_eq!(
+        codes(&r),
+        vec![
+            "taken:acted",
+            "skipped:rate_rule",
+            "skipped:cooldown",
+            "taken:acted"
+        ]
+    );
+    // An hour later the cap is free again.
+    let r = run(&f, 70).await;
+    assert!(codes(&r).contains(&"taken:acted".to_string()));
+}
+
+#[tokio::test]
+async fn a_rule_cooldown_overrides_the_global_one() {
+    let f = fixture(Config {
+        cooldown_secs: 600,
+        breaker_failures: 10,
+        ..live()
+    });
+    f.with(|w| w.rules[0].cooldown_secs = Some(7200));
+    run(&f, 0).await;
+    run(&f, 6).await;
+    let r = run(&f, 30).await; // past the global 600 s, inside the rule's 7200 s
+    assert!(codes(&r).contains(&"skipped:cooldown".to_string()));
+    f.with(|w| assert_eq!(w.executed.len(), 1));
+}
+
+#[tokio::test]
+async fn a_rule_breaker_switches_only_that_rule_off() {
+    let f = fixture(Config {
+        breaker_failures: 5,
+        max_concurrent: 10,
+        cooldown_secs: 60,
+        ..live()
+    });
+    f.with(|w| {
+        w.rules[0].breaker_failures = Some(1);
+        w.fail_execute = true;
+        w.signals.push(sig("dev", "api", "Running", 20));
+    });
+    run(&f, 0).await;
+    let r = run(&f, 6).await;
+    assert_eq!(
+        codes(&r),
+        vec!["failed:action_failed", "engine:rule_breaker"]
+    );
+    f.with(|w| {
+        assert_eq!(w.executed.len(), 1); // the rule did not go on to the second machine
+        assert!(w.cfg.enabled, "the engine keeps running");
+        assert!(!w.rules[0].enabled);
+        assert_eq!(
+            w.state.consecutive_failures, 1,
+            "the global count still counts it"
+        );
+        assert!(w.state.rule_failures.is_empty());
+    });
+    // Off rules do not run.
+    assert!(run(&f, 20).await.decisions.is_empty());
+}
+
+#[tokio::test]
+async fn a_rule_breaker_also_counts_an_action_that_did_not_help() {
+    let f = fixture(Config {
+        breaker_failures: 5,
+        ..live()
+    });
+    f.with(|w| w.rules[0].breaker_failures = Some(1));
+    run(&f, 0).await;
+    run(&f, 6).await;
+    // verify_after_secs is 600: the signal is still there at 17 minutes.
+    let r = run(&f, 17).await;
+    assert_eq!(
+        codes(&r),
+        vec!["failed:no_improvement", "engine:rule_breaker"]
+    );
+    f.with(|w| {
+        assert!(w.cfg.enabled);
+        assert!(!w.rules[0].enabled);
+    });
+}
+
+#[test]
+fn the_per_rule_limits_are_validated_and_optional() {
+    let base = rule("good", Action::Restart);
+    assert!(base.validate().is_ok());
+    for bad in [0, 101] {
+        let mut r = base.clone();
+        r.max_per_hour = Some(bad);
+        assert!(r.validate().unwrap_err().contains("max_per_hour"));
+        let mut r = base.clone();
+        r.breaker_failures = Some(bad);
+        assert!(r.validate().unwrap_err().contains("breaker_failures"));
+    }
+    let mut r = base;
+    r.max_per_hour = Some(3);
+    r.breaker_failures = Some(2);
+    r.cooldown_secs = Some(60);
+    assert!(r.validate().is_ok());
+}
+
+#[test]
+fn a_stored_rule_without_the_new_fields_still_parses_with_unchanged_behaviour() {
+    let r = parse(json!({
+        "name": "old", "trigger": {"kind": "health_below", "score": 40, "for_minutes": 10},
+        "action": {"kind": "restart"}
+    }))
+    .unwrap();
+    assert_eq!((r.max_per_hour, r.breaker_failures), (None, None));
+    let v = serde_json::to_value(&r).unwrap();
+    assert!(v.get("max_per_hour").is_none() && v.get("breaker_failures").is_none());
+}
+
+#[tokio::test]
+async fn status_shows_the_per_rule_fields() {
+    let f = fixture(live());
+    f.with(|w| {
+        w.rules[0].max_per_hour = Some(2);
+        w.rules[0].breaker_failures = Some(3);
+    });
+    let v = status(&f, mins(1)).await.unwrap();
+    assert_eq!(v["rules"][0]["max_per_hour"], 2);
+    assert_eq!(v["rules"][0]["breaker_failures"], 3);
+    assert_eq!(v["rules"][0]["failures_in_a_row"], 0);
 }
