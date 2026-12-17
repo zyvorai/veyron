@@ -112,7 +112,10 @@ pub(crate) fn tlv(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
             return None;
         }
         let bytes = b.get(2..2 + n)?;
-        (bytes.iter().fold(0usize, |a, x| (a << 8) | usize::from(*x)), 2 + n)
+        (
+            bytes.iter().fold(0usize, |a, x| (a << 8) | usize::from(*x)),
+            2 + n,
+        )
     };
     let end = hdr.checked_add(len)?;
     Some((tag, b.get(hdr..end)?, b.get(end..)?))
@@ -247,14 +250,19 @@ pub fn verify_statement(fmt: &str, stmt: &Cbor, i: &AttInput<'_>) -> Result<Stri
                     }
                     let (kind, key) = leaf_key(x5c)?;
                     if kind.alg() != *alg {
-                        return Err(bad("certificate key does not match the statement algorithm"));
+                        return Err(bad(
+                            "certificate key does not match the statement algorithm",
+                        ));
                     }
-                    verify_sig(*alg, &key, &msg, sig).map_err(|_| bad("signature does not verify"))?;
+                    verify_sig(*alg, &key, &msg, sig)
+                        .map_err(|_| bad("signature does not verify"))?;
                     Ok("packed-basic".into())
                 }
                 None => {
                     if *alg != i.cred_alg {
-                        return Err(bad("self attestation algorithm differs from the credential's"));
+                        return Err(bad(
+                            "self attestation algorithm differs from the credential's",
+                        ));
                     }
                     verify_sig(*alg, i.cred_key, &msg, sig)
                         .map_err(|_| bad("self attestation signature does not verify"))?;
@@ -309,14 +317,22 @@ pub fn has_attestation_signature(status: &str) -> bool {
 /// Human wording for a stored status. Never says "verified" without the caveat.
 pub fn status_label(status: &str) -> String {
     match status {
-        "none" => "none: the authenticator sent no attestation, so its make and model are not verified".into(),
-        "packed-basic" | "fido-u2f" => {
-            "attestation signature valid (chain not validated)".into()
+        "none" => {
+            "none: the authenticator sent no attestation, so its make and model are not verified"
+                .into()
         }
-        "packed-self" => "self attestation: signature valid, proves key possession only (no device identity)".into(),
-        "" | "unverified" => "unverified: registered before attestation statements were checked".into(),
+        "packed-basic" | "fido-u2f" => "attestation signature valid (chain not validated)".into(),
+        "packed-self" => {
+            "self attestation: signature valid, proves key possession only (no device identity)"
+                .into()
+        }
+        "" | "unverified" => {
+            "unverified: registered before attestation statements were checked".into()
+        }
         s => match s.strip_prefix("unverified:") {
-            Some(f) => format!("unverified: the '{f}' attestation format is not supported, nothing was checked"),
+            Some(f) => format!(
+                "unverified: the '{f}' attestation format is not supported, nothing was checked"
+            ),
             None => "unverified".into(),
         },
     }

@@ -932,7 +932,9 @@ async fn policy_put(
         Err(m) => return err(StatusCode::CONFLICT, "MFA_POLICY_REFUSED", m),
     };
     let (by, r2) = (auth.subject.clone(), roles.clone());
-    let attest = req.require_attestation.unwrap_or(doc.policy.require_attestation);
+    let attest = req
+        .require_attestation
+        .unwrap_or(doc.policy.require_attestation);
     if let Err(e) = c
         .client
         .mfa_update(&c.ns, move |d| {

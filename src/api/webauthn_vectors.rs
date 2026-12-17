@@ -13,9 +13,7 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as B64};
 use ring::digest;
 use ring::rand::SystemRandom;
-use ring::signature::{
-    ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair,
-};
+use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
 
 const RP: &str = "veyron.example.com";
 const ORIGIN: &str = "https://veyron.example.com";
@@ -91,8 +89,16 @@ impl Key {
             }
             Key::Ed(_) => {
                 v = cbor_head(5, 4);
-                for part in [int(1), int(1), int(3), int(-8), int(-1), int(6), int(-2), bytes(&p)]
-                {
+                for part in [
+                    int(1),
+                    int(1),
+                    int(3),
+                    int(-8),
+                    int(-1),
+                    int(6),
+                    int(-2),
+                    bytes(&p),
+                ] {
                     v.extend(part);
                 }
             }
@@ -290,7 +296,10 @@ fn registration_and_assertion_work_for_es256_and_eddsa() {
         };
         let cd = Dev::client_data("webauthn.get", "ch1");
         let (ad, sig) = d.assert(RP, 0x01, &cd, 3);
-        assert_eq!(verify_assertion(&cfg(), "ch1", &cred, &cd, &ad, &sig), Ok(3));
+        assert_eq!(
+            verify_assertion(&cfg(), "ch1", &cred, &cd, &ad, &sig),
+            Ok(3)
+        );
         // a bad signature
         let mut bad = sig.clone();
         let last = bad.len() - 1;
@@ -316,16 +325,16 @@ fn a_credential_does_not_verify_under_another_algorithm() {
     let (ad, sig) = es.assert(RP, 0x01, &cd, 1);
     // an ES256 signature checked as EdDSA or RS256, and with the other key's algorithm
     for alg in [ALG_EDDSA, ALG_RS256, 12345] {
-        let cred = WaCred {
-            alg,
-            ..es.stored()
-        };
+        let cred = WaCred { alg, ..es.stored() };
         let want = if alg == 12345 {
             WaError::Algorithm
         } else {
             WaError::Signature
         };
-        assert_eq!(verify_assertion(&cfg(), "c", &cred, &cd, &ad, &sig), Err(want));
+        assert_eq!(
+            verify_assertion(&cfg(), "c", &cred, &cd, &ad, &sig),
+            Err(want)
+        );
     }
     let cred = WaCred {
         alg: ALG_ES256,
@@ -365,7 +374,14 @@ fn rs256_fixed_vector_assertion() {
     );
     let other_cd = vd::RSA_CD.replace("false", "false ");
     assert_eq!(
-        verify_assertion(&cfg(), "rs256-fixed-challenge", &cred, other_cd.as_bytes(), &ad, &sig),
+        verify_assertion(
+            &cfg(),
+            "rs256-fixed-challenge",
+            &cred,
+            other_cd.as_bytes(),
+            &ad,
+            &sig
+        ),
         Err(WaError::Signature)
     );
     for alg in [ALG_ES256, ALG_EDDSA] {
@@ -381,7 +397,14 @@ fn rs256_fixed_vector_assertion() {
     let other_rp = WaConfig::parse("other.example.com", "https://other.example.com").unwrap();
     let cd2 = vd::RSA_CD.replace(ORIGIN, "https://other.example.com");
     assert_eq!(
-        verify_assertion(&other_rp, "rs256-fixed-challenge", &cred, cd2.as_bytes(), &ad, &sig),
+        verify_assertion(
+            &other_rp,
+            "rs256-fixed-challenge",
+            &cred,
+            cd2.as_bytes(),
+            &ad,
+            &sig
+        ),
         Err(WaError::RpId)
     );
 }
@@ -390,11 +413,21 @@ fn rs256_fixed_vector_assertion() {
 fn rs256_known_answer_and_registration_from_a_cose_key() {
     let pubkey = std_b64(vd::RSA_RSAPUBLICKEY_B64);
     assert_eq!(
-        verify_sig(ALG_RS256, &pubkey, vd::RSA_MSG, &std_b64(vd::RSA_MSG_SIG_B64)),
+        verify_sig(
+            ALG_RS256,
+            &pubkey,
+            vd::RSA_MSG,
+            &std_b64(vd::RSA_MSG_SIG_B64)
+        ),
         Ok(())
     );
     assert_eq!(
-        verify_sig(ALG_RS256, &pubkey, b"another message", &std_b64(vd::RSA_MSG_SIG_B64)),
+        verify_sig(
+            ALG_RS256,
+            &pubkey,
+            b"another message",
+            &std_b64(vd::RSA_MSG_SIG_B64)
+        ),
         Err(WaError::Signature)
     );
     // RSAPublicKey -> (n, e) -> COSE key -> parsed back to the same RSAPublicKey
@@ -418,7 +451,10 @@ fn rs256_known_answer_and_registration_from_a_cose_key() {
         .concat()
     };
     let make = |cose: Vec<u8>| {
-        let (cred_id, cd) = (vec![5u8; 16], Dev::client_data("webauthn.create", "reg-chal"));
+        let (cred_id, cd) = (
+            vec![5u8; 16],
+            Dev::client_data("webauthn.create", "reg-chal"),
+        );
         let mut ad = sha(RP.as_bytes());
         ad.push(0x41);
         ad.extend(0u32.to_be_bytes());
@@ -447,11 +483,18 @@ fn rs256_known_answer_and_registration_from_a_cose_key() {
 #[test]
 fn eddsa_rfc8032_vector() {
     // RFC 8032 section 7.1, TEST 2 (message 0x72).
-    let key = hex::decode("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c").unwrap();
+    let key =
+        hex::decode("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c").unwrap();
     let sig = hex::decode("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00").unwrap();
     assert_eq!(verify_sig(ALG_EDDSA, &key, &[0x72], &sig), Ok(()));
-    assert_eq!(verify_sig(ALG_EDDSA, &key, &[0x73], &sig), Err(WaError::Signature));
-    assert_eq!(verify_sig(ALG_EDDSA, &key[..31], &[0x72], &sig), Err(WaError::Signature));
+    assert_eq!(
+        verify_sig(ALG_EDDSA, &key, &[0x73], &sig),
+        Err(WaError::Signature)
+    );
+    assert_eq!(
+        verify_sig(ALG_EDDSA, &key[..31], &[0x72], &sig),
+        Err(WaError::Signature)
+    );
 }
 
 #[test]
@@ -460,25 +503,38 @@ fn attestation_formats_are_checked_and_recorded_honestly() {
         let d = Dev::new(key);
         let att_es = Key::es();
         let att_ed = Key::ed(2);
-        assert_eq!(register(&d, Att::None, false, false).unwrap().attestation, "none");
         assert_eq!(
-            register(&d, Att::PackedSelf, false, false).unwrap().attestation,
+            register(&d, Att::None, false, false).unwrap().attestation,
+            "none"
+        );
+        assert_eq!(
+            register(&d, Att::PackedSelf, false, false)
+                .unwrap()
+                .attestation,
             "packed-self"
         );
         for k in [&att_es, &att_ed] {
             // packed with a certificate: the statement algorithm follows the certificate key
             assert_eq!(
-                register(&d, Att::PackedBasic(k), false, false).unwrap().attestation,
+                register(&d, Att::PackedBasic(k), false, false)
+                    .unwrap()
+                    .attestation,
                 "packed-basic"
             );
         }
         // unknown format: stored as unverified, with the format name, never as verified
         assert_eq!(
-            register(&d, Att::Other("tpm"), false, false).unwrap().attestation,
+            register(&d, Att::Other("tpm"), false, false)
+                .unwrap()
+                .attestation,
             "unverified:tpm"
         );
         // a tampered signature is refused for every supported format
-        for att in [Att::PackedSelf, Att::PackedBasic(&att_es), Att::PackedBasic(&att_ed)] {
+        for att in [
+            Att::PackedSelf,
+            Att::PackedBasic(&att_es),
+            Att::PackedBasic(&att_ed),
+        ] {
             assert!(
                 matches!(register(&d, att, true, false), Err(WaError::Attestation(_))),
                 "tampered packed"
@@ -488,7 +544,12 @@ fn attestation_formats_are_checked_and_recorded_honestly() {
     // fido-u2f needs an ES256 credential
     let d = Dev::new(Key::es());
     let att = Key::es();
-    assert_eq!(register(&d, Att::U2f(&att), false, false).unwrap().attestation, "fido-u2f");
+    assert_eq!(
+        register(&d, Att::U2f(&att), false, false)
+            .unwrap()
+            .attestation,
+        "fido-u2f"
+    );
     assert!(matches!(
         register(&d, Att::U2f(&att), true, false),
         Err(WaError::Attestation(_))
@@ -578,11 +639,17 @@ fn cose_with_an_unsupported_algorithm_or_key_type_is_refused() {
     // alg -7 (0x26) becomes -6 (0x25): not a supported algorithm
     let cose_alg = [int(3), int(-7)].concat();
     let obj = swap(&cose_alg, &[int(3), int(-6)].concat());
-    assert_eq!(verify_registration(&cfg(), "reg-chal", &cd, &obj), Err(WaError::Algorithm));
+    assert_eq!(
+        verify_registration(&cfg(), "reg-chal", &cd, &obj),
+        Err(WaError::Algorithm)
+    );
     // ES256 label with an OKP key type
     let kty = [int(1), int(2), int(3), int(-7)].concat();
     let obj = swap(&kty, &[int(1), int(1), int(3), int(-7)].concat());
-    assert_eq!(verify_registration(&cfg(), "reg-chal", &cd, &obj), Err(WaError::Algorithm));
+    assert_eq!(
+        verify_registration(&cfg(), "reg-chal", &cd, &obj),
+        Err(WaError::Algorithm)
+    );
 }
 
 #[test]

@@ -510,21 +510,23 @@ fn passkey_registration_sign_in_replay_clone_lockout_and_removal() {
             "attestationObject": B64.encode(dev2.attestation_packed_self(RP, &cd)),
         })).await;
         assert_eq!((s, b["error"].clone()), (StatusCode::BAD_REQUEST, json!("WEBAUTHN_ATTESTATION_REQUIRED")), "{b}");
-        // policy off again: the same kind of statement (self attestation) is accepted and recorded as such
+        // an absent field keeps the setting; an explicit false turns it off again
         let (s, _) = call(&app, "PUT", policy, &admin_key, json!({"require_roles": []})).await;
         assert_eq!(s, StatusCode::OK);
         let (_, b) = call(&app, "GET", policy, &admin_key, Value::Null).await;
-        assert_eq!(b["policy"]["require_attestation"], false, "an absent field keeps the setting off: {b}");
+        assert_eq!(b["policy"]["require_attestation"], true, "an absent field keeps the setting: {b}");
+        let (s, _) = call(&app, "PUT", policy, &admin_key, json!({"require_roles": [], "require_attestation": false})).await;
+        assert_eq!(s, StatusCode::OK);
+        let (_, b) = call(&app, "GET", policy, &admin_key, Value::Null).await;
+        assert_eq!(b["policy"]["require_attestation"], false, "{b}");
         let (_, b) = call(&app, "POST", begin, &ann, json!({"code": recovery[6]})).await;
         assert_eq!(b["public_key"]["attestation"], "none");
         let (cid, ch) = (b["challenge_id"].clone(), b["public_key"]["challenge"].as_str().unwrap().to_string());
         let cd = Authenticator::client_data("webauthn.create", &ch, ORIGIN);
         let mut statement = dev2.attestation_packed_self(RP, &cd);
         // a statement with a bad signature is refused, not stored as unverified
-        let n = statement.len();
         let sig_at = statement.windows(3).position(|w| w == b"sig").unwrap() + 5;
         statement[sig_at] ^= 1;
-        let _ = n;
         let (s, b) = call(&app, "POST", finish, &ann, json!({
             "challenge_id": cid, "name": "k2", "clientDataJSON": B64.encode(&cd),
             "attestationObject": B64.encode(&statement),

@@ -538,7 +538,9 @@ fn parse_cose(cose: &Cbor) -> Result<(i64, Vec<u8>), WaError> {
             };
             let n = &n[n.iter().position(|b| *b != 0).unwrap_or(n.len())..];
             if !(256..=1024).contains(&n.len()) || e.is_empty() || e.len() > 8 {
-                return Err(malformed("RSA key must be 2048 to 8192 bits with a small exponent"));
+                return Err(malformed(
+                    "RSA key must be 2048 to 8192 bits with a small exponent",
+                ));
             }
             Ok((*alg, att::rsa_public_key_der(n, e)))
         }
