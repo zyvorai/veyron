@@ -83,6 +83,7 @@ import { MachineHealth } from './MachineHealth.jsx';
 import { FailoverPage, ProtectionReportPage } from './FleetReports.jsx';
 import { TimelinePage } from './Timeline.jsx';
 import { NodeFencingPage } from './NodeFencing.jsx';
+import { RemediationPage } from './Remediation.jsx';
 import { DrPlansPage } from './DrPlans.jsx';
 import { PatchCenterPage } from './PatchCenter.jsx';
 import { ChangeApprovalsPage } from './ChangeApprovals.jsx';
@@ -1355,6 +1356,8 @@ export default function App() {
           <TimelinePage />
         ) : page === 'fencing' ? (
           <NodeFencingPage role={role} onToast={showToast} />
+        ) : page === 'remediation' ? (
+          <RemediationPage role={role} onToast={showToast} />
         ) : page === 'protectionreport' ? (
           <ProtectionReportPage />
         ) : page === 'drplans' ? (

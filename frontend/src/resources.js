@@ -974,6 +974,7 @@ export const NAV = [
       ['statuspage', 'Status page', 'Build the public status page: components, incident notes, manual status, preview and publish.'],
       ['incidents', null, 'Breaches and failures on one timeline.'],
       ['events', null, 'Recent Kubernetes events, cluster-wide.'],
+      ['remediation', 'Remediation', 'Rules that restart or start sick machines for you, with a kill switch. Mock-only, not verified on hardware.'],
     ],
   },
   {
@@ -1038,11 +1039,11 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['compliancefw', 'sla', 'statuspage', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['compliancefw', 'sla', 'statuspage', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'remediation', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
-  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
+  'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'remediation', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
   'compliancefw',
   'sla', 'statuspage',
 ]);
@@ -1059,6 +1060,7 @@ export const CHAPTER_ICONS = {
   failover: Server,
   timeline: HistoryIcon,
   fencing: ShieldAlert,
+  remediation: Siren,
   protectionreport: ShieldCheck,
   drplans: ShieldCheck,
   patchcenter: PackageCheck,

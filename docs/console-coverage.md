@@ -78,6 +78,7 @@ them back.
 | migrate, migration status/list, evacuate-node, evacuate-status | has UI | Migrations and Maintenance |
 | restore-preview, restore-start, restore-status, restore-abort | has UI | Storage and network > Guided restore; mock-only, see [guided restore](guided-restore.md) |
 | migrate-batch-plan, migrate-batch-run, migrate-batch-status, migrate-batch-abort | has UI | Batch migration; mock-only, see [batch migration](migrate-batch.md) |
+| remediation-status, remediation-rules, remediation-dryrun, remediation-enable, remediation-kill | has UI | Operations > Remediation; mock-only, see [remediation](remediation.md) |
 | fence-status, fence-plan, fence-apply, unfence | has UI | Node fencing; mock-only, see [node fencing](node-fencing.md) |
 | change-request, change-list, change-approve, change-reject, change-cancel, change-execute | has UI | Operations > Change approvals; `change-execute` is a dry run unless `--run --confirm 'EXECUTE <id>'`; the CLI actor is `cli:<user>`; mock-only, see [change approvals](change-approvals.md) |
 | window-list, window-create, window-delete, window-check, window-policy | has UI | Operations > Maintenance windows; policy is advisory unless `window-policy enforce`; mock-only, see [change approvals](change-approvals.md) |
@@ -247,6 +248,9 @@ Has UI (Operations > Maintenance windows): GET `/maintenance-windows`, GET `/mai
 
 ### fencing
 Has UI (Compute > Node fencing): GET `/fencing/nodes`, GET `/fencing/nodes/:node`, POST `/fencing/nodes/:node/plan`, POST `/fencing/nodes/:node/fence` (typed `FENCE <node>`, plan hash and power-off attestation), POST `/fencing/nodes/:node/unfence`. Verification level: unit tests with a fake cluster, **not verified on hardware**; see [node fencing](node-fencing.md).
+
+### remediation
+Has UI (Operations > Remediation): GET `/remediation/status`, `/remediation/decisions`, `/remediation/rules[/:name]`, POST `/remediation/dryrun`, POST `/remediation/kill`, POST `/remediation/enable` (live needs typed `ENABLE REMEDIATION`), PUT `/remediation/config`, PUT and DELETE `/remediation/rules/:name`. Verification level: unit tests with a fake cluster and a fake clock, **not verified on hardware**; see [remediation](remediation.md).
 
 ### reports
 Has UI (Storage and network > Protection report, with CSV and JSON export): GET `/reports/protection`. Verification level: unit tests with fixtures; see [failover-protection](failover-protection.md).

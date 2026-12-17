@@ -1734,6 +1734,18 @@ pub mod web {
                 {
                     log::warn!("self-healing tick: {}", e);
                 }
+                // Closed-loop remediation (leader-only; OFF until an Admin enables it).
+                {
+                    let (kube_for_remediation, api_ns) = {
+                        let s = schedule_state.read().await;
+                        (s.kube_client.clone(), s.namespace.clone())
+                    };
+                    crate::api::handlers::remediation_kube::leader_tick(
+                        kube_for_remediation,
+                        api_ns,
+                    )
+                    .await;
+                }
                 // Scheduled start and stop of machines.
                 {
                     let (kube_for_power, api_ns) = {

@@ -1599,6 +1599,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         Commands::StateBackup(cmd) => handlers::state_backup::run(cmd).await?,
         Commands::Change(cmd) => handlers::change::run(cmd, &cli.namespace).await?,
         Commands::Fencing(cmd) => handlers::fencing::run(cmd, &cli.namespace).await?,
+        Commands::Remediation(cmd) => handlers::remediation::run(cmd, &cli.namespace).await?,
         Commands::RestoreGuide(cmd) => handlers::restore_guide::run(cmd, &cli.namespace).await?,
         Commands::WebhookList {
             active_only,

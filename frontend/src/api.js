@@ -871,6 +871,13 @@ export const api = {
   stateBackupInfo: () => request('/api/v1/state-backup'),
   createStateBackup: (body) => request('/api/v1/state-backup', { method: 'POST', body: JSON.stringify(body), timeout: 60000 }),
   previewStateRestore: (body) => request('/api/v1/state-backup/preview', { method: 'POST', body: JSON.stringify(body), timeout: 60000 }),
+  remediationStatus: async () => unwrap(await request('/api/v1/remediation/status', { timeout: 30000 })),
+  remediationDryrun: async () => unwrap(await request('/api/v1/remediation/dryrun', { method: 'POST', timeout: 60000 })),
+  remediationKill: async (body) => unwrap(await request('/api/v1/remediation/kill', { method: 'POST', body: JSON.stringify(body || {}) })),
+  enableRemediationDryRun: async () =>
+    unwrap(await request('/api/v1/remediation/enable', { method: 'POST', body: JSON.stringify({ mode: 'dry-run' }) })),
+  putRemediationRule: async (name, rule) =>
+    unwrap(await request(`/api/v1/remediation/rules/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(rule) })),
   fenceOverview: async () => unwrap(await request('/api/v1/fencing/nodes', { timeout: 30000 })),
   fenceRecord: async (node) => unwrap(await request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}`)),
   planFence: async (node, body) =>
@@ -2012,6 +2019,8 @@ export const destructiveApi = {
     request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/fence`, { method: 'POST', body: JSON.stringify(body) }),
   unfenceNode: (node, body) =>
     request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/unfence`, { method: 'POST', body: JSON.stringify(body) }),
+  enableRemediation: (body) => request('/api/v1/remediation/enable', { method: 'POST', body: JSON.stringify(body) }),
+  deleteRemediationRule: (name) => request(`/api/v1/remediation/rules/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   startRestore: (body) => request('/api/v1/restore/start', { method: 'POST', body: JSON.stringify(body) }),
   abortRestore: (id) =>
     request(`/api/v1/restore/runs/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),

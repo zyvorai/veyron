@@ -262,6 +262,10 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if is_governance_admin(method, path) {
         return ApiRole::Admin;
     }
+    // The remediation engine's kill switch, enable, limits and rules are Admin; the dry run is Write.
+    if is_remediation_admin(method, path) {
+        return ApiRole::Admin;
+    }
     // Destructive orphan-volume reclaim (DELETE deletes PVCs).
     if path == "/api/v1/storage/orphans" {
         return ApiRole::Admin;
@@ -317,6 +321,16 @@ fn is_batch_migration_admin(method: &Method, path: &str) -> bool {
     *method != Method::GET
         && (rest == "/migrations/batch"
             || (rest.starts_with("/migrations/batch/") && !rest.ends_with("/plan")))
+}
+
+/// Everything that changes the remediation engine (`/remediation/kill`, `/enable`, `/config`,
+/// `/rules/...`); reads and the dry run (`POST /remediation/dryrun`) are not Admin.
+fn is_remediation_admin(method: &Method, path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/api/v1/veyron")
+        .or_else(|| path.strip_prefix("/api/v1"))
+        .unwrap_or(path);
+    *method != Method::GET && rest.starts_with("/remediation/") && rest != "/remediation/dryrun"
 }
 
 /// `POST /fencing/nodes/:node/fence` and `.../unfence`; the dry run (`.../plan`) and reads are not.
@@ -755,6 +769,37 @@ mod tests {
                 min_role_for_route(&Method::GET, &p("/migrations/batch/mb-1")),
                 ApiRole::ReadOnly
             );
+        }
+    }
+    #[test]
+    fn remediation_changes_are_admin_the_dry_run_is_write_and_reads_are_readonly() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            let p = |s: &str| format!("{prefix}{s}");
+            for (m, path) in [
+                (Method::POST, "/remediation/kill"),
+                (Method::POST, "/remediation/enable"),
+                (Method::PUT, "/remediation/config"),
+                (Method::PUT, "/remediation/rules/restart-sick"),
+                (Method::DELETE, "/remediation/rules/restart-sick"),
+            ] {
+                assert_eq!(min_role_for_route(&m, &p(path)), ApiRole::Admin, "{path}");
+            }
+            assert_eq!(
+                min_role_for_route(&Method::POST, &p("/remediation/dryrun")),
+                ApiRole::Write
+            );
+            for path in [
+                "/remediation/status",
+                "/remediation/rules",
+                "/remediation/rules/x",
+                "/remediation/decisions",
+            ] {
+                assert_eq!(
+                    min_role_for_route(&Method::GET, &p(path)),
+                    ApiRole::ReadOnly,
+                    "{path}"
+                );
+            }
         }
     }
     #[test]

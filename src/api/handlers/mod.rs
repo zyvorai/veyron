@@ -124,6 +124,8 @@ pub mod rdp;
 pub mod recommendations;
 #[cfg(feature = "web")]
 pub mod relay_ops;
+pub mod remediation;
+pub mod remediation_kube;
 pub mod scheduling;
 #[cfg(feature = "web")]
 pub mod scim;
@@ -242,6 +244,7 @@ pub fn all_routes(
         .merge(upgrade_check::router(state.clone()))
         .merge(timeline::router(state.clone()))
         .merge(node_fencing::router(state.clone()))
+        .merge(remediation::router(state.clone()))
         .merge(protection_report::router(state.clone()))
         .merge(machine_leases::router(state.clone()))
         .merge(machine_health::router(state.clone()))
