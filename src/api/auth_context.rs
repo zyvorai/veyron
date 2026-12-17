@@ -311,14 +311,13 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     ApiRole::Write
 }
 
-/// `/discovery/sources...` (list, create, delete, test) and `/discovery/migrate` are Admin; the
-/// read-only scan and the plan are Write.
+/// Everything under /discovery is Admin: sources, scan and plan (they use Admin-stored credentials) and migrate.
 fn is_discovery_admin(path: &str) -> bool {
     let rest = path
         .strip_prefix("/api/v1/veyron")
         .or_else(|| path.strip_prefix("/api/v1"))
         .unwrap_or(path);
-    rest == "/discovery/sources" || rest.starts_with("/discovery/sources/") || rest == "/discovery/migrate"
+    rest == "/discovery" || rest.starts_with("/discovery/")
 }
 
 /// `/restore/preview` (Write), `/restore/start` and `/restore/runs/:id/abort` (Admin), reads (ReadOnly).
@@ -469,6 +468,19 @@ pub fn query_token_allowed(path: &str, is_ws_upgrade: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_routes_are_all_admin() {
+        for (m, p) in [
+            (Method::GET, "/api/v1/discovery/sources"),
+            (Method::POST, "/api/v1/discovery/scan"),
+            (Method::POST, "/api/v1/veyron/discovery/plan"),
+            (Method::POST, "/api/v1/discovery/migrate"),
+            (Method::DELETE, "/api/v1/discovery/sources/x"),
+        ] {
+            assert_eq!(min_role_for_route(&m, p), ApiRole::Admin, "{m} {p}");
+        }
+    }
     #[test]
     fn groups_are_admin_even_to_read_and_automation_changes_are_admin() {
         let role = |m: Method, p: &str| min_role_for_route(&m, p);

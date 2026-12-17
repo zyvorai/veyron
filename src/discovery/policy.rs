@@ -254,7 +254,10 @@ mod tests {
 
     #[test]
     fn hyperv_registers_but_says_it_is_not_implemented() {
-        let r = into_record(input("hyperv", "https://hv.example.com"), "t", "me").unwrap();
+        let mut i = input("hyperv", "https://hv.example.com");
+        i.token_id = None;
+        i.token_secret = None;
+        let r = into_record(i, "t", "me").unwrap();
         let v = r.view();
         assert!(!v.implemented);
         assert!(v.warnings.iter().any(|w| w.contains("not implemented")));
