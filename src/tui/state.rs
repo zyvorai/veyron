@@ -139,7 +139,9 @@ pub struct VmInfo {
 }
 
 /// Why a running VM may not answer control operations.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 pub struct RuntimeControl {
     /// `ControlSocketMissing` (only a power cycle helps) or `RuntimeError`.
     pub reason: String,

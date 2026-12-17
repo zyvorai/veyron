@@ -2409,7 +2409,11 @@ async fn create_vm(state: SharedState, req: CreateVmRequest) -> impl IntoRespons
             };
             ok_json(&ApiResponse::success(
                 &crate::api::contract_types::CreateVmResult {
-                    message: format!("VM '{}' created{}", req.name, if started { " and started" } else { "" }),
+                    message: format!(
+                        "VM '{}' created{}",
+                        req.name,
+                        if started { " and started" } else { "" }
+                    ),
                     name: req.name.clone(),
                     namespace: ns.to_string(),
                     started,

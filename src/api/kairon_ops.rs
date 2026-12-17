@@ -1203,8 +1203,8 @@ pub async fn restore_snapshot_with(
         .create(&PostParams::default(), &m)
         .await
         .with_context(|| format!("creating Machine {ns}/{new_name}"))?;
-    Ok(serde_json::to_value(
-        crate::api::contract_types::RestoreResult {
+    Ok(
+        serde_json::to_value(crate::api::contract_types::RestoreResult {
             name: name.to_string(),
             vm_name: src.name().to_string(),
             kind: KIND_DISK.to_string(),
@@ -1216,9 +1216,9 @@ pub async fn restore_snapshot_with(
             ),
             restored_vm: Some(new_name),
             claims: Some(claims),
-        },
+        })
+        .unwrap_or_default(),
     )
-    .unwrap_or_default())
 }
 
 // ---------------------------------------------------------------------------

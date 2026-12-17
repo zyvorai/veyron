@@ -581,8 +581,16 @@ pub fn handle_api_spec(format: String, output: Option<String>, force: bool) -> R
         );
         let count = |key: &str| spec[key].as_object().map_or(0, |m| m.len());
         println!("  Paths:   {}", count("paths"));
-        println!("  Schemas: {}", spec["components"]["schemas"].as_object().map_or(0, |m| m.len()));
-        println!("  Tags:    {}", spec["tags"].as_array().map_or(0, |t| t.len()));
+        println!(
+            "  Schemas: {}",
+            spec["components"]["schemas"]
+                .as_object()
+                .map_or(0, |m| m.len())
+        );
+        println!(
+            "  Tags:    {}",
+            spec["tags"].as_array().map_or(0, |t| t.len())
+        );
     } else {
         println!("{}", content);
     }
