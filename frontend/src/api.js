@@ -915,6 +915,15 @@ export const api = {
     unwrap(await request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/plan`, { method: 'POST', body: JSON.stringify(body || {}), timeout: 30000 })),
   listRestoreRuns: () => request('/api/v1/restore/runs').then(asArray),
   previewRestore: (body) => request('/api/v1/restore/preview', { method: 'POST', body: JSON.stringify(body) }),
+  listDiscoverySources: () => request('/api/v1/discovery/sources').then((r) => r?.sources || []),
+  createDiscoverySource: (body) => request('/api/v1/discovery/sources', { method: 'POST', body: JSON.stringify(body) }),
+  testDiscoverySource: (name) =>
+    request(`/api/v1/discovery/sources/${encodeURIComponent(name)}/test`, { method: 'POST', body: JSON.stringify({}) }),
+  scanDiscovery: (source) => request('/api/v1/discovery/scan', { method: 'POST', body: JSON.stringify({ source }) }),
+  planDiscovery: (body) => request('/api/v1/discovery/plan', { method: 'POST', body: JSON.stringify(body) }),
+  /** Dry run only: dry_run is forced on, so nothing is created. */
+  dryRunDiscoveryMigration: (body) =>
+    request('/api/v1/discovery/migrate', { method: 'POST', body: JSON.stringify({ ...body, dry_run: true }) }),
   listBatchMigrations: () => request('/api/v1/migrations/batch').then(asArray),
   planBatchMigration: (body) => request('/api/v1/migrations/batch/plan', { method: 'POST', body: JSON.stringify(body) }),
   listChannels: () => request('/api/v1/notification-channels').then(asArray),
@@ -2073,6 +2082,10 @@ export const destructiveApi = {
   startRestore: (body) => request('/api/v1/restore/start', { method: 'POST', body: JSON.stringify(body) }),
   abortRestore: (id) =>
     request(`/api/v1/restore/runs/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),
+  deleteDiscoverySource: (name) => request(`/api/v1/discovery/sources/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  /** Creates Machines through the import path. Needs the reviewed plan_hash and the typed phrase. */
+  startDiscoveryMigration: (body) =>
+    request('/api/v1/discovery/migrate', { method: 'POST', body: JSON.stringify({ ...body, dry_run: false }) }),
   startBatchMigration: (body) => request('/api/v1/migrations/batch', { method: 'POST', body: JSON.stringify(body) }),
   abortBatchMigration: (id) =>
     request(`/api/v1/migrations/batch/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),

@@ -261,8 +261,10 @@ pub(crate) mod fake {
     use super::*;
     use std::sync::Mutex;
 
+    type Entry = (Source, BTreeMap<String, String>);
+
     #[derive(Default)]
-    pub struct MemSources(pub Mutex<BTreeMap<String, (Source, BTreeMap<String, String>)>>);
+    pub struct MemSources(pub Mutex<BTreeMap<String, Entry>>);
 
     impl MemSources {
         pub fn with(rec: Record) -> Self {
