@@ -1,6 +1,6 @@
 import { whileSaving } from './inFlight.js';
 import { assessmentPath, operationQuery } from './enterprise.js';
-import { completeSecondFactor, needsSecondFactor } from './mfa.js';
+import { addPasskey, completeSecondFactor, needsSecondFactor, passkeySignIn, passkeysSupported } from './mfa.js';
 import { askForm, notice } from './dialogCore.js';
 const TOKEN_STORAGE = 'veyron_auth_token';
 const USER_STORAGE = 'veyron_auth_user';
@@ -597,6 +597,10 @@ const mfaSteps = {
   verify: (mfa_token, code) => mfaPost('verify', { mfa_token, code }, false),
   enrolBegin: (mfa_token) => mfaPost('enrol/begin', { mfa_token }, false),
   enrolConfirm: (mfa_token, code) => mfaPost('enrol/confirm', { mfa_token, code }, false),
+  // Not verified on hardware: only a software fake authenticator has exercised the server side.
+  passkey: (mfa_token) => (passkeysSupported()
+    ? passkeySignIn((p, b) => mfaPost(p, b, false), navigator.credentials, mfa_token)
+    : Promise.reject(new Error('Passkeys are not available in this browser'))),
 };
 
 export const api = {
@@ -605,6 +609,8 @@ export const api = {
   mfaConfirm: (code) => mfaPost('totp/confirm', { code }),
   mfaTurnOff: (code) => mfaPost('disable', { code }),
   mfaRegenerate: (code) => mfaPost('recovery/regenerate', { code }),
+  mfaPasskeys: () => request('/api/v1/auth/mfa/webauthn'),
+  mfaAddPasskey: (code, name) => addPasskey((p, b) => mfaPost(p, b), navigator.credentials, code, name),
   mfaPolicy: () => request('/api/v1/auth/mfa/admin/policy'),
   mfaSetPolicy: (require_roles) =>
     request('/api/v1/auth/mfa/admin/policy', { method: 'PUT', body: JSON.stringify({ require_roles }) }),
@@ -1954,6 +1960,7 @@ export const destructiveApi = {
   revokeUserSessions: (user) => request('/api/v1/auth/sessions/revoke-user', { method: 'POST', body: JSON.stringify({ user }) }),
   revokeAllSessions: (body) => request('/api/v1/auth/sessions/revoke-all', { method: 'POST', body: JSON.stringify(body) }),
   revokeScimToken: () => request('/api/v1/auth/scim-token', { method: 'DELETE' }),
+  mfaRemovePasskey: (id, code) => mfaPost('webauthn/remove', { id, code }),
   mfaReset: (user) =>
     request(`/api/v1/auth/mfa/admin/users/${encodeURIComponent(user)}/reset`, {
       method: 'POST',

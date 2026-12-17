@@ -4,7 +4,7 @@ import { askForm } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { useIsAdmin } from './roles.js';
 import {
-  MFA_SCOPE, ROLE_CHOICES, WEBAUTHN_NOTE, cleanCode, codeError, policyNote, recoveryText, statusLine, svgSrc, toggleRole,
+  MFA_SCOPE, ROLE_CHOICES, WEBAUTHN_NOTE, cleanCode, codeError, passkeysSupported, policyNote, recoveryText, statusLine, svgSrc, toggleRole,
 } from './mfa.js';
 
 const askCode = (title, message) =>
@@ -30,6 +30,7 @@ export function MfaBox({ onToast }) {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [policy, setPolicy] = useState(null);
+  const [passkeys, setPasskeys] = useState(null); // { configured, credentials }
   const [users, setUsers] = useState([]);
   const toast = (m, bad) => onToast?.(m, bad);
 
@@ -38,6 +39,11 @@ export function MfaBox({ onToast }) {
       setStatus(await api.mfaStatus());
     } catch (e) {
       setStatus({ error: e.status === 403 ? 'Two-step verification belongs to console accounts; this session is an API key.' : e.message });
+    }
+    try {
+      setPasskeys(await api.mfaPasskeys());
+    } catch {
+      setPasskeys(null);
     }
     if (admin) {
       try {
@@ -86,6 +92,35 @@ export function MfaBox({ onToast }) {
       const f = await askCode('New recovery codes', 'Enter a current code. The old recovery codes stop working.');
       if (!f) return;
       setCodes((await api.mfaRegenerate(cleanCode(f.code))).recovery_codes);
+      await load();
+    });
+  const addKey = () =>
+    run(async () => {
+      const f = await askForm({
+        title: 'Add a passkey',
+        message: 'Enter a current authenticator code (or a recovery code), then follow your browser prompt. Not verified on hardware.',
+        confirmLabel: 'Continue',
+        fields: [
+          { name: 'code', label: 'Code', validate: codeError },
+          { name: 'name', label: 'Name for this key', validate: () => null },
+        ],
+      });
+      if (!f) return;
+      await api.mfaAddPasskey(cleanCode(f.code), String(f.name || '').trim() || 'Passkey');
+      toast('Passkey added.');
+      await load();
+    });
+  const removeKey = (k) =>
+    run(async () => {
+      const f = await askCode(`Remove passkey "${k.name}"`, 'Enter a current code (or a recovery code) to confirm.');
+      if (!f) return;
+      await confirmDestroy(
+        { title: `Remove passkey "${k.name}"?`, message: 'It can no longer be used to sign in. You can register it again.', confirmLabel: 'Remove passkey' },
+        async (d) => {
+          await d.mfaRemovePasskey(k.id, cleanCode(f.code));
+          toast('Passkey removed.');
+        },
+      );
       await load();
     });
   const savePolicy = () =>
@@ -152,6 +187,33 @@ export function MfaBox({ onToast }) {
           <button type="button" className="btn sm" onClick={() => download('veyron-recovery-codes.txt', `${recoveryText(codes)}\n`)}>Download</button>{' '}
           <button type="button" className="btn sm secondary" onClick={() => setCodes(null)}>I have saved them</button>
         </div>
+      )}
+      {passkeys && !status.error && (
+        <>
+          <div className="srow2">
+            <div>
+              <b>Passkeys and security keys (WebAuthn)</b>
+              <small>
+                {!status.enabled ? 'Turn on the authenticator app first: a passkey is added next to it.'
+                  : !passkeys.configured ? 'Off: an admin has not configured the relying party (VEYRON_WEBAUTHN_RP_ID and VEYRON_WEBAUTHN_ORIGINS).'
+                    : !passkeysSupported() ? 'This browser cannot use passkeys.'
+                      : `${(passkeys.credentials || []).length} registered.`}
+              </small>
+            </div>
+            <span className="r">
+              {status.enabled && passkeys.configured && passkeysSupported() && <button type="button" className="btn sm" disabled={busy} onClick={addKey}>Add passkey</button>}
+            </span>
+          </div>
+          {(passkeys.credentials || []).map((k) => (
+            <div className="srow2" key={k.id}>
+              <div>
+                <b>{k.name}</b>
+                <small>added {k.added_at ? k.added_at.slice(0, 10) : '?'}{k.last_used ? `, last used ${k.last_used.slice(0, 10)}` : ', never used'}</small>
+              </div>
+              <span className="r"><button type="button" className="btn sm secondary" disabled={busy} onClick={() => removeKey(k)}>Remove</button></span>
+            </div>
+          ))}
+        </>
       )}
       <div className="srow2"><small>{WEBAUTHN_NOTE}</small></div>
       {admin && policy && (

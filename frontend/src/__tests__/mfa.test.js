@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { api, destructiveApi, loginErrorMessage } from '../api.js';
 import {
-  cleanCode, codeError, completeSecondFactor, needsSecondFactor, policyNote, recoveryText, statusLine, svgSrc, toggleRole,
+  addPasskey, b64urlToBytes, bytesToB64url, cleanCode, codeError, completeSecondFactor, creationOptions, needsSecondFactor, passkeySignIn, policyNote, requestOptions, recoveryText, statusLine, svgSrc, toggleRole,
 } from '../mfa.js';
 
 describe('mfa helpers', () => {
@@ -91,11 +91,68 @@ describe('second step of sign-in', () => {
   });
 });
 
+describe('passkeys (fake browser, not verified on hardware)', () => {
+  it('round-trips base64url', () => {
+    const bytes = Uint8Array.from([0, 250, 251, 252, 253, 254, 255, 62, 63]);
+    const s = bytesToB64url(bytes);
+    expect(s).not.toMatch(/[+/=]/);
+    expect(Array.from(b64urlToBytes(s))).toEqual(Array.from(bytes));
+    expect(bytesToB64url(bytes.buffer)).toBe(s);
+  });
+
+  it('converts server options to browser options', () => {
+    const c = creationOptions({ challenge: 'AQID', user: { id: 'BAUG', name: 'a' }, excludeCredentials: [{ type: 'public-key', id: 'BwgJ' }] });
+    expect(Array.from(c.challenge)).toEqual([1, 2, 3]);
+    expect(Array.from(c.user.id)).toEqual([4, 5, 6]);
+    expect(Array.from(c.excludeCredentials[0].id)).toEqual([7, 8, 9]);
+    const r = requestOptions({ challenge: 'AQID', allowCredentials: [{ type: 'public-key', id: 'BwgJ' }] });
+    expect(Array.from(r.allowCredentials[0].id)).toEqual([7, 8, 9]);
+    expect(requestOptions({ challenge: 'AQID' }).allowCredentials).toEqual([]);
+  });
+
+  it('registers and signs in through injected credentials', async () => {
+    const buf = (...n) => Uint8Array.from(n).buffer;
+    const post = vi.fn(async (path) => {
+      if (path === 'webauthn/register/begin') return { challenge_id: 'cid', public_key: { challenge: 'AQID', user: { id: 'BAUG' } } };
+      if (path === 'webauthn/assert/begin') return { challenge_id: 'aid', public_key: { challenge: 'AQID', allowCredentials: [] } };
+      return { ok: path };
+    });
+    const credentials = {
+      create: vi.fn(async () => ({ response: { clientDataJSON: buf(1), attestationObject: buf(2) } })),
+      get: vi.fn(async () => ({ rawId: buf(9), response: { clientDataJSON: buf(1), authenticatorData: buf(2), signature: buf(3) } })),
+    };
+    await addPasskey(post, credentials, '123456', 'Key');
+    expect(post).toHaveBeenLastCalledWith('webauthn/register/finish', { challenge_id: 'cid', name: 'Key', clientDataJSON: 'AQ', attestationObject: 'Ag' });
+    await passkeySignIn(post, credentials, 'tok');
+    expect(post).toHaveBeenLastCalledWith('webauthn/assert/finish', {
+      mfa_token: 'tok', challenge_id: 'aid', id: 'CQ', clientDataJSON: 'AQ', authenticatorData: 'Ag', signature: 'Aw',
+    });
+  });
+
+  it('tries a passkey first when the account has one, and falls back to a code', async () => {
+    const steps = { passkey: vi.fn().mockResolvedValue({ token: 'p' }), verify: vi.fn().mockResolvedValue({ token: 'c' }) };
+    const ui = { askForm: vi.fn().mockResolvedValue({ code: '123456' }), notice: vi.fn() };
+    const data = { mfa_required: true, mfa_token: 'm', methods: ['totp', 'webauthn'] };
+    expect((await completeSecondFactor(data, steps, ui)).token).toBe('p');
+    expect(ui.askForm).not.toHaveBeenCalled();
+    steps.passkey.mockRejectedValue(Object.assign(new Error('cancelled'), { name: 'NotAllowedError' }));
+    expect((await completeSecondFactor(data, steps, ui)).token).toBe('c');
+    steps.passkey.mockRejectedValue(Object.assign(new Error('locked'), { status: 429 }));
+    await expect(completeSecondFactor(data, steps, ui)).rejects.toThrow('locked');
+    // no passkey method: straight to the code form
+    steps.passkey.mockClear();
+    await completeSecondFactor({ mfa_required: true, mfa_token: 'm', methods: ['totp'] }, steps, ui);
+    expect(steps.passkey).not.toHaveBeenCalled();
+  });
+});
+
 describe('mfa api', () => {
   it('has no mfa call on api that the destructive guard would flag', () => {
     expect(Object.keys(api).filter((k) => /^mfa/.test(k) && /delete|destroy|remove|reboot|purge/i.test(k))).toEqual([]);
     expect(typeof destructiveApi.mfaReset).toBe('function');
     expect(api.mfaReset).toBeUndefined();
+    expect(typeof destructiveApi.mfaRemovePasskey).toBe('function');
+    expect(api.mfaRemovePasskey).toBeUndefined();
   });
 
   it('keeps the reset behind the confirmation door and the page wired in', () => {

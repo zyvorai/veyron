@@ -1,10 +1,64 @@
-// Second factor (TOTP + recovery codes) for console sign-in: pure helpers and the sign-in steps.
-// WebAuthn is not built; the console says so wherever it would otherwise be offered.
+// Second factor (TOTP, recovery codes, passkeys) for console sign-in: pure helpers and the sign-in steps.
+// Passkeys (WebAuthn) are implemented but NOT verified with a real authenticator or browser.
 
 export const MFA_SCOPE =
   'Applies to username and password sign-in. API keys, SCIM and automation tokens, and single sign-on are not affected.';
 export const WEBAUTHN_NOTE =
-  'Passkeys (WebAuthn) are not built in this release and have not been verified with a real authenticator. Use an authenticator app.';
+  'Passkeys (WebAuthn): not verified on hardware. Tested only against a software fake authenticator, never with a real security key, passkey or browser. Off until an admin sets VEYRON_WEBAUTHN_RP_ID and VEYRON_WEBAUTHN_ORIGINS.';
+
+// ---- passkeys: binary <-> base64url, and the browser calls (injected so they are testable) ----
+export function b64urlToBytes(s) {
+  const pad = '='.repeat((4 - (String(s).length % 4)) % 4);
+  const bin = atob((String(s) + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+export function bytesToB64url(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+const withId = (d) => ({ ...d, id: b64urlToBytes(d.id) });
+/** Server options (base64url) -> what navigator.credentials.create() wants. */
+export const creationOptions = (pk) => ({
+  ...pk,
+  challenge: b64urlToBytes(pk.challenge),
+  user: withId(pk.user),
+  excludeCredentials: (pk.excludeCredentials || []).map(withId),
+});
+/** Server options (base64url) -> what navigator.credentials.get() wants. */
+export const requestOptions = (pk) => ({
+  ...pk,
+  challenge: b64urlToBytes(pk.challenge),
+  allowCredentials: (pk.allowCredentials || []).map(withId),
+});
+export const passkeysSupported = () => typeof navigator !== 'undefined' && !!navigator.credentials && typeof window !== 'undefined' && !!window.PublicKeyCredential;
+
+/** Registers a passkey. `post(path, body)` calls the API; `credentials` is navigator.credentials. */
+export async function addPasskey(post, credentials, code, name) {
+  const begin = await post('webauthn/register/begin', { code });
+  const cred = await credentials.create({ publicKey: creationOptions(begin.public_key) });
+  return post('webauthn/register/finish', {
+    challenge_id: begin.challenge_id,
+    name,
+    clientDataJSON: bytesToB64url(cred.response.clientDataJSON),
+    attestationObject: bytesToB64url(cred.response.attestationObject),
+  });
+}
+
+/** Signs in with a passkey (second step). `post` must send the public sign-in steps without a session. */
+export async function passkeySignIn(post, credentials, mfaToken) {
+  const begin = await post('webauthn/assert/begin', { mfa_token: mfaToken });
+  const cred = await credentials.get({ publicKey: requestOptions(begin.public_key) });
+  return post('webauthn/assert/finish', {
+    mfa_token: mfaToken,
+    challenge_id: begin.challenge_id,
+    id: bytesToB64url(cred.rawId),
+    clientDataJSON: bytesToB64url(cred.response.clientDataJSON),
+    authenticatorData: bytesToB64url(cred.response.authenticatorData),
+    signature: bytesToB64url(cred.response.signature),
+  });
+}
 export const ROLE_CHOICES = ['readonly', 'write', 'admin'];
 
 /** True when POST /auth/login answered with a second step instead of a session. */
@@ -49,6 +103,14 @@ const MAX_TRIES = 5;
 export async function completeSecondFactor(data, steps, ui) {
   const token = data.mfa_token;
   if (data.mfa_required) {
+    // A passkey, when the account has one and the browser can use it. Cancelling falls back to a code.
+    if (steps.passkey && Array.isArray(data.methods) && data.methods.includes('webauthn')) {
+      try {
+        return await steps.passkey(token);
+      } catch (e) {
+        if (e.status === 429) throw mfaSignInError(e.message || 'Too many wrong attempts. Try again later.');
+      }
+    }
     let retry = '';
     for (let i = 0; i < MAX_TRIES; i += 1) {
       const f = await ui.askForm({
