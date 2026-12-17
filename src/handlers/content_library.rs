@@ -146,8 +146,9 @@ pub async fn run(cmd: ContentCommands, ns: &str) -> Result<()> {
             let (b, _) = backend(ns).await?;
             let bp = store::promote(&b, &id, &actor()).await?;
             println!(
-                "Draft {id} is now blueprint '{}'. Deploying it is still a dry run until confirmed.",
-                bp.name
+                "Draft {id} is now {} '{}'. Deploying a blueprint is still a dry run until confirmed.",
+                bp.0.dir().trim_end_matches('s'),
+                bp.1
             );
         }
         ContentCommands::GitSourceList { output } => {

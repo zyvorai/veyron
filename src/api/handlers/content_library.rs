@@ -299,8 +299,8 @@ async fn promote_draft(
 ) -> Response {
     let (b, _) = backend(&state).await;
     match store::promote(&b, &id, &actor(auth)).await {
-        Ok(bp) => ok(
-            json!({ "promoted": id, "blueprint": bp.name, "note": "The blueprint exists now; applying it is still a dry run until confirmed." }),
+        Ok((kind, name)) => ok(
+            json!({ "promoted": id, "kind": kind, "name": name, "note": "It is a cluster item now; applying a blueprint is still a dry run until confirmed." }),
         ),
         Err(e) => reply(e),
     }
