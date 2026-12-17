@@ -435,7 +435,7 @@ fn check_client_data(
         .as_str()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if !cfg.origins.iter().any(|o| *o == origin) {
+    if !cfg.origins.contains(&origin) {
         return Err(WaError::Origin);
     }
     Ok(())
@@ -604,6 +604,12 @@ pub mod fake {
         pub pair: EcdsaKeyPair,
         pub cred_id: Vec<u8>,
         pub counter: u32,
+    }
+
+    impl Default for Fake {
+        fn default() -> Self {
+            Self::new()
+        }
     }
 
     impl Fake {
