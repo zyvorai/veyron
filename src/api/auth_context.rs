@@ -260,6 +260,8 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     // Maintenance windows and their policy change when disruptive actions are allowed; approving,
     // rejecting and running a change request is Admin (filing and cancelling are Write).
     if is_governance_admin(method, path) {
+        return ApiRole::Admin;
+    }
     // The remediation engine's kill switch, enable, limits and rules are Admin; the dry run is Write.
     if is_remediation_admin(method, path) {
         return ApiRole::Admin;
