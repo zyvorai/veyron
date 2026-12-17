@@ -1,7 +1,7 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 //! Second-factor sign-in through the real router and real handlers. The Kubernetes API is a
-//! local mock that keeps only Secrets. TOTP is exercised with real codes; WebAuthn is not built.
+//! local mock that keeps only Secrets. TOTP is exercised with real codes; WebAuthn is in tests/webauthn_flow.rs.
 #![cfg(feature = "web")]
 use axum::{
     Json, Router,
@@ -211,11 +211,24 @@ fn totp_enrolment_sign_in_recovery_lockout_policy_and_reset() {
             (b["enabled"].clone(), b["recovery_codes_remaining"].clone()),
             (json!(true), json!(10))
         );
-        assert_eq!(b["webauthn"]["built"], false);
+        assert_eq!(b["webauthn"]["built"], true);
+        assert_eq!(b["webauthn"]["verified_on_hardware"], false);
 
         // The seed and recovery plaintext are never stored or returned again.
-        let stored = secrets.lock().await["veyron-mfa"].to_string();
+        let stored = {
+            use base64::Engine;
+            let m = secrets.lock().await;
+            let raw = m["veyron-mfa"]["data"]["mfa.json"].as_str().unwrap();
+            String::from_utf8(
+                base64::engine::general_purpose::STANDARD
+                    .decode(raw)
+                    .unwrap(),
+            )
+            .unwrap()
+        };
         assert!(!stored.contains(&recovery[0]));
+        assert!(!stored.contains(&secret), "the TOTP seed is sealed at rest");
+        assert!(stored.contains("enc1:"), "{stored}");
 
         // Sign-in now needs the second step; no session token before it.
         let (s, b) = login("ann").await;
@@ -457,10 +470,40 @@ fn totp_enrolment_sign_in_recovery_lockout_policy_and_reset() {
             "lee is readonly: policy does not cover it, so password only again"
         );
 
-        // WebAuthn is labelled not built.
-        let (s, b) = call(&app, "POST", "/api/v1/auth/mfa/webauthn", &ann, json!({})).await;
-        assert_eq!(s, StatusCode::NOT_IMPLEMENTED);
-        assert!(b["message"].as_str().unwrap().starts_with("not built"));
+        // WebAuthn is built but off until configured, and labelled as not verified on hardware.
+        let (s, b) = call(&app, "GET", "/api/v1/auth/mfa/webauthn", &ann, Value::Null).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert_eq!(
+            (b["built"].clone(), b["configured"].clone()),
+            (json!(true), json!(false))
+        );
+        assert!(
+            b["note"]
+                .as_str()
+                .unwrap()
+                .contains("Not verified on hardware")
+        );
+        let (s, b) = call(
+            &app,
+            "POST",
+            "/api/v1/auth/mfa/webauthn/register/begin",
+            &ann,
+            json!({"code": "000000"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{b}");
+        assert_eq!(b["error"], "WEBAUTHN_NOT_CONFIGURED");
+
+        // Fail closed: an unreadable MFA document must not switch second factors off.
+        {
+            use base64::Engine;
+            let mut m = secrets.lock().await;
+            m.get_mut("veyron-mfa").unwrap()["data"]["mfa.json"] =
+                json!(base64::engine::general_purpose::STANDARD.encode("{corrupt"));
+        }
+        let (s, b) = login("ann").await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{b}");
+        assert!(b.get("token").is_none());
     });
     let _ = std::fs::remove_dir_all(dir);
 }
