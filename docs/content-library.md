@@ -37,7 +37,7 @@ bundle. A signature that does not verify against a trusted key, a bad digest or 
 
 Trust: **signed** (trusted key), **unsigned**, or **unknown key** (the signature is not checked). An unsigned or unknown-key bundle is
 refused unless an Admin sends `allow_unsigned` and types the bundle name as `confirm`. Every import, including refused ones, writes a
-SOC audit event. Trusted keys are managed by an Admin (`veyron-content-keys`). Exporting and signing bundles is not built.
+SOC audit event. Trusted keys are managed by an Admin (`veyron-content-keys`). Bundles are exported by the server unsigned and signed on the client (see below).
 
 ## Applying a blueprint
 
@@ -63,12 +63,39 @@ per command, at most 50 MiB fetched). `Dockerfile.deploy` does not install git, 
 |---|---|
 | GET `/content-library`, `/keys`, `/drafts`, `/drafts/:id`, `/cluster-blueprints[/:name]`, `/cluster-profiles[/:name]`, `/git-template-sources` | ReadOnly |
 | POST `/content-library/verify` | Write |
-| POST/PUT/DELETE `/cluster-blueprints`, `/cluster-profiles`, POST `/cluster-blueprints/:name/apply` | Write |
-| POST/DELETE `/content-library/keys`, POST `/content-library/import`, DELETE `/drafts/:id`, POST `/drafts/:id/promote`, all changes under `/git-template-sources` | Admin |
+| POST/PUT/DELETE `/cluster-blueprints`, `/cluster-profiles`, POST `/cluster-blueprints/:name/apply`, POST `/cluster-blueprints/:name/validate` (read-only) | Write |
+| POST/DELETE `/content-library/keys`, POST `/content-library/import`, POST `/content-library/export`, DELETE `/drafts/:id`, POST `/drafts/:id/promote`, all changes under `/git-template-sources` | Admin |
 
 ## CLI
 
 `content-keys`, `content-key-add`, `content-key-remove`, `content-verify`, `content-import`, `content-drafts`, `content-draft-delete`,
-`content-draft-promote`, `git-source-list|add|remove|sync`, `blueprint-import-local`. `blueprints`, `blueprint`, `blueprint-create`,
+`content-draft-promote`, `git-source-list|add|remove|sync`, `blueprint-import-local`, `profile-import-local`, `content-export`, `bundle-keygen`, `bundle-sign`. `blueprints`, `blueprint`, `blueprint-create`,
 `blueprint-delete` and `deploy` now use the cluster store (and print a hint when old local blueprint files exist; move them with
-`blueprint-import-local`). `profiles` and the profile commands still use local files; cluster profiles exist in the API only.
+`blueprint-import-local`). `profiles`, `profile`, `profile-create`, `profile-edit` and `profile-delete` use the cluster store too (hint and `profile-import-local` for old local files).
+
+## Editing and validating a blueprint
+
+`PUT /cluster-blueprints/:name` replaces a cluster blueprint (built-in ones cannot be changed). Every replace writes a SOC audit event with
+the actor and a short digest of the content before and after. `POST /cluster-blueprints/:name/validate {namespace?, blueprint?}` runs the
+checks of an apply's dry run (structure, dependencies, every template and profile it names) on the stored blueprint or on a definition in
+the body, and returns `valid`, `problems` and the plan; it creates and stores nothing. CLI: `blueprint-edit NAME --description ... |
+--from-file FILE`, `blueprint-validate FILE`. The console has Edit (a JSON editor with Validate and Save) and Validate on each cluster
+blueprint, and a Profiles tab with create, edit and delete.
+
+## Export and signing
+
+`POST /content-library/export {name, version, publisher?, blueprints[], profiles[]}` (Admin) assembles an UNSIGNED bundle of the chosen
+cluster blueprints and profiles (built-in ones are not exported) with a manifest of per-file SHA-256. Profiles travel as `profiles/<name>.json`
+and import as profile drafts; an Admin can promote them. The server holds no signing key and signs nothing. Signing is done on the
+client:
+
+```
+veyron bundle-keygen --out key.pem          # writes the private key (mode 0600, refuses to overwrite); prints only the public key
+veyron --namespace veyron-system content-export my-pack --version 1.0.0 --blueprint web --out my-pack.json
+veyron bundle-sign my-pack.json --key key.pem --out my-pack.signed.json
+veyron --namespace veyron-system content-key-add --public-key <printed key> --label me   # on the importing cluster
+```
+
+`bundle-sign` signs the exact manifest bytes the verifier checks and refuses a key file readable by others. The private key is never sent
+to the server, stored in a ConfigMap or Secret, printed or logged. The console's Export tab downloads the unsigned bundle with this note.
+A test covers export, signing with a generated key, verification, import as drafts and promotion on a second (fake) cluster.
