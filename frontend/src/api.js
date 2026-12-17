@@ -1043,6 +1043,18 @@ export const api = {
   recentEvents: async () => listOf(await request('/api/v1/events/recent?namespace=all'), 'events'),
   incidents: async () => unwrap(await request('/api/v1/incidents/timeline?namespace=all')) || {},
   complianceStatus: async () => listOf(await request('/api/v1/compliance/status?namespace=all'), 'frameworks'),
+  contentDrafts: async () => unwrap(await request('/api/v1/content-library/drafts')),
+  contentKeys: async () => unwrap(await request('/api/v1/content-library/keys')),
+  addContentKey: (body) => request('/api/v1/content-library/keys', { method: 'POST', body: JSON.stringify(body) }),
+  /** Checks a bundle and stores nothing. */
+  verifyBundle: (bundle) => request('/api/v1/content-library/verify', { method: 'POST', body: JSON.stringify({ bundle }) }),
+  importBundle: (body) => request('/api/v1/content-library/import', { method: 'POST', body: JSON.stringify(body) }),
+  clusterBlueprints: async () => unwrap(await request('/api/v1/cluster-blueprints')),
+  /** A dry run unless the body carries dry_run false, the plan hash and the typed name. */
+  blueprintApply: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply`, { method: 'POST', body: JSON.stringify(body) }),
+  gitSources: async () => unwrap(await request('/api/v1/git-template-sources')),
+  addGitSource: (body) => request('/api/v1/git-template-sources', { method: 'POST', body: JSON.stringify(body) }),
+  syncGitSource: (name, body) => request(`/api/v1/git-template-sources/${encodeURIComponent(name)}/sync`, { method: 'POST', body: JSON.stringify(body), timeout: 120000 }),
   complianceFrameworks: async () => unwrap(await request('/api/v1/compliance/frameworks')),
   complianceFramework: async (id) => unwrap(await request(`/api/v1/compliance/frameworks/${encodeURIComponent(id)}`)),
   /** Reads the cluster, stores the run and returns it. Changes nothing else. */
@@ -2074,6 +2086,13 @@ export const destructiveApi = {
   /** Creates throwaway copies of the plan's machines and deletes them again; `confirm` is the plan name. */
   runDrTest: (name, confirm) =>
     request(`/api/v1/dr/plans/${encodeURIComponent(name)}/test`, { method: 'POST', body: JSON.stringify({ dryRun: false, confirm }) }),
+  removeContentKey: (id) => request(`/api/v1/content-library/keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteContentDraft: (id) => request(`/api/v1/content-library/drafts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  promoteContentDraft: (id) => request(`/api/v1/content-library/drafts/${encodeURIComponent(id)}/promote`, { method: 'POST', body: '{}' }),
+  deleteClusterBlueprint: (name) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  /** Creates machines: the body must carry the plan hash and the typed blueprint name. */
+  applyBlueprint: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply`, { method: 'POST', body: JSON.stringify(body), timeout: 300000 }),
+  removeGitSource: (name) => request(`/api/v1/git-template-sources/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   revokeComplianceWaiver: (id) => request(`/api/v1/compliance/waivers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteChannel: (name) => request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteQuota: (ns, name) => request(`/api/v1/quotas/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),

@@ -911,6 +911,7 @@ export const NAV = [
       ['migrations', null, 'Live migrations in flight.'],
       ['batchmigration', 'Batch migration', 'Move many machines: dry run, confirm, abort. Not verified on hardware.'],
       ['maintenance', 'Maintenance', 'Evacuate a node, then rebalance.'],
+      ['contentlibrary', 'Content library', 'Signed template bundles and git templates imported as drafts, cluster blueprints and profiles.'],
       ['leases', 'Machine leases', 'Machines that stop (or delete) themselves when their time runs out.'],
       ['failover', 'Failover check', 'If a node failed, could every running machine restart elsewhere?'],
       ['timeline', 'Time Machine', 'What the fleet looked like at a moment and what changed since. Gaps are shown, never filled in.'],
@@ -1039,12 +1040,13 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['compliancefw', 'sla', 'statuspage', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'remediation', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['contentlibrary', 'compliancefw', 'sla', 'statuspage', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'remediation', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
   'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'remediation', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
   'compliancefw',
+  'contentlibrary',
   'sla', 'statuspage',
 ]);
 
@@ -1073,6 +1075,7 @@ export const CHAPTER_ICONS = {
   slo: Target,
   compliance: ClipboardCheck,
   compliancefw: ClipboardCheck,
+  contentlibrary: ClipboardCheck,
   hunting: Crosshair,
   users: Users,
   tenancy: Users,

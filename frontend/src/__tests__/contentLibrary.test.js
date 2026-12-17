@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { api, destructiveApi } from '../api.js';
+import { applyBody, importBody, parseBundleText, sourceBody, sourceFields, trustInfo } from '../contentLibrary.js';
+import { CHAPTER_PAGES, FULL_BLEED_PAGES, NAV } from '../resources.js';
+
+describe('content library wording and bodies', () => {
+  it('never words an unsigned or unknown-key bundle as trusted', () => {
+    expect(trustInfo({ state: 'signed' }).trusted).toBe(true);
+    expect(trustInfo({ state: 'unknown_key' }).trusted).toBe(false);
+    expect(trustInfo({ state: 'unsigned' }).trusted).toBe(false);
+    expect(trustInfo('git-unsigned').label).toBe('Git, unsigned');
+  });
+
+  it('parses bundles without throwing', () => {
+    expect(parseBundleText('').ok).toBe(false);
+    expect(parseBundleText('{oops').error).toMatch(/Not valid JSON/);
+    expect(parseBundleText('[1]').ok).toBe(false);
+    expect(parseBundleText('{"a":1}').ok).toBe(true);
+  });
+
+  it('only sends allow_unsigned when asked, with the typed name', () => {
+    expect(importBody({ a: 1 }, false, 'x')).toEqual({ bundle: { a: 1 } });
+    expect(importBody({ a: 1 }, true, ' pack ')).toEqual({ bundle: { a: 1 }, allow_unsigned: true, confirm: 'pack' });
+  });
+
+  it('applies a blueprint as a dry run unless the plan hash and name are sent', () => {
+    const plan = { hash: 'abc', prefix: 'p', start: false };
+    expect(applyBody('dev', plan, 'stack', false)).toEqual({ namespace: 'dev', prefix: 'p', start: false, dry_run: true });
+    expect(applyBody('dev', plan, 'stack', true)).toMatchObject({ dry_run: false, plan_hash: 'abc', confirm: 'stack' });
+  });
+
+  it('allowing private git addresses needs the typed source name', () => {
+    expect(sourceBody({ name: 'acme', url: 'https://g.example/r.git', ref: '', allowPrivate: '' })).toEqual({ name: 'acme', url: 'https://g.example/r.git' });
+    expect(sourceBody({ name: 'acme', url: 'https://g.example/r.git', ref: 'v1', allowPrivate: 'yes' })).toMatchObject({ ref: 'v1', allow_private: true, confirm: 'acme' });
+    const url = sourceFields().find((f) => f.name === 'url');
+    expect(url.validate('http://x/r')).not.toBeNull();
+    expect(url.validate('https://u:p@x/r')).not.toBeNull();
+    expect(url.validate('https://x/r.git')).toBeNull();
+  });
+});
+
+describe('content library api and navigation', () => {
+  it('has the api calls, destructive ones apart', () => {
+    expect(typeof api.contentDrafts).toBe('function');
+    expect(typeof api.verifyBundle).toBe('function');
+    for (const k of ['promoteContentDraft', 'deleteContentDraft', 'removeContentKey', 'applyBlueprint', 'deleteClusterBlueprint', 'removeGitSource']) {
+      expect(typeof destructiveApi[k]).toBe('function');
+    }
+  });
+
+  it('is in the nav and in the page sets it needs', () => {
+    expect(NAV.find((g) => g.g === 'Compute').items.some((i) => i[0] === 'contentlibrary')).toBe(true);
+    expect(CHAPTER_PAGES.has('contentlibrary')).toBe(true);
+    expect(FULL_BLEED_PAGES.has('contentlibrary')).toBe(true);
+  });
+});
