@@ -1,0 +1,38 @@
+---
+page_title: "Veyron Provider"
+subcategory: ""
+description: |-
+  Manage Veyron machines and network attachments through the Veyron REST API.
+---
+
+# Veyron Provider
+
+Manage Veyron machines and network attachments through the Veyron REST API.
+
+~> **Tested against a fake API, not verified against a live Veyron.** Every test runs the provider under a real `terraform`/`tofu` binary against an in-memory `httptest` fake whose shapes were read from Veyron's Rust handlers. Treat a first apply against a real cluster as a trial run on a non-production namespace.
+
+## Authentication
+
+The provider sends `Authorization: Bearer <token>`. Set the token with the `VEYRON_TOKEN` environment variable (preferred) or the `token` argument; it is marked sensitive and is never logged or put into error messages. The base URL is `url` or `VEYRON_URL`. TLS verification is on by default; trust a private CA with `ca_bundle` (PEM text or a file path, or `VEYRON_CA_BUNDLE`). `insecure = true` (or `VEYRON_INSECURE=1`) disables verification and should only be used for throwaway clusters.
+
+The token needs the `write` role to create, change and delete machines and network attachments; `readonly` is enough for the data sources.
+
+## Asynchronous state
+
+Veyron accepts a create request and boots the guest later. `veyron_machine.status`, `ready`, `ip` and `node` are values observed from the API, not promises. By default (`wait_for_ready = true`) the provider polls until the machine is Running and ready, up to `wait_timeout`. On timeout the machine is kept in state with a warning (it exists; it is just not ready yet); a `Failed`/`Error*` status is an error. Set `wait_for_ready = false` to return as soon as the request is accepted.
+
+## Destructive deletes
+
+Veyron's `DELETE /api/v1/vms/:ns/:name` and `DELETE /api/v1/network/nads/:ns/:name` have **no server-side dry run, plan hash or typed confirmation**; the console's confirmation dialog is client-side only. The provider satisfies the same intent this way:
+
+- `terraform plan` is the dry run: it shows the destroy before anything is sent.
+- `deletion_protection` (default `true`) is the explicit confirmation. A destroy while it is `true` is refused with an error and no API call is made. Set it to `false`, `terraform apply`, then destroy.
+- After `DELETE` the provider waits until the machine has actually disappeared (finalizers can delay it) and fails, keeping the resource in state, if it has not by `wait_timeout`.
+
+Deleting a machine removes the machine, its local disks and checkpoints; volume claims it uses are kept. This cannot be undone.
+
+## Example Usage
+
+{{tffile "examples/provider/provider.tf"}}
+
+{{ .SchemaMarkdown | trimspace }}

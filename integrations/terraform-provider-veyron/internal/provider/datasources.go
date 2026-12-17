@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
 	"github.com/zyvorai/veyron/integrations/terraform-provider-veyron/internal/client"
 )
@@ -122,7 +123,7 @@ func (d *machineDS) Read(ctx context.Context, req datasource.ReadRequest, resp *
 		return
 	}
 	o := machineObject(*vm, ns)
-	resp.Diagnostics.Append(o.As(ctx, &m, basicObjectOptions)...)
+	resp.Diagnostics.Append(o.As(ctx, &m, basetypes.ObjectAsOptions{})...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 

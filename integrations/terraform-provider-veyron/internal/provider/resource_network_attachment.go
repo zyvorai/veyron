@@ -55,7 +55,7 @@ func (r *nadResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 			},
 			"config": schema.StringAttribute{
 				Optional: true, Computed: true, Description: "CNI JSON config. When omitted the API builds a bridge config from cidr and this holds the result.",
-				PlanModifiers: replace,
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplace()},
 			},
 			"cidr": schema.StringAttribute{
 				Optional: true, Description: "Subnet for the default bridge config (API default 10.244.100.0/24). Used only when config is omitted; not readable back.",
