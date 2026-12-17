@@ -8,9 +8,11 @@ use std::collections::BTreeMap;
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::model::{HYPERV_NOT_IMPLEMENTED, Inventory, Kind, Record, SourceInput, SourceView};
+use super::hyperv::{HttpsSoap, HypervClient};
+use super::jobs::{self, JobRecord, JobStore, JobVm};
+use super::model::{Inventory, Kind, Record, SourceInput, SourceView};
 use super::plan::{self, ExportRef, Plan, PlanOptions, build_plan, confirmation_phrase};
 use super::policy;
 use super::proxmox::ProxmoxClient;
@@ -54,6 +56,7 @@ pub trait Connector: Send + Sync {
 pub enum AnyDiscoverer {
     Proxmox(ProxmoxClient<HttpsTransport>),
     Vcenter(VcenterClient<HttpsTransport>),
+    Hyperv(HypervClient<HttpsSoap>),
 }
 
 impl Discoverer for AnyDiscoverer {
@@ -61,12 +64,14 @@ impl Discoverer for AnyDiscoverer {
         match self {
             AnyDiscoverer::Proxmox(c) => c.test().await,
             AnyDiscoverer::Vcenter(c) => c.test().await,
+            AnyDiscoverer::Hyperv(c) => c.test().await,
         }
     }
     async fn inventory(&self) -> Result<Inventory, DiscError> {
         match self {
             AnyDiscoverer::Proxmox(c) => c.inventory().await,
             AnyDiscoverer::Vcenter(c) => c.inventory().await,
+            AnyDiscoverer::Hyperv(c) => c.inventory().await,
         }
     }
 }
@@ -78,9 +83,6 @@ impl Connector for HttpsConnector {
     async fn connect(&self, rec: &Record) -> Result<AnyDiscoverer, DiscError> {
         let kind = Kind::parse(&rec.source.kind)
             .ok_or_else(|| DiscError::Invalid(format!("unknown kind '{}'", rec.source.kind)))?;
-        if kind == Kind::Hyperv {
-            return Err(DiscError::NotImplemented(HYPERV_NOT_IMPLEMENTED.into()));
-        }
         let secret = |k: &str| {
             rec.secrets
                 .get(k)
@@ -90,21 +92,22 @@ impl Connector for HttpsConnector {
                     DiscError::Invalid(format!("the source's credentials are missing '{k}'"))
                 })
         };
+        // Credentials first: a source without them fails before any DNS or network.
+        let creds = match kind {
+            Kind::Proxmox => (secret("token_id")?, secret("token_secret")?),
+            _ => (secret("username")?, secret("password")?),
+        };
         let (origin, host, addr) = policy::resolve(&rec.source)
             .await
             .map_err(DiscError::Refused)?;
         let t = HttpsTransport::new(&rec.source, &origin, &host, addr)?;
         Ok(match kind {
-            Kind::Proxmox => AnyDiscoverer::Proxmox(ProxmoxClient::new(
-                t,
-                &secret("token_id")?,
-                &secret("token_secret")?,
+            Kind::Proxmox => AnyDiscoverer::Proxmox(ProxmoxClient::new(t, &creds.0, &creds.1)),
+            Kind::Hyperv => AnyDiscoverer::Hyperv(HypervClient::new(
+                HttpsSoap::new(t, &creds.0, &creds.1),
+                &origin,
             )),
-            _ => AnyDiscoverer::Vcenter(VcenterClient::new(
-                t,
-                &secret("username")?,
-                &secret("password")?,
-            )),
+            Kind::Vcenter => AnyDiscoverer::Vcenter(VcenterClient::new(t, &creds.0, &creds.1)),
         })
     }
 }
@@ -262,13 +265,8 @@ fn source_hypervisor(kind: &str) -> &'static str {
     }
 }
 
-fn batch_item(
-    kind: &str,
-    i: &plan::PlanItem,
-    e: &ExportRef,
-    mapping: &Option<String>,
-) -> Result<BatchItem, String> {
-    serde_json::from_value(json!({
+fn batch_value(kind: &str, i: &plan::PlanItem, e: &ExportRef, mapping: &Option<String>) -> Value {
+    json!({
         "name": i.machine,
         "namespace": i.namespace,
         "image_url": e.image_url,
@@ -285,27 +283,24 @@ fn batch_item(
             "vm": i.vm,
             "network": i.network,
         },
-    }))
-    .map_err(|e| e.to_string())
+    })
 }
 
-/// Dry run (default) or real import of the ready VMs that have an exported disk. A real run
-/// needs the reviewed plan hash and the typed confirmation, and re-plans first: if the inventory
-/// changed, nothing is created and the new plan comes back. It only creates Machines through the
-/// h2kvm import path; it never touches the hypervisor.
-pub async fn execute<S, C, M, P>(
+/// What a request resolves to against the current inventory.
+struct Prepared {
+    plan: Plan,
+    outcome: ExecOutcome,
+    vms: Vec<BatchItem>,
+    jobvms: Vec<JobVm>,
+}
+
+/// Re-plan against the live inventory, check the reviewed hash (real runs) and sort the VMs into
+/// importable, awaiting an export and blocked.
+async fn prepare<S: SourceStore, C: Connector>(
     store: &S,
     conn: &C,
-    machines: &M,
-    mappings: &P,
-    req: ExecRequest,
-) -> Result<ExecOutcome, SvcError>
-where
-    S: SourceStore,
-    C: Connector,
-    M: MachineStore,
-    P: MappingStore,
-{
+    req: &ExecRequest,
+) -> Result<Prepared, SvcError> {
     let rec = store.get(&req.source).await?;
     let inv = conn.connect(&rec).await?.inventory().await?;
     let plan = build_plan(&rec.source.name, &rec.source.kind, &inv, &req.options)
@@ -327,65 +322,199 @@ where
     let mut awaiting = Vec::new();
     let mut blocked = Vec::new();
     let mut vms = Vec::new();
+    let mut jobvms = Vec::new();
     for i in &plan.items {
         if i.status != "ready" {
             blocked.push(i.machine.clone());
         } else if let Some(e) = req.exports.get(&i.vm) {
+            let value = batch_value(&plan.kind, i, e, &plan.options.mapping);
             vms.push(
-                batch_item(&plan.kind, i, e, &plan.options.mapping)
+                serde_json::from_value(value.clone())
                     .map_err(|m| SvcError::Disc(DiscError::Invalid(format!("{}: {m}", i.vm))))?,
             );
+            jobvms.push(JobVm {
+                name: i.machine.clone(),
+                namespace: i.namespace.clone(),
+                vm: i.vm.clone(),
+                wave: i.wave,
+                state: jobs::PENDING.into(),
+                error: None,
+                import_id: None,
+                started_at: None,
+                finished_at: None,
+                maybe_created: false,
+                item: value,
+            });
             importable.push(i.machine.clone());
         } else {
             awaiting.push(i.machine.clone());
         }
     }
     let phrase = confirmation_phrase(&plan.source, importable.len());
-    let mut outcome = ExecOutcome {
+    let outcome = ExecOutcome {
         source: plan.source.clone(),
         dry_run: req.dry_run,
         plan_hash: plan.plan_hash.clone(),
         importable,
         awaiting_export: awaiting,
         blocked,
-        confirm_phrase: phrase.clone(),
+        confirm_phrase: phrase,
         report: None,
         verified: VERIFIED,
         note: format!(
-            "{VERIFIED_NOTE} Abort and resume are not available on this path: the batch runs inside the request. \
-             To retry, send it again; machines that already exist report ALREADY_EXISTS and are left alone."
+            "{VERIFIED_NOTE} A real run is a tracked job: it can be aborted and, after an API restart, resumed. \
+             Abort never deletes machines that were already created."
         ),
     };
-    if vms.is_empty() {
-        if req.dry_run {
-            return Ok(outcome);
-        }
+    Ok(Prepared {
+        plan,
+        outcome,
+        vms,
+        jobvms,
+    })
+}
+
+fn batch_err(e: crate::api::handlers::import_lifecycle::ApiErr) -> SvcError {
+    SvcError::Batch {
+        status: e.status.as_u16(),
+        code: e.code.to_string(),
+        message: e.message,
+    }
+}
+
+fn batch_of(p: &Prepared, dry_run: bool) -> BatchRequest {
+    BatchRequest {
+        vms: p.vms.clone(),
+        csv: None,
+        namespace: Some(p.plan.options.namespace.clone()),
+        mapping: p.plan.options.mapping.clone(),
+        concurrency: Some(p.plan.options.concurrency),
+        stop_on_failure: true,
+        dry_run,
+    }
+}
+
+/// Dry run: validate every request the import path would build, create nothing. A real run is
+/// [`start_migrate`].
+pub async fn execute<S, C, M, P>(
+    store: &S,
+    conn: &C,
+    machines: &M,
+    mappings: &P,
+    req: ExecRequest,
+) -> Result<ExecOutcome, SvcError>
+where
+    S: SourceStore,
+    C: Connector,
+    M: MachineStore,
+    P: MappingStore,
+{
+    if !req.dry_run {
+        return Err(DiscError::Invalid(
+            "a real migrate is a tracked job; use start_migrate (POST /discovery/migrate with dry_run false)".into(),
+        )
+        .into());
+    }
+    let p = prepare(store, conn, &req).await?;
+    let mut outcome = p.outcome;
+    if !p.vms.is_empty() {
+        let b = BatchRequest {
+            vms: p.vms,
+            csv: None,
+            namespace: Some(p.plan.options.namespace.clone()),
+            mapping: p.plan.options.mapping.clone(),
+            concurrency: Some(p.plan.options.concurrency),
+            stop_on_failure: true,
+            dry_run: true,
+        };
+        outcome.report = Some(
+            run_batch(machines, mappings, &p.plan.options.namespace, b)
+                .await
+                .map_err(batch_err)?,
+        );
+    }
+    Ok(outcome)
+}
+
+/// Start a real migrate as a tracked job. Needs the reviewed plan hash and the typed phrase,
+/// re-plans first (a changed inventory creates nothing and returns the new plan), validates every
+/// request, then records the job. The caller starts the runner; this creates no Machine.
+#[allow(clippy::too_many_arguments)]
+pub async fn start_migrate<S, C, M, P, J>(
+    store: &S,
+    conn: &C,
+    machines: &M,
+    mappings: &P,
+    jobs: &J,
+    req: ExecRequest,
+    actor: &str,
+    runner: &str,
+    now: &str,
+) -> Result<JobRecord, SvcError>
+where
+    S: SourceStore,
+    C: Connector,
+    M: MachineStore,
+    P: MappingStore,
+    J: JobStore,
+{
+    if req.dry_run {
+        return Err(DiscError::Invalid("a dry run does not start a job".into()).into());
+    }
+    let p = prepare(store, conn, &req).await?;
+    if p.vms.is_empty() {
         return Err(DiscError::Conflict(
             "nothing to migrate: no ready VM has an entry in exports (image_url and sha256 of its exported disk)".into(),
         )
         .into());
     }
-    if !req.dry_run && req.confirm.as_deref().map(str::trim) != Some(phrase.as_str()) {
+    let phrase = p.outcome.confirm_phrase.clone();
+    if req.confirm.as_deref().map(str::trim) != Some(phrase.as_str()) {
         return Err(SvcError::Confirm { expected: phrase });
     }
-    let batch = BatchRequest {
-        vms,
-        csv: None,
-        namespace: Some(plan.options.namespace.clone()),
-        mapping: plan.options.mapping.clone(),
-        concurrency: Some(plan.options.concurrency),
-        stop_on_failure: true,
-        dry_run: req.dry_run,
+    // Refuse a job that would fail on its first request (bad URL, digest, mapping).
+    let rep = run_batch(
+        machines,
+        mappings,
+        &p.plan.options.namespace,
+        batch_of(&p, true),
+    )
+    .await
+    .map_err(batch_err)?;
+    if let Some(bad) = rep.results.iter().find(|r| r.status != "valid") {
+        let e = bad.error.as_ref();
+        return Err(SvcError::Batch {
+            status: 400,
+            code: e
+                .map(|e| e.code.clone())
+                .unwrap_or_else(|| "INVALID_REQUEST".into()),
+            message: format!(
+                "{}: {} (nothing was started)",
+                bad.name,
+                e.map(|e| e.message.as_str())
+                    .unwrap_or("the import request is invalid")
+            ),
+        });
+    }
+    let t = chrono::DateTime::parse_from_rfc3339(now)
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .unwrap_or_else(|_| chrono::Utc::now());
+    let rec = JobRecord {
+        id: jobs::new_id(&t),
+        source: p.plan.source.clone(),
+        plan_hash: p.plan.plan_hash.clone(),
+        namespace: p.plan.options.namespace.clone(),
+        state: jobs::RUNNING.into(),
+        actor: actor.to_string(),
+        runner: runner.to_string(),
+        created_at: now.to_string(),
+        updated_at: now.to_string(),
+        finished_at: None,
+        resumes: 0,
+        abort_requested: false,
+        vms: p.jobvms,
     };
-    let report = run_batch(machines, mappings, &plan.options.namespace, batch)
-        .await
-        .map_err(|e| SvcError::Batch {
-            status: e.status.as_u16(),
-            code: e.code.to_string(),
-            message: e.message,
-        })?;
-    outcome.report = Some(report);
-    Ok(outcome)
+    Ok(jobs::start(jobs, rec).await?)
 }
 
 #[cfg(test)]
@@ -447,6 +576,7 @@ mod tests {
     use super::*;
     use crate::api::handlers::import_lifecycle::tests::FakeStore;
     use crate::api::handlers::import_mappings::tests::FakeMappings;
+    use crate::discovery::jobs::fake::MemJobs;
     use crate::discovery::model::{DiscoveredDisk, DiscoveredNic, DiscoveredVm};
     use crate::discovery::store::fake::MemSources;
 
@@ -556,7 +686,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_refused_or_unreachable_source_is_a_failed_test_but_hyperv_is_501() {
+    async fn a_refused_or_unreachable_source_is_a_failed_test_but_an_unimplemented_platform_is_an_error()
+     {
         let store = MemSources::with(source());
         let mut conn = FakeConn::new(inv());
         conn.connect_err = Some(DiscError::Refused("10.0.0.1 is a private address".into()));
@@ -572,7 +703,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_real_connector_refuses_hyperv_before_any_network_call() {
+    async fn a_hyperv_source_without_credentials_fails_before_any_network_call() {
         let mut r = policy::into_record(
             SourceInput {
                 name: "hv".into(),
@@ -586,10 +717,10 @@ mod tests {
             "a",
         )
         .unwrap();
-        r.source.kind = "hyperv".into();
+        r.secrets.remove("password");
         match HttpsConnector.connect(&r).await {
-            Err(DiscError::NotImplemented(m)) => assert!(m.contains("not implemented")),
-            _ => panic!("expected 501"),
+            Err(DiscError::Invalid(m)) => assert!(m.contains("password")),
+            _ => panic!("expected an invalid-credentials error"),
         }
     }
 
@@ -617,8 +748,72 @@ mod tests {
         assert_eq!(out.confirm_phrase, "migrate 1 vms from dc1");
     }
 
+    async fn start(
+        store: &MemSources,
+        conn: &FakeConn,
+        machines: &FakeStore,
+        jobs: &MemJobs,
+        r: ExecRequest,
+    ) -> Result<JobRecord, SvcError> {
+        start_migrate(
+            store,
+            conn,
+            machines,
+            &FakeMappings::default(),
+            jobs,
+            r,
+            "admin",
+            jobs::RUNNER_API,
+            "2026-01-01T00:00:00Z",
+        )
+        .await
+    }
+
     #[tokio::test]
     async fn a_real_run_needs_the_hash_and_the_typed_phrase() {
+        let store = MemSources::with(source());
+        let conn = FakeConn::new(inv());
+        let machines = FakeStore::default();
+        let jobs = MemJobs::default();
+        let e = start(
+            &store,
+            &conn,
+            &machines,
+            &jobs,
+            req(false, None, None, &["a"]),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(e, SvcError::Disc(DiscError::Invalid(m)) if m.contains("plan_hash")));
+        let h = hash(&store, &conn).await;
+        let e = start(
+            &store,
+            &conn,
+            &machines,
+            &jobs,
+            req(false, Some(h.clone()), None, &["a"]),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(e, SvcError::Confirm { expected } if expected == "migrate 1 vms from dc1")
+        );
+        let e = start(
+            &store,
+            &conn,
+            &machines,
+            &jobs,
+            req(false, Some(h), Some("yes"), &["a"]),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(e, SvcError::Confirm { .. }));
+        assert!(machines.machines.lock().unwrap().is_empty());
+        assert!(jobs.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn execute_is_dry_run_only_and_starting_a_job_creates_no_machine_itself() {
         let store = MemSources::with(source());
         let conn = FakeConn::new(inv());
         let machines = FakeStore::default();
@@ -632,31 +827,22 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(matches!(e, SvcError::Disc(DiscError::Invalid(m)) if m.contains("plan_hash")));
+        assert!(matches!(e, SvcError::Disc(DiscError::Invalid(_))));
+        let jobs = MemJobs::default();
         let h = hash(&store, &conn).await;
-        let e = execute(
+        let rec = start(
             &store,
             &conn,
             &machines,
-            &maps,
-            req(false, Some(h.clone()), None, &["a"]),
+            &jobs,
+            req(false, Some(h), Some("migrate 2 vms from dc1"), &["a", "b"]),
         )
         .await
-        .unwrap_err();
-        assert!(
-            matches!(e, SvcError::Confirm { expected } if expected == "migrate 1 vms from dc1")
-        );
-        let e = execute(
-            &store,
-            &conn,
-            &machines,
-            &maps,
-            req(false, Some(h), Some("yes"), &["a"]),
-        )
-        .await
-        .unwrap_err();
-        assert!(matches!(e, SvcError::Confirm { .. }));
+        .unwrap();
+        assert_eq!(rec.state, "running");
+        assert_eq!(rec.vms.len(), 2);
         assert!(machines.machines.lock().unwrap().is_empty());
+        assert!(matches!(jobs.0.lock().unwrap().len(), 1), "one job record");
     }
 
     #[tokio::test]
@@ -665,18 +851,28 @@ mod tests {
         let conn = FakeConn::new(inv());
         let machines = FakeStore::default();
         let maps = FakeMappings::default();
+        let jobs = MemJobs::default();
         let h = hash(&store, &conn).await;
-        let out = execute(
+        let rec = start(
             &store,
             &conn,
             &machines,
-            &maps,
+            &jobs,
             req(false, Some(h), Some("migrate 2 vms from dc1"), &["a", "b"]),
         )
         .await
         .unwrap();
-        let rep = out.report.unwrap();
-        assert_eq!((rep.succeeded, rep.failed), (2, 0));
+        let done = jobs::run(
+            &jobs,
+            &machines,
+            &maps,
+            &rec.id,
+            || "now".into(),
+            |_| async {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.state, "done");
         let m = machines.machines.lock().unwrap();
         assert!(m.contains_key(&("prod".to_string(), "a".to_string())));
         let made = &m[&("prod".to_string(), "a".to_string())];
@@ -686,18 +882,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_second_job_for_the_same_source_is_a_conflict() {
+        let store = MemSources::with(source());
+        let conn = FakeConn::new(inv());
+        let machines = FakeStore::default();
+        let jobs = MemJobs::default();
+        let h = hash(&store, &conn).await;
+        let r = || {
+            req(
+                false,
+                Some(h.clone()),
+                Some("migrate 1 vms from dc1"),
+                &["a"],
+            )
+        };
+        start(&store, &conn, &machines, &jobs, r()).await.unwrap();
+        let e = start(&store, &conn, &machines, &jobs, r())
+            .await
+            .unwrap_err();
+        assert!(matches!(e, SvcError::Disc(DiscError::Conflict(_))));
+    }
+
+    #[tokio::test]
     async fn a_changed_inventory_refuses_the_run_and_returns_the_new_plan() {
         let store = MemSources::with(source());
         let conn = FakeConn::new(inv());
         let machines = FakeStore::default();
-        let maps = FakeMappings::default();
+        let jobs = MemJobs::default();
         let h = hash(&store, &conn).await;
         conn.inv.lock().unwrap().as_mut().unwrap().vms[0].cpus = 16;
-        let e = execute(
+        let e = start(
             &store,
             &conn,
             &machines,
-            &maps,
+            &jobs,
             req(
                 false,
                 Some(h.clone()),
@@ -712,6 +930,21 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(machines.machines.lock().unwrap().is_empty());
+        assert!(jobs.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_invalid_export_refuses_to_start_a_job() {
+        let store = MemSources::with(source());
+        let conn = FakeConn::new(inv());
+        let machines = FakeStore::default();
+        let jobs = MemJobs::default();
+        let h = hash(&store, &conn).await;
+        let mut r = req(false, Some(h), Some("migrate 1 vms from dc1"), &["a"]);
+        r.exports.get_mut("a").unwrap().image_url = "ftp://x/a.qcow2".into();
+        let e = start(&store, &conn, &machines, &jobs, r).await.unwrap_err();
+        assert!(matches!(e, SvcError::Batch { status: 400, .. }));
+        assert!(jobs.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -720,12 +953,13 @@ mod tests {
         let conn = FakeConn::new(inv());
         let machines = FakeStore::default();
         let maps = FakeMappings::default();
+        let jobs = MemJobs::default();
         let h = hash(&store, &conn).await;
-        let e = execute(
+        let e = start(
             &store,
             &conn,
             &machines,
-            &maps,
+            &jobs,
             req(false, Some(h), Some("migrate 0 vms from dc1"), &["bad"]),
         )
         .await

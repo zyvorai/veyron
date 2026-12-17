@@ -5,12 +5,13 @@
 export const DISCOVERY_NOTE =
   'Fake-tested only: discovery has not been run against a real vCenter, Proxmox or Hyper-V. '
   + 'Veyron does not copy disks: it creates Machines from disks you already exported, through the import path. '
-  + 'Run a plan first; a real run needs the plan hash and a typed phrase. Hyper-V scanning is not implemented.';
+  + 'Run a plan first; a real run needs the plan hash and a typed phrase and runs as a job you can abort or resume. '
+  + 'Hyper-V is read over WinRM (HTTPS, Basic auth) and has only run against a fake WinRM host.';
 
 export const KIND_OPTIONS = [
   { value: 'vcenter', label: 'VMware vCenter (7.0 U2 or later)' },
   { value: 'proxmox', label: 'Proxmox VE' },
-  { value: 'hyperv', label: 'Hyper-V (registers; scanning not implemented)' },
+  { value: 'hyperv', label: 'Hyper-V (WinRM over HTTPS, Basic auth; fake-tested)' },
 ];
 
 export const splitList = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -116,5 +117,42 @@ export function mapSource(s) {
     implemented: s.implemented !== false,
     verified: 'fake-tested',
     raw: s,
+  };
+}
+
+/** Counts and a one-line progress text for a migrate job (`GET /discovery/jobs`). */
+export function jobProgress(job) {
+  const vms = job?.vms || [];
+  const n = (st) => vms.filter((v) => v.state === st).length;
+  const c = { total: vms.length, done: n('done'), failed: n('failed'), skipped: n('skipped'), running: n('running'), pending: n('pending') };
+  const settled = c.done + c.failed + c.skipped;
+  return {
+    ...c,
+    percent: c.total ? Math.round((settled / c.total) * 100) : 0,
+    text: `${c.done}/${c.total} done, ${c.failed} failed, ${c.skipped} skipped, ${c.pending + c.running} left`,
+  };
+}
+
+export const canAbortJob = (job) => job?.state === 'running' && !job?.abort_requested;
+export const canResumeJob = (job) => job?.state === 'interrupted' || job?.state === 'aborted';
+export const jobActive = (job) => job?.state === 'running';
+
+export const JOB_STATE_TEXT = {
+  running: 'Running',
+  done: 'Done',
+  failed: 'Failed',
+  aborted: 'Aborted',
+  interrupted: 'Interrupted (the API restarted); resume it to continue',
+};
+
+export function mapJob(job) {
+  return {
+    id: job.id,
+    source: job.source,
+    state: job.abort_requested && job.state === 'running' ? 'Aborting' : (JOB_STATE_TEXT[job.state] || job.state),
+    progress: jobProgress(job),
+    actor: job.actor,
+    updated: job.updated_at,
+    raw: job,
   };
 }

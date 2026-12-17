@@ -924,6 +924,8 @@ export const api = {
   /** Dry run only: dry_run is forced on, so nothing is created. */
   dryRunDiscoveryMigration: (body) =>
     request('/api/v1/discovery/migrate', { method: 'POST', body: JSON.stringify({ ...body, dry_run: true }) }),
+  listDiscoveryJobs: () => request('/api/v1/discovery/jobs').then((r) => r?.jobs || []),
+  getDiscoveryJob: (id) => request(`/api/v1/discovery/migrate/${encodeURIComponent(id)}`).then((r) => r?.job || r),
   listBatchMigrations: () => request('/api/v1/migrations/batch').then(asArray),
   planBatchMigration: (body) => request('/api/v1/migrations/batch/plan', { method: 'POST', body: JSON.stringify(body) }),
   listChannels: () => request('/api/v1/notification-channels').then(asArray),
@@ -2095,6 +2097,12 @@ export const destructiveApi = {
   /** Creates Machines through the import path. Needs the reviewed plan_hash and the typed phrase. */
   startDiscoveryMigration: (body) =>
     request('/api/v1/discovery/migrate', { method: 'POST', body: JSON.stringify({ ...body, dry_run: false }) }),
+  /** Stops a running job before its next VM. Machines already created are kept. */
+  abortDiscoveryJob: (id) =>
+    request(`/api/v1/discovery/migrate/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),
+  /** Continues an interrupted or aborted job; it creates the Machines that are still pending. */
+  resumeDiscoveryJob: (id) =>
+    request(`/api/v1/discovery/migrate/${encodeURIComponent(id)}/resume`, { method: 'POST', body: JSON.stringify({}) }),
   startBatchMigration: (body) => request('/api/v1/migrations/batch', { method: 'POST', body: JSON.stringify(body) }),
   abortBatchMigration: (id) =>
     request(`/api/v1/migrations/batch/${encodeURIComponent(id)}/abort`, { method: 'POST', body: JSON.stringify({}) }),

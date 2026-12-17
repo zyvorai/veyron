@@ -10,9 +10,12 @@
 //! lists what will not carry over. Execution reuses the h2kvm import batch path.
 //!
 //! Verification level: tested with fakes, not verified against a real vCenter, Proxmox or Hyper-V.
-//! Hyper-V is not implemented (needs WinRM/PowerShell) and answers 501.
+//! Hyper-V runs fixed read-only PowerShell over WinRM (HTTPS + Basic auth only), tested against a
+//! fake WinRM transport, not a real host.
 
 pub mod audit;
+pub mod hyperv;
+pub mod jobs;
 pub mod model;
 pub mod plan;
 pub mod policy;
@@ -21,6 +24,7 @@ pub mod service;
 pub mod store;
 pub mod transport;
 pub mod vcenter;
+pub mod winrm;
 
 /// Said in every API response, CLI output, console panel and doc page.
 pub const VERIFIED: &str = "fake-tested";

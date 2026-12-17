@@ -170,6 +170,49 @@ impl HttpsTransport {
     }
 }
 
+fn send_error(e: reqwest::Error) -> DiscError {
+    let kind = if e.is_timeout() {
+        "timed out"
+    } else if e.is_connect() {
+        "could not connect (check the address, TLS certificate and CA bundle)"
+    } else {
+        "request failed"
+    };
+    DiscError::Upstream(format!("{kind}: {}", e.without_url()))
+}
+
+impl HttpsTransport {
+    /// POST an XML (SOAP) body with Basic auth. Returns the status and the bounded body for the
+    /// caller to interpret: WinRM reports faults as HTTP 500 with a SOAP body.
+    pub async fn post_xml(
+        &self,
+        path: &str,
+        user: &str,
+        pass: &str,
+        body: String,
+    ) -> Result<(u16, Vec<u8>), DiscError> {
+        let mut resp = self
+            .client
+            .post(format!("{}{}", self.origin, path))
+            .header("Content-Type", "application/soap+xml;charset=UTF-8")
+            .header("Accept", "application/soap+xml")
+            .basic_auth(user, Some(pass))
+            .body(body)
+            .send()
+            .await
+            .map_err(send_error)?;
+        let status = resp.status().as_u16();
+        let mut buf: Vec<u8> = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| {
+            DiscError::Upstream(format!("reading the response failed: {}", e.without_url()))
+        })? {
+            buf.extend_from_slice(&chunk);
+            within_limit(buf.len())?;
+        }
+        Ok((status, buf))
+    }
+}
+
 impl Transport for HttpsTransport {
     async fn send(&self, req: Req) -> Result<Value, DiscError> {
         let method = reqwest::Method::from_bytes(req.method.as_bytes())
@@ -187,16 +230,7 @@ impl Transport for HttpsTransport {
         if let Some((u, p)) = &req.basic {
             rb = rb.basic_auth(u, Some(p));
         }
-        let mut resp = rb.send().await.map_err(|e| {
-            let kind = if e.is_timeout() {
-                "timed out"
-            } else if e.is_connect() {
-                "could not connect (check the address, TLS certificate and CA bundle)"
-            } else {
-                "request failed"
-            };
-            DiscError::Upstream(format!("{kind}: {}", e.without_url()))
-        })?;
+        let mut resp = rb.send().await.map_err(send_error)?;
         let status = resp.status().as_u16();
         let mut buf: Vec<u8> = Vec::new();
         while let Some(chunk) = resp.chunk().await.map_err(|e| {

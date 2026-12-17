@@ -277,13 +277,17 @@ mod tests {
     }
 
     #[test]
-    fn hyperv_registers_but_says_it_is_not_implemented() {
+    fn hyperv_registers_and_says_it_is_fake_tested_over_winrm_basic() {
         let mut i = input("hyperv", "https://hv.example.com");
         i.token_id = None;
         i.token_secret = None;
         let r = into_record(i, "t", "me").unwrap();
         let v = r.view();
-        assert!(!v.implemented);
-        assert!(v.warnings.iter().any(|w| w.contains("not implemented")));
+        assert!(v.implemented);
+        assert!(
+            v.warnings
+                .iter()
+                .any(|w| w.contains("WinRM") && w.contains("not verified against a real Hyper-V"))
+        );
     }
 }

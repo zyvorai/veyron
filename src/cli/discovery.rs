@@ -14,7 +14,8 @@ history and `ps`, and are never printed:
 
 Endpoints must be https. Private, loopback and link-local addresses are refused unless --allow-private.
 TLS is verified; use --ca-file for a private CA. --insecure-skip-tls-verify turns verification OFF and is audited.
-Hyper-V can be registered but scanning it is not implemented.
+Hyper-V is read over WinRM on HTTPS (port 5986) with Basic authentication (enable AllowBasic on the host; NTLM and
+Kerberos are not supported), running a fixed read-only Get-VM script.
 Discovery is tested with fakes only, not against a real vCenter, Proxmox or Hyper-V.
 
 EXAMPLE:
@@ -104,7 +105,9 @@ pub enum DiscoveryCommands {
         output: String,
     },
 
-    /// Dry run (default) or real import of the planned VMs through the h2kvm import path
+    /// Dry run (default) or real import of the planned VMs through the h2kvm import path.
+    /// A real run is a tracked job that this command runs in the foreground; Ctrl-C marks it
+    /// interrupted (resume it with discovery-migrate-resume).
     DiscoveryMigrate {
         source: String,
         #[arg(long, default_value = "default")]
@@ -132,4 +135,18 @@ pub enum DiscoveryCommands {
         #[arg(long)]
         confirm: Option<String>,
     },
+
+    /// Status of one migrate job, or the list of recent jobs when no id is given
+    DiscoveryMigrateStatus {
+        /// Job id (mig-...)
+        id: Option<String>,
+        #[arg(short, long, default_value = "json", value_parser = ["yaml", "json"])]
+        output: String,
+    },
+
+    /// Stop a running migrate job before its next VM. Machines already created are kept.
+    DiscoveryMigrateAbort { id: String },
+
+    /// Continue an interrupted or aborted migrate job from where it stopped (runs in the foreground)
+    DiscoveryMigrateResume { id: String },
 }

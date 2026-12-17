@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 #![cfg(feature = "web")]
 
-//! Multi-hypervisor discovery and bulk-migrate planning (vCenter, Proxmox; Hyper-V answers 501).
+//! Multi-hypervisor discovery and bulk-migrate planning (vCenter, Proxmox, Hyper-V over WinRM).
 //!
 //! * `GET/POST /discovery/sources`, `DELETE /discovery/sources/:name`, `POST .../:name/test`: Admin
 //! * `POST /discovery/scan`      read-only inventory of one source (Admin)
 //! * `POST /discovery/plan`      per-VM mapping, compatibility warnings and a `plan_hash` (Admin)
 //! * `POST /discovery/migrate`   dry run by default; a real run needs the `plan_hash` and the typed
-//!   phrase, then reuses the h2kvm import batch (Admin)
+//!   phrase, then starts a tracked job (202) that reuses the h2kvm import path (Admin)
+//! * `GET /discovery/jobs`, `GET /discovery/migrate/:id`   job list / status (Admin)
+//! * `POST /discovery/migrate/:id/abort`    stop before the next VM; nothing created is deleted (Admin)
+//! * `POST /discovery/migrate/:id/resume`   continue an `interrupted` or `aborted` job (Admin)
 //!
 //! Credentials are write-only (a Secret) and never returned or logged. Every response says
 //! `verified: "fake-tested"`: tested with fakes, not against a real vCenter/Proxmox/Hyper-V.
@@ -28,6 +31,7 @@ use super::import_mappings::KubeMappingStore;
 use crate::api::auth_context::AuthContext;
 use crate::api::http_server::web::SharedState;
 use crate::discovery::audit as daudit;
+use crate::discovery::jobs::{self, JobStore, KubeJobs};
 use crate::discovery::model::SourceInput;
 use crate::discovery::service::{self, ExecRequest, HttpsConnector, PlanRequest, SvcError};
 use crate::discovery::store::KubeSources;
@@ -43,6 +47,10 @@ pub fn router(state: SharedState) -> Router {
         .route("/discovery/scan", post(scan))
         .route("/discovery/plan", post(plan))
         .route("/discovery/migrate", post(migrate))
+        .route("/discovery/jobs", get(list_jobs))
+        .route("/discovery/migrate/:id", get(job_status))
+        .route("/discovery/migrate/:id/abort", post(abort_job))
+        .route("/discovery/migrate/:id/resume", post(resume_job))
         .with_state(state)
 }
 
@@ -300,7 +308,7 @@ async fn migrate(
     State(state): State<SharedState>,
     auth: Option<Extension<AuthContext>>,
     Json(req): Json<ExecRequest>,
-) -> Result<Json<Value>, Failure> {
+) -> Result<(StatusCode, Json<Value>), Failure> {
     let (client, ns) = ctx(&state).await;
     let by = actor(&auth);
     let machines = KubeStore {
@@ -311,6 +319,9 @@ async fn migrate(
         namespace: ns.clone(),
     };
     let (source, dry) = (req.source.clone(), req.dry_run);
+    if !dry {
+        return start_job(&client, &ns, &by, &source, req, &machines, &mappings).await;
+    }
     let r = service::execute(
         &sources(&client, &ns),
         &HttpsConnector,
@@ -319,11 +330,6 @@ async fn migrate(
         req,
     )
     .await;
-    let action = if dry {
-        "discovery.migrate.dry-run"
-    } else {
-        "discovery.migrate"
-    };
     let (result, detail) = match r {
         Ok(out) => {
             let detail = format!(
@@ -332,10 +338,7 @@ async fn migrate(
                 out.awaiting_export.len(),
                 out.blocked.len()
             );
-            if let Some(rep) = &out.report {
-                audit_report(&client, &ns, &by, rep).await;
-            }
-            (Ok(Json(json!(out))), detail)
+            (Ok((StatusCode::OK, Json(json!(out)))), detail)
         }
         Err(e) => {
             let (c, b) = failure(e);
@@ -348,11 +351,286 @@ async fn migrate(
         &ns,
         daudit::event(
             &by,
-            action,
+            "discovery.migrate.dry-run",
             &source,
             outcome(&result),
-            if dry { "low" } else { "medium" },
+            "low",
             &detail,
+        ),
+    )
+    .await;
+    result
+}
+
+fn kube_jobs(client: &kube::Client, ns: &str) -> KubeJobs {
+    KubeJobs {
+        client: client.clone(),
+        namespace: ns.to_string(),
+    }
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+async fn start_job(
+    client: &kube::Client,
+    ns: &str,
+    by: &str,
+    source: &str,
+    req: ExecRequest,
+    machines: &KubeStore,
+    mappings: &KubeMappingStore,
+) -> Result<(StatusCode, Json<Value>), Failure> {
+    let r = service::start_migrate(
+        &sources(client, ns),
+        &HttpsConnector,
+        machines,
+        mappings,
+        &kube_jobs(client, ns),
+        req,
+        by,
+        jobs::RUNNER_API,
+        &now(),
+    )
+    .await;
+    let (result, detail) = match r {
+        Ok(rec) => {
+            let detail = format!("job {}: {} VMs", rec.id, rec.vms.len());
+            spawn_runner(client.clone(), ns.to_string(), rec.id.clone());
+            (
+                Ok((
+                    StatusCode::ACCEPTED,
+                    Json(json!({
+                        "job": rec.view(),
+                        "verified": crate::discovery::VERIFIED,
+                        "note": crate::discovery::VERIFIED_NOTE,
+                    })),
+                )),
+                detail,
+            )
+        }
+        Err(e) => {
+            let (c, b) = failure(e);
+            let d = format!("refused: {}", b["error"].as_str().unwrap_or("error"));
+            (Err((c, Json(b))), d)
+        }
+    };
+    audit_ev(
+        client,
+        ns,
+        daudit::event(
+            by,
+            "discovery.migrate.start",
+            source,
+            outcome(&result),
+            "medium",
+            &detail,
+        ),
+    )
+    .await;
+    result
+}
+
+/// Run a job to its end in the background. The record is the source of truth: if this task dies
+/// the job is left for `interrupted` handling, never auto-resumed.
+pub fn spawn_runner(client: kube::Client, ns: String, id: String) {
+    tokio::spawn(async move {
+        run_job_kube(client, ns, id, "api").await;
+    });
+}
+
+/// Work through a job and audit its end. Used by the API task and by the CLI (in the foreground).
+pub async fn run_job_kube(client: kube::Client, ns: String, id: String, via: &str) {
+    let store = kube_jobs(&client, &ns);
+    let machines = KubeStore {
+        client: client.clone(),
+    };
+    let mappings = KubeMappingStore {
+        client: client.clone(),
+        namespace: ns.clone(),
+    };
+    let Ok(rec) = store.get(&id).await else {
+        return;
+    };
+    let by = rec.actor.clone();
+    let res = jobs::run(&store, &machines, &mappings, &id, now, |rep| {
+        let (c, n, a) = (client.clone(), ns.clone(), by.clone());
+        async move { audit_report(&c, &n, &a, &rep).await }
+    })
+    .await;
+    let (outcome, sev, detail) = match res {
+        Ok(r) => (
+            if r.state == jobs::FAILED {
+                "failure"
+            } else {
+                "success"
+            },
+            if r.state == jobs::FAILED {
+                "medium"
+            } else {
+                "low"
+            },
+            format!(
+                "job {id} {} via {via}: {} done, {} failed, {} skipped, {} pending",
+                r.state,
+                r.count(jobs::V_DONE),
+                r.count(jobs::V_FAILED),
+                r.count(jobs::V_SKIPPED),
+                r.count(jobs::PENDING)
+            ),
+        ),
+        Err(e) => {
+            let _ = jobs::interrupt(&store, &id, &now()).await;
+            ("failure", "high", format!("job {id} interrupted: {e}"))
+        }
+    };
+    audit_ev(
+        &client,
+        &ns,
+        daudit::event(
+            &by,
+            "discovery.migrate.finish",
+            &rec.source,
+            outcome,
+            sev,
+            &detail,
+        ),
+    )
+    .await;
+}
+
+/// At API start: jobs found `running` were cut off by the restart. Mark them `interrupted`; an
+/// operator resumes them with `POST /discovery/migrate/:id/resume`. Nothing is resumed here.
+pub fn spawn_boot_check(kube: crate::kube::KubeClient, ns: String) {
+    tokio::spawn(async move {
+        let client = kube.client();
+        match jobs::mark_interrupted(&kube_jobs(&client, &ns), &now()).await {
+            Ok(ids) => {
+                for id in ids {
+                    log::warn!("migrate job {id} was running at startup; marked interrupted");
+                    audit_ev(
+                        &client,
+                        &ns,
+                        daudit::event(
+                            "veyron-api",
+                            "discovery.migrate.interrupted",
+                            &id,
+                            "success",
+                            "medium",
+                            "running at API start; resume it explicitly",
+                        ),
+                    )
+                    .await;
+                }
+            }
+            Err(e) => log::warn!("could not check migrate jobs at startup: {e}"),
+        }
+    });
+}
+
+async fn list_jobs(State(state): State<SharedState>) -> Result<Json<Value>, Failure> {
+    let (client, ns) = ctx(&state).await;
+    let all = kube_jobs(&client, &ns).list().await.map_err(dfail)?;
+    Ok(Json(json!({
+        "jobs": all.iter().map(|j| j.view()).collect::<Vec<_>>(),
+        "history_limit": jobs::MAX_JOBS,
+        "verified": crate::discovery::VERIFIED,
+        "note": crate::discovery::VERIFIED_NOTE,
+    })))
+}
+
+async fn job_status(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, Failure> {
+    let (client, ns) = ctx(&state).await;
+    let rec = kube_jobs(&client, &ns).get(&id).await.map_err(dfail)?;
+    Ok(Json(json!({
+        "job": rec.view(),
+        "verified": crate::discovery::VERIFIED,
+        "note": crate::discovery::VERIFIED_NOTE,
+    })))
+}
+
+async fn abort_job(
+    State(state): State<SharedState>,
+    auth: Option<Extension<AuthContext>>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<Value>), Failure> {
+    let (client, ns) = ctx(&state).await;
+    let by = actor(&auth);
+    let r = jobs::abort(&kube_jobs(&client, &ns), &id).await;
+    let target = r
+        .as_ref()
+        .map(|j| j.source.clone())
+        .unwrap_or_else(|_| id.clone());
+    let result = r.map(|j| {
+        (
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "job": j.view(),
+                "message": "abort requested: the job stops before its next VM; machines already created are kept",
+            })),
+        )
+    });
+    let result = result.map_err(dfail);
+    audit_ev(
+        &client,
+        &ns,
+        daudit::event(
+            &by,
+            "discovery.migrate.abort",
+            &target,
+            outcome(&result),
+            "medium",
+            &format!("job {id}"),
+        ),
+    )
+    .await;
+    result
+}
+
+async fn resume_job(
+    State(state): State<SharedState>,
+    auth: Option<Extension<AuthContext>>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<Value>), Failure> {
+    use crate::discovery::store::SourceStore;
+    let (client, ns) = ctx(&state).await;
+    let by = actor(&auth);
+    let store = kube_jobs(&client, &ns);
+    let r = async {
+        let rec = store.get(&id).await?;
+        // The source must still be registered; nothing is re-scanned (the stored requests are used).
+        sources(&client, &ns).get(&rec.source).await?;
+        jobs::resume(&store, &id, &now()).await
+    }
+    .await;
+    let target = r
+        .as_ref()
+        .map(|j| j.source.clone())
+        .unwrap_or_else(|_| id.clone());
+    let result = match r {
+        Ok(rec) => {
+            spawn_runner(client.clone(), ns.clone(), rec.id.clone());
+            Ok((
+                StatusCode::ACCEPTED,
+                Json(json!({ "job": rec.view(), "message": "resumed" })),
+            ))
+        }
+        Err(e) => Err(dfail(e)),
+    };
+    audit_ev(
+        &client,
+        &ns,
+        daudit::event(
+            &by,
+            "discovery.migrate.resume",
+            &target,
+            outcome(&result),
+            "medium",
+            &format!("job {id}"),
         ),
     )
     .await;

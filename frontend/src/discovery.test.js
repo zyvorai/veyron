@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { canMigrate, confirmPhrase, isStale, mapSource, parseExports, planBody, sourceBody } from './discovery.js';
+import {
+  canAbortJob, canMigrate, canResumeJob, confirmPhrase, isStale, jobProgress, mapJob, mapSource, parseExports, planBody, sourceBody,
+} from './discovery.js';
 
 describe('discovery helpers', () => {
   it('builds a source body and never invents credentials', () => {
@@ -37,5 +39,28 @@ describe('discovery helpers', () => {
     expect(canMigrate({ plan_hash: 'h', summary: { ready: 1 } })).toBe(true);
     expect(isStale({ status: 409, message: 'the inventory changed since the plan' })).toBe(true);
     expect(isStale({ status: 400, message: 'inventory changed' })).toBe(false);
+  });
+});
+
+describe('migrate jobs', () => {
+  const job = (state, vms, extra = {}) => ({ id: 'mig-1', source: 'dc1', state, vms: vms.map((st, i) => ({ name: `m${i}`, state: st })), ...extra });
+  it('counts progress from the per-VM states', () => {
+    const p = jobProgress(job('running', ['done', 'done', 'failed', 'skipped', 'running', 'pending']));
+    expect(p).toMatchObject({ total: 6, done: 2, failed: 1, skipped: 1, running: 1, pending: 1, percent: 67 });
+    expect(p.text).toBe('2/6 done, 1 failed, 1 skipped, 2 left');
+    expect(jobProgress(job('done', [])).percent).toBe(0);
+  });
+  it('only a running job can be aborted, only an interrupted or aborted one resumed', () => {
+    expect(canAbortJob(job('running', []))).toBe(true);
+    expect(canAbortJob(job('running', [], { abort_requested: true }))).toBe(false);
+    expect(canAbortJob(job('done', []))).toBe(false);
+    expect(canResumeJob(job('interrupted', []))).toBe(true);
+    expect(canResumeJob(job('aborted', []))).toBe(true);
+    expect(canResumeJob(job('running', []))).toBe(false);
+    expect(canResumeJob(job('failed', []))).toBe(false);
+  });
+  it('labels an abort in flight and an interruption plainly', () => {
+    expect(mapJob(job('running', ['pending'], { abort_requested: true })).state).toBe('Aborting');
+    expect(mapJob(job('interrupted', ['pending'])).state).toMatch(/resume/);
   });
 });
