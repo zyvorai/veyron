@@ -55,7 +55,7 @@ link-local, private, CGNAT and internal names are refused (same guard as notific
 resolved address is handed to git so DNS cannot change after the check) unless an Admin sets `allow_private` and types the source name.
 The first sync pins the commit the ref points to; later syncs fetch exactly that commit (refused if it moved) until `repin`.
 `dry_run` fetches and checks only. The fetch runs the `git` binary (shallow, blob-less, no hooks, submodules, redirects or prompts, 60 s
-per command, at most 50 MiB fetched). `Dockerfile.deploy` does not install git, so on the current image sync answers 501.
+per command, at most 50 MiB fetched). Both `Dockerfile` (alpine, the image `deploy-remote.sh` builds) and `Dockerfile.deploy` install git; the alpine build fails if git or its https helper is missing. An image built without git still answers 501. The real git path has not been run against a real server yet.
 
 ## Routes and roles
 

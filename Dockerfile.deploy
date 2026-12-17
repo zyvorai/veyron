@@ -11,7 +11,7 @@
 FROM ubuntu:24.04
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl \
+    ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/*
 
 # GuestKit in-guest agent, served to guests at /api/v1/platform/guestkit/binary. Without it that endpoint answers 503 and every
