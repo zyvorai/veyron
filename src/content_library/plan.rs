@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn a_blueprint_with_a_missing_template_has_no_plan() {
-        let e = build(&blueprint(), "x", "dev", false, |_| None, no_profile).unwrap_err();
+        let e = build(&blueprint(), "x", "dev", false, |_| None, no_profile).err().unwrap();
         assert!(e.to_string().contains("template not found"), "{e}");
     }
 
