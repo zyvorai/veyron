@@ -112,8 +112,12 @@ All notable changes to this project are documented here. The format follows
   roles (default off; users in a required role enrol at their next sign-in, so nobody is locked out; admins cannot require it for `admin`
   without having it themselves). Admin reset is a dry run until `confirm` is the username. SOC audit events for enrol, failure, lockout,
   recovery use, removal, policy and reset. `veyron mfa-status` / `mfa-reset`, Settings > Security. Applies to password sign-in only: API keys,
-  SCIM/automation tokens and SSO are not affected. State in the `veyron-mfa` Secret (no new RBAC). WebAuthn / passkeys are NOT built
-  (not verified with a real authenticator). See docs/mfa.md.
+  SCIM/automation tokens and SSO are not affected. State in the `veyron-mfa` Secret (no new RBAC). TOTP seeds are sealed at rest
+  (AES-256-GCM, key from `VEYRON_MFA_KEY` or the `veyron-mfa-key` Secret); an unreadable MFA store fails closed (503), never "no MFA";
+  recovery codes are 16 characters. WebAuthn / passkeys (ES256, attestation not verified) are built but **not verified on hardware**:
+  tested only against a software fake authenticator, off until `VEYRON_WEBAUTHN_RP_ID` / `VEYRON_WEBAUTHN_ORIGINS` are set, server-side
+  single-use challenges, origin and rp id checks, signature counter. Verified sign-in records a revocable session like a password sign-in.
+  See docs/mfa.md.
 
 ### Added (state backup)
 
