@@ -158,25 +158,42 @@ mod tests {
     #[test]
     fn the_plan_is_ordered_and_its_hash_follows_every_input() {
         let (p, _) = build(&blueprint(), "x", "dev", false, tmpl, no_profile).unwrap();
-        assert_eq!(p.steps.iter().map(|s| s.vm.as_str()).collect::<Vec<_>>(), ["x-db", "x-web"]);
+        assert_eq!(
+            p.steps.iter().map(|s| s.vm.as_str()).collect::<Vec<_>>(),
+            ["x-db", "x-web"]
+        );
         assert_eq!(p.hash.len(), 64);
         let (again, _) = build(&blueprint(), "x", "dev", false, tmpl, no_profile).unwrap();
         assert_eq!(p.hash, again.hash);
         for other in [
-            build(&blueprint(), "y", "dev", false, tmpl, no_profile).unwrap().0,
-            build(&blueprint(), "x", "prod", false, tmpl, no_profile).unwrap().0,
-            build(&blueprint(), "x", "dev", true, tmpl, no_profile).unwrap().0,
+            build(&blueprint(), "y", "dev", false, tmpl, no_profile)
+                .unwrap()
+                .0,
+            build(&blueprint(), "x", "prod", false, tmpl, no_profile)
+                .unwrap()
+                .0,
+            build(&blueprint(), "x", "dev", true, tmpl, no_profile)
+                .unwrap()
+                .0,
         ] {
             assert_ne!(p.hash, other.hash);
         }
         let mut changed = blueprint();
         changed.vms[0].memory = Some("8Gi".into());
-        assert_ne!(p.hash, build(&changed, "x", "dev", false, tmpl, no_profile).unwrap().0.hash);
+        assert_ne!(
+            p.hash,
+            build(&changed, "x", "dev", false, tmpl, no_profile)
+                .unwrap()
+                .0
+                .hash
+        );
     }
 
     #[test]
     fn a_blueprint_with_a_missing_template_has_no_plan() {
-        let e = build(&blueprint(), "x", "dev", false, |_| None, no_profile).err().unwrap();
+        let e = build(&blueprint(), "x", "dev", false, |_| None, no_profile)
+            .err()
+            .unwrap();
         assert!(e.to_string().contains("template not found"), "{e}");
     }
 
@@ -187,20 +204,34 @@ mod tests {
     impl VmCreator for Fake {
         async fn create(&self, c: &VMConfig) -> Result<(), String> {
             self.seen.lock().unwrap().push(c.name.clone());
-            if c.name == self.fail { Err("quota exceeded".into()) } else { Ok(()) }
+            if c.name == self.fail {
+                Err("quota exceeded".into())
+            } else {
+                Ok(())
+            }
         }
     }
 
     #[tokio::test]
     async fn dependents_of_a_failed_vm_are_skipped_not_created() {
         let (_, steps) = build(&blueprint(), "x", "dev", false, tmpl, no_profile).unwrap();
-        let f = Fake { fail: "x-db", seen: Mutex::new(vec![]) };
+        let f = Fake {
+            fail: "x-db",
+            seen: Mutex::new(vec![]),
+        };
         let out = apply(&steps, &f).await;
         assert!(out.created.is_empty());
         assert_eq!(out.failed.len(), 2);
-        assert!(out.failed[1].reason.contains("dependency 'db' was not created"));
+        assert!(
+            out.failed[1]
+                .reason
+                .contains("dependency 'db' was not created")
+        );
         assert_eq!(*f.seen.lock().unwrap(), vec!["x-db".to_string()]);
-        let f = Fake { fail: "none", seen: Mutex::new(vec![]) };
+        let f = Fake {
+            fail: "none",
+            seen: Mutex::new(vec![]),
+        };
         let out = apply(&steps, &f).await;
         assert_eq!(out.created, vec!["x-db", "x-web"]);
     }

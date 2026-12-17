@@ -44,12 +44,20 @@ pub fn router(state: SharedState) -> Router {
         .route("/content-library/verify", post(verify_bundle))
         .route("/content-library/import", post(import_bundle))
         .route("/content-library/drafts", get(list_drafts))
-        .route("/content-library/drafts/:id", get(get_draft).delete(delete_draft))
+        .route(
+            "/content-library/drafts/:id",
+            get(get_draft).delete(delete_draft),
+        )
         .route("/content-library/drafts/:id/promote", post(promote_draft))
-        .route("/cluster-blueprints", get(list_blueprints).post(create_blueprint))
+        .route(
+            "/cluster-blueprints",
+            get(list_blueprints).post(create_blueprint),
+        )
         .route(
             "/cluster-blueprints/:name",
-            get(get_blueprint).put(update_blueprint).delete(delete_blueprint),
+            get(get_blueprint)
+                .put(update_blueprint)
+                .delete(delete_blueprint),
         )
         .route("/cluster-blueprints/:name/apply", post(apply_blueprint))
         .route("/cluster-profiles", get(list_profiles).post(create_profile))
@@ -71,7 +79,11 @@ fn reply(e: StoreError) -> Response {
         StoreError::Unavailable(_) => StatusCode::NOT_IMPLEMENTED,
         StoreError::Cluster(_) => StatusCode::BAD_GATEWAY,
     };
-    (code, Json(json!({ "error": e.to_string(), "notice": NOTICE }))).into_response()
+    (
+        code,
+        Json(json!({ "error": e.to_string(), "notice": NOTICE })),
+    )
+        .into_response()
 }
 
 fn problems(p: Vec<String>) -> Response {
@@ -224,7 +236,13 @@ async fn import_bundle(
         Ok(v) => v,
         Err(p) => {
             use crate::compliance_fw::store::Backend;
-            b.audit(&who, "content.import", "denied", format!("bundle refused: {}", p.first().cloned().unwrap_or_default())).await;
+            b.audit(
+                &who,
+                "content.import",
+                "denied",
+                format!("bundle refused: {}", p.first().cloned().unwrap_or_default()),
+            )
+            .await;
             return problems(p);
         }
     };
@@ -247,7 +265,9 @@ async fn import_bundle(
 async fn list_drafts(State(state): State<SharedState>) -> Response {
     let (b, _) = backend(&state).await;
     match store::list_drafts(&b).await {
-        Ok(d) => ok(json!({ "notice": NOTICE, "drafts": d.iter().map(cl::Draft::summary).collect::<Vec<_>>() })),
+        Ok(d) => ok(
+            json!({ "notice": NOTICE, "drafts": d.iter().map(cl::Draft::summary).collect::<Vec<_>>() }),
+        ),
         Err(e) => reply(e),
     }
 }
@@ -279,7 +299,9 @@ async fn promote_draft(
 ) -> Response {
     let (b, _) = backend(&state).await;
     match store::promote(&b, &id, &actor(auth)).await {
-        Ok(bp) => ok(json!({ "promoted": id, "blueprint": bp.name, "note": "The blueprint exists now; applying it is still a dry run until confirmed." })),
+        Ok(bp) => ok(
+            json!({ "promoted": id, "blueprint": bp.name, "note": "The blueprint exists now; applying it is still a dry run until confirmed." }),
+        ),
         Err(e) => reply(e),
     }
 }
@@ -296,13 +318,19 @@ async fn list_blueprints(State(state): State<SharedState>) -> Response {
         Ok(c) => c,
         Err(e) => return reply(e),
     };
-    let mut rows: Vec<Value> = crate::blueprints::builtin_list().iter().map(|x| blueprint_row(x, true)).collect();
+    let mut rows: Vec<Value> = crate::blueprints::builtin_list()
+        .iter()
+        .map(|x| blueprint_row(x, true))
+        .collect();
     rows.extend(custom.iter().map(|x| blueprint_row(x, false)));
     ok(json!({ "notice": NOTICE, "blueprints": rows }))
 }
 
 async fn find_blueprint(b: &ClusterBackend, name: &str) -> Result<(Blueprint, bool), StoreError> {
-    if let Some(x) = crate::blueprints::builtin_list().into_iter().find(|x| x.name == name) {
+    if let Some(x) = crate::blueprints::builtin_list()
+        .into_iter()
+        .find(|x| x.name == name)
+    {
         return Ok((x, true));
     }
     store::list_custom::<_, Blueprint>(b)
@@ -323,7 +351,9 @@ async fn get_blueprint(State(state): State<SharedState>, Path(name): Path<String
 
 fn parse_bp(name_hint: &str, v: Value) -> Result<Blueprint, StoreError> {
     let Value::Object(map) = v else {
-        return Err(StoreError::BadRequest("the blueprint must be a JSON object".into()));
+        return Err(StoreError::BadRequest(
+            "the blueprint must be a JSON object".into(),
+        ));
     };
     cl::parse_blueprint(name_hint, map).map_err(StoreError::BadRequest)
 }
@@ -334,7 +364,11 @@ async fn create_blueprint(
     Json(v): Json<Value>,
 ) -> Response {
     let (b, _) = backend(&state).await;
-    let hint = v.get("name").and_then(Value::as_str).unwrap_or("blueprint").to_string();
+    let hint = v
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("blueprint")
+        .to_string();
     match parse_bp(&hint, v) {
         Ok(bp) => match store::create_item(&b, bp, &actor(auth)).await {
             Ok(bp) => (StatusCode::CREATED, Json(json!({ "blueprint": bp }))).into_response(),
@@ -415,7 +449,10 @@ async fn apply_blueprint(
 ) -> Response {
     let (b, kube) = {
         let s = state.read().await;
-        (ClusterBackend::new(&s.kube_client, &s.namespace), s.kube_client.clone())
+        (
+            ClusterBackend::new(&s.kube_client, &s.namespace),
+            s.kube_client.clone(),
+        )
     };
     let who = actor(auth);
     let (bp, _) = match find_blueprint(&b, &name).await {
@@ -456,7 +493,13 @@ async fn apply_blueprint(
     }
     if body.plan_hash.as_deref() != Some(plan.hash.as_str()) {
         use crate::compliance_fw::store::Backend;
-        b.audit(&who, "blueprint.apply", "denied", format!("{name}: plan hash missing or stale")).await;
+        b.audit(
+            &who,
+            "blueprint.apply",
+            "denied",
+            format!("{name}: plan hash missing or stale"),
+        )
+        .await;
         return (
             StatusCode::CONFLICT,
             Json(json!({
@@ -479,7 +522,11 @@ async fn apply_blueprint(
         b.audit(
             &who,
             "blueprint.apply",
-            if outcome.failed.is_empty() { "success" } else { "partial" },
+            if outcome.failed.is_empty() {
+                "success"
+            } else {
+                "partial"
+            },
             format!(
                 "{name} in {}: {} created, {} failed (plan {})",
                 body.namespace,
@@ -507,14 +554,24 @@ async fn list_profiles(State(state): State<SharedState>) -> Response {
         Ok(c) => c,
         Err(e) => return reply(e),
     };
-    let mut rows: Vec<Value> = crate::profiles::builtin_list().iter().map(|p| json!({"profile": p, "builtin": true})).collect();
-    rows.extend(custom.iter().map(|p| json!({"profile": p, "builtin": false})));
+    let mut rows: Vec<Value> = crate::profiles::builtin_list()
+        .iter()
+        .map(|p| json!({"profile": p, "builtin": true}))
+        .collect();
+    rows.extend(
+        custom
+            .iter()
+            .map(|p| json!({"profile": p, "builtin": false})),
+    );
     ok(json!({ "profiles": rows }))
 }
 
 async fn get_profile(State(state): State<SharedState>, Path(name): Path<String>) -> Response {
     let (b, _) = backend(&state).await;
-    if let Some(p) = crate::profiles::builtin_list().into_iter().find(|p| p.name == name) {
+    if let Some(p) = crate::profiles::builtin_list()
+        .into_iter()
+        .find(|p| p.name == name)
+    {
         return ok(json!({ "profile": p, "builtin": true }));
     }
     match store::list_custom::<_, Profile>(&b).await {
@@ -619,7 +676,9 @@ async fn sync_source(
     let (b, _) = backend(&state).await;
     let opts = body.map(|b| b.0).unwrap_or_default();
     match store::sync_source(&b, &SystemGit, &name, &opts, &actor(auth), Utc::now()).await {
-        Ok(r) => ok(json!({ "notice": NOTICE, "sync": r, "note": "Stored as unsigned drafts. Nothing was applied." })),
+        Ok(r) => ok(
+            json!({ "notice": NOTICE, "sync": r, "note": "Stored as unsigned drafts. Nothing was applied." }),
+        ),
         Err(e) => reply(e),
     }
 }

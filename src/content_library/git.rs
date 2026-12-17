@@ -125,11 +125,17 @@ pub fn parse_ls_tree(raw: &str) -> Result<Vec<TreeEntry>, String> {
             return Err(format!(
                 "'{}' is a {} (mode {}); only regular files are read",
                 path.chars().take(60).collect::<String>(),
-                if *kind == "commit" { "submodule" } else { "link or special file" },
+                if *kind == "commit" {
+                    "submodule"
+                } else {
+                    "link or special file"
+                },
                 mode
             ));
         }
-        let size: u64 = size.parse().map_err(|_| "unreadable tree listing".to_string())?;
+        let size: u64 = size
+            .parse()
+            .map_err(|_| "unreadable tree listing".to_string())?;
         out.push(TreeEntry {
             object: (*object).to_string(),
             size,
@@ -195,7 +201,8 @@ async fn run(dir: &Path, args: &[String]) -> Result<Vec<u8>, GitError> {
         Err(_) => return Err(GitError::Failed("git did not finish in 60 seconds".into())),
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(GitError::Unavailable(
-                "git is not installed in this image; git template sync is not available here".into(),
+                "git is not installed in this image; git template sync is not available here"
+                    .into(),
             ));
         }
         Ok(Err(e)) => return Err(GitError::Failed(format!("could not run git: {e}"))),
@@ -207,7 +214,10 @@ async fn run(dir: &Path, args: &[String]) -> Result<Vec<u8>, GitError> {
         let short: String = err.lines().take(3).collect::<Vec<_>>().join("; ");
         return Err(GitError::Failed(format!(
             "git {} failed: {}",
-            args.iter().find(|a| !a.starts_with('-') && *a != "protocol.allow=never").map(String::as_str).unwrap_or(""),
+            args.iter()
+                .find(|a| !a.starts_with('-') && *a != "protocol.allow=never")
+                .map(String::as_str)
+                .unwrap_or(""),
             short.chars().take(300).collect::<String>()
         )));
     }
@@ -226,7 +236,9 @@ impl GitFetcher for SystemGit {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir = TempDir(std::env::temp_dir().join(format!("veyron-gitsync-{}-{nanos}", std::process::id())));
+        let dir = TempDir(
+            std::env::temp_dir().join(format!("veyron-gitsync-{}-{nanos}", std::process::id())),
+        );
         std::fs::create_dir_all(&dir.0)
             .map_err(|e| GitError::Failed(format!("could not make a work directory: {e}")))?;
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
@@ -238,9 +250,15 @@ impl GitFetcher for SystemGit {
                 MAX_REPO_BYTES / 1024 / 1024
             )));
         }
-        let sha = String::from_utf8_lossy(&run(&dir.0, &s(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])).await?)
-            .trim()
-            .to_string();
+        let sha = String::from_utf8_lossy(
+            &run(
+                &dir.0,
+                &s(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"]),
+            )
+            .await?,
+        )
+        .trim()
+        .to_string();
         if !is_sha(&sha) {
             return Err(GitError::Failed("git did not return a commit".into()));
         }
@@ -254,16 +272,34 @@ impl GitFetcher for SystemGit {
                 &sha[..12]
             )));
         }
-        let listing = run(&dir.0, &s(&["ls-tree", "-r", "-l", "-z", &sha, "--", "templates", "blueprints"])).await?;
+        let listing = run(
+            &dir.0,
+            &s(&[
+                "ls-tree",
+                "-r",
+                "-l",
+                "-z",
+                &sha,
+                "--",
+                "templates",
+                "blueprints",
+            ]),
+        )
+        .await?;
         if listing.len() > MAX_TREE_LISTING {
             return Err(GitError::Failed("the tree listing is too large".into()));
         }
-        let entries = parse_ls_tree(&String::from_utf8_lossy(&listing)).map_err(GitError::Failed)?;
+        let entries =
+            parse_ls_tree(&String::from_utf8_lossy(&listing)).map_err(GitError::Failed)?;
         let mut files = Vec::new();
         for e in entries {
             let blob = run(&dir.0, &s(&["cat-file", "blob", &e.object])).await?;
-            let text = String::from_utf8(blob)
-                .map_err(|_| GitError::Failed(format!("'{}' is not UTF-8 text", e.path.chars().take(60).collect::<String>())))?;
+            let text = String::from_utf8(blob).map_err(|_| {
+                GitError::Failed(format!(
+                    "'{}' is not UTF-8 text",
+                    e.path.chars().take(60).collect::<String>()
+                ))
+            })?;
             files.push((e.path, text));
         }
         Ok(Fetched { sha, files })
@@ -308,16 +344,34 @@ mod tests {
 
     #[test]
     fn the_tree_listing_is_parsed_and_non_files_are_refused() {
-        let ok = format!("100644 blob {} {:>7}\ttemplates/web.json\0100755 blob {} {:>7}\tblueprints/a.json\0", "a".repeat(40), 120, "b".repeat(40), 30);
+        let ok = format!(
+            "100644 blob {} {:>7}\ttemplates/web.json\0100755 blob {} {:>7}\tblueprints/a.json\0",
+            "a".repeat(40),
+            120,
+            "b".repeat(40),
+            30
+        );
         let e = parse_ls_tree(&ok).unwrap();
         assert_eq!(e.len(), 2);
         assert_eq!(e[0].path, "templates/web.json");
         assert_eq!(e[0].size, 120);
-        let link = format!("120000 blob {} {:>7}\ttemplates/x.json\0", "a".repeat(40), 5);
-        assert!(parse_ls_tree(&link).unwrap_err().contains("only regular files"));
+        let link = format!(
+            "120000 blob {} {:>7}\ttemplates/x.json\0",
+            "a".repeat(40),
+            5
+        );
+        assert!(
+            parse_ls_tree(&link)
+                .unwrap_err()
+                .contains("only regular files")
+        );
         let sub = format!("160000 commit {} {:>7}\ttemplates/sub\0", "a".repeat(40), 0);
         assert!(parse_ls_tree(&sub).unwrap_err().contains("submodule"));
-        let big = format!("100644 blob {} {:>7}\ttemplates/big.json\0", "a".repeat(40), super::super::MAX_FILE_BYTES + 1);
+        let big = format!(
+            "100644 blob {} {:>7}\ttemplates/big.json\0",
+            "a".repeat(40),
+            super::super::MAX_FILE_BYTES + 1
+        );
         assert!(parse_ls_tree(&big).unwrap_err().contains("limit"));
         assert!(parse_ls_tree("garbage").is_err());
     }
@@ -325,7 +379,13 @@ mod tests {
     #[test]
     fn too_many_files_are_refused() {
         let many: String = (0..=super::super::MAX_FILES)
-            .map(|i| format!("100644 blob {} {:>7}\ttemplates/t{i}.json\0", "a".repeat(40), 10))
+            .map(|i| {
+                format!(
+                    "100644 blob {} {:>7}\ttemplates/t{i}.json\0",
+                    "a".repeat(40),
+                    10
+                )
+            })
             .collect();
         assert!(parse_ls_tree(&many).unwrap_err().contains("limit"));
     }

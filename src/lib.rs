@@ -618,7 +618,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             from_file,
             description,
         } => {
-            handlers::content_library::blueprint_create(name, from_file, description, &cli.namespace).await?;
+            handlers::content_library::blueprint_create(
+                name,
+                from_file,
+                description,
+                &cli.namespace,
+            )
+            .await?;
         }
 
         Commands::BlueprintEdit { name, description } => {

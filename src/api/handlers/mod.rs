@@ -21,10 +21,10 @@ pub mod cilium;
 pub mod clusters;
 pub mod compliance;
 pub mod compliance_fw;
-pub mod content_library;
 pub mod compute;
 #[cfg(feature = "web")]
 pub mod containers;
+pub mod content_library;
 pub mod copilot;
 pub mod cost_ops;
 pub mod costs;

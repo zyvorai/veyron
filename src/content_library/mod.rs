@@ -116,7 +116,6 @@ pub struct TrustedKey {
     pub added_at: String,
 }
 
-
 /// A validated item waiting for review. It is a record only: nothing reads a draft as a template or
 /// a blueprint until an Admin promotes it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -276,10 +275,12 @@ fn size_ok(s: &str) -> bool {
         && ["Mi", "Gi", "Ti", "M", "G", "T"].contains(&unit)
 }
 
-
 /// Parse and validate a blueprint object (`tags`, `description`, and each VM's `depends_on` and `labels`
 /// default to empty). Unknown fields are refused.
-pub fn parse_blueprint(what: &str, mut obj: Map<String, Value>) -> Result<crate::blueprints::Blueprint, String> {
+pub fn parse_blueprint(
+    what: &str,
+    mut obj: Map<String, Value>,
+) -> Result<crate::blueprints::Blueprint, String> {
     reject_unknown(&obj, &["name", "description", "vms", "tags"], what)?;
     obj.entry("tags").or_insert_with(|| json!([]));
     obj.entry("description").or_insert_with(|| json!(""));
@@ -293,7 +294,16 @@ pub fn parse_blueprint(what: &str, mut obj: Map<String, Value>) -> Result<crate:
             .ok_or_else(|| format!("{what}: each vm must be an object"))?;
         reject_unknown(
             o,
-            &["name", "template", "profile", "cpu", "memory", "disk_size", "depends_on", "labels"],
+            &[
+                "name",
+                "template",
+                "profile",
+                "cpu",
+                "memory",
+                "disk_size",
+                "depends_on",
+                "labels",
+            ],
             &format!("{what} vm"),
         )?;
         o.entry("depends_on").or_insert_with(|| json!([]));
@@ -312,7 +322,17 @@ pub fn parse_profile(v: Value) -> Result<crate::profiles::Profile, String> {
     };
     reject_unknown(
         &obj,
-        &["name", "description", "cpu_cores", "cpu_sockets", "cpu_threads", "memory", "disk_size", "use_cases", "recommended_os"],
+        &[
+            "name",
+            "description",
+            "cpu_cores",
+            "cpu_sockets",
+            "cpu_threads",
+            "memory",
+            "disk_size",
+            "use_cases",
+            "recommended_os",
+        ],
         "profile",
     )?;
     obj.entry("cpu_sockets").or_insert_with(|| json!(1));
@@ -363,7 +383,9 @@ pub fn validate_content(kind: Kind, stem: &str, text: &str) -> Result<Value, Str
                 .and_then(Value::as_str)
                 .is_none_or(|d| d.trim().is_empty() || d.len() > 500)
             {
-                return Err(format!("{stem}: description is required (up to 500 characters)"));
+                return Err(format!(
+                    "{stem}: description is required (up to 500 characters)"
+                ));
             }
             match obj.get("cpus").and_then(Value::as_u64) {
                 Some(1..=256) => {}
@@ -399,7 +421,9 @@ pub fn validate_content(kind: Kind, stem: &str, text: &str) -> Result<Value, Str
 /// decides whether to import them. A signature that does not match a trusted key's signature, a digest
 /// that does not match, an unlisted or missing file, a bad path or bad content is always an error.
 pub fn verify(raw: &Value, keys: &[TrustedKey]) -> Result<Verified, Vec<String>> {
-    let size = serde_json::to_vec(raw).map(|b| b.len()).unwrap_or(usize::MAX);
+    let size = serde_json::to_vec(raw)
+        .map(|b| b.len())
+        .unwrap_or(usize::MAX);
     if size > MAX_BUNDLE_BYTES {
         return Err(vec![format!(
             "the bundle is {size} bytes; the limit is {MAX_BUNDLE_BYTES}"
@@ -477,13 +501,19 @@ pub fn verify(raw: &Value, keys: &[TrustedKey]) -> Result<Verified, Vec<String>>
     }
     for path in bundle.files.keys() {
         if !listed.contains(path.as_str()) {
-            problems.push(format!("'{}' is in the bundle but not in the manifest", short(path)));
+            problems.push(format!(
+                "'{}' is in the bundle but not in the manifest",
+                short(path)
+            ));
         }
     }
     let mut files = Vec::new();
     for mf in &manifest.files {
         let Some(text) = bundle.files.get(&mf.path) else {
-            problems.push(format!("'{}' is in the manifest but missing from the bundle", short(&mf.path)));
+            problems.push(format!(
+                "'{}' is in the manifest but missing from the bundle",
+                short(&mf.path)
+            ));
             continue;
         };
         let (kind, stem) = match check_path(&mf.path) {
@@ -494,7 +524,12 @@ pub fn verify(raw: &Value, keys: &[TrustedKey]) -> Result<Verified, Vec<String>>
             }
         };
         if kind != mf.kind {
-            problems.push(format!("'{}' is listed as a {:?} but lives under {}", short(&mf.path), mf.kind, kind.dir()));
+            problems.push(format!(
+                "'{}' is listed as a {:?} but lives under {}",
+                short(&mf.path),
+                mf.kind,
+                kind.dir()
+            ));
             continue;
         }
         if text.len() > MAX_FILE_BYTES {
@@ -507,7 +542,10 @@ pub fn verify(raw: &Value, keys: &[TrustedKey]) -> Result<Verified, Vec<String>>
         }
         let digest = sha256_hex(text.as_bytes());
         if !digest.eq_ignore_ascii_case(&mf.sha256) {
-            problems.push(format!("'{}' does not match its digest in the manifest", short(&mf.path)));
+            problems.push(format!(
+                "'{}' does not match its digest in the manifest",
+                short(&mf.path)
+            ));
             continue;
         }
         match validate_content(kind, &stem, text) {
@@ -634,7 +672,8 @@ mod tests {
     #[test]
     fn a_signature_by_a_different_key_with_the_same_id_claim_fails() {
         let mut b = good();
-        b["signature"]["value"] = bundle(&[("templates/x.json", tpl("x"))], Some(9))["signature"]["value"].clone();
+        b["signature"]["value"] =
+            bundle(&[("templates/x.json", tpl("x"))], Some(9))["signature"]["value"].clone();
         assert!(verify(&b, &[trusted(1, "Zyvor")]).is_err());
     }
 
@@ -653,9 +692,15 @@ mod tests {
         let e = verify(&b, &[trusted(1, "Zyvor")]).unwrap_err();
         assert!(e.iter().any(|m| m.contains("not in the manifest")), "{e:?}");
         let mut b = good();
-        b["files"].as_object_mut().unwrap().remove("templates/web.json");
+        b["files"]
+            .as_object_mut()
+            .unwrap()
+            .remove("templates/web.json");
         let e = verify(&b, &[trusted(1, "Zyvor")]).unwrap_err();
-        assert!(e.iter().any(|m| m.contains("missing from the bundle")), "{e:?}");
+        assert!(
+            e.iter().any(|m| m.contains("missing from the bundle")),
+            "{e:?}"
+        );
     }
 
     #[test]
@@ -677,7 +722,10 @@ mod tests {
         ] {
             assert!(check_path(bad).is_err(), "{bad} should be refused");
         }
-        assert_eq!(check_path("templates/web-2.json").unwrap(), (Kind::Template, "web-2".into()));
+        assert_eq!(
+            check_path("templates/web-2.json").unwrap(),
+            (Kind::Template, "web-2".into())
+        );
         // A signed bundle with a traversal path is still refused.
         let b = bundle(&[("../evil.json", tpl("evil"))], Some(1));
         assert!(verify(&b, &[trusted(1, "Zyvor")]).is_err());
@@ -689,7 +737,8 @@ mod tests {
         let b = bundle(&[("templates/big.json", big)], Some(1));
         let e = verify(&b, &[trusted(1, "Zyvor")]).unwrap_err();
         assert!(e.iter().any(|m| m.contains("limit")), "{e:?}");
-        let huge = json!({"format": BUNDLE_FORMAT, "manifest": "x".repeat(MAX_BUNDLE_BYTES), "files": {}});
+        let huge =
+            json!({"format": BUNDLE_FORMAT, "manifest": "x".repeat(MAX_BUNDLE_BYTES), "files": {}});
         assert!(verify(&huge, &[]).unwrap_err()[0].contains("limit"));
     }
 

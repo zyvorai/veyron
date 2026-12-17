@@ -660,18 +660,42 @@ mod tests {
     fn content_library_changes_are_admin_and_verify_is_write() {
         for prefix in ["/api/v1", "/api/v1/veyron"] {
             let role = |m: Method, p: &str| min_role_for_route(&m, &format!("{prefix}{p}"));
-            assert_eq!(role(Method::POST, "/content-library/import"), ApiRole::Admin);
+            assert_eq!(
+                role(Method::POST, "/content-library/import"),
+                ApiRole::Admin
+            );
             assert_eq!(role(Method::POST, "/content-library/keys"), ApiRole::Admin);
-            assert_eq!(role(Method::DELETE, "/content-library/keys/k1"), ApiRole::Admin);
-            assert_eq!(role(Method::DELETE, "/content-library/drafts/d1"), ApiRole::Admin);
-            assert_eq!(role(Method::POST, "/content-library/drafts/d1/promote"), ApiRole::Admin);
+            assert_eq!(
+                role(Method::DELETE, "/content-library/keys/k1"),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                role(Method::DELETE, "/content-library/drafts/d1"),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                role(Method::POST, "/content-library/drafts/d1/promote"),
+                ApiRole::Admin
+            );
             assert_eq!(role(Method::POST, "/git-template-sources"), ApiRole::Admin);
-            assert_eq!(role(Method::POST, "/git-template-sources/s/sync"), ApiRole::Admin);
-            assert_eq!(role(Method::DELETE, "/git-template-sources/s"), ApiRole::Admin);
-            assert_eq!(role(Method::POST, "/content-library/verify"), ApiRole::Write);
+            assert_eq!(
+                role(Method::POST, "/git-template-sources/s/sync"),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                role(Method::DELETE, "/git-template-sources/s"),
+                ApiRole::Admin
+            );
+            assert_eq!(
+                role(Method::POST, "/content-library/verify"),
+                ApiRole::Write
+            );
             // Cluster blueprints and profiles: Write to change and to apply, ReadOnly to read.
             assert_eq!(role(Method::POST, "/cluster-blueprints"), ApiRole::Write);
-            assert_eq!(role(Method::POST, "/cluster-blueprints/x/apply"), ApiRole::Write);
+            assert_eq!(
+                role(Method::POST, "/cluster-blueprints/x/apply"),
+                ApiRole::Write
+            );
             assert_eq!(role(Method::PUT, "/cluster-profiles/x"), ApiRole::Write);
             for p in [
                 "/content-library",

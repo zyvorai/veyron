@@ -80,8 +80,9 @@ async fn load<B: Backend, T: DeserializeOwned>(
     match b.get(cm, key).await.map_err(cluster)? {
         None => Ok(vec![]),
         // A corrupt record must not read as "empty" and then be overwritten.
-        Some(t) => serde_json::from_str(&t)
-            .map_err(|e| cluster(format!("stored {cm} is unreadable: {e}"))),
+        Some(t) => {
+            serde_json::from_str(&t).map_err(|e| cluster(format!("stored {cm} is unreadable: {e}")))
+        }
     }
 }
 
@@ -151,7 +152,13 @@ pub async fn add_key<B: Backend>(
     };
     keys.push(key.clone());
     save(b, KEYS_CM, "content-keys", "keys.json", &keys).await?;
-    b.audit(actor, "content.key.add", "success", format!("trusted key {id} ({label})")).await;
+    b.audit(
+        actor,
+        "content.key.add",
+        "success",
+        format!("trusted key {id} ({label})"),
+    )
+    .await;
     Ok(key)
 }
 
@@ -164,7 +171,13 @@ pub async fn remove_key<B: Backend>(b: &B, id: &str, actor: &str) -> Result<(), 
         return Err(StoreError::NotFound(format!("no trusted key '{id}'")));
     }
     save(b, KEYS_CM, "content-keys", "keys.json", &keys).await?;
-    b.audit(actor, "content.key.remove", "success", format!("removed trusted key {id}; drafts already imported stay")).await;
+    b.audit(
+        actor,
+        "content.key.remove",
+        "success",
+        format!("removed trusted key {id}; drafts already imported stay"),
+    )
+    .await;
     Ok(())
 }
 
@@ -191,7 +204,13 @@ pub async fn delete_draft<B: Backend>(b: &B, id: &str, actor: &str) -> Result<()
         return Err(StoreError::NotFound(format!("no draft '{id}'")));
     }
     save(b, DRAFTS_CM, "content-drafts", "drafts.json", &all).await?;
-    b.audit(actor, "content.draft.delete", "success", format!("deleted draft {id}")).await;
+    b.audit(
+        actor,
+        "content.draft.delete",
+        "success",
+        format!("deleted draft {id}"),
+    )
+    .await;
     Ok(())
 }
 
@@ -212,9 +231,16 @@ fn draft_id(kind: Kind, name: &str, sha: &str) -> String {
     )
 }
 
-fn insert_drafts(all: &mut Vec<Draft>, new: Vec<Draft>, replace_source_prefix: Option<&str>) -> Result<(), StoreError> {
+fn insert_drafts(
+    all: &mut Vec<Draft>,
+    new: Vec<Draft>,
+    replace_source_prefix: Option<&str>,
+) -> Result<(), StoreError> {
     for d in &new {
-        if let Some(i) = all.iter().position(|x| x.kind == d.kind && x.name == d.name) {
+        if let Some(i) = all
+            .iter()
+            .position(|x| x.kind == d.kind && x.name == d.name)
+        {
             let replaceable = replace_source_prefix.is_some_and(|p| all[i].source.starts_with(p));
             if !replaceable {
                 return Err(StoreError::Conflict(format!(
@@ -229,7 +255,9 @@ fn insert_drafts(all: &mut Vec<Draft>, new: Vec<Draft>, replace_source_prefix: O
     }
     all.extend(new);
     if all.len() > MAX_DRAFTS {
-        return Err(bad(format!("at most {MAX_DRAFTS} drafts; delete some first")));
+        return Err(bad(format!(
+            "at most {MAX_DRAFTS} drafts; delete some first"
+        )));
     }
     Ok(())
 }
@@ -246,17 +274,31 @@ pub async fn import<B: Backend>(
     let source = format!("bundle:{}@{}", v.manifest.name, v.manifest.version);
     if !v.trust.is_signed() {
         let why = match &v.trust {
-            super::Trust::UnknownKey { key_id } => format!("signed by key {key_id}, which is not trusted here"),
+            super::Trust::UnknownKey { key_id } => {
+                format!("signed by key {key_id}, which is not trusted here")
+            }
             _ => "not signed".to_string(),
         };
         if !opts.allow_unsigned {
-            b.audit(actor, "content.import", "denied", format!("{source}: {why}")).await;
+            b.audit(
+                actor,
+                "content.import",
+                "denied",
+                format!("{source}: {why}"),
+            )
+            .await;
             return Err(bad(format!(
                 "the bundle is {why}. Add its key under trusted keys, or an Admin can allow unsigned for this import (allow_unsigned with the bundle name typed in confirm)"
             )));
         }
         if opts.confirm.as_deref() != Some(v.manifest.name.as_str()) {
-            b.audit(actor, "content.import", "denied", format!("{source}: {why}; confirmation missing")).await;
+            b.audit(
+                actor,
+                "content.import",
+                "denied",
+                format!("{source}: {why}; confirmation missing"),
+            )
+            .await;
             return Err(bad(format!(
                 "to import an unsigned bundle, type its name '{}' in confirm",
                 v.manifest.name
@@ -310,7 +352,13 @@ pub async fn promote<B: Backend>(b: &B, id: &str, actor: &str) -> Result<Bluepri
     let bp: Blueprint = super::parse_blueprint(&d.name, map).map_err(bad)?;
     create_item(b, bp.clone(), actor).await?;
     delete_draft(b, id, actor).await.ok();
-    b.audit(actor, "content.draft.promote", "success", format!("draft {id} became blueprint {}", bp.name)).await;
+    b.audit(
+        actor,
+        "content.draft.promote",
+        "success",
+        format!("draft {id} became blueprint {}", bp.name),
+    )
+    .await;
     Ok(bp)
 }
 
@@ -333,7 +381,10 @@ impl Item for Blueprint {
         &self.name
     }
     fn builtin_names() -> Vec<String> {
-        crate::blueprints::builtin_list().into_iter().map(|b| b.name).collect()
+        crate::blueprints::builtin_list()
+            .into_iter()
+            .map(|b| b.name)
+            .collect()
     }
     fn check(&self) -> Result<(), String> {
         crate::blueprints::validate_blueprint(self).map_err(|e| e.to_string())?;
@@ -352,7 +403,10 @@ impl Item for Profile {
         &self.name
     }
     fn builtin_names() -> Vec<String> {
-        crate::profiles::builtin_list().into_iter().map(|p| p.name).collect()
+        crate::profiles::builtin_list()
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
     }
     fn check(&self) -> Result<(), String> {
         // validate_name also refuses the built-in names.
@@ -363,7 +417,8 @@ impl Item for Profile {
 fn valid_name(n: &str) -> bool {
     !n.is_empty()
         && n.len() <= 63
-        && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && n.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && !n.starts_with('-')
         && !n.ends_with('-')
 }
@@ -372,27 +427,47 @@ pub async fn list_custom<B: Backend, T: Item>(b: &B) -> Result<Vec<T>, StoreErro
     load(b, T::CM, "items.json").await
 }
 
-pub async fn create_item<B: Backend, T: Item>(b: &B, item: T, actor: &str) -> Result<T, StoreError> {
+pub async fn create_item<B: Backend, T: Item>(
+    b: &B,
+    item: T,
+    actor: &str,
+) -> Result<T, StoreError> {
     item.check().map_err(bad)?;
     let name = item.name().to_string();
     if T::builtin_names().contains(&name) {
-        return Err(StoreError::Conflict(format!("'{name}' is a built-in {}", T::NOUN)));
+        return Err(StoreError::Conflict(format!(
+            "'{name}' is a built-in {}",
+            T::NOUN
+        )));
     }
     let _g = lock().lock().await;
     let mut all: Vec<T> = list_custom(b).await?;
     if all.iter().any(|x| x.name() == name) {
-        return Err(StoreError::Conflict(format!("{} '{name}' already exists", T::NOUN)));
+        return Err(StoreError::Conflict(format!(
+            "{} '{name}' already exists",
+            T::NOUN
+        )));
     }
     if all.len() >= MAX_ITEMS {
         return Err(bad(format!("at most {MAX_ITEMS} custom {}s", T::NOUN)));
     }
     all.push(item.clone());
     save(b, T::CM, T::LABEL, "items.json", &all).await?;
-    b.audit(actor, &format!("{}.create", T::NOUN), "success", format!("created {} {name}", T::NOUN)).await;
+    b.audit(
+        actor,
+        &format!("{}.create", T::NOUN),
+        "success",
+        format!("created {} {name}", T::NOUN),
+    )
+    .await;
     Ok(item)
 }
 
-pub async fn replace_item<B: Backend, T: Item>(b: &B, item: T, actor: &str) -> Result<T, StoreError> {
+pub async fn replace_item<B: Backend, T: Item>(
+    b: &B,
+    item: T,
+    actor: &str,
+) -> Result<T, StoreError> {
     item.check().map_err(bad)?;
     let name = item.name().to_string();
     if T::builtin_names().contains(&name) {
@@ -401,15 +476,28 @@ pub async fn replace_item<B: Backend, T: Item>(b: &B, item: T, actor: &str) -> R
     let _g = lock().lock().await;
     let mut all: Vec<T> = list_custom(b).await?;
     let Some(slot) = all.iter_mut().find(|x| x.name() == name) else {
-        return Err(StoreError::NotFound(format!("no custom {} '{name}'", T::NOUN)));
+        return Err(StoreError::NotFound(format!(
+            "no custom {} '{name}'",
+            T::NOUN
+        )));
     };
     *slot = item.clone();
     save(b, T::CM, T::LABEL, "items.json", &all).await?;
-    b.audit(actor, &format!("{}.update", T::NOUN), "success", format!("updated {} {name}", T::NOUN)).await;
+    b.audit(
+        actor,
+        &format!("{}.update", T::NOUN),
+        "success",
+        format!("updated {} {name}", T::NOUN),
+    )
+    .await;
     Ok(item)
 }
 
-pub async fn delete_item<B: Backend, T: Item>(b: &B, name: &str, actor: &str) -> Result<(), StoreError> {
+pub async fn delete_item<B: Backend, T: Item>(
+    b: &B,
+    name: &str,
+    actor: &str,
+) -> Result<(), StoreError> {
     if T::builtin_names().iter().any(|n| n == name) {
         return Err(bad(format!("'{name}' is built in and cannot be deleted")));
     }
@@ -418,10 +506,19 @@ pub async fn delete_item<B: Backend, T: Item>(b: &B, name: &str, actor: &str) ->
     let before = all.len();
     all.retain(|x| x.name() != name);
     if all.len() == before {
-        return Err(StoreError::NotFound(format!("no custom {} '{name}'", T::NOUN)));
+        return Err(StoreError::NotFound(format!(
+            "no custom {} '{name}'",
+            T::NOUN
+        )));
     }
     save(b, T::CM, T::LABEL, "items.json", &all).await?;
-    b.audit(actor, &format!("{}.delete", T::NOUN), "success", format!("deleted {} {name}", T::NOUN)).await;
+    b.audit(
+        actor,
+        &format!("{}.delete", T::NOUN),
+        "success",
+        format!("deleted {} {name}", T::NOUN),
+    )
+    .await;
     Ok(())
 }
 
@@ -471,12 +568,15 @@ fn policy(allow_private: bool) -> NetPolicy {
 
 /// The URL's shape: https only (even for private targets), no credentials, no query or fragment.
 fn check_url(raw: &str, allow_private: bool) -> Result<(String, String, u16), StoreError> {
-    let (url, host, port) = parse_target_url(raw, policy(allow_private)).map_err(|e| bad(e.to_string()))?;
+    let (url, host, port) =
+        parse_target_url(raw, policy(allow_private)).map_err(|e| bad(e.to_string()))?;
     if url.scheme() != "https" {
         return Err(bad("the repository URL must use https://"));
     }
     if url.query().is_some() || url.fragment().is_some() {
-        return Err(bad("the repository URL must not carry a query string or fragment"));
+        return Err(bad(
+            "the repository URL must not carry a query string or fragment",
+        ));
     }
     Ok((url.to_string(), host, port))
 }
@@ -488,7 +588,9 @@ pub async fn add_source<B: Backend>(
     now: DateTime<Utc>,
 ) -> Result<GitSource, StoreError> {
     if !valid_name(&input.name) {
-        return Err(bad("source name must be 1-63 lowercase letters, digits and '-'"));
+        return Err(bad(
+            "source name must be 1-63 lowercase letters, digits and '-'",
+        ));
     }
     if input.url.len() > 200 {
         return Err(bad("the repository URL is too long"));
@@ -507,7 +609,10 @@ pub async fn add_source<B: Backend>(
     let _g = lock().lock().await;
     let mut all = list_sources(b).await?;
     if all.iter().any(|s| s.name == input.name) {
-        return Err(StoreError::Conflict(format!("git source '{}' already exists", input.name)));
+        return Err(StoreError::Conflict(format!(
+            "git source '{}' already exists",
+            input.name
+        )));
     }
     if all.len() >= MAX_SOURCES {
         return Err(bad(format!("at most {MAX_SOURCES} git sources")));
@@ -529,7 +634,17 @@ pub async fn add_source<B: Backend>(
         actor,
         "git-source.add",
         "success",
-        format!("{} -> {} ({}){}", src.name, src.url, src.reference, if src.allow_private { ", private addresses allowed" } else { "" }),
+        format!(
+            "{} -> {} ({}){}",
+            src.name,
+            src.url,
+            src.reference,
+            if src.allow_private {
+                ", private addresses allowed"
+            } else {
+                ""
+            }
+        ),
     )
     .await;
     Ok(src)
@@ -544,7 +659,13 @@ pub async fn remove_source<B: Backend>(b: &B, name: &str, actor: &str) -> Result
         return Err(StoreError::NotFound(format!("no git source '{name}'")));
     }
     save(b, GIT_CM, "git-sources", "sources.json", &all).await?;
-    b.audit(actor, "git-source.remove", "success", format!("removed git source {name}; its drafts stay")).await;
+    b.audit(
+        actor,
+        "git-source.remove",
+        "success",
+        format!("removed git source {name}; its drafts stay"),
+    )
+    .await;
     Ok(())
 }
 
@@ -601,7 +722,8 @@ pub async fn sync_source<B: Backend, F: GitFetcher>(
         Ok(f) => f,
         Err(GitError::Unavailable(m)) => return Err(StoreError::Unavailable(m)),
         Err(GitError::Failed(m)) => {
-            b.audit(actor, "git-source.sync", "failed", format!("{name}: {m}")).await;
+            b.audit(actor, "git-source.sync", "failed", format!("{name}: {m}"))
+                .await;
             return Err(cluster(m));
         }
     };
@@ -611,7 +733,10 @@ pub async fn sync_source<B: Backend, F: GitFetcher>(
     for (path, text) in &fetched.files {
         let checked = check_path(path).and_then(|(kind, stem)| {
             if text.len() > super::MAX_FILE_BYTES {
-                return Err(format!("{path}: larger than {} bytes", super::MAX_FILE_BYTES));
+                return Err(format!(
+                    "{path}: larger than {} bytes",
+                    super::MAX_FILE_BYTES
+                ));
             }
             validate_content(kind, &stem, text).map(|c| (kind, stem, c))
         });
@@ -637,11 +762,22 @@ pub async fn sync_source<B: Backend, F: GitFetcher>(
         }
     }
     if !problems.is_empty() {
-        b.audit(actor, "git-source.sync", "denied", format!("{name}@{}: {}", fetched.sha, problems.join("; "))).await;
-        return Err(bad(format!("the repository has content that was refused: {}", problems.join("; "))));
+        b.audit(
+            actor,
+            "git-source.sync",
+            "denied",
+            format!("{name}@{}: {}", fetched.sha, problems.join("; ")),
+        )
+        .await;
+        return Err(bad(format!(
+            "the repository has content that was refused: {}",
+            problems.join("; ")
+        )));
     }
     if fetched.files.is_empty() {
-        return Err(bad("the repository has no files under templates/ or blueprints/"));
+        return Err(bad(
+            "the repository has no files under templates/ or blueprints/",
+        ));
     }
     let newly_pinned = src.pinned_sha.is_none() || opts.repin;
     let summaries: Vec<Value> = drafts.iter().map(Draft::summary).collect();
@@ -667,7 +803,12 @@ pub async fn sync_source<B: Backend, F: GitFetcher>(
             actor,
             "git-source.sync",
             "success",
-            format!("{name}@{}: {} draft(s){}", fetched.sha, summaries.len(), if newly_pinned { ", pinned" } else { "" }),
+            format!(
+                "{name}@{}: {} draft(s){}",
+                fetched.sha,
+                summaries.len(),
+                if newly_pinned { ", pinned" } else { "" }
+            ),
         )
         .await;
     }
@@ -693,14 +834,31 @@ pub(crate) mod fake {
 
     impl Backend for Mem {
         async fn get(&self, name: &str, key: &str) -> Result<Option<String>, String> {
-            Ok(self.data.lock().unwrap().get(&(name.into(), key.into())).cloned())
+            Ok(self
+                .data
+                .lock()
+                .unwrap()
+                .get(&(name.into(), key.into()))
+                .cloned())
         }
-        async fn put(&self, name: &str, _label: &str, key: &str, value: &str) -> Result<(), String> {
-            self.data.lock().unwrap().insert((name.into(), key.into()), value.into());
+        async fn put(
+            &self,
+            name: &str,
+            _label: &str,
+            key: &str,
+            value: &str,
+        ) -> Result<(), String> {
+            self.data
+                .lock()
+                .unwrap()
+                .insert((name.into(), key.into()), value.into());
             Ok(())
         }
         async fn audit(&self, actor: &str, action: &str, outcome: &str, detail: String) {
-            self.audits.lock().unwrap().push(format!("{actor} {action} {outcome} {detail}"));
+            self.audits
+                .lock()
+                .unwrap()
+                .push(format!("{actor} {action} {outcome} {detail}"));
         }
     }
 
@@ -718,7 +876,10 @@ pub(crate) mod fake {
             {
                 return Err(GitError::Failed("the pinned commit moved".into()));
             }
-            Ok(super::super::git::Fetched { sha: self.sha.clone(), files: self.files.clone() })
+            Ok(super::super::git::Fetched {
+                sha: self.sha.clone(),
+                files: self.files.clone(),
+            })
         }
     }
 }
@@ -736,11 +897,19 @@ mod tests {
 
     async fn trust(m: &Mem, seed: u8) {
         let k = trusted(seed, "Zyvor");
-        add_key(m, &k.public_key, "Zyvor", "admin", now()).await.unwrap();
+        add_key(m, &k.public_key, "Zyvor", "admin", now())
+            .await
+            .unwrap();
     }
 
     fn pack() -> serde_json::Value {
-        bundle(&[("templates/web.json", tpl("web")), ("blueprints/stack.json", bp("stack"))], Some(1))
+        bundle(
+            &[
+                ("templates/web.json", tpl("web")),
+                ("blueprints/stack.json", bp("stack")),
+            ],
+            Some(1),
+        )
     }
 
     #[tokio::test]
@@ -748,13 +917,25 @@ mod tests {
         let m = Mem::default();
         trust(&m, 1).await;
         let v = verify(&pack(), &list_keys(&m).await.unwrap()).unwrap();
-        let drafts = import(&m, &v, &ImportOptions::default(), "ann", now()).await.unwrap();
+        let drafts = import(&m, &v, &ImportOptions::default(), "ann", now())
+            .await
+            .unwrap();
         assert_eq!(drafts.len(), 2);
-        assert!(drafts.iter().all(|d| d.signed && d.trust.starts_with("verified:")));
+        assert!(
+            drafts
+                .iter()
+                .all(|d| d.signed && d.trust.starts_with("verified:"))
+        );
         assert_eq!(list_drafts(&m).await.unwrap().len(), 2);
         // Nothing was created as a blueprint.
         assert!(list_custom::<_, Blueprint>(&m).await.unwrap().is_empty());
-        assert!(m.audits.lock().unwrap().iter().any(|a| a.contains("content.import success")));
+        assert!(
+            m.audits
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|a| a.contains("content.import success"))
+        );
     }
 
     #[tokio::test]
@@ -762,8 +943,12 @@ mod tests {
         let m = Mem::default();
         trust(&m, 1).await;
         let v = verify(&pack(), &list_keys(&m).await.unwrap()).unwrap();
-        import(&m, &v, &ImportOptions::default(), "ann", now()).await.unwrap();
-        let e = import(&m, &v, &ImportOptions::default(), "ann", now()).await.unwrap_err();
+        import(&m, &v, &ImportOptions::default(), "ann", now())
+            .await
+            .unwrap();
+        let e = import(&m, &v, &ImportOptions::default(), "ann", now())
+            .await
+            .unwrap_err();
         assert!(matches!(e, StoreError::Conflict(_)), "{e}");
         assert_eq!(list_drafts(&m).await.unwrap().len(), 2);
     }
@@ -771,17 +956,31 @@ mod tests {
     #[tokio::test]
     async fn unsigned_and_unknown_key_bundles_need_an_explicit_typed_allowance() {
         let m = Mem::default();
-        for b in [bundle(&[("templates/web.json", tpl("web"))], None), bundle(&[("templates/web.json", tpl("web"))], Some(5))] {
+        for b in [
+            bundle(&[("templates/web.json", tpl("web"))], None),
+            bundle(&[("templates/web.json", tpl("web"))], Some(5)),
+        ] {
             let v = verify(&b, &list_keys(&m).await.unwrap()).unwrap();
             assert!(!v.trust.is_signed());
-            let no = import(&m, &v, &ImportOptions::default(), "ann", now()).await.unwrap_err();
+            let no = import(&m, &v, &ImportOptions::default(), "ann", now())
+                .await
+                .unwrap_err();
             assert!(no.to_string().contains("allow unsigned"), "{no}");
-            let wrong = ImportOptions { allow_unsigned: true, confirm: Some("nope".into()) };
+            let wrong = ImportOptions {
+                allow_unsigned: true,
+                confirm: Some("nope".into()),
+            };
             assert!(import(&m, &v, &wrong, "ann", now()).await.is_err());
-            let none = ImportOptions { allow_unsigned: true, confirm: None };
+            let none = ImportOptions {
+                allow_unsigned: true,
+                confirm: None,
+            };
             assert!(import(&m, &v, &none, "ann", now()).await.is_err());
             assert!(list_drafts(&m).await.unwrap().is_empty());
-            let ok = ImportOptions { allow_unsigned: true, confirm: Some("starter-pack".into()) };
+            let ok = ImportOptions {
+                allow_unsigned: true,
+                confirm: Some("starter-pack".into()),
+            };
             let d = import(&m, &v, &ok, "admin", now()).await.unwrap();
             assert!(!d[0].signed);
             delete_draft(&m, &d[0].id, "admin").await.unwrap();
@@ -797,9 +996,15 @@ mod tests {
         assert!(add_key(&m, "AAAA", "x", "a", now()).await.is_err());
         trust(&m, 1).await;
         let k = trusted(1, "Zyvor");
-        assert!(matches!(add_key(&m, &k.public_key, "dup", "a", now()).await, Err(StoreError::Conflict(_))));
+        assert!(matches!(
+            add_key(&m, &k.public_key, "dup", "a", now()).await,
+            Err(StoreError::Conflict(_))
+        ));
         remove_key(&m, &k.id, "admin").await.unwrap();
-        assert!(matches!(remove_key(&m, &k.id, "admin").await, Err(StoreError::NotFound(_))));
+        assert!(matches!(
+            remove_key(&m, &k.id, "admin").await,
+            Err(StoreError::NotFound(_))
+        ));
         assert!(list_keys(&m).await.unwrap().is_empty());
     }
 
@@ -808,10 +1013,15 @@ mod tests {
         let m = Mem::default();
         trust(&m, 1).await;
         let v = verify(&pack(), &list_keys(&m).await.unwrap()).unwrap();
-        let drafts = import(&m, &v, &ImportOptions::default(), "ann", now()).await.unwrap();
+        let drafts = import(&m, &v, &ImportOptions::default(), "ann", now())
+            .await
+            .unwrap();
         let t = drafts.iter().find(|d| d.kind == Kind::Template).unwrap();
         let bpd = drafts.iter().find(|d| d.kind == Kind::Blueprint).unwrap();
-        assert!(matches!(promote(&m, &t.id, "admin").await, Err(StoreError::Unavailable(_))));
+        assert!(matches!(
+            promote(&m, &t.id, "admin").await,
+            Err(StoreError::Unavailable(_))
+        ));
         let promoted = promote(&m, &bpd.id, "admin").await.unwrap();
         assert_eq!(promoted.name, "stack");
         assert_eq!(list_custom::<_, Blueprint>(&m).await.unwrap().len(), 1);
@@ -823,17 +1033,33 @@ mod tests {
         let m = Mem::default();
         let mut b: Blueprint = serde_json::from_value(serde_json::json!({
             "name": "mine", "description": "d", "tags": [],
-            "vms": [{"name":"a","template":"t","depends_on":[],"labels":{}}]})).unwrap();
+            "vms": [{"name":"a","template":"t","depends_on":[],"labels":{}}]}))
+        .unwrap();
         create_item(&m, b.clone(), "ann").await.unwrap();
-        assert!(matches!(create_item(&m, b.clone(), "ann").await, Err(StoreError::Conflict(_))));
+        assert!(matches!(
+            create_item(&m, b.clone(), "ann").await,
+            Err(StoreError::Conflict(_))
+        ));
         b.description = "changed".into();
         replace_item(&m, b.clone(), "ann").await.unwrap();
-        assert_eq!(list_custom::<_, Blueprint>(&m).await.unwrap()[0].description, "changed");
+        assert_eq!(
+            list_custom::<_, Blueprint>(&m).await.unwrap()[0].description,
+            "changed"
+        );
         let builtin = crate::blueprints::builtin_list()[0].name.clone();
         b.name = builtin.clone();
-        assert!(matches!(create_item(&m, b, "ann").await, Err(StoreError::Conflict(_))));
-        assert!(delete_item::<_, Blueprint>(&m, &builtin, "ann").await.is_err());
-        delete_item::<_, Blueprint>(&m, "mine", "ann").await.unwrap();
+        assert!(matches!(
+            create_item(&m, b, "ann").await,
+            Err(StoreError::Conflict(_))
+        ));
+        assert!(
+            delete_item::<_, Blueprint>(&m, &builtin, "ann")
+                .await
+                .is_err()
+        );
+        delete_item::<_, Blueprint>(&m, "mine", "ann")
+            .await
+            .unwrap();
         assert!(list_custom::<_, Blueprint>(&m).await.unwrap().is_empty());
     }
 
@@ -855,11 +1081,20 @@ mod tests {
         let mut bad_p = p.clone();
         bad_p.name = "bad-p".into();
         bad_p.memory = "lots".into();
-        assert!(matches!(create_item(&m, bad_p, "ann").await, Err(StoreError::BadRequest(_))));
+        assert!(matches!(
+            create_item(&m, bad_p, "ann").await,
+            Err(StoreError::BadRequest(_))
+        ));
     }
 
     fn input(name: &str, url: &str) -> GitSourceInput {
-        GitSourceInput { name: name.into(), url: url.into(), reference: None, allow_private: false, confirm: None }
+        GitSourceInput {
+            name: name.into(),
+            url: url.into(),
+            reference: None,
+            allow_private: false,
+            confirm: None,
+        }
     }
 
     #[tokio::test]
@@ -878,9 +1113,21 @@ mod tests {
             "file:///etc",
             "https://93.184.216.34/r.git?token=x",
         ] {
-            assert!(add_source(&m, &input("s1", url), "admin", now()).await.is_err(), "{url}");
+            assert!(
+                add_source(&m, &input("s1", url), "admin", now())
+                    .await
+                    .is_err(),
+                "{url}"
+            );
         }
-        add_source(&m, &input("s1", "https://93.184.216.34/acme/t.git"), "admin", now()).await.unwrap();
+        add_source(
+            &m,
+            &input("s1", "https://93.184.216.34/acme/t.git"),
+            "admin",
+            now(),
+        )
+        .await
+        .unwrap();
         // Private targets need the explicit flag and the typed name, and stay https only.
         let mut p = input("lab", "https://10.0.0.5/r.git");
         p.allow_private = true;
@@ -896,7 +1143,10 @@ mod tests {
     fn repo() -> FakeGit {
         FakeGit {
             sha: "a".repeat(40),
-            files: vec![("templates/web.json".into(), tpl("web")), ("blueprints/stack.json".into(), bp("stack"))],
+            files: vec![
+                ("templates/web.json".into(), tpl("web")),
+                ("blueprints/stack.json".into(), bp("stack")),
+            ],
             seen: Default::default(),
         }
     }
@@ -904,43 +1154,110 @@ mod tests {
     #[tokio::test]
     async fn a_git_sync_imports_drafts_and_pins_the_commit() {
         let m = Mem::default();
-        add_source(&m, &input("acme", "https://93.184.216.34/acme/t.git"), "admin", now()).await.unwrap();
+        add_source(
+            &m,
+            &input("acme", "https://93.184.216.34/acme/t.git"),
+            "admin",
+            now(),
+        )
+        .await
+        .unwrap();
         let g = repo();
-        let dry = sync_source(&m, &g, "acme", &SyncOptions { dry_run: true, repin: false }, "admin", now()).await.unwrap();
+        let dry = sync_source(
+            &m,
+            &g,
+            "acme",
+            &SyncOptions {
+                dry_run: true,
+                repin: false,
+            },
+            "admin",
+            now(),
+        )
+        .await
+        .unwrap();
         assert!(dry.dry_run && dry.drafts.len() == 2);
         assert!(list_drafts(&m).await.unwrap().is_empty());
-        let r = sync_source(&m, &g, "acme", &SyncOptions::default(), "admin", now()).await.unwrap();
+        let r = sync_source(&m, &g, "acme", &SyncOptions::default(), "admin", now())
+            .await
+            .unwrap();
         assert!(r.pinned);
         let drafts = list_drafts(&m).await.unwrap();
         assert_eq!(drafts.len(), 2);
-        assert!(drafts.iter().all(|d| d.trust == "git-unsigned" && !d.signed && d.source == format!("git:acme@{}", "a".repeat(12))));
+        assert!(drafts.iter().all(|d| d.trust == "git-unsigned"
+            && !d.signed
+            && d.source == format!("git:acme@{}", "a".repeat(12))));
         let s = &list_sources(&m).await.unwrap()[0];
         assert_eq!(s.pinned_sha.as_deref(), Some("a".repeat(40).as_str()));
         assert_eq!(s.last_sync.as_ref().unwrap().files, 2);
         // The second sync asks git for exactly the pinned commit and replaces its own drafts.
-        sync_source(&m, &g, "acme", &SyncOptions::default(), "admin", now()).await.unwrap();
-        assert_eq!(g.seen.lock().unwrap().last().unwrap().reference, "a".repeat(40));
+        sync_source(&m, &g, "acme", &SyncOptions::default(), "admin", now())
+            .await
+            .unwrap();
+        assert_eq!(
+            g.seen.lock().unwrap().last().unwrap().reference,
+            "a".repeat(40)
+        );
         assert_eq!(list_drafts(&m).await.unwrap().len(), 2);
         // The ref moved: refused until the Admin re-pins.
-        let moved = FakeGit { sha: "b".repeat(40), ..repo() };
-        assert!(sync_source(&m, &moved, "acme", &SyncOptions::default(), "admin", now()).await.is_err());
-        let r = sync_source(&m, &moved, "acme", &SyncOptions { repin: true, dry_run: false }, "admin", now()).await.unwrap();
+        let moved = FakeGit {
+            sha: "b".repeat(40),
+            ..repo()
+        };
+        assert!(
+            sync_source(&m, &moved, "acme", &SyncOptions::default(), "admin", now())
+                .await
+                .is_err()
+        );
+        let r = sync_source(
+            &m,
+            &moved,
+            "acme",
+            &SyncOptions {
+                repin: true,
+                dry_run: false,
+            },
+            "admin",
+            now(),
+        )
+        .await
+        .unwrap();
         assert!(r.pinned);
-        assert_eq!(list_sources(&m).await.unwrap()[0].pinned_sha.as_deref(), Some("b".repeat(40).as_str()));
+        assert_eq!(
+            list_sources(&m).await.unwrap()[0].pinned_sha.as_deref(),
+            Some("b".repeat(40).as_str())
+        );
     }
 
     #[tokio::test]
     async fn a_git_sync_with_one_bad_file_imports_nothing() {
         let m = Mem::default();
-        add_source(&m, &input("acme", "https://93.184.216.34/acme/t.git"), "admin", now()).await.unwrap();
+        add_source(
+            &m,
+            &input("acme", "https://93.184.216.34/acme/t.git"),
+            "admin",
+            now(),
+        )
+        .await
+        .unwrap();
         let mut g = repo();
-        g.files.push(("templates/../../etc/x.json".into(), tpl("x")));
-        let e = sync_source(&m, &g, "acme", &SyncOptions::default(), "admin", now()).await.unwrap_err();
+        g.files
+            .push(("templates/../../etc/x.json".into(), tpl("x")));
+        let e = sync_source(&m, &g, "acme", &SyncOptions::default(), "admin", now())
+            .await
+            .unwrap_err();
         assert!(matches!(e, StoreError::BadRequest(_)), "{e}");
         assert!(list_drafts(&m).await.unwrap().is_empty());
         let mut g = repo();
-        g.files.push(("templates/evil.json".into(), r#"{"name":"evil","run":"x"}"#.into()));
-        assert!(sync_source(&m, &g, "acme", &SyncOptions::default(), "admin", now()).await.is_err());
+        g.files.push((
+            "templates/evil.json".into(),
+            r#"{"name":"evil","run":"x"}"#.into(),
+        ));
+        assert!(
+            sync_source(&m, &g, "acme", &SyncOptions::default(), "admin", now())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -948,9 +1265,20 @@ mod tests {
         let m = Mem::default();
         trust(&m, 1).await;
         let v = verify(&pack(), &list_keys(&m).await.unwrap()).unwrap();
-        import(&m, &v, &ImportOptions::default(), "ann", now()).await.unwrap();
-        add_source(&m, &input("acme", "https://93.184.216.34/acme/t.git"), "admin", now()).await.unwrap();
-        let e = sync_source(&m, &repo(), "acme", &SyncOptions::default(), "admin", now()).await.unwrap_err();
+        import(&m, &v, &ImportOptions::default(), "ann", now())
+            .await
+            .unwrap();
+        add_source(
+            &m,
+            &input("acme", "https://93.184.216.34/acme/t.git"),
+            "admin",
+            now(),
+        )
+        .await
+        .unwrap();
+        let e = sync_source(&m, &repo(), "acme", &SyncOptions::default(), "admin", now())
+            .await
+            .unwrap_err();
         assert!(matches!(e, StoreError::Conflict(_)), "{e}");
     }
 
@@ -959,19 +1287,34 @@ mod tests {
         let m = Mem::default();
         // Stored directly, as if an older record: the guard still runs at sync time.
         let src = GitSource {
-            name: "evil".into(), url: "https://localhost/r.git".into(), reference: "main".into(),
-            allow_private: false, pinned_sha: None, last_sync: None, created_by: "x".into(), created_at: "t".into(),
+            name: "evil".into(),
+            url: "https://localhost/r.git".into(),
+            reference: "main".into(),
+            allow_private: false,
+            pinned_sha: None,
+            last_sync: None,
+            created_by: "x".into(),
+            created_at: "t".into(),
         };
-        save(&m, GIT_CM, "git-sources", "sources.json", &[src]).await.unwrap();
+        save(&m, GIT_CM, "git-sources", "sources.json", &[src])
+            .await
+            .unwrap();
         let g = repo();
-        assert!(sync_source(&m, &g, "evil", &SyncOptions::default(), "admin", now()).await.is_err());
+        assert!(
+            sync_source(&m, &g, "evil", &SyncOptions::default(), "admin", now())
+                .await
+                .is_err()
+        );
         assert!(g.seen.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn a_corrupt_record_is_an_error_not_an_empty_list() {
         let m = Mem::default();
-        m.data.lock().unwrap().insert((DRAFTS_CM.into(), "drafts.json".into()), "{oops".into());
+        m.data
+            .lock()
+            .unwrap()
+            .insert((DRAFTS_CM.into(), "drafts.json".into()), "{oops".into());
         assert!(matches!(list_drafts(&m).await, Err(StoreError::Cluster(_))));
     }
 }
