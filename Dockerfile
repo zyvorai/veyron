@@ -53,7 +53,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # Runtime image — alpine for minimal size with debugging capability
 FROM docker.io/library/alpine:3.20
 
-RUN apk add --no-cache ca-certificates
+# git: the content library syncs templates and blueprints from a git repository by running the git binary in a subprocess.
+# Needs git 2.37 or newer (alpine 3.20 ships 2.45) and the https remote helper; the build fails if either is missing.
+RUN apk add --no-cache ca-certificates git \
+    && git --version \
+    && test -x "$(git --exec-path)/git-remote-https"
 COPY --from=builder /out/veyron /usr/local/bin/veyron
 RUN ln -sf /usr/local/bin/veyron /usr/local/bin/vmrogue
 COPY --from=builder /out/guestkit /usr/local/bin/guestkit

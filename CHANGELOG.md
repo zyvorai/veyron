@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Fixed (content library follow-up)
+
+- The runtime image now includes `git` (`Dockerfile` alpine stage and `Dockerfile.deploy`), so git template sync no longer answers 501 on a freshly built image. The alpine build checks `git --version` and the https remote helper. The git subprocess path itself is still unrun against a real git server.
+- Console: the Trusted keys tab no longer says exporting and signing bundles is not built (it is: Export tab plus `bundle-keygen` and `bundle-sign`).
+
 ### Added (multi-hypervisor discovery)
 
 - Register vCenter (7.0 U2+, REST) and Proxmox VE (API token) sources, scan their inventory, plan a migration and create Machines

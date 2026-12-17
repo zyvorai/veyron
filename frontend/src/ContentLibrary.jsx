@@ -297,7 +297,7 @@ export function ContentLibraryPage({ role, onToast }) {
               </table>
             )}
             {admin && <div className="snap-banner-acts"><button type="button" className="btn sm secondary" onClick={addKey}>Trust a key…</button></div>}
-            <p className="mt-hint">Exporting and signing bundles is not built here; sign with your own ed25519 tooling.</p>
+            <p className="mt-hint">Trust the public key of whoever signs your bundles. To sign your own, use the Export tab (unsigned bundle) and veyron bundle-keygen / bundle-sign on your own machine.</p>
           </section>
         )}
 
