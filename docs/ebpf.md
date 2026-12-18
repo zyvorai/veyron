@@ -12,7 +12,7 @@
 
 Traditional VM platforms push guest traffic through bridges, veth pairs and long iptables chains. They
 often add a Pod per VM on top. Veyron's stack doesn't. Every VM that Veyron runs on
-[Kairon](https://github.com/zyvorai/kairon) is a FluxVM guest. FluxVM puts a **kernel-verified eBPF
+[Kairon](https://github.com/zyvorai/zyvor-kairon) is a FluxVM guest. FluxVM puts a **kernel-verified eBPF
 program on that VM's own network interface**, and the program decides every packet using per-VM maps.
 
 What that means for you:

@@ -8,8 +8,13 @@ Kubernetes API.
 
 | Goal | Guide |
 |---|---|
-| Install on one bare server with one command | [install.md](install.md) |
-| Install and create a first VM | [getting-started.md](getting-started.md) |
+| Install Veyron: which path to pick, the tested release-binary path, in a cluster (private image), one bare server | [install.md](install.md) |
+| Connect Veyron to Kairon: relay Secret, Helm and NetworkPolicy gaps | [install.md § How Veyron connects to Kairon](install.md#how-veyron-connects-to-kairon) |
+| Turn on the AI assistant (any OpenAI-compatible endpoint with tool calling) | [install.md § AI](install.md#turn-on-the-ai-assistant-optional) · [ai.md](ai.md) |
+| Install Kairon, sign in and create a first VM | [getting-started.md](getting-started.md) |
+| Upgrade or roll back Veyron | [upgrade.md](upgrade.md) |
+| Uninstall Veyron | [install.md § Uninstall](install.md#uninstall) |
+| Several clusters: the Clusters page, switching context, limits | [multicluster.md](multicluster.md) |
 | Learn the `veyron` command line: start, test, manage, troubleshoot | [tutorials/cli-first-hour.md](tutorials/cli-first-hour.md) |
 | CLI conventions: `veyron` or `kaironctl`, exit codes, `-o`, `--yes`, `--dry-run`, the three `logs` | [cli.md](cli.md) |
 | Day-to-day operations | [operations.md](operations.md) |
@@ -34,7 +39,17 @@ Kubernetes API.
 | Kairon and FluxVM operations: relay routes, per-VM network access, lifecycle, fleet objects | [kairon-ops.md](kairon-ops.md) |
 | Live-fork a running VM; agent sandboxes | [fork.md](fork.md) |
 | Durable power operations, tenant quotas, namespace authorization | [enterprise-workflows.md](enterprise-workflows.md) |
-| Release binaries, checksums, the private container image | [deploy.md § Release binaries](deploy.md#release-binaries) · [deploy.md § Container image](deploy.md#container-image) |
+| Release binaries, checksums, the private container image | [deploy.md § Release binaries](deploy.md#release-binaries) · [deploy.md § Container image](deploy.md#container-image) · [pull credentials](install.md#give-the-cluster-pull-credentials) |
+| Alerts and notification channels | [alerting.md](alerting.md) |
+| VM autoscaler · balancer · machine groups · leases and health score | [autoscaler.md](autoscaler.md) · [balancer.md](balancer.md) · [machine-groups.md](machine-groups.md) · [machine-leases-health.md](machine-leases-health.md) |
+| Change approvals and maintenance windows · closed-loop remediation · patch center | [change-approvals.md](change-approvals.md) · [remediation.md](remediation.md) · [patch-center.md](patch-center.md) |
+| Compliance frameworks (PCI DSS, HIPAA, SOC 2) | [compliance-frameworks.md](compliance-frameworks.md) |
+| Content library, cluster blueprints, git template sync | [content-library.md](content-library.md) |
+| Disaster recovery plans · guided restore · Veyron state backup | [dr-plans.md](dr-plans.md) · [guided-restore.md](guided-restore.md) · [state-backup.md](state-backup.md) |
+| Identity (SSO button, sessions, SCIM) · two-step verification | [identity.md](identity.md) · [mfa.md](mfa.md) |
+| Batch live migration · manual node fencing · multi-hypervisor discovery | [migrate-batch.md](migrate-batch.md) · [node-fencing.md](node-fencing.md) · [multi-hypervisor-discovery.md](multi-hypervisor-discovery.md) |
+| SLA dashboard and status page | [sla-status.md](sla-status.md) |
+| SDKs and the Ansible collection | [sdks.md](sdks.md) |
 | What changed in each release | [../CHANGELOG.md](../CHANGELOG.md) |
 | Security operations (detections, SIEM export) | [soc.md](soc.md) |
 | AI assistant, MCP, proposals, sandboxes, in-cluster models | [ai.md](ai.md) |

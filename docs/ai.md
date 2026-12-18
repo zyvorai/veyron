@@ -29,6 +29,8 @@ your own agents) and to the background investigator.
 
 ## Choosing the model
 
+Setting it up as part of an install, in short: [install.md](install.md#turn-on-the-ai-assistant-optional).
+
 Veyron works with any OpenAI-compatible chat endpoint. The active model is chosen in this order:
 
 1. **Settings → Veyron AI model** (stored in the `veyron-ai-llm` ConfigMap, API key in the

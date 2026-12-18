@@ -2,10 +2,13 @@
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
 # Getting started: your first machine
 
-[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Upgrade](upgrade.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
 
-From a Kubernetes cluster to a running VM you can log in to. Starting from a bare server instead? Use the
-[one-command installer](install.md), then come back at [Create a VM](#4-create-a-vm).
+From a Kubernetes cluster to a running VM you can log in to. The quickest way to get Veyron itself running is the
+tested path in [install.md](install.md#path-1-release-binary): download the release binary, no private image needed.
+This page covers installing Kairon, the in-cluster deploy and what to do once you can sign in. Starting from a bare
+server instead? Use the [one-command installer](install.md#path-3-one-command-on-a-bare-server), then come back at
+[Create a VM](#4-create-a-vm).
 
 **Tested live:** creating a machine and its VNC console, on a single node (k3s, Ubuntu 26.04, KVM). Multi-node setups
 have not been tested live.
@@ -13,13 +16,14 @@ have not been tested live.
 ## What you need
 
 - A Kubernetes cluster (k3s works well) whose VM hosts are Linux with `/dev/kvm`.
-- [Kairon](https://github.com/zyvorai/kairon) installed in `kairon-system`, with FluxVM on each VM host
+- [Kairon](https://github.com/zyvorai/zyvor-kairon) installed in `kairon-system`, with FluxVM on each VM host
   and an image cache on each node (`KAIRON_IMAGE_CACHE_DIR`, Helm `node.imageCacheDir`). Template
   disks and imported VMs download into it; without it they stop in `Error`.
 - `kubectl` and `helm` on your workstation, and SSH access to one cluster node for the remote
   deploy script.
-- For the remote deploy script, which compiles the images on the node: about 12 GB of RAM plus swap
-  and about an hour on 4 vCPUs. A 6 GB node without swap ran out of memory in the Rust build.
+- For the remote deploy script, which compiles the images on the node: about 45-60 minutes and 12 GB of RAM plus swap
+  (the number is owned by [install.md](install.md#which-path-should-i-pick)). A 6 GB node without swap ran out of memory
+  in the Rust build.
 
 Check a host before you start:
 
@@ -72,9 +76,10 @@ The remote script syncs the source to a node, builds the images there and applie
 ```
 
 Or use the Helm chart in [`charts/veyron`](../charts/veyron) (see [deploy.md](deploy.md#2-helm)). The
-`ghcr.io/zyvorai/veyron` image cannot be pulled anonymously, so the cluster needs pull credentials (`imagePullSecrets`,
-see [Container image](deploy.md#container-image)), or build from source with the script above. The
-[release binaries](deploy.md#release-binaries) or a source build run the API and console outside the cluster.
+`ghcr.io/zyvorai/veyron` image cannot be pulled anonymously, so the cluster needs pull credentials
+([how](install.md#give-the-cluster-pull-credentials)), or build from source with the script above. Without them a pod
+stays in `ImagePullBackOff`. The [release binary](install.md#path-1-release-binary) runs the API and console outside the
+cluster and needs no image.
 
 For the browser console, guest commands and VM-state snapshots, Veyron talks to each node's
 kairon-node relay. Give it the address template and token in an optional Secret. Keep `{node_ip}`
@@ -82,17 +87,27 @@ literal: Veyron replaces it per VM with that VM's node address, which matters as
 more than one node:
 
 ```bash
+umask 077
+kubectl -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d > relay-token
 kubectl -n veyron-system create secret generic veyron-kairon \
   --from-literal=VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' \
   --from-literal=VEYRON_KAIRON_NODE_TLS_INSECURE=1 \
-  --from-literal=KAIRON_NODE_CONSOLE_TOKEN=<kairon-node console token>
+  --from-file=KAIRON_NODE_CONSOLE_TOKEN=relay-token
+rm relay-token
 kubectl -n veyron-system rollout restart deploy/veyron-api
 ```
 
+**Where the token comes from.** The kairon-node console token is created by Kairon (when `console.enabled=true`) and
+kept in the Secret `kairon-console-token`, key `token`, in `kairon-system`. The commands above read it into a file
+without printing it, so it never lands on a command line. `veyron doctor` also prints the exact `kubectl` command.
+Treat it like a password.
+
 Kairon's console relay serves HTTPS with its own certificate, hence `https` and `TLS_INSECURE` (fine for a lab; set
 `console.tls` in the Kairon chart to use your own CA). Without them the console answers "Client sent an HTTP request to an HTTPS
-server". `deploy/k8s.yaml` and the remote script load this Secret when it exists. The Helm chart does not: put the same
-variables in a Secret and name it in `integrations.existingSecret` ([deploy.md](deploy.md#2-helm)).
+server". `deploy/k8s.yaml` and the remote script load this Secret when it exists. **The Helm chart does not**: put the same
+variables in a Secret and name it in `integrations.existingSecret` ([deploy.md](deploy.md#2-helm)). **The chart's default
+NetworkPolicy also blocks port 8090** and any LLM endpoint; add a policy or set `networkPolicy.enabled=false`. More on how
+Veyron reaches Kairon and FluxVM: [install.md](install.md#how-veyron-connects-to-kairon).
 
 ## 3. Sign in
 
@@ -261,12 +276,16 @@ Open the machine and start the console for an in-browser VNC session. VNC and se
 ### The same through the API
 
 ```bash
-export VEYRON_API_KEY="$(kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.api-key}' | base64 -d)"
-curl -sk -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \
+umask 077
+{ printf 'X-API-Key: '; kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.api-key}' | base64 -d; echo; } > api-key.hdr
+curl -sk -H @api-key.hdr -H 'Content-Type: application/json' \
   -X POST https://<node-ip>:30151/api/v1/vms \
   -d '{"name":"demo","namespace":"default","template":"ubuntu-24.04","cpus":2,"memory":"4Gi",
        "cloud_init":"#cloud-config\nssh_authorized_keys:\n  - ssh-ed25519 AAAA... you@host\n"}'
+rm api-key.hdr
 ```
+
+The header file keeps the key out of the process list and shell history (`curl -H @file` needs curl 7.55 or newer).
 
 To boot your own ISO or disk image, upload it first under **Images**; see
 [windows.md](windows.md#installing-from-an-iso-on-kairon) and [api.md](api.md#images-on-kairon).
@@ -277,10 +296,12 @@ Open **Operations → Health** in the console, or run the scripts from a checkou
 
 ```bash
 ./scripts/verify-veyron-remote.sh <host>                          # API smoke test
-VEYRON_API_KEY=<key> ./scripts/test-vm-daily-ops-remote.sh <host>  # VM lifecycle end to end (creates test VMs)
+read -rs VEYRON_API_KEY && export VEYRON_API_KEY                  # paste the key; nothing is echoed
+./scripts/test-vm-daily-ops-remote.sh <host>                       # VM lifecycle end to end (creates test VMs)
 ```
 
 ## See also
 
 Next: [everyday operations](operations.md), [troubleshooting](troubleshooting.md), [architecture](architecture.md),
-[production settings](deploy.md), [bringing existing VMs over](migrate.md).
+[production settings](deploy.md), [upgrading](upgrade.md), [more than one cluster](multicluster.md),
+[bringing existing VMs over](migrate.md).

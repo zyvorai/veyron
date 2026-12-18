@@ -104,6 +104,11 @@ All notable changes to this project are documented here. The format follows
   hardware. See docs/patch-center.md.
 ## [Unreleased]
 
+### Docs
+
+- Install guide restructured: the release binary (tested in a clean-room run) comes first, then the in-cluster install with the private-image reality and pull-secret steps, then the bare-server installer; a which-path table; how Veyron connects to Kairon; AI setup; uninstall.
+- New: upgrade and rollback guide, multicluster (Clusters page) guide. Secrets are no longer passed on command lines in the examples. Troubleshooting covers the 503 without an API key, the 401 on /healthz, the self-signed certificate and ImagePullBackOff. The GuestKit pin is read from the workflow instead of copied.
+
 ### Added (remediation: maintenance windows and per-rule limits)
 
 - The remediation engine consults the maintenance-window policy before a restart, start, repair or scale. Advisory: it acts and the decision carries a
