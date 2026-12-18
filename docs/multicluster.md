@@ -1,0 +1,65 @@
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
+# Several clusters (the Clusters page)
+
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Upgrade](upgrade.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+**Not tested live.** This page was written from the source (`src/api/handlers/clusters.rs`,
+`src/multi_cluster/mod.rs`) and [console-coverage.md](console-coverage.md). It was not part of the clean-room run.
+
+## What it is
+
+One Veyron API can list every context in a kubeconfig file and point itself at one of them. It does **not** merge
+several clusters into one view: at any moment the console, the CLI behind it and the AI assistant talk to one
+cluster, the *active* one.
+
+## How it works
+
+- **Where the contexts come from.** The kubeconfig file named by `KUBECONFIG` (or `--kubeconfig`, or `~/.kube/config`)
+  on the machine or pod running `veyron api-serve`. Every context in it is a cluster. The cluster's name is the
+  context name; the environment label (production, staging, ...) is guessed from that name, and the region reads
+  `unknown`.
+- **It needs a kubeconfig with more than one context.** With only an in-cluster service account there is no kubeconfig
+  and the list is empty; activating answers "No kubeconfig contexts found". To use it from the Helm or manifest
+  install you must mount a kubeconfig file on the API pod and set `KUBECONFIG` to its path. The chart does not do this
+  for you (not verified). Path 1 ([install.md](install.md#path-1-release-binary)) already has a kubeconfig, so it
+  works there by adding contexts to that file.
+- **The API.** All routes need an API key or session, like the rest of the API:
+
+  | Route | What it does |
+  |---|---|
+  | `GET /api/v1/clusters` | Lists the contexts, which one is active (`current_context`), and the kubeconfig's own `current-context`. Health reads `unknown` and counts read 0 until a cluster is synced |
+  | `GET /api/v1/clusters/:name/sync` | Connects with that context, counts nodes, sums CPU and memory, lists VMs, and returns the filled-in summary. A cluster without Kairon answers that Kairon is not installed; a refused request says the account in the kubeconfig cannot read VMs or nodes |
+  | `POST /api/v1/clusters/:name/activate` | Checks that the context connects, then switches the API's Kubernetes client to it for everything. The choice is stored in the ConfigMap `veyron-active-kube-context` (key `context`) in the API's namespace, on the cluster the API started on, and is picked up again at the next start |
+
+  Activating changes what **every** page shows for **everyone** using that API.
+- **The console shows the list only.** The Clusters page reads `GET /clusters`. The sync and activate routes have no
+  button yet ([console-coverage.md](console-coverage.md): "safe to add, not built"), so use the API:
+
+  ```bash
+  umask 077
+  ( . ~/.config/veyron/api.env; printf 'Authorization: Bearer %s\n' "$VEYRON_API_KEY" ) > ~/.config/veyron/auth.hdr
+  curl -sk -H @$HOME/.config/veyron/auth.hdr https://127.0.0.1:5151/api/v1/clusters
+  curl -sk -H @$HOME/.config/veyron/auth.hdr https://127.0.0.1:5151/api/v1/clusters/<name>/sync
+  curl -sk -H @$HOME/.config/veyron/auth.hdr -X POST https://127.0.0.1:5151/api/v1/clusters/<name>/activate
+  ```
+
+  (Replace `127.0.0.1:5151` and the file with your own. Not run for this page.)
+
+## Known limits
+
+- Single active cluster, switched for all users; no side-by-side or merged VM list.
+- A kubeconfig file only. In-cluster service accounts alone do not work.
+- The other cluster must have Kairon (`v1beta1` Machine CRDs) and the kubeconfig account must be allowed to read
+  nodes and VMs there.
+- Only the cluster the API runs on holds the remembered choice. Veyron's own state (users, settings) lives where the API
+  is started, not on the target cluster. The relay settings (`VEYRON_KAIRON_NODE_URL`, token) are one set per API, so
+  the console, logs and snapshots of a second cluster work only if its relay answers on the same URL pattern and token
+  (not verified).
+- Health, counts and region are filled by sync only; the list endpoint alone shows `unknown` and 0.
+- Not part of any live test, and not tested with more than one real cluster.
+
+## Not the same as multi-site
+
+Two racks or sites under one control plane are [multi-site.md](multi-site.md). That is one cluster; this page is several
+clusters.

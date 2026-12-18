@@ -5,7 +5,9 @@
 [Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
 
 Ways to run Veyron on a cluster you already have: release binaries, a remote deploy script, Helm or plain manifests,
-plus a standalone client tarball. For a bare server use the [installer](install.md).
+plus a standalone client tarball. Start with [install.md](install.md), which says which path to pick and walks the
+tested one (the release binary) step by step; this page is the reference for all of them. For a bare server use the
+[installer](install.md#path-3-one-command-on-a-bare-server). Upgrading: [upgrade.md](upgrade.md).
 
 **Status:** only the paths in [what has been tested](reference.md#what-has-been-tested) were run live; the commands on
 this page were checked against the code and scripts, not run for it.
@@ -80,6 +82,9 @@ Settings come from the environment (the same variables the manifests set):
 | `VEYRON_ALLOW_PUBLIC_RDP` | `1` lets `PUT /vms/:ns/:name/rdp-expose` publish RDP on a NodePort or LoadBalancer (refused with `403` otherwise) |
 | `VEYRON_NAMESPACE`, `VEYRON_CONFIG`, `KUBECONFIG` | Same as `--namespace`, `--config` and `--kubeconfig`. Outside a pod the kubeconfig is used; in a pod the ServiceAccount is |
 
+Keep these in a file only you can read and load it before `api-serve` (`set -a; . ./api.env; set +a`), as in
+[install.md](install.md#path-1-release-binary); do not put keys on command lines.
+
 Needs a reachable Kubernetes API and, for VM routes, Kairon's CRDs (see [Kairon settings](#kairon-settings)).
 Only the in-cluster Deployment (sections below) comes with the image-store volume and the relay Secret wired up.
 
@@ -126,8 +131,9 @@ check it:
 ```bash
 ./scripts/verify-veyron-remote.sh <host>
 ./scripts/preflight-veyron-remote.sh <host>      # grades cluster capabilities, exits non-zero on failure
-VEYRON_API_KEY=... ./scripts/console-audit.sh --host <host>   # layout + console errors on every console page
-VEYRON_API_KEY=... ./scripts/test-ai-remote.sh <host>        # Veyron AI end-to-end
+read -rs VEYRON_API_KEY && export VEYRON_API_KEY                 # paste the key; nothing is echoed
+./scripts/console-audit.sh --host <host>      # layout + console errors on every console page
+./scripts/test-ai-remote.sh <host>            # Veyron AI end-to-end
 ```
 
 On an existing cluster, `scripts/cluster/adapt-existing-cluster.sh` reports what Veyron needs
@@ -149,6 +155,9 @@ Veyron runs VMs on Kairon (FluxVM/QEMU runtime). It needs:
   address sends every VM's logs, snapshots, exec and consoles to that one node, so VMs scheduled
   on any other node answer "VM not found" (Veyron logs a warning at the first such call). Add
   `VEYRON_KAIRON_NODE_TLS_INSECURE=1` if the relay uses a self-signed certificate.
+- How the pieces are wired and how to read the relay token without printing it: [install.md](install.md#how-veyron-connects-to-kairon).
+  The installer and the deploy scripts use `https://{node_ip}:8090` with `VEYRON_KAIRON_NODE_TLS_INSECURE=1`; plain
+  `http://{node_ip}:8090` is for a relay with TLS off.
 - **An image cache on every Kairon node** (`KAIRON_IMAGE_CACHE_DIR`, writable by kairon-node). VMs
   booted from templates or imports download their disk into it.
 - **Kairon `v1beta1` CRDs** (current Kairon `main`). An older Kairon that serves only `v1alpha1`
@@ -171,16 +180,22 @@ Veyron runs VMs on Kairon (FluxVM/QEMU runtime). It needs:
 ## 2. Helm
 
 > **Image caveat.** The `ghcr.io/zyvorai/veyron` package cannot be pulled anonymously: the cluster needs credentials
-> (see [Container image](#container-image)). The chart's `image.tag` defaults to `latest`, which moves with each
+> ([how to create the pull Secret](install.md#give-the-cluster-pull-credentials)); without them the pod sits in
+> `ImagePullBackOff` ([troubleshooting](troubleshooting.md#install)). The chart's `image.tag` defaults to `latest`, which moves with each
 > release; pin `--set image.tag=0.7.0` for reproducible installs. Without pull credentials, or to use your own registry, set `image.repository` / `image.tag`
 > (and `imagePullSecrets`), or use the remote deploy script, which builds on a node.
 
 ```bash
+umask 077
+printf 'auth:\n  apiKey: "%s"\n  adminPassword: "%s"\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 16)" > veyron-secrets.yaml
 helm upgrade --install veyron ./charts/veyron -n veyron-system --create-namespace \
   --set image.repository=registry.example.com/veyron --set image.tag=0.7.0 \
-  --set auth.apiKey="$(openssl rand -hex 24)" \
-  --set auth.adminPassword="$(openssl rand -base64 18)"
+  -f veyron-secrets.yaml
 ```
+
+The credentials go in a file, not in `--set` flags, so they are not in your shell history or the process list. Helm still
+stores the values in its release record in the cluster, so keep `veyron-secrets.yaml` private. To avoid passing them
+at all, leave `auth.apiKey` and `auth.adminPassword` empty: the chart generates random values and keeps them.
 
 Key values in [`charts/veyron/values.yaml`](../charts/veyron/values.yaml) (full table in the
 [chart README](../charts/veyron/README.md)): `image.*`, `service.type` / `nodePort`, `tls.existingSecret`,
@@ -217,12 +232,17 @@ Things the chart does not do for you:
 
 ```bash
 kubectl create namespace veyron-system
-KEY=$(openssl rand -hex 16)
+umask 077; d=$(mktemp -d)                      # secrets go through files, not command lines
+openssl rand -hex 24 | tr -d '\n' > "$d/api-key"          # for programs
+openssl rand -hex 16 | tr -d '\n' > "$d/admin-password"   # for people; a different value
+openssl rand -hex 32 | tr -d '\n' > "$d/jwt-secret"
+printf veyron > "$d/jwt-issuer"
 kubectl -n veyron-system create secret generic veyron-api-key \
-  --from-literal=api-key="$KEY" --from-literal=admin-password="$KEY" \
-  --from-literal=jwt-secret="$(openssl rand -hex 32)" --from-literal=jwt-issuer=veyron
-openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout tls.key -out tls.crt -subj /CN=veyron-api
-kubectl -n veyron-system create secret tls veyron-tls --cert=tls.crt --key=tls.key && rm tls.key tls.crt
+  --from-file=api-key="$d/api-key" --from-file=admin-password="$d/admin-password" \
+  --from-file=jwt-secret="$d/jwt-secret" --from-file=jwt-issuer="$d/jwt-issuer"
+openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout "$d/tls.key" -out "$d/tls.crt" -subj /CN=veyron-api
+kubectl -n veyron-system create secret tls veyron-tls --cert="$d/tls.crt" --key="$d/tls.key"
+rm -r "$d"
 sed -e 's#image: docker.io/library/veyron:.*#image: registry.example.com/veyron:0.7.0#' \
     -e 's#imagePullPolicy: Never#imagePullPolicy: IfNotPresent#' deploy/k8s.yaml | kubectl apply -f -
 ```
@@ -240,21 +260,13 @@ The `Release` workflow (`.github/workflows/release.yml`) builds `ghcr.io/zyvorai
 attestation, pushes `:<version>` and `:latest` (not `:latest` for a pre-release tag with a hyphen), and signs the digest
 with keyless cosign. Which tags exist in the registry was not checked for this revision.
 
-**The package is not public** (an anonymous pull token is refused, checked 2026-12-08). Pulling needs authentication with a token that can read packages:
+**The package is not public** (an anonymous pull token is refused, checked 2026-12-08). Pulling needs a GitHub token that
+can read packages. The instructions to give the cluster pull credentials (a Secret built from a file, with the token read
+without echo, then `imagePullSecrets`) live in [install.md](install.md#give-the-cluster-pull-credentials), the page
+people read first. Without pull credentials the pod shows `ErrImagePull` then `ImagePullBackOff`.
 
-```bash
-echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
-docker pull ghcr.io/zyvorai/veyron:0.7.0
-# in Kubernetes: a docker-registry Secret, referenced through the chart's imagePullSecrets
-kubectl -n veyron-system create secret docker-registry ghcr-pull --docker-server=ghcr.io \
-  --docker-username=<github-user> --docker-password="$GHCR_TOKEN"
-helm upgrade --install veyron ./charts/veyron -n veyron-system --set image.tag=0.7.0 \
-  --set 'imagePullSecrets[0].name=ghcr-pull' ...   # plus the auth values from the Helm section
-```
-
-(These are the standard Docker and Kubernetes forms; they were not run against this package for this page, and the image
-signature was not verified here. The workflow signs `ghcr.io/zyvorai/veyron@<digest>` keyless, so `cosign verify` needs
-the digest, the release workflow identity and the GitHub OIDC issuer.)
+The image signature was not verified here. The workflow signs `ghcr.io/zyvorai/veyron@<digest>` keyless, so `cosign
+verify` needs the digest, the release workflow identity and the GitHub OIDC issuer.
 
 **For maintainers.** The workflow logs in with the built-in `GITHUB_TOKEN` (`packages: write` is granted in the
 workflow), which works only while the package grants `zyvorai/veyron` the **Write** role (Packages, `veyron`, *Package

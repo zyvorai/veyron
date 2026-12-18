@@ -1,8 +1,255 @@
 <!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
 <!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
-# Install Veyron on a bare server
+# Install Veyron
 
-[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+[Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Upgrade](upgrade.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
+
+Veyron is the console, API, multicluster view and AI assistant in front of [Kairon](https://github.com/zyvorai/zyvor-kairon)
+(the VM controller) and, through Kairon, FluxVM (the VM runtime). Veyron keeps no database of its own: your VMs are
+Kairon `Machine` objects in Kubernetes. So Veyron needs a Kubernetes cluster with Kairon installed, or it needs to
+install them for you ([path 3](#path-3-one-command-on-a-bare-server)).
+
+## Which path should I pick
+
+| Path | Pick it when | You need | Private image? | Tested |
+|---|---|---|---|---|
+| [1. Release binary](#path-1-release-binary) | You have a cluster with Kairon and want Veyron running in five minutes, on a laptop, a VM or a cluster node | A kubeconfig for that cluster; Kairon with `v1beta1` CRDs | No | Yes: clean-room run, Ubuntu 24.04 VM, k3s, Kairon 0.10.12, Veyron v0.7.0 |
+| [2. In the cluster](#path-2-in-the-cluster-helm-or-manifests) | You want Veyron to run as a Deployment, kept running and upgraded by Kubernetes | A cluster with Kairon, and either pull access to the private image or a source build | **Yes**, unless you build your own | Not verified end to end |
+| [3. One command on a bare server](#path-3-one-command-on-a-bare-server) | A fresh Ubuntu or Debian server and you want k3s, FluxVM, Kairon and Veyron together | A server with virtualization on, 8 GB of memory (16 GB recommended) and 40 GB of disk | Yes (falls back to a source build) | Installer logic only (fake `k3s`, `helm`, `curl`); never run for real |
+| [macOS server](macos-server.md) | One Apple Silicon Mac | A Mac | n/a | See that page |
+
+If you are unsure, start with path 1. It uses nothing private and does not change your cluster.
+
+**Build time and memory, one number.** Anything that builds the Veyron image or binary from source takes about 45-60
+minutes on 4 vCPUs and needs about 12 GB of RAM including swap (a 6 GB node without swap ran out of memory). This page
+owns that number; other pages link here. A source build of the binary alone is described in
+[README, Option 1](../README.md#option-1-the-binary).
+
+## Path 1: release binary
+
+Tested in a fresh Ubuntu 24.04 VM with k3s and Kairon 0.10.12: the steps below, with the variables set directly in the
+shell, gave a console that answered HTTP 200, `GET /api/v1/health` 200 `healthy`, `GET /api/v1/vms` 200, the log line
+`VM backend: kairon`, and an `admin` account created at start-up. Signing in from a browser, the multicluster view
+and the AI assistant were **not** part of that run.
+
+**1. Download and verify.** Nothing here needs a login.
+
+```bash
+V=v0.7.0; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
+curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/veyron-$A
+curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS
+grep " veyron-$A\$" SHA256SUMS | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)   # expect "veyron-$A: OK"
+chmod +x veyron-$A && sudo install -m 0755 veyron-$A /usr/local/bin/veyron
+veyron --version
+```
+
+Signature check and the macOS Gatekeeper note: [deploy.md](deploy.md#release-binaries).
+
+**2. Point it at the cluster.** Veyron reads a kubeconfig. On k3s the file is `/etc/rancher/k3s/k3s.yaml` and only root
+can read it; the tested run was as root. As a normal user, copy it once:
+
+```bash
+mkdir -p ~/.kube && sudo cat /etc/rancher/k3s/k3s.yaml > ~/.kube/config && chmod 600 ~/.kube/config
+export KUBECONFIG=~/.kube/config
+```
+
+The server address inside that file is `127.0.0.1`, so this works on the k3s node itself. From another machine, edit
+the `server:` line to the node's address.
+
+**3. Create the secrets file.** Keep secrets in a file only you can read, not on a command line (a command line shows
+in `ps` and shell history). `VEYRON_API_KEY` is required: without it every request answers `503 AUTH_NOT_CONFIGURED`.
+`VEYRON_JWT_SECRET` and `VEYRON_JWT_ISSUER` are needed for console sign-in.
+
+```bash
+umask 077; mkdir -p ~/.config/veyron
+{
+  printf 'VEYRON_API_KEY=%s\n' "$(openssl rand -hex 24)"
+  printf 'VEYRON_JWT_SECRET=%s\n' "$(openssl rand -hex 32)"
+  printf 'VEYRON_JWT_ISSUER=veyron\n'
+  printf 'VEYRON_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 16)"
+} > ~/.config/veyron/api.env
+```
+
+Leave `VEYRON_BOOTSTRAP_ADMIN_PASSWORD` out and the `admin` password is the API key instead. One variable per secret is
+clearer: the API key is for programs, the password is for people.
+
+**4. Make a certificate and start it.** A self-signed certificate is fine for a first try:
+
+```bash
+cd ~/.config/veyron
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -keyout tls.key -out tls.crt
+set -a; . ./api.env; set +a
+veyron api-serve --host 127.0.0.1 --port 5151 --tls --tls-cert tls.crt --tls-key tls.key
+```
+
+It runs in the foreground; stop it with Ctrl-C. Without `--tls` it serves plain HTTP, so keys cross the network in
+clear text. To listen on other machines, use `--host 0.0.0.0` and a certificate that names the address. To keep it
+running after you log out, run it from a systemd unit with `EnvironmentFile=` pointing at `api.env` (not verified).
+
+**5. Check it.** In a second terminal. The header file keeps the key off the `curl` command line (`curl -H @file`
+needs curl 7.55 or newer; not run for this page):
+
+```bash
+umask 077
+( . ~/.config/veyron/api.env; printf 'Authorization: Bearer %s\n' "$VEYRON_API_KEY" ) > ~/.config/veyron/auth.hdr
+curl -sk -H @$HOME/.config/veyron/auth.hdr https://127.0.0.1:5151/api/v1/health     # healthy
+curl -sk -H @$HOME/.config/veyron/auth.hdr https://127.0.0.1:5151/api/v1/vms        # your VMs (empty on a new cluster)
+```
+
+`X-API-Key: <key>` works as well as `Authorization: Bearer <key>`. Note that `GET /healthz` (with a `z`) answers `401`
+without a key: it is not an anonymous liveness probe. Use `/api/v1/health` with a key.
+
+**6. Sign in.** Open `https://127.0.0.1:5151/console` (your browser warns about the self-signed certificate; that is
+expected). User `admin`; the password is `VEYRON_BOOTSTRAP_ADMIN_PASSWORD` from `api.env` (open the file in an editor
+rather than printing it). The account is created only if it does not exist yet. Browser sign-in was not part of the
+tested run.
+
+**What path 1 does not give you.** The console, guest commands, logs and snapshots talk to a relay on each Kairon node;
+see [How Veyron connects to Kairon](#how-veyron-connects-to-kairon) for the two variables to add to `api.env`. The
+image-store volume of the in-cluster install is also absent. Next: [create a VM](getting-started.md#4-create-a-vm).
+
+## Path 2: in the cluster (Helm or manifests)
+
+**The container image is private.** `ghcr.io/zyvorai/veyron` cannot be pulled anonymously (checked 2026-12-08), so
+`helm install` on its own ends in `ImagePullBackOff`. You have three options:
+
+1. **Pull access.** Someone who can read the package gives you a GitHub token with `read:packages`.
+2. **Build the image yourself** and push it to a registry you control (below).
+3. **Skip the image** and use [path 1](#path-1-release-binary) on a node or workstation.
+
+### Give the cluster pull credentials
+
+These are the standard Docker and Kubernetes forms; they were not run against this package, and the image signature
+was not verified. The token is read without echo and goes into a file, never onto a command line:
+
+```bash
+umask 077
+read -r -p 'GitHub user: ' GH_USER
+read -r -s -p 'Token (not shown): ' GHCR_TOKEN; echo
+printf '{"auths":{"ghcr.io":{"auth":"%s"}}}' "$(printf '%s:%s' "$GH_USER" "$GHCR_TOKEN" | base64 | tr -d '\n')" > ghcr.json
+unset GHCR_TOKEN
+kubectl create namespace veyron-system
+kubectl -n veyron-system create secret generic ghcr-pull \
+  --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=ghcr.json
+shred -u ghcr.json 2>/dev/null || rm -f ghcr.json
+```
+
+(`read -s` is bash and zsh.) Then name the Secret when you install: `--set 'imagePullSecrets[0].name=ghcr-pull'`.
+
+### Install with Helm
+
+The chart is in the repository (`charts/veyron`); it is not published as a package. Pin the image tag, because the
+chart's default `latest` moves. Put the credentials in a values file instead of `--set` flags:
+
+```bash
+git clone https://github.com/zyvorai/veyron.git && cd veyron && git checkout v0.7.0
+umask 077
+{
+  printf 'auth:\n  apiKey: "%s"\n  adminPassword: "%s"\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 16)"
+} > veyron-secrets.yaml
+helm upgrade --install veyron ./charts/veyron -n veyron-system --create-namespace \
+  --set image.tag=0.7.0 --set 'imagePullSecrets[0].name=ghcr-pull' -f veyron-secrets.yaml
+```
+
+Helm stores the values you pass in its release record in the cluster, so treat `veyron-secrets.yaml` and that record as
+secret. Leave `auth.*` empty and the chart generates random values and keeps them; read them back as in
+[getting-started.md](getting-started.md#default-credentials). Open `https://<node-ip>:30151/console`.
+
+Two things the chart does not do, both of which stop the console, logs and snapshots from working until you fix them:
+it does not load the `veyron-kairon` Secret (set `integrations.existingSecret`), and its default NetworkPolicy blocks
+the Kairon relay (port 8090) and any LLM endpoint. Details and the fix: [How Veyron connects to
+Kairon](#how-veyron-connects-to-kairon) and [deploy.md](deploy.md#2-helm).
+
+### Plain manifests
+
+[deploy.md, section 3](deploy.md#3-plain-manifests). The same pull-secret and image-tag rules apply.
+
+### Build the image yourself
+
+```bash
+./scripts/deploy-remote.sh <host> <user>        # builds on a cluster node and deploys; needs ../guestkit
+```
+
+About 45-60 minutes and 12 GB of memory including swap (see [above](#which-path-should-i-pick)). The image exists only
+on that node (`imagePullPolicy: Never`). To use a registry instead, see [deploy.md](deploy.md#container-image).
+
+## How Veyron connects to Kairon
+
+- **Machines.** A VM in Veyron is a Kairon `Machine` custom resource. Veyron reads and writes them with the kubeconfig
+  (path 1) or its service account (path 2). Kairon must serve the **`v1beta1`** CRDs; an older Kairon that serves only
+  `v1alpha1` makes every VM call fail with "Resource not found". Kairon is installed first: [getting-started.md,
+  step 1](getting-started.md#1-install-kairon). `veyron doctor` checks the kubeconfig, the cluster and the Machine CRD.
+- **FluxVM.** Veyron never talks to FluxVM directly. Kairon's node agent (`kairon-node`) does, so FluxVM is reached only
+  through Kairon.
+- **The node relay.** The browser console (VNC, serial), guest commands, `veyron logs` and VM-state snapshots go
+  through `kairon-node`'s relay on port 8090 of the node a VM runs on. Veyron needs two settings:
+
+  | Variable | Value |
+  |---|---|
+  | `VEYRON_KAIRON_NODE_URL` | `{node_ip}` written literally, for example `https://{node_ip}:8090`. Veyron replaces it per VM with that VM's node address; a fixed address makes VMs on other nodes answer "VM not found" |
+  | `KAIRON_NODE_CONSOLE_TOKEN` | The relay token, kept by Kairon in the Secret `kairon-console-token` (key `token`) in `kairon-system` |
+  | `VEYRON_KAIRON_NODE_TLS_INSECURE` | `1` while the relay uses its own self-signed certificate. The installer and the deploy scripts use `https` plus this; plain `http://{node_ip}:8090` is for a relay with TLS off |
+
+  Read the token into a file without printing it, then put the three settings where Veyron reads its environment.
+  For path 1, append to `api.env` and restart `veyron api-serve`:
+
+  ```bash
+  umask 077
+  kubectl -n kairon-system get secret kairon-console-token -o jsonpath='{.data.token}' | base64 -d > relay-token
+  {
+    printf 'VEYRON_KAIRON_NODE_URL=https://{node_ip}:8090\nVEYRON_KAIRON_NODE_TLS_INSECURE=1\n'
+    printf 'KAIRON_NODE_CONSOLE_TOKEN=%s\n' "$(cat relay-token)"
+  } >> ~/.config/veyron/api.env
+  rm relay-token
+  ```
+
+  For path 2 and the plain manifests, create the Secret `veyron-kairon` in `veyron-system` the same way, with
+  `kubectl create secret generic veyron-kairon --from-file=KAIRON_NODE_CONSOLE_TOKEN=relay-token
+  --from-literal=VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' --from-literal=VEYRON_KAIRON_NODE_TLS_INSECURE=1`,
+  and restart the API. **The Helm chart does not load `veyron-kairon`**: pass the Secret name as
+  `integrations.existingSecret`. **The chart's default NetworkPolicy blocks port 8090** (and any LLM endpoint, and
+  Prometheus and similar): add a policy for them or set `networkPolicy.enabled=false`. The relay settings were not part
+  of the clean-room run, which only exercised the Machine API.
+- **The image cache.** Every Kairon node needs an image cache directory writable by UID 65532, or VMs booted from
+  templates stop in `Error` ([getting-started.md](getting-started.md#1-install-kairon)).
+
+## Turn on the AI assistant (optional)
+
+The assistant needs a chat endpoint; Veyron has no model of its own. Any OpenAI-compatible endpoint that supports
+**tool calling** works. Set these on the API (in `api.env` for path 1; `ai.url`, `ai.apiKey`, `ai.model` in Helm, or
+Settings in the console):
+
+| Variable | Meaning |
+|---|---|
+| `VEYRON_AI_URL` | Base URL, for example `https://api.openai.com/v1` |
+| `VEYRON_AI_API_KEY` | Bearer key (optional for a local server); keep it in the env file or a Secret, not on a command line |
+| `VEYRON_AI_MODEL` | Model name |
+
+More settings (rounds, timeout, rate limit) and the MCP server: [ai.md](ai.md). Points to know:
+
+- Veyron refuses URLs that contain `localhost`, `169.254.` or `metadata.` and any `http://127.` address (an SSRF
+  screen). **A model on your own machine reached through a port-forward such as `http://localhost:8000/v1` is
+  refused**, and the refusal turns Veyron AI off. Use a cluster address (`http://nim.ai.svc:8000/v1`) or a public or
+  LAN name.
+- With the Helm chart's default NetworkPolicy the pod cannot reach the endpoint; allow it.
+- Nothing the AI suggests changes anything by itself: every change is a **proposal** that a person with the right role
+  approves ([safety model](ai.md#safety-model)).
+- The AI features were not part of any live test.
+
+## Uninstall
+
+Delete the VMs you made first: they are Kairon `Machine`s and are **not** removed with Veyron. Then:
+
+| You installed with | Remove |
+|---|---|
+| Path 1 | Stop `veyron api-serve`; `sudo rm /usr/local/bin/veyron`; `rm -r ~/.config/veyron` (this deletes `api.env`, the certificate and the header file). Veyron's own state stays in the cluster in the namespace it used (`VEYRON_NAMESPACE`, default `default`): list it with `kubectl -n <ns> get configmaps,secrets` and delete the `veyron-*` objects you do not want |
+| Helm | `helm uninstall veyron -n veyron-system` (the image-store PVC is kept; delete it to drop uploads). Check the chart's state in `api.namespace` (default `default`) as above |
+| `deploy-remote.sh` | [README, Uninstall](../README.md#uninstall) |
+| The installer | `sudo bash scripts/install.sh --uninstall`, see [Options](#options) |
+
+Kairon and FluxVM stay installed unless you remove them separately.
+
+## Path 3: one command on a bare server
 
 One command turns a fresh server into a working Veyron VM platform. You do not need to know Kubernetes, FluxVM or Kairon.
 
@@ -14,13 +261,14 @@ Supported servers: Ubuntu 24.04 or 26.04, Debian 12 or 13, 64-bit Intel/AMD, wit
 8 GB of memory (16 GB or more recommended) and 40 GB of free disk. The server must reach github.com and ghcr.io.
 
 **Status:** the installer's logic is covered by tests with fake `k3s`, `helm` and `curl` ([Tests](#tests)). The
-installer itself was not part of the live test ([what has been tested](reference.md#what-has-been-tested)). To install on
-a cluster you already have, use [deploy.md](deploy.md) or [getting-started.md](getting-started.md).
+installer itself was not part of the live test ([what has been tested](reference.md#what-has-been-tested)), and
+neither was the one-line `curl | sudo bash` form. To install on a cluster you already have, use [path 1](#path-1-release-binary),
+[deploy.md](deploy.md) or [getting-started.md](getting-started.md).
 
 ## If the image download fails
 
 The installer downloads `ghcr.io/zyvorai/veyron:<version>`, and that package cannot be pulled anonymously (checked
-2026-12-08). Without access, build on the server instead (about 45 minutes, about 12 GB of memory including swap):
+2026-12-08). Without access, build on the server instead (about 45-60 minutes, about 12 GB of memory including swap):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install.sh | sudo bash -s -- --build-from-source
@@ -99,7 +347,7 @@ exists it is updated. If you installed with `curl | bash`, the script is also at
 |---|---|
 | `--check` | Only check the server and the installation. Changes nothing. Exit code 0 = healthy. |
 | `--uninstall` | Remove Veyron and Kairon, and FluxVM and the cluster if this installer put them there. Needs `--yes` or a typed confirmation. Machine disks under `/var/lib/fluxvm` and `/var/lib/kairon-node` are kept. |
-| `--build-from-source` | Build the Veyron image on this server with podman (about 45 minutes, about 12 GB of memory plus swap). |
+| `--build-from-source` | Build the Veyron image on this server with podman (about 45-60 minutes, about 12 GB of memory plus swap). |
 | `--version X` / `VEYRON_VERSION` | Veyron version. Default: the version in `Cargo.toml`. |
 | `--image REF` / `VEYRON_IMAGE` | Image to run. Default `ghcr.io/zyvorai/veyron:<version>`. |
 | `--port N` / `VEYRON_NODE_PORT` | Public port, 30000-32767. Default 30151. |

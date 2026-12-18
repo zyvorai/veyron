@@ -24,7 +24,8 @@ Start with **Operations → Health** in the console. It names most problems and 
 |---|---|
 | A preflight check fails | The installer says what is wrong and what to do; nothing has changed yet. Fix it and run the same command |
 | `The Veyron image ... could not be downloaded` | See [If the image download fails](install.md#if-the-image-download-fails) |
-| `could not compile` while building | Not enough memory. The build needs about 12 GB including swap |
+| Pod in `ErrImagePull` or `ImagePullBackOff` (Helm or manifests) | `ghcr.io/zyvorai/veyron` is private. Create a pull Secret and name it in `imagePullSecrets` ([how](install.md#give-the-cluster-pull-credentials)), use your own registry, or run the [release binary](install.md#path-1-release-binary), which needs no image |
+| `could not compile` while building | Not enough memory. The build needs about 12 GB including swap and takes about 45-60 minutes ([install.md](install.md#which-path-should-i-pick)) |
 | Anything else | `/var/log/veyron-install.log`, then `sudo bash scripts/install.sh --check`. Re-running is safe |
 
 ## Sign-in
@@ -32,7 +33,10 @@ Start with **Operations → Health** in the console. It names most problems and 
 | Symptom | Cause and fix |
 |---|---|
 | You do not have the password | [Read or reset it](install.md#your-first-sign-in) |
-| `503 AUTH_NOT_CONFIGURED` on every request | `VEYRON_API_KEY` is not set on the API |
+| `503 AUTH_NOT_CONFIGURED` on every request | `VEYRON_API_KEY` is not set on the API. With the release binary, load your env file before starting it (`set -a; . ./api.env; set +a`; [install.md](install.md#path-1-release-binary)) |
+| `GET /healthz` answers `401` | It is not an anonymous probe: it needs a key like the rest of the API. Use `GET /api/v1/health` with `Authorization: Bearer <key>` or `X-API-Key: <key>` |
+| The browser warns the connection is not private | Veyron's own certificate is self-signed; expected on a new install. Accept it once, or [use your own certificate](install.md#the-https-certificate). `curl` needs `-k` for the same reason |
+| Console sign-in is refused but the API key works | Console sign-in needs `VEYRON_JWT_ISSUER` (and normally `VEYRON_JWT_SECRET`) set; the `admin` password is `VEYRON_BOOTSTRAP_ADMIN_PASSWORD`, else the API key |
 | `503 AUTH_NOT_CONFIGURED` on sign-in only | `VEYRON_JWT_ISSUER` is not set |
 | `429 RATE_LIMITED` on sign-in | Too many attempts from this address; wait 5 minutes ([limits](api.md#limits-worth-knowing)) |
 
@@ -61,6 +65,16 @@ These go through the kairon-node relay. If they all fail:
 2. Keep `{node_ip}` literal in the URL. A fixed address makes machines on other nodes answer "VM not found".
 3. With the Helm chart, allow egress to the relay: the default NetworkPolicy blocks it ([Helm](deploy.md#2-helm)).
 4. A `readonly` account cannot open VNC or serial.
+5. Installed with Helm? The chart does not load the `veyron-kairon` Secret (set `integrations.existingSecret`), and its
+   default NetworkPolicy blocks port 8090 ([how Veyron connects to Kairon](install.md#how-veyron-connects-to-kairon)).
+
+## AI assistant
+
+| Symptom | Fix |
+|---|---|
+| The assistant is off after you set a model URL, and the log names the URL | The SSRF screen refuses `localhost`, `127.` and `169.254.` addresses and `metadata.` hosts, so a port-forwarded local model URL is blocked. Use a cluster or LAN address ([ai.md](ai.md#choosing-the-model)) |
+| With Helm, the model is unreachable | The default NetworkPolicy blocks it; add a policy or set `networkPolicy.enabled=false` |
+| Tool calls never happen | The model must support tool calling |
 
 ## Collect information
 

@@ -143,7 +143,7 @@ An operator that asks first: it reads your cluster with your permissions, invest
 
 ## Quickstart
 
-Release binaries for `v0.7.0` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.7.0). The container image is not public, so running Veyron in a cluster means building the image yourself unless you have registry access.
+Release binaries for `v0.7.0` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.7.0). The container image is not public, so running Veyron in a cluster means building the image yourself unless you have registry access. **The release binary needs no private image and is the tested path**; [docs/install.md](docs/install.md#which-path-should-i-pick) says which of the three paths to pick, and [docs/upgrade.md](docs/upgrade.md) covers upgrading.
 
 **One bare server:** the [installer](docs/install.md) sets up k3s, FluxVM, Kairon and Veyron. Its default image is the private one, so without access run it with `--build-from-source`:
 
@@ -168,7 +168,7 @@ It installs the C toolchain, `pkg-config`, OpenSSL headers, `rsync`, SSH, Rust, 
 - [FluxVM](https://github.com/zyvorai/zyvor-fluxvm) on each VM host. It has Linux releases and can also be built from source ([FluxVM quickstart](https://github.com/zyvorai/zyvor-fluxvm#quickstart)).
 - [Kairon](https://github.com/zyvorai/zyvor-kairon) in the cluster, serving `v1beta1` CRDs (the public Helm chart `oci://ghcr.io/zyvorai/charts/kairon` `0.10.11` does), plus an image cache on every VM host that UID 65532 can write. Commands: [Getting started, step 1](docs/getting-started.md#1-install-kairon); settings: [docs/deploy.md](docs/deploy.md#kairon-settings).
 - To build: `git`, a C toolchain, `pkg-config` and OpenSSL headers (Debian/Ubuntu: `sudo apt-get install -y git curl build-essential pkg-config libssl-dev`). A local binary also needs Rust 1.85 or newer from [rustup](https://rustup.rs) and Node 22 (Ubuntu 24.04's own `nodejs` package is older).
-- For the in-cluster route: `kubectl`, SSH and `rsync` access to one node with `sudo`, and **about 12 GB of RAM plus swap on that node. The image build takes about an hour on 4 vCPUs**; a 6 GB node without swap ran out of memory.
+- For the in-cluster route: `kubectl`, SSH and `rsync` access to one node with `sudo`, and **about 12 GB of RAM plus swap on that node. The image build takes about 45-60 minutes on 4 vCPUs** (the number is owned by [docs/install.md](docs/install.md#which-path-should-i-pick)); a 6 GB node without swap ran out of memory.
 
 ### Option 1: the binary
 
@@ -184,12 +184,14 @@ sudo install -m 0755 veyron-$A /usr/local/bin/veyron
 
 Or build from source. This needs Rust 1.85 or newer, Node 22 for the embedded console, and a checkout of
 [GuestKit](https://github.com/zyvorai/zyvor-guestkit) at `./guestkit` (a path dependency in `Cargo.toml`), at the commit pinned as
-`GUESTKIT_REF` in `.github/workflows/ci.yml`:
+`GUESTKIT_REF` in `.github/workflows/ci.yml`. The pin moves, so do not copy a hash from a document: read it from the
+workflow.
 
 ```bash
 git clone https://github.com/zyvorai/veyron.git && cd veyron
 git clone https://github.com/zyvorai/zyvor-guestkit guestkit
-(cd guestkit && git fetch origin 7736c26de254e81576503ff1d71530206716b4ae && git checkout 7736c26de254e81576503ff1d71530206716b4ae)   # GUESTKIT_REF in .github/workflows/ci.yml
+REF=$(sed -n 's/^[[:space:]]*GUESTKIT_REF:[[:space:]]*\([0-9a-f]*\).*/\1/p' .github/workflows/ci.yml | head -n1)   # the pinned commit
+(cd guestkit && git fetch origin "$REF" && git checkout "$REF")
 (cd frontend && npm ci && npm run build)                                 # the binary embeds frontend/dist
 RUST_MIN_STACK=8388608 cargo build --release --bin veyron               # target/release/veyron
 ```
@@ -198,13 +200,22 @@ The binary reads your kubeconfig (`KUBECONFIG`, `--namespace`/`VEYRON_NAMESPACE`
 on a workstation or VM (the same server the in-cluster Deployment runs, `veyron api-serve`):
 
 ```bash
-export VEYRON_API_KEY="$(openssl rand -hex 24)"          # required, or every request answers 503
-export VEYRON_JWT_SECRET="$(openssl rand -hex 32)" VEYRON_JWT_ISSUER=veyron   # needed for console sign-in
+umask 077; mkdir -p ~/.config/veyron && cd ~/.config/veyron
+{
+  printf 'VEYRON_API_KEY=%s\n' "$(openssl rand -hex 24)"        # required, or every request answers 503
+  printf 'VEYRON_JWT_SECRET=%s\nVEYRON_JWT_ISSUER=veyron\n' "$(openssl rand -hex 32)"   # needed for console sign-in
+  printf 'VEYRON_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 16)"   # the console password for user admin
+} > api.env                                              # secrets live in this file, not on a command line
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -keyout tls.key -out tls.crt   # self-signed, for a first try
+set -a; . ./api.env; set +a
 # from a source build, use target/release/veyron in place of veyron
 veyron api-serve --host 127.0.0.1 --port 5151 --tls --tls-cert tls.crt --tls-key tls.key
-# console: https://127.0.0.1:5151/console   user admin, password = $VEYRON_API_KEY (omit --tls only behind a TLS-terminating proxy)
+# console: https://127.0.0.1:5151/console   user admin, password from api.env (omit --tls only behind a TLS-terminating proxy)
 ```
+
+The full walkthrough, with the check commands and what to add so the console, logs and snapshots work, is
+[docs/install.md, path 1](docs/install.md#path-1-release-binary). `/healthz` answers `401` without a key; use
+`/api/v1/health` with one.
 
 ### Option 2: run it in the cluster
 
@@ -214,7 +225,8 @@ sibling `../guestkit` checkout (or `GUESTKIT_SRC`) and stops if it is missing:
 
 ```bash
 git clone https://github.com/zyvorai/veyron.git && git clone https://github.com/zyvorai/zyvor-guestkit guestkit   # GuestKit as a sibling of veyron/
-(cd guestkit && git fetch origin 7736c26de254e81576503ff1d71530206716b4ae && git checkout 7736c26de254e81576503ff1d71530206716b4ae) && cd veyron
+REF=$(sed -n 's/^[[:space:]]*GUESTKIT_REF:[[:space:]]*\([0-9a-f]*\).*/\1/p' veyron/.github/workflows/ci.yml | head -n1)   # pinned in the workflow; do not copy a hash from a document
+(cd guestkit && git fetch origin "$REF" && git checkout "$REF") && cd veyron
 ./scripts/deploy-remote.sh <node-host> <ssh-user>     # build on the node, deploy to veyron-system
 ```
 
@@ -224,13 +236,14 @@ Read them on a machine with `kubectl` access to the cluster:
 
 ```bash
 kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.admin-password}' | base64 -d; echo   # console password
-export VEYRON_API_KEY="$(kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.api-key}' | base64 -d)"
+umask 077
+{ printf 'X-API-Key: '; kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.api-key}' | base64 -d; echo; } > api-key.hdr
 ```
 
-Then create a VM from the console, the API or the CLI:
+Then create a VM from the console, the API or the CLI (the header file keeps the key off the command line):
 
 ```bash
-curl -sk -H "X-API-Key: $VEYRON_API_KEY" -H 'Content-Type: application/json' \
+curl -sk -H @api-key.hdr -H 'Content-Type: application/json' \
   -X POST https://<node-ip>:30151/api/v1/vms \
   -d '{"name":"demo","template":"ubuntu-24.04","cpus":2,"memory":"4Gi"}'
 ```
@@ -268,7 +281,8 @@ The script also leaves the built images and a source copy in `~/.deployment/veyr
 ### Limits
 
 - No public container image.
-- Consoles, guest exec, logs and VM-state snapshots need the kairon-node relay Secret ([Getting started](docs/getting-started.md#2-deploy-veyron)).
+- Consoles, guest exec, logs and VM-state snapshots need the kairon-node relay Secret ([Getting started](docs/getting-started.md#2-deploy-veyron)); the Helm chart does not load it and its default NetworkPolicy blocks the relay ([how Veyron connects to Kairon](docs/install.md#how-veyron-connects-to-kairon)).
+- The multicluster view lists kubeconfig contexts and cannot switch clusters from the console ([docs/multicluster.md](docs/multicluster.md)).
 - Multi-node live migration has not been run on a hardware matrix; see [Maturity](#maturity).
 
 Helm, plain manifests, the production checklist and the standalone client tarball are covered in [docs/deploy.md](docs/deploy.md). The first VM, end to end: [docs/getting-started.md](docs/getting-started.md).
@@ -323,7 +337,8 @@ certification.
 | Goal | Document |
 |---|---|
 | Getting started | [docs/getting-started.md](docs/getting-started.md) |
-| One-command install on a bare server | [docs/install.md](docs/install.md) |
+| Install: which path to pick, release binary, in a cluster, one-command bare server · uninstall | [docs/install.md](docs/install.md) |
+| Upgrade and roll back · several clusters | [docs/upgrade.md](docs/upgrade.md) · [docs/multicluster.md](docs/multicluster.md) |
 | CLI conventions: exit codes, `-o`, `--yes`, `--dry-run`, the three `logs` | [docs/cli.md](docs/cli.md) |
 | Operations · troubleshooting · reference | [docs/operations.md](docs/operations.md) · [docs/troubleshooting.md](docs/troubleshooting.md) · [docs/reference.md](docs/reference.md) |
 | Architecture | [docs/architecture.md](docs/architecture.md) |
