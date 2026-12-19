@@ -217,6 +217,11 @@ oidc:
   authorizationUrl: ""
   tokenUrl: ""
   jwksUrl: ""
+  # Allowed SSO redirect URIs (exact match, https except localhost); register the same URL at the IdP,
+  # for example https://veyron.example.com/api/v1/auth/sso/callback. Becomes VEYRON_OIDC_REDIRECT_URIS
+  # (comma-joined). SSO sign-in stays off without a valid entry.
+  redirectUris: []
+  # Older single-value form, still honoured: used as VEYRON_OIDC_REDIRECT_URIS when redirectUris is empty.
   redirectUri: ""
   roleClaim: ""
   ## Comma-separated group names -> admin role (default in code: veyron-admins,cluster-admins)

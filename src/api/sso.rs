@@ -146,7 +146,10 @@ impl SsoConfig {
         };
         let issuer = nonempty("VEYRON_OIDC_ISSUER")?;
         let client_id = nonempty("VEYRON_OIDC_CLIENT_ID")?;
-        let redirect_uris: Vec<String> = nonempty("VEYRON_OIDC_REDIRECT_URIS")?
+        // The singular `VEYRON_OIDC_REDIRECT_URI` (what the Helm chart used to emit) is the fallback
+        // when the plural allow-list is unset, so existing installs keep working.
+        let redirect_uris: Vec<String> = nonempty("VEYRON_OIDC_REDIRECT_URIS")
+            .or_else(|| nonempty("VEYRON_OIDC_REDIRECT_URI"))?
             .split(',')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -1570,6 +1573,36 @@ mod tests {
         let rsa = id_token(good("n1"), Some("k1"));
         assert!(crate::api::oidc::verify_with_jwks(&rsa, &jwks()).is_some());
         assert!(crate::api::oidc::verify_with_jwks(&rsa, &k).is_none());
+    }
+
+    #[test]
+    fn singular_redirect_uri_is_accepted_as_fallback() {
+        const SINGULAR: &[(&str, &str)] = &[
+            ("VEYRON_OIDC_ISSUER", ISS),
+            ("VEYRON_OIDC_CLIENT_ID", CID),
+            ("VEYRON_OIDC_REDIRECT_URI", "https://a.test/cb"),
+        ];
+        let c = SsoConfig::from_lookup(&env(SINGULAR)).expect("singular works");
+        assert_eq!(c.redirect_uris, vec!["https://a.test/cb".to_string()]);
+        // The plural wins when both are set.
+        const BOTH: &[(&str, &str)] = &[
+            ("VEYRON_OIDC_ISSUER", ISS),
+            ("VEYRON_OIDC_CLIENT_ID", CID),
+            ("VEYRON_OIDC_REDIRECT_URI", "https://old.test/cb"),
+            (
+                "VEYRON_OIDC_REDIRECT_URIS",
+                "https://a.test/cb, https://b.test/cb",
+            ),
+        ];
+        let c = SsoConfig::from_lookup(&env(BOTH)).unwrap();
+        assert_eq!(c.redirect_uris.len(), 2);
+        // A legacy relative value such as `/console` is not a valid allow-list entry: SSO stays off.
+        const REL: &[(&str, &str)] = &[
+            ("VEYRON_OIDC_ISSUER", ISS),
+            ("VEYRON_OIDC_CLIENT_ID", CID),
+            ("VEYRON_OIDC_REDIRECT_URI", "/console"),
+        ];
+        assert!(SsoConfig::from_lookup(&env(REL)).is_none());
     }
 
     /// Live check against a real Haven (`haven-idp dev`): discovery (which lists only ES256),

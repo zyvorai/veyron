@@ -51,7 +51,7 @@ the local `admin` account remains as break-glass access.
 | `VEYRON_OIDC_AUTHORIZATION_URL`, `VEYRON_OIDC_TOKEN_URL` | For IdPs that don't use Keycloak's URL layout |
 | `VEYRON_OIDC_JWKS_URL` | Recommended: enables local signature checks. Without it, tokens are only accepted if `VEYRON_OIDC_USERINFO_URL` is set and the IdP's userinfo endpoint approves them |
 | `VEYRON_OIDC_USERINFO_URL` | Fallback validation by calling the IdP's userinfo endpoint |
-| `VEYRON_OIDC_REDIRECT_URI` | Where the IdP sends users back; register the full URL with the IdP |
+| `VEYRON_OIDC_REDIRECT_URIS` | Comma-separated allow-list of redirect URLs for the SSO sign-in; register the full URL with the IdP (see [identity.md](identity.md)). The older singular `VEYRON_OIDC_REDIRECT_URI` is still read when this is unset |
 | `VEYRON_OIDC_ROLE_CLAIM` | Claim holding groups (default `groups`) |
 | `VEYRON_OIDC_GROUP_ADMIN` | Groups mapped to `admin` (default `veyron-admins,cluster-admins`) |
 | `VEYRON_OIDC_GROUP_WRITE` | Groups mapped to `write` (default `veyron-write,veyron-editors`) |
