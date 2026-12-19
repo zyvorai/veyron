@@ -53,9 +53,9 @@ cluster, the *active* one.
 - The other cluster must have Kairon (`v1beta1` Machine CRDs) and the kubeconfig account must be allowed to read
   nodes and VMs there.
 - Only the cluster the API runs on holds the remembered choice. Veyron's own state (users, settings) lives where the API
-  is started, not on the target cluster. The relay settings (`VEYRON_KAIRON_NODE_URL`, token) are one set per API, so
-  the console, logs and snapshots of a second cluster work only if its relay answers on the same URL pattern and token
-  (not verified).
+  is started, not on the target cluster. The relay settings (`VEYRON_KAIRON_NODE_URL`, token) default to one set per API; list a cluster in
+  `VEYRON_KAIRON_RELAY_CLUSTERS_FILE` (keyed by context name) to give it its own URL template, token and CA
+  ([cloud-deployment.md](cloud-deployment.md#per-cluster-relay-settings); tested with fake relays only).
 - Health, counts and region are filled by sync only; the list endpoint alone shows `unknown` and 0.
 - Not part of any live test, and not tested with more than one real cluster.
 

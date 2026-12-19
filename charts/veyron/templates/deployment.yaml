@@ -188,6 +188,10 @@ spec:
             - name: VEYRON_AI_RATE_LIMIT_PER_MIN
               value: {{ .Values.ai.rateLimitPerMin | quote }}
             {{- end }}
+            {{- if .Values.kaironRelay.clusters }}
+            - name: VEYRON_KAIRON_RELAY_CLUSTERS_FILE
+              value: /etc/veyron/relay-clusters/clusters.json
+            {{- end }}
             {{- if not .Values.oidc.existingSecret }}
             {{- with .Values.oidc.issuer }}
             - name: VEYRON_OIDC_ISSUER
@@ -320,6 +324,16 @@ spec:
             {{- end }}
             - name: image-store
               mountPath: /var/lib/veyron/image-store
+            {{- if .Values.kaironRelay.clusters }}
+            - name: relay-clusters
+              mountPath: /etc/veyron/relay-clusters
+              readOnly: true
+            {{- if .Values.kaironRelay.secretName }}
+            - name: relay-secrets
+              mountPath: /etc/veyron/relay-secrets
+              readOnly: true
+            {{- end }}
+            {{- end }}
       volumes:
         - name: image-store
           {{- if .Values.imageStore.persistence }}
@@ -328,6 +342,17 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if .Values.kaironRelay.clusters }}
+        - name: relay-clusters
+          configMap:
+            name: {{ include "veyron.fullname" . }}-relay-clusters
+        {{- if .Values.kaironRelay.secretName }}
+        - name: relay-secrets
+          secret:
+            secretName: {{ .Values.kaironRelay.secretName }}
+            defaultMode: 0440
+        {{- end }}
+        {{- end }}
         {{- if .Values.tls.enabled }}
         - name: tls-certs
           secret:

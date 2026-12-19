@@ -1,0 +1,28 @@
+{{- if .Values.kaironRelay.clusters }}
+{{- /* Names of Secret keys only; the token and CA contents are mounted from the Secret, never rendered here. */}}
+{{- $clusters := dict }}
+{{- range $name, $c := .Values.kaironRelay.clusters }}
+{{- $e := dict }}
+{{- with $c.urlTemplate }}{{- $_ := set $e "urlTemplate" . }}{{- end }}
+{{- if $c.tokenSecretKey }}
+{{- if not $.Values.kaironRelay.secretName }}{{ fail (printf "kaironRelay.clusters.%s.tokenSecretKey needs kaironRelay.secretName" $name) }}{{- end }}
+{{- $_ := set $e "tokenFile" (printf "/etc/veyron/relay-secrets/%s" $c.tokenSecretKey) }}
+{{- end }}
+{{- if $c.caSecretKey }}
+{{- if not $.Values.kaironRelay.secretName }}{{ fail (printf "kaironRelay.clusters.%s.caSecretKey needs kaironRelay.secretName" $name) }}{{- end }}
+{{- $_ := set $e "caBundleFile" (printf "/etc/veyron/relay-secrets/%s" $c.caSecretKey) }}
+{{- end }}
+{{- if hasKey $c "tlsInsecure" }}{{- $_ := set $e "tlsInsecure" $c.tlsInsecure }}{{- end }}
+{{- $_ := set $clusters $name $e }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "veyron.fullname" . }}-relay-clusters
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "veyron.labels" . | nindent 4 }}
+data:
+  clusters.json: |
+    {{- dict "clusters" $clusters | toPrettyJson | nindent 4 }}
+{{- end }}

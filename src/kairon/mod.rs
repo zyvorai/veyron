@@ -14,6 +14,8 @@ pub mod converter;
 pub mod oci;
 #[cfg(feature = "web")]
 pub mod relay;
+#[cfg(feature = "web")]
+pub mod relay_clusters;
 pub mod types;
 
 pub mod advisor;

@@ -14,8 +14,13 @@
 //!   `{node}` expands to the node name, `{node_ip}` to its InternalIP.
 //! - `VEYRON_KAIRON_NODE_TLS_INSECURE=1` — skip relay TLS verification
 //!   (only meaningful with an `https://` template).
+//! - `VEYRON_KAIRON_NODE_CA_FILE` — PEM bundle trusted for the relay's certificate.
+//! - `VEYRON_KAIRON_RELAY_CLUSTERS_FILE` — per-cluster overrides of all of the above, keyed by
+//!   the active kubeconfig context name; see [`super::relay_clusters`]. The single settings
+//!   above stay the default for every cluster not listed.
 
 use super::Machine;
+use super::relay_clusters::{ClusterRelayFile, RelayProfile, RelayTls};
 use anyhow::{Context, Result, anyhow, bail};
 use k8s_openapi::api::core::v1::Node;
 use kube::{Api, Client};
@@ -104,8 +109,48 @@ pub fn relay_token() -> Option<String> {
         .filter(|t| !t.is_empty())
 }
 
+/// Whether the active cluster has a relay token.
 pub fn relay_configured() -> bool {
-    relay_token().is_some()
+    active_profile().map(|p| p.token.is_some()).unwrap_or(false)
+}
+
+/// The single, process-wide relay settings (what every cluster uses unless listed in the
+/// per-cluster file).
+fn default_profile() -> RelayProfile {
+    let ca_pem = std::env::var("VEYRON_KAIRON_NODE_CA_FILE")
+        .ok()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .and_then(|p| match std::fs::read(&p) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                log::warn!("VEYRON_KAIRON_NODE_CA_FILE ({p}): {e}");
+                None
+            }
+        });
+    RelayProfile {
+        template: relay_template(),
+        token: relay_token(),
+        tls: RelayTls {
+            insecure: tls_insecure(),
+            ca_pem,
+        },
+        cluster: None,
+    }
+}
+
+/// Relay settings for the cluster the API currently talks to. Without
+/// `VEYRON_KAIRON_RELAY_CLUSTERS_FILE` this is the default pair and nothing else is read.
+pub fn active_profile() -> Result<RelayProfile> {
+    let file = ClusterRelayFile::from_env()?;
+    let cluster = if file.is_some() {
+        crate::api::handlers::clusters::effective_current_context(
+            crate::kube::active_kube_context().as_deref(),
+        )
+    } else {
+        String::new()
+    };
+    RelayProfile::resolve(default_profile(), file.as_ref(), &cluster)
 }
 
 fn relay_template() -> String {
@@ -163,16 +208,47 @@ async fn node_internal_ip(client: &Client, node: &str) -> Result<String> {
 }
 
 /// Relay target for one running Machine.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RelayTarget {
     pub base_url: String,
     pub runtime_id: String,
     pub token: String,
+    pub tls: RelayTls,
+}
+
+impl std::fmt::Debug for RelayTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RelayTarget")
+            .field("base_url", &self.base_url)
+            .field("runtime_id", &self.runtime_id)
+            .field("token", &"<redacted>")
+            .field("tls", &self.tls)
+            .finish()
+    }
 }
 
 impl RelayTarget {
+    fn from_profile(
+        profile: RelayProfile,
+        token: String,
+        node: &str,
+        node_ip: &str,
+        runtime_id: String,
+    ) -> Self {
+        Self {
+            base_url: expand_template(&profile.template, node, node_ip),
+            runtime_id,
+            token,
+            tls: profile.tls,
+        }
+    }
+
     pub async fn for_machine(client: &Client, m: &Machine) -> Result<Self> {
-        let token = relay_token().ok_or_else(|| anyhow!(RELAY_NOT_CONFIGURED))?;
+        let profile = active_profile()?;
+        let token = profile
+            .token
+            .clone()
+            .ok_or_else(|| anyhow!(RELAY_NOT_CONFIGURED))?;
         let runtime_id = m
             .runtime_id()
             .ok_or_else(|| {
@@ -194,44 +270,46 @@ impl RelayTarget {
                 )
             })?
             .to_string();
-        let template = relay_template();
-        warn_if_fixed_template(&template);
-        let node_ip = if template.contains("{node_ip}") {
+        warn_if_fixed_template(&profile.template);
+        let node_ip = if profile.template.contains("{node_ip}") {
             node_internal_ip(client, &node).await?
         } else {
             String::new()
         };
-        Ok(Self {
-            base_url: expand_template(&template, &node, &node_ip),
-            runtime_id,
-            token,
-        })
+        Ok(Self::from_profile(
+            profile, token, &node, &node_ip, runtime_id,
+        ))
     }
 
     /// Target for node-level relay routes that aren't about one runtime
     /// (e.g. backup downloads).
     pub async fn for_node(client: &Client, node: &str) -> Result<Self> {
-        let token = relay_token().ok_or_else(|| anyhow!(RELAY_NOT_CONFIGURED))?;
-        let template = relay_template();
-        warn_if_fixed_template(&template);
-        let node_ip = if template.contains("{node_ip}") {
+        let profile = active_profile()?;
+        let token = profile
+            .token
+            .clone()
+            .ok_or_else(|| anyhow!(RELAY_NOT_CONFIGURED))?;
+        warn_if_fixed_template(&profile.template);
+        let node_ip = if profile.template.contains("{node_ip}") {
             node_internal_ip(client, node).await?
         } else {
             String::new()
         };
-        Ok(Self {
-            base_url: expand_template(&template, node, &node_ip),
-            runtime_id: String::new(),
+        Ok(Self::from_profile(
+            profile,
             token,
-        })
+            node,
+            &node_ip,
+            String::new(),
+        ))
     }
 
     /// Stream a FluxVM backup's root qcow2 (`GET /backup-root/{name}`). No
     /// overall timeout: the body is the whole disk.
     pub async fn backup_root(&self, backup: &str) -> Result<reqwest::Response> {
-        let resp = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .danger_accept_invalid_certs(tls_insecure())
+        let resp = self
+            .tls
+            .apply(reqwest::Client::builder().connect_timeout(Duration::from_secs(15)))?
             .build()
             .context("build relay HTTP client")?
             .get(format!(
@@ -273,9 +351,8 @@ impl RelayTarget {
     }
 
     fn http(&self, timeout: Duration) -> Result<reqwest::Client> {
-        reqwest::Client::builder()
-            .timeout(timeout)
-            .danger_accept_invalid_certs(tls_insecure())
+        self.tls
+            .apply(reqwest::Client::builder().timeout(timeout))?
             .build()
             .context("build relay HTTP client")
     }
@@ -441,9 +518,9 @@ impl RelayTarget {
             url.push('?');
             url.push_str(query);
         }
-        let mut builder = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .danger_accept_invalid_certs(tls_insecure());
+        let mut builder = self
+            .tls
+            .apply(reqwest::Client::builder().connect_timeout(Duration::from_secs(15)))?;
         if let Some(t) = timeout {
             builder = builder.timeout(t);
         }
@@ -815,6 +892,7 @@ mod tests {
             base_url: "https://10.0.0.7:8090".into(),
             runtime_id: "vm/1".into(),
             token: "t".into(),
+            tls: RelayTls::default(),
         };
         assert_eq!(
             t.websocket_url("console"),
@@ -828,6 +906,75 @@ mod tests {
             t.websocket_url("text-console"),
             "ws://10.0.0.7:8090/text-console/vm%2F1"
         );
+    }
+
+    /// A fake relay: answers `POST /exec/{id}` with the bearer token it was given and its name,
+    /// and 401 for any other token.
+    async fn fake_relay(name: &'static str, token: &'static str) -> String {
+        use axum::{Json, Router, extract::Path, http::HeaderMap, http::StatusCode, routing::post};
+        let app = Router::new().route(
+            "/exec/:id",
+            post(move |Path(id): Path<String>, h: HeaderMap| async move {
+                let ok = h
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v == format!("Bearer {token}"));
+                if !ok {
+                    return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({}))).into_response();
+                }
+                Json(serde_json::json!({"exitCode": 0, "stdout": format!("{name}:{id}"), "stderr": ""}))
+                    .into_response()
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+    use axum::response::IntoResponse;
+
+    #[tokio::test]
+    async fn each_cluster_talks_to_its_own_relay_with_its_own_token() {
+        let a = fake_relay("a", "tok-a").await;
+        let b = fake_relay("b", "tok-b").await;
+        let dir = tempfile::tempdir().unwrap();
+        let tok = dir.path().join("b.token");
+        std::fs::write(&tok, "tok-b\n").unwrap();
+        // `{node}` is the loopback host:port so no kube lookup is needed here.
+        let def = RelayProfile {
+            template: a.clone(),
+            token: Some("tok-a".into()),
+            tls: RelayTls::default(),
+            cluster: None,
+        };
+        let file = ClusterRelayFile::parse(&format!(
+            "[clusters.cluster-b]\nurlTemplate = {:?}\ntokenFile = {:?}\n",
+            b,
+            tok.to_str().unwrap()
+        ))
+        .unwrap();
+        let req = ExecRequest::shell("true", 5);
+        for (cluster, want) in [("cluster-a", "a:vm1"), ("cluster-b", "b:vm1")] {
+            let p = RelayProfile::resolve(def.clone(), Some(&file), cluster).unwrap();
+            let token = p.token.clone().unwrap();
+            let t = RelayTarget::from_profile(p, token, "n1", "10.0.0.1", "vm1".into());
+            assert_eq!(t.exec(&req).await.unwrap().stdout, want, "{cluster}");
+        }
+        // Mixing them up is refused by the relay: the tokens are not shared.
+        let mut t = RelayTarget::from_profile(
+            RelayProfile::resolve(def.clone(), Some(&file), "cluster-b").unwrap(),
+            "tok-a".into(),
+            "n1",
+            "",
+            "vm1".into(),
+        );
+        let e = format!("{:#}", t.exec(&req).await.unwrap_err());
+        assert!(e.contains("401"), "{e}");
+        assert!(!e.contains("tok-a") && !e.contains("tok-b"));
+        t.token = "tok-b".into();
+        assert!(t.exec(&req).await.is_ok());
+        // Debug never prints the token.
+        assert!(!format!("{t:?}").contains("tok-b"));
     }
 
     #[test]

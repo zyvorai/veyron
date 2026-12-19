@@ -107,5 +107,26 @@ for c in eks gke aks; do
   fi
 done
 
+echo "per-cluster relay settings"
+render
+hasnt "no relay file by default" "VEYRON_KAIRON_RELAY_CLUSTERS_FILE"
+hasnt "no relay ConfigMap by default" "relay-clusters"
+hasnt "no relay mounts by default" "relay-secrets"
+render --set kaironRelay.secretName=veyron-relay \
+  --set 'kaironRelay.clusters.prod-eks.urlTemplate=https://{node_ip}:8090' \
+  --set 'kaironRelay.clusters.prod-eks.tokenSecretKey=prod-eks.token' \
+  --set 'kaironRelay.clusters.prod-eks.caSecretKey=prod-eks.ca.pem' \
+  --set 'kaironRelay.clusters.lab.tlsInsecure=true'
+[ "${RC}" = 0 ] || t_fail "render failed: ${OUT}"
+eq "relay file env" "$(envval VEYRON_KAIRON_RELAY_CLUSTERS_FILE)" "/etc/veyron/relay-clusters/clusters.json"
+has "ConfigMap name" "name: veyron-api-relay-clusters"
+has "token is a mounted file path" '"tokenFile": "/etc/veyron/relay-secrets/prod-eks.token"'
+has "ca is a mounted file path" '"caBundleFile": "/etc/veyron/relay-secrets/prod-eks.ca.pem"'
+has "url template" '"urlTemplate": "https://{node_ip}:8090"'
+has "tlsInsecure kept" '"tlsInsecure": true'
+has "secret volume" "secretName: veyron-relay"
+render --set 'kaironRelay.clusters.x.tokenSecretKey=t'
+if [ "${RC}" != 0 ]; then t_ok "tokenSecretKey without secretName fails"; else t_fail "tokenSecretKey without secretName rendered"; fi
+
 printf '\n%d passed, %d failed\n' "${PASS}" "${FAIL}"
 [ "${FAIL}" = 0 ]

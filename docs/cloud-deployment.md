@@ -213,7 +213,42 @@ node answer "VM not found".
 
 Relay security on a cloud is the weak part, and the design notes say so: the default URL is plain `http://` with one
 shared token for every node. Prefer `https://` and a network that does not leave your private address space. Do not expose
-port 8090 on a public address. Per-cluster tokens, and TLS defaults for cloud installs, are open work.
+port 8090 on a public address. Per-cluster settings now exist (next section); TLS defaults for cloud installs are still the
+single `VEYRON_KAIRON_NODE_URL`, which is plain `http://` unless you set it.
+
+### Per-cluster relay settings
+
+When the API is pointed at another cluster (a kubeconfig context, see [multicluster.md](multicluster.md)), that cluster's
+relay may have another URL template, token or CA. `VEYRON_KAIRON_RELAY_CLUSTERS_FILE` names a TOML or JSON file keyed by the
+**context name**; every field is optional and inherits from the single default pair:
+
+```toml
+[clusters.prod-eks]
+urlTemplate  = "https://{node_ip}:8090"
+tokenFile    = "/etc/veyron/relay-secrets/prod-eks.token"     # a mounted Secret key; tokens are never inline
+caBundleFile = "/etc/veyron/relay-secrets/prod-eks.ca.pem"    # PEM; replaces the default trust store for this relay
+tlsInsecure  = false
+```
+
+With the chart, create one Secret holding the tokens and CA bundles, and map names to its keys; the chart renders the file
+(a ConfigMap with key names only) and mounts both:
+
+```yaml
+kaironRelay:
+  secretName: veyron-relay          # kubectl create secret generic veyron-relay --from-file=prod-eks.token=... --from-file=prod-eks.ca.pem=...
+  clusters:
+    prod-eks: {urlTemplate: "https://{node_ip}:8090", tokenSecretKey: prod-eks.token, caSecretKey: prod-eks.ca.pem}
+```
+
+Behaviour: no file, or a cluster not listed, is exactly the old single pair. A listed cluster never falls back to the
+default token if its own token file cannot be read (that would send one cluster's token to another's relay), and an invalid
+file fails relay calls instead of being ignored. Files are re-read on each call, so a rotated Secret needs no restart.
+Tokens and CA contents are not logged, shown in errors or printed by `Debug`. Tested with two fake relays on loopback
+(different tokens, 401 on a mix-up) and chart renders; **not tested against a real Kairon relay, an https relay with a
+private CA end to end, or two real clusters**. Per-cluster `VEYRON_KAIRON_RELAY_<CLUSTER>_*` environment variables were
+not built (context names are not valid variable names); the file is the only form. The API still talks to one cluster at
+a time, so this selects settings for the active cluster; it does not make several relays usable at once.
+There is also `VEYRON_KAIRON_NODE_CA_FILE` for the default pair.
 
 ## Several clusters, several clouds
 
@@ -237,8 +272,10 @@ What that means across clouds, and what is missing:
   (Alpine) contains none of these binaries, so those kubeconfigs will not work in the pod as shipped. Whether the client
   runs the plugin at all was not checked. Gap: documented static-credential recipe (a ServiceAccount token per remote
   cluster) or an image with the plugins.
-- **Relay settings are one set per API** (`VEYRON_KAIRON_NODE_URL`, one token). Consoles, logs and snapshots of a second
-  cluster work only if its relay answers on the same URL pattern and token. Per-cluster relay settings do not exist.
+- ~~**Relay settings are one set per API** (`VEYRON_KAIRON_NODE_URL`, one token).~~ Resolved for the active cluster:
+  per-cluster URL template, token, CA and TLS mode, see
+  [Per-cluster relay settings](#per-cluster-relay-settings). Still open: it is one active cluster at a time, and none of
+  it was tested against a real second cluster.
 - **No side-by-side or merged VM list, no per-cluster credentials, no fleet view.** The design notes list "real
   multi-cluster" as a large piece of work, not started.
 - **No cloud inventory.** Veyron does not know which cloud, region or instance type a cluster runs on; the region column

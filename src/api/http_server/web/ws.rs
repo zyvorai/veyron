@@ -158,7 +158,7 @@ pub(super) async fn tunnel_websocket_handler(
     }
     let client = { state.read().await.kube_client.clone() };
     match kairon_relay_upstream(&client, &ns, &name, "portforward").await {
-        Ok(Upstream { url, token }) => {
+        Ok(Upstream { url, token, tls }) => {
             let mut url = format!("{url}?port={}", q.port);
             if let Some(ip) =
                 q.ip.as_deref()
@@ -168,7 +168,7 @@ pub(super) async fn tunnel_websocket_handler(
             }
             ws.protocols(["binary"])
                 .on_upgrade(move |socket| {
-                    relay_ws_proxy(socket, ns, name, Upstream { url, token }, "TCP tunnel")
+                    relay_ws_proxy(socket, ns, name, Upstream { url, token, tls }, "TCP tunnel")
                 })
                 .into_response()
         }
@@ -180,6 +180,7 @@ pub(super) async fn tunnel_websocket_handler(
 pub(super) struct Upstream {
     pub url: String,
     pub token: String,
+    pub tls: crate::kairon::relay_clusters::RelayTls,
 }
 
 /// Resolve a running Machine's console on its kairon-node relay
@@ -203,6 +204,7 @@ pub(super) async fn kairon_relay_upstream(
     Ok(Upstream {
         url: target.websocket_url(kind),
         token: target.token.clone(),
+        tls: target.tls.clone(),
     })
 }
 
@@ -257,7 +259,7 @@ pub(super) async fn relay_ws_proxy(
     );
     let ws_url = upstream.url;
     let bearer = Some(upstream.token);
-    let tls_connector = ws_connector(None, crate::kairon::relay::tls_insecure());
+    let tls_connector = ws_connector(upstream.tls.ca_der().as_deref(), upstream.tls.insecure);
 
     let mut request =
         tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
