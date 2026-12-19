@@ -70,6 +70,8 @@ pub struct SsoConfig {
     pub jwks_url: Option<String>,
     pub redirect_uris: Vec<String>,
     pub role_claim: String,
+    /// Space-separated scopes requested at the provider (`VEYRON_OIDC_SCOPES`, default `openid profile email`).
+    pub scopes: String,
     pub admin_groups: Vec<String>,
     pub write_groups: Vec<String>,
     pub readonly_groups: Vec<String>,
@@ -88,6 +90,38 @@ fn list(v: Option<String>, default: &str) -> Vec<String> {
 }
 
 /// An absolute http(s) URL without fragment or credentials.
+/// The scopes asked of the provider when `VEYRON_OIDC_SCOPES` is not set.
+pub const DEFAULT_SCOPES: &str = "openid profile email";
+
+/// Normalises `VEYRON_OIDC_SCOPES` (separated by spaces or commas) to a space-separated list without
+/// duplicates. A value that does not include `openid`, or holds anything but plain scope tokens, falls
+/// back to the default: an ID token cannot be issued without `openid`, so honouring it would only break sign-in.
+fn parse_scopes(v: Option<&str>) -> String {
+    let Some(v) = v else {
+        return DEFAULT_SCOPES.to_string();
+    };
+    let mut out: Vec<&str> = Vec::new();
+    for t in v.split(|c: char| c == ',' || c.is_whitespace()) {
+        if t.is_empty() {
+            continue;
+        }
+        if !t
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
+        {
+            return DEFAULT_SCOPES.to_string();
+        }
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    if out.contains(&"openid") {
+        out.join(" ")
+    } else {
+        DEFAULT_SCOPES.to_string()
+    }
+}
+
 pub fn valid_redirect_uri(u: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(u) else {
         return false;
@@ -148,6 +182,7 @@ impl SsoConfig {
             jwks_url: nonempty("VEYRON_OIDC_JWKS_URL"),
             redirect_uris,
             role_claim: nonempty("VEYRON_OIDC_ROLE_CLAIM").unwrap_or_else(|| "groups".to_string()),
+            scopes: parse_scopes(nonempty("VEYRON_OIDC_SCOPES").as_deref()),
             admin_groups: list(
                 get("VEYRON_OIDC_GROUP_ADMIN"),
                 "veyron-admins,cluster-admins",
@@ -421,7 +456,7 @@ pub fn authorization_redirect(cfg: &SsoConfig, ep: &Endpoints, p: &Pending) -> O
         .append_pair("response_type", "code")
         .append_pair("client_id", &cfg.client_id)
         .append_pair("redirect_uri", &p.redirect_uri)
-        .append_pair("scope", "openid profile email")
+        .append_pair("scope", &cfg.scopes)
         .append_pair("state", &p.state)
         .append_pair("nonce", &p.nonce)
         .append_pair("code_challenge", &pkce_challenge(&p.verifier))
@@ -1031,6 +1066,70 @@ mod tests {
         assert_eq!(q["code_challenge"], pkce_challenge(&p.verifier));
         assert!(!u.contains(&p.verifier) && !u.contains("s3cret-value"));
         assert_eq!(q["redirect_uri"], p.redirect_uri);
+    }
+
+    /// BASE plus one extra setting.
+    fn with(ek: &str, ev: &str) -> impl Fn(&str) -> Option<String> {
+        let (ek, ev) = (ek.to_string(), ev.to_string());
+        move |k| {
+            if k == ek {
+                Some(ev.clone())
+            } else {
+                env(BASE)(k)
+            }
+        }
+    }
+
+    #[test]
+    fn client_secret_is_trimmed_so_a_from_file_newline_does_not_break_the_exchange() {
+        // `kubectl create secret --from-file` and `$(cat file)` style values end in a newline.
+        let c = SsoConfig::from_lookup(&with("VEYRON_OIDC_CLIENT_SECRET", "  s3cret-value\r\n"))
+            .unwrap();
+        assert_eq!(c.client_secret.as_deref(), Some("s3cret-value"));
+        let c = SsoConfig::from_lookup(&with("VEYRON_OIDC_CLIENT_SECRET", "\n")).unwrap();
+        assert_eq!(
+            c.client_secret, None,
+            "whitespace only means a public client"
+        );
+    }
+
+    #[test]
+    fn scopes_default_unchanged_and_configurable() {
+        assert_eq!(cfg().scopes, "openid profile email");
+        assert_eq!(parse_scopes(None), "openid profile email");
+        assert_eq!(
+            parse_scopes(Some("openid, profile email groups groups")),
+            "openid profile email groups"
+        );
+        // no `openid`, or something that is not a scope token: keep the default
+        assert_eq!(parse_scopes(Some("profile groups")), DEFAULT_SCOPES);
+        assert_eq!(parse_scopes(Some("openid a&b=c")), DEFAULT_SCOPES);
+        let c = SsoConfig::from_lookup(&with("VEYRON_OIDC_SCOPES", "openid profile email groups"))
+            .unwrap();
+        let ep = Endpoints {
+            authorization: format!("{ISS}/auth"),
+            token: String::new(),
+            jwks: String::new(),
+        };
+        let p = Pending::new(
+            "https://veyron.example.test/api/v1/auth/sso/callback",
+            "/console/",
+            0,
+        );
+        let u = authorization_redirect(&c, &ep, &p).unwrap();
+        let q: std::collections::HashMap<_, _> = reqwest::Url::parse(&u)
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .collect();
+        assert_eq!(q["scope"], "openid profile email groups");
+        let u = authorization_redirect(&cfg(), &ep, &p).unwrap();
+        let q: std::collections::HashMap<_, _> = reqwest::Url::parse(&u)
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .collect();
+        assert_eq!(q["scope"], "openid profile email");
     }
 
     #[test]

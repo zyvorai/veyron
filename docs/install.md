@@ -288,8 +288,9 @@ neither was the one-line `curl | sudo bash` form. To install on a cluster you al
 
 ## If the image download fails
 
-The installer downloads `ghcr.io/zyvorai/veyron:<version>`, and that package cannot be pulled anonymously (checked
-2026-12-08). Without access, build on the server instead (about 45-60 minutes, about 12 GB of memory including swap):
+The installer downloads `ghcr.io/zyvorai/veyron:<version>`. That package is public (anonymous pulls were checked on 2026-12-19; on
+2026-12-08 it was still private), so a failure now means no network path to ghcr.io, a mirror you set with `--image`, or a version that was
+never published. Without access, build on the server instead (about 45-60 minutes, about 12 GB of memory including swap):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install.sh | sudo bash -s -- --build-from-source
