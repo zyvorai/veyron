@@ -143,7 +143,7 @@ An operator that asks first: it reads your cluster with your permissions, invest
 
 ## Quickstart
 
-Release binaries for `v0.7.0` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.7.0). The container image `ghcr.io/zyvorai/veyron` is public (no login to pull). **The release binary is the tested path**; the in-cluster install from the public image has not been run end to end; [docs/install.md](docs/install.md#which-path-should-i-pick) says which of the three paths to pick, and [docs/upgrade.md](docs/upgrade.md) covers upgrading.
+Release binaries for `v0.7.0` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.7.0). The container image `ghcr.io/zyvorai/veyron` is public (no login to pull). **The release binary is the tested path**; the in-cluster install from the public image was run once (see [docs/install.md](docs/install.md#which-path-should-i-pick)) but not the VM and Kairon relay flow; [docs/install.md](docs/install.md#which-path-should-i-pick) says which of the three paths to pick, and [docs/upgrade.md](docs/upgrade.md) covers upgrading.
 
 **One bare server:** the [installer](docs/install.md) sets up k3s, FluxVM, Kairon and Veyron. It pulls the public image; pass `--build-from-source` only if you cannot reach ghcr.io (about 45-60 minutes):
 
