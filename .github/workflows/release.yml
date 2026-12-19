@@ -142,6 +142,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.push.outputs.digest }}
+      cloud_digest: ${{ steps.push_cloud.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -162,13 +163,24 @@ jobs:
         id: version
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
+      # QEMU only runs the small runtime stage of the arm64 image (apk, a smoke test); the Rust compile is a cross-compile
+      # on this amd64 runner (see the Dockerfile), not emulated.
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
       - uses: docker/setup-buildx-action@v3
 
+      # One multi-arch image index (linux/amd64 + linux/arm64) per tag. The pushed digest is the index digest, so the
+      # keyless signature below covers both architectures, and provenance / SBOM attestations are attached per platform.
       - name: Build and push
         id: push
         uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha,scope=release-plain
+          cache-to: type=gha,scope=release-plain,mode=max
           push: true
           sbom: true
           provenance: mode=max
@@ -177,15 +189,35 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}
             ${{ !contains(github.ref_name, '-') && format('{0}/{1}:latest', env.REGISTRY, env.IMAGE_NAME) || '' }}
 
+      # Same image plus the kubeconfig exec plugins (docs/cloud-deployment.md): <version>-cloud, and `latest-cloud` for a
+      # stable release.
+      - name: Build and push (cloud variant)
+        id: push_cloud
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: cloud
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha,scope=release-plain
+          cache-to: type=gha,scope=release-cloud,mode=max
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}-cloud
+            ${{ !contains(github.ref_name, '-') && format('{0}/{1}:latest-cloud', env.REGISTRY, env.IMAGE_NAME) || '' }}
+
       - name: Explain a GHCR permission failure
-        if: ${{ failure() && steps.push.outcome == 'failure' }}
+        if: ${{ failure() && (steps.push.outcome == 'failure' || steps.push_cloud.outcome == 'failure') }}
         run: |
           echo "::error title=Image push failed::If the log says permission_denied: write_package, the ghcr.io/${IMAGE_NAME} package does not grant this repository write access. Package settings > Manage Actions access > add ${GITHUB_REPOSITORY} with the Write role. The GitHub Release job does not depend on this job."
 
       - uses: sigstore/cosign-installer@v3
 
       - name: Sign image (keyless)
-        run: cosign sign --yes "${REGISTRY}/${IMAGE_NAME}@${{ steps.push.outputs.digest }}"
+        run: |
+          cosign sign --yes "${REGISTRY}/${IMAGE_NAME}@${{ steps.push.outputs.digest }}"
+          cosign sign --yes "${REGISTRY}/${IMAGE_NAME}@${{ steps.push_cloud.outputs.digest }}"
 
   release:
     name: GitHub Release

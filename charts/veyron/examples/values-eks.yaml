@@ -13,14 +13,13 @@
 image:
   tag: "0.7.1"          # pin; "latest" moves
 
-# The published image is linux/amd64 only. Keep Veyron off Graviton (arm64) nodes.
+# Releases up to 0.7.1 publish a linux/amd64 image only: keep the selector while image.tag is 0.7.1. Releases after it are
+# multi-arch (amd64 + arm64); then delete this selector to allow arm64 node pools.
 nodeSelector:
   kubernetes.io/arch: amd64
 
-# EKS cluster DNS is commonly 172.20.0.10 (10.100.0.10 on some VPC ranges). Read yours:
-#   kubectl -n kube-system get svc kube-dns -o jsonpath="{.spec.clusterIP}"
-api:
-  clusterDns: "172.20.0.10"
+# Cluster DNS: nothing to set. The API reads the cluster DNS address from the pod's /etc/resolv.conf (needs a release after 0.7.1;
+# on 0.7.1 it uses the k3s address and you must set api.clusterDns to `kubectl -n kube-system get svc kube-dns -o jsonpath={.spec.clusterIP}`).
 
 # IRSA (optional, only if Veyron itself needs to call an AWS API; the console does not today).
 serviceAccount:
