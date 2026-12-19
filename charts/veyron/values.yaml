@@ -5,9 +5,9 @@ fullnameOverride: "veyron-api"
 
 image:
   repository: ghcr.io/zyvorai/veyron
-  # NOTE: ghcr.io/zyvorai/veyron:0.4.1 and :latest are published, but the GHCR package is PRIVATE: set imagePullSecrets (below) to a
-  # docker-registry Secret that can read it, or push the image to your own registry and set image.repository. "latest" moves with each
-  # release; pin image.tag (e.g. "0.4.1") for reproducible installs. 0.4.0 was never published as an image; tags 0.3.x are pre-Kairon.
+  # NOTE: ghcr.io/zyvorai/veyron is a PUBLIC package (anonymous pull, no imagePullSecrets needed). Use imagePullSecrets (below) only for a
+  # private mirror set via image.repository. "latest" moves with each release; pin image.tag (e.g. "0.7.0") for reproducible installs.
+  # 0.4.0 was never published as an image; tags 0.3.x are pre-Kairon.
   tag: "latest"
   pullPolicy: IfNotPresent
 

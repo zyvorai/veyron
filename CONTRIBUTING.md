@@ -382,8 +382,8 @@ RUST_LOG=debug cargo run -- command
    no longer waits for `docker`. The `veyron` GHCR package must grant `zyvorai/veyron` the Write role (package settings,
    **Manage Actions access**); then re-run the failed `docker` job ([docs/deploy.md](docs/deploy.md#container-image)).
    Re-running the whole workflow also re-runs `release`, which re-uploads the release assets (this is how v0.4.1 ended up
-   with the cosign bundle and SBOM after a hand-published first release). The GHCR package is private, so pulling the image
-   needs `docker login ghcr.io`.
+   with the cosign bundle and SBOM after a hand-published first release). The GHCR package is public (since 2026-12-19), so pulling the image
+   needs no login.
    If the `release` job itself fails, the manual fallback is (not re-run when this section was written):
 
    ```bash

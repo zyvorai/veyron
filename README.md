@@ -143,9 +143,9 @@ An operator that asks first: it reads your cluster with your permissions, invest
 
 ## Quickstart
 
-Release binaries for `v0.7.0` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.7.0). The container image is not public, so running Veyron in a cluster means building the image yourself unless you have registry access. **The release binary needs no private image and is the tested path**; [docs/install.md](docs/install.md#which-path-should-i-pick) says which of the three paths to pick, and [docs/upgrade.md](docs/upgrade.md) covers upgrading.
+Release binaries for `v0.7.0` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.7.0). The container image `ghcr.io/zyvorai/veyron` is public (no login to pull). **The release binary is the tested path**; the in-cluster install from the public image has not been run end to end; [docs/install.md](docs/install.md#which-path-should-i-pick) says which of the three paths to pick, and [docs/upgrade.md](docs/upgrade.md) covers upgrading.
 
-**One bare server:** the [installer](docs/install.md) sets up k3s, FluxVM, Kairon and Veyron. Its default image is the private one, so without access run it with `--build-from-source`:
+**One bare server:** the [installer](docs/install.md) sets up k3s, FluxVM, Kairon and Veyron. It pulls the public image; pass `--build-from-source` only if you cannot reach ghcr.io (about 45-60 minutes):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install.sh | sudo bash -s -- --build-from-source
@@ -219,7 +219,7 @@ The full walkthrough, with the check commands and what to add so the console, lo
 
 ### Option 2: run it in the cluster
 
-`ghcr.io/zyvorai/veyron` is not anonymously pullable. With access, use an `imagePullSecret` and pin `image.tag`
+`ghcr.io/zyvorai/veyron` is public (no pull Secret needed). Pin `image.tag`
 ([docs/deploy.md](docs/deploy.md#container-image)). Without it, build the image on the node. The script copies GuestKit from a
 sibling `../guestkit` checkout (or `GUESTKIT_SRC`) and stops if it is missing:
 
@@ -328,7 +328,7 @@ certification.
 | Kairon engine | The only VM engine. KubeVirt and CDI support has been removed |
 | VM import (h2kvm → Kairon) | Stable (verified live, 2026-10-07) |
 | Multi-node live migration on Kairon | API done; hardware matrix needs a second node |
-| Release artifacts | `v0.7.0`: four binaries, `SHA256SUMS` with a cosign bundle, SBOM. macOS binaries are not Developer ID signed. The container image is private ([docs/deploy.md](docs/deploy.md#container-image)) |
+| Release artifacts | `v0.7.0`: four binaries, `SHA256SUMS` with a cosign bundle, SBOM. macOS binaries are not Developer ID signed. The container image is public ([docs/deploy.md](docs/deploy.md#container-image)) |
 
 ---
 
