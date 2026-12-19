@@ -131,6 +131,10 @@ All notable changes to this project are documented here. The format follows
   hardware. See docs/patch-center.md.
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-19
+
+Sign in with Haven (ES256 ID tokens), OIDC fixes found in the end-to-end test, and the relay documentation. First release whose published image can sign in through Haven.
+
 ### Docs
 
 - Install guide restructured: the release binary (tested in a clean-room run) comes first, then the in-cluster install with the private-image reality and pull-secret steps, then the bare-server installer; a which-path table; how Veyron connects to Kairon; AI setup; uninstall.
