@@ -41,6 +41,7 @@ const INSIGHTS = {
   tenancy: lazy(() => import('./Tenancy.jsx').then((m) => ({ default: m.TenancyPage }))),
   gitops: insight('GitopsPage'),
   clusters: insight('ClustersPage'),
+  fleet: lazy(() => import('./Fleet.jsx').then((m) => ({ default: m.FleetPage }))),
   storagehealth: insight('StorageHealthPage'),
   cilium: insight('CiliumPage'),
   health: lazy(() => import('./HealthPage.jsx').then((m) => ({ default: m.HealthPage }))),

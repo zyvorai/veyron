@@ -168,6 +168,13 @@ All notable changes to this project are documented here. The format follows
 - Helm chart: `api.clusterDns` now defaults to empty and the chart omits `VEYRON_CLUSTER_DNS` (was `10.43.0.10`). Installs that set it are unchanged. A 0.7.1 or older image
   ignores the omission and uses `10.43.0.10`, so on a cloud with such an image set it. The EKS, GKE and AKS example files no longer set it.
 
+### Added (fleet view, first version)
+
+- `GET /api/v1/fleet/clusters` and a **Fleet** page (Platform menu): every kubeconfig context with active flag, reachable, apiserver version, node count and cloud,
+  region, zone and instance types derived from node labels and `providerID` (`unknown` when absent). Short timeouts, 8 in parallel, 30 s cache. Read only.
+  New module `cloud_detect` holds the detection. Tests: Rust with a fake kube API, label cases for EKS, GKE, AKS and unknown; frontend helper and render tests.
+  Not done: per-user cluster switching, merged VM lists. Not run against a real cloud cluster.
+
 ### Added (cloud deployment: EKS, GKE, AKS, k3s on a cloud VM)
 
 - New guide [docs/cloud-deployment.md](docs/cloud-deployment.md): exposing the console (NodePort 30151, `LoadBalancer`, Ingress with cert-manager),

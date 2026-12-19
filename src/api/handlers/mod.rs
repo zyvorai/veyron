@@ -44,6 +44,7 @@ pub mod experience;
 #[cfg(feature = "web")]
 pub mod failover_headroom;
 pub mod feature_context;
+pub mod fleet;
 pub mod forecasting;
 pub mod gitops;
 pub mod gpus;
@@ -310,6 +311,7 @@ pub fn all_routes(
         .merge(setup::router(state.clone()))
         .merge(health_checks::router(state.clone()))
         .merge(clusters::router(state.clone()))
+        .merge(fleet::router(state.clone()))
         .merge(integrations::router(state.clone()))
         .merge(netra::router(state.clone()))
         .merge(paqtra::router(state.clone()))
