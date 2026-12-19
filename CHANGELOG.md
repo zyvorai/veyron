@@ -139,6 +139,25 @@ All notable changes to this project are documented here. The format follows
   hardware. See docs/patch-center.md.
 ## [Unreleased]
 
+### Added (cloud deployment: EKS, GKE, AKS, k3s on a cloud VM)
+
+- New guide [docs/cloud-deployment.md](docs/cloud-deployment.md): exposing the console (NodePort 30151, `LoadBalancer`, Ingress with cert-manager),
+  optional External Secrets / CSI examples, Haven sign-in with a public issuer, the Kairon relay Secret and `networkPolicy.extraEgress` across subnets,
+  multi-cluster and multi-cloud limits, the amd64-only image (arm64 node pools are not supported), sizing, a verification checklist and proof levels.
+  Nothing in it was run on a cloud; the offline checks (`helm lint`, `helm template`, `kubeconform`, the chart tests) were.
+- Helm chart: optional `ingress.*` (class, annotations, hosts, tls; off by default), `service.annotations`, `service.externalTrafficPolicy`,
+  `service.loadBalancerSourceRanges` (LoadBalancer only), and `api.clusterDns` (default `10.43.0.10`). `VEYRON_API_NODE_PORT` now follows
+  `service.nodePort` (default unchanged, 30151). Default renders are unchanged apart from the item below.
+- Helm chart: example values `charts/veyron/examples/values-{eks,gke,aks}.yaml` (amd64 node selector, ingress or load balancer annotations, optional
+  IRSA / Workload Identity blocks). Unverified on a cloud.
+- Tests: `scripts/tests/chart-cloud.test.sh` (scheduling fields, PodDisruptionBudget, ServiceAccount annotations, LoadBalancer and Ingress rendering, the three
+  examples with `kubeconform` when installed); run by `make scripts-lint`.
+
+### Fixed
+
+- Helm chart: the Deployment metadata listed the label `app.kubernetes.io/component` twice (a duplicate YAML key that strict parsers such as
+  `kubeconform` reject). It now appears once.
+
 ## [0.7.1] - 2026-12-19
 
 Sign in with Haven (ES256 ID tokens), OIDC fixes found in the end-to-end test, and the relay documentation. First release whose published image can sign in through Haven.

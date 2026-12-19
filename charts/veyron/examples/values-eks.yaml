@@ -1,0 +1,84 @@
+# EXAMPLE ONLY, UNVERIFIED: rendered with helm template and linted, never applied to a cluster. Annotation names are from memory of the
+# controller documentation: check them against the current docs for your controller version. Read docs/cloud-deployment.md first.
+# Replace every example.com name, 203.0.113.0/24 and placeholder. No secret belongs in this file: sign-in secrets go in Secrets
+# (auth.* with --set-file, or integrations.existingSecret / oidc.existingSecret).
+#
+# EKS. Two ways in, pick ONE:
+#  A) ingress-nginx behind an AWS NLB + cert-manager (this file, ingress block). Service stays ClusterIP.
+#  B) A Service of type LoadBalancer straight to the pod (NLB passes TCP through; the pod then serves its own certificate).
+#     Set service.type: LoadBalancer, leave ingress.enabled: false, and see the commented block below.
+#
+# helm upgrade --install veyron-api oci://ghcr.io/zyvorai/charts/veyron -n veyron-system --create-namespace -f values-eks.yaml
+
+image:
+  tag: "0.7.1"          # pin; "latest" moves
+
+# The published image is linux/amd64 only. Keep Veyron off Graviton (arm64) nodes.
+nodeSelector:
+  kubernetes.io/arch: amd64
+
+# EKS cluster DNS is commonly 172.20.0.10 (10.100.0.10 on some VPC ranges). Read yours:
+#   kubectl -n kube-system get svc kube-dns -o jsonpath="{.spec.clusterIP}"
+api:
+  clusterDns: "172.20.0.10"
+
+# IRSA (optional, only if Veyron itself needs to call an AWS API; the console does not today).
+serviceAccount:
+  annotations: {}
+  #  eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/veyron
+
+# A) Ingress through ingress-nginx
+service:
+  type: ClusterIP
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"   # the pod serves HTTPS
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"  # console and log streams are long-lived
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    cert-manager.io/cluster-issuer: letsencrypt-staging     # switch to production after the staging flow works
+  hosts: [veyron.example.com]
+  tls:
+    - secretName: veyron-public-tls
+      hosts: [veyron.example.com]
+
+# B) Service of type LoadBalancer (replace the service and ingress blocks above with this)
+# service:
+#   type: LoadBalancer
+#   externalTrafficPolicy: Local
+#   loadBalancerSourceRanges: [203.0.113.0/24]
+#   annotations:
+#     service.beta.kubernetes.io/aws-load-balancer-type: external
+#     service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+#     service.beta.kubernetes.io/aws-load-balancer-scheme: internal   # internet-facing only with the allow-list above
+# (needs the AWS Load Balancer Controller)
+
+# Image store volume: EBS gp3 through the default storage class of EKS add-ons (verify the class name in your cluster).
+imageStore:
+  size: 50Gi
+  storageClass: ""     # e.g. gp3
+
+# Sign-in with a public OIDC issuer such as Haven (see docs/cloud-deployment.md). Client secret from a Secret, not here.
+oidc:
+  issuer: ""           # https://auth.example.com/realms/demo
+  clientId: ""         # veyron
+  redirectUris: []     # [https://veyron.example.com/api/v1/auth/sso/callback]
+  # existingSecret: veyron-oidc   # holds VEYRON_OIDC_CLIENT_SECRET (and the other VEYRON_OIDC_* keys)
+
+# Kairon relay: Secret veyron-kairon with VEYRON_KAIRON_NODE_URL, KAIRON_NODE_CONSOLE_TOKEN (and, if self-signed,
+# VEYRON_KAIRON_NODE_TLS_INSECURE=1), and an egress rule to the Kairon node addresses.
+# integrations:
+#   existingSecret: veyron-kairon
+networkPolicy:
+  enabled: true
+  extraEgress: []
+  # - to:
+  #     - ipBlock: {cidr: 10.20.0.0/16}     # Kairon node subnet (peered VPC or same VPC)
+  #   ports:
+  #     - {port: 8090, protocol: TCP}
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1

@@ -5,7 +5,6 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "veyron.labels" . | nindent 4 }}
-    app.kubernetes.io/component: api
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:
@@ -86,9 +85,9 @@ spec:
                 fieldRef:
                   fieldPath: status.hostIP
             - name: VEYRON_API_NODE_PORT
-              value: "30151"
+              value: {{ .Values.service.nodePort | default 30151 | quote }}
             - name: VEYRON_CLUSTER_DNS
-              value: "10.43.0.10"
+              value: {{ .Values.api.clusterDns | default "10.43.0.10" | quote }}
             - name: POD_IP
               valueFrom:
                 fieldRef:

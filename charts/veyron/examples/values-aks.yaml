@@ -1,0 +1,79 @@
+# EXAMPLE ONLY, UNVERIFIED: rendered with helm template and linted, never applied to a cluster. Annotation names are from memory of the
+# controller documentation: check them against the current docs for your controller version. Read docs/cloud-deployment.md first.
+# Replace every example.com name, 203.0.113.0/24 and placeholder. No secret belongs in this file: sign-in secrets go in Secrets
+# (auth.* with --set-file, or integrations.existingSecret / oidc.existingSecret).
+#
+# AKS. Two ways in, pick ONE:
+#  A) ingress-nginx behind an Azure Load Balancer + cert-manager (this file, ingress block). Service stays ClusterIP.
+#  B) A Service of type LoadBalancer (Azure Load Balancer; internal with the annotation below).
+#
+# helm upgrade --install veyron-api oci://ghcr.io/zyvorai/charts/veyron -n veyron-system --create-namespace -f values-aks.yaml
+
+image:
+  tag: "0.7.1"
+
+# The published image is linux/amd64 only. Keep Veyron off Ampere / Cobalt (arm64) node pools.
+nodeSelector:
+  kubernetes.io/arch: amd64
+
+# AKS default DNS Service IP is 10.0.0.10 (the Service CIDR is configurable). Read yours:
+#   kubectl -n kube-system get svc kube-dns -o jsonpath="{.spec.clusterIP}"
+api:
+  clusterDns: "10.0.0.10"
+
+# Azure Workload Identity (optional, only if Veyron itself needs to call an Azure API; the console does not today).
+# The pod also needs the label azure.workload.identity/use: "true" (podLabels).
+serviceAccount:
+  annotations: {}
+  #  azure.workload.identity/client-id: 00000000-0000-0000-0000-000000000000
+# podLabels:
+#   azure.workload.identity/use: "true"
+
+# A) Ingress through ingress-nginx
+service:
+  type: ClusterIP
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    cert-manager.io/cluster-issuer: letsencrypt-staging
+  hosts: [veyron.example.com]
+  tls:
+    - secretName: veyron-public-tls
+      hosts: [veyron.example.com]
+
+# B) Service of type LoadBalancer (replace the service and ingress blocks above with this)
+# service:
+#   type: LoadBalancer
+#   externalTrafficPolicy: Local
+#   loadBalancerSourceRanges: [203.0.113.0/24]
+#   annotations:
+#     service.beta.kubernetes.io/azure-load-balancer-internal: "true"   # remove for a public address
+
+imageStore:
+  size: 50Gi
+  storageClass: ""     # e.g. managed-csi (verify the class in your cluster)
+
+oidc:
+  issuer: ""
+  clientId: ""
+  redirectUris: []
+  # existingSecret: veyron-oidc
+
+# integrations:
+#   existingSecret: veyron-kairon
+networkPolicy:
+  enabled: true
+  extraEgress: []
+  # - to:
+  #     - ipBlock: {cidr: 10.20.0.0/16}
+  #   ports:
+  #     - {port: 8090, protocol: TCP}
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1

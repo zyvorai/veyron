@@ -39,6 +39,7 @@ scripts-lint: ## Syntax-check shell scripts + shellcheck the customer-readiness 
 	bash scripts/tests/reset-admin-password.test.sh >/dev/null || { echo "reset-admin-password tests failed (run: bash scripts/tests/reset-admin-password.test.sh)" >&2; fail=1; }; \
 	bash scripts/tests/install.test.sh >/dev/null || { echo "installer tests failed (run: bash scripts/tests/install.test.sh)" >&2; fail=1; }; \
 	bash scripts/tests/chart-gateway.test.sh >/dev/null || { echo "chart gateway tests failed (run: bash scripts/tests/chart-gateway.test.sh)" >&2; fail=1; }; \
+	bash scripts/tests/chart-cloud.test.sh >/dev/null || { echo "chart cloud tests failed (run: bash scripts/tests/chart-cloud.test.sh)" >&2; fail=1; }; \
 	if [ $$fail -eq 0 ]; then echo "scripts-lint: OK"; else echo "scripts-lint: FAILED" >&2; exit 1; fi
 
 lint: fmt-check clippy scripts-lint ## Run all lints (format + clippy + scripts)

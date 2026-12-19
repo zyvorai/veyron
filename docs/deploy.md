@@ -7,7 +7,7 @@
 Ways to run Veyron on a cluster you already have: release binaries, a remote deploy script, Helm or plain manifests,
 plus a standalone client tarball. Start with [install.md](install.md), which says which path to pick and walks the
 tested one (the release binary) step by step; this page is the reference for all of them. For a bare server use the
-[installer](install.md#path-3-one-command-on-a-bare-server). Upgrading: [upgrade.md](upgrade.md).
+[installer](install.md#path-3-one-command-on-a-bare-server). Upgrading: [upgrade.md](upgrade.md). On a public cloud (EKS, GKE, AKS): [cloud-deployment.md](cloud-deployment.md).
 
 **Status:** only the paths in [what has been tested](reference.md#what-has-been-tested) were run live; the commands on
 this page were checked against the code and scripts, not run for it.

@@ -1,0 +1,319 @@
+<!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
+<!-- SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 -->
+# Running Veyron on a public cloud (EKS, GKE, AKS, k3s on a cloud VM)
+
+[Docs home](README.md) · [Install](install.md) · [Deploy](deploy.md) · [Several clusters](multicluster.md) · [Identity](identity.md) · [Troubleshooting](troubleshooting.md)
+
+**Proof level: nothing on this page was run on a cloud.** No cloud account was used. What was run: `helm lint`,
+`helm template` and `kubeconform` on the chart and the three example values files, and the chart tests
+(`scripts/tests/chart-cloud.test.sh`, 50 checks, no cluster). Everything about cloud load balancers, cloud DNS, IAM,
+secret managers and peering below is **unverified**: annotation names are from memory of the vendor and controller
+documentation, so check each against the current docs. The only live-tested cluster setup for Veyron is k3s on one Ubuntu VM
+([install.md](install.md#path-2-in-the-cluster-helm-or-manifests)).
+
+Veyron is a Rust binary (console, HTTPS API, CLI) that talks to the Kubernetes API of a cluster running
+[Kairon](https://github.com/zyvorai/zyvor-kairon). It has no notion of cloud accounts, regions or instance types, so
+"Veyron on a cloud" means: run the Helm chart (or the binary) next to a Kairon cluster that lives on cloud VMs. The wider
+design is in the FluxVM repository under `docs/cloud/`
+([products/veyron.md](https://github.com/zyvorai/zyvor-fluxvm/blob/main/docs/cloud/products/veyron.md)).
+
+## What you need
+
+| Need | Notes |
+|---|---|
+| A cluster with Kairon `v1beta1` CRDs | Kairon needs KVM on its nodes, so nested virtualization or bare metal. That is Kairon's requirement and is covered in the FluxVM cloud docs, not here. Veyron itself needs no KVM and no privileges |
+| `linux/amd64` nodes for the Veyron pod | The image is amd64 only, see [Architecture](#architecture-amd64-only) |
+| Egress to `ghcr.io` | The image is public, anonymous pull, no pull Secret ([deploy.md](deploy.md#container-image)). Private clusters need a NAT or a registry mirror (`image.repository` plus `imagePullSecrets`) |
+| A DNS name and a certificate for the console | Browsers should not see the self-signed certificate. See [Exposing the console](#exposing-the-console) |
+| A public HTTPS identity provider, if you want SSO | See [Sign-in with Haven or another OIDC issuer](#sign-in-with-haven-or-another-oidc-issuer) |
+
+## Architecture: amd64 only
+
+The release workflow builds `ghcr.io/zyvorai/veyron` without a `platforms:` list, so the image is **linux/amd64 only**
+(the release also ships a `veyron-linux-arm64` binary, but no arm64 image). On a cluster with mixed pools the pod must
+not land on an arm64 node: it would fail with `exec format error`. The three example files set
+`nodeSelector: {kubernetes.io/arch: amd64}`.
+
+**Not supported today: arm64 node pools** (AWS Graviton, GCP Axion and Tau T2A, Azure Ampere and Cobalt) for the Veyron
+pod. Gap: a multi-arch image build. (Kairon's own arm64 status is separate and not covered here.)
+
+## Exposing the console
+
+The chart's default is `service.type: NodePort`, `nodePort: 30151`, HTTPS with a self-signed certificate. That suits k3s
+on a VM where you open one port. On a managed cluster you normally want a name and a real certificate instead.
+
+| Choice | Use it when | Cost |
+|---|---|---|
+| **NodePort 30151** (default) | One VM running k3s; a lab; you reach it over a VPN, ssh tunnel or an allow-listed security group | Opens 30151 on every node; self-signed certificate (browser warning, or set `tls.existingSecret`); on EKS, GKE and AKS nodes usually sit in private subnets, so it is hard to reach |
+| **Service `LoadBalancer`** (`service.type: LoadBalancer`) | You want a cloud load balancer straight to the pod and are fine with the pod's certificate, or you give it a real one with `tls.existingSecret` | One cloud load balancer per Service; annotations differ per cloud (see examples); TCP passthrough means no host-based routing |
+| **Ingress** (`ingress.enabled: true`) | You already run an ingress controller and cert-manager, want one load balancer for several apps, and a trusted certificate | Needs the controller to speak **HTTPS to the pod** (the API serves TLS itself); long-lived console and log streams need generous proxy timeouts |
+
+How the chart helps (all off or unchanged by default, so existing installs render byte-for-byte the same, apart from one
+duplicate label line removed from the Deployment metadata):
+
+- `service.annotations`, `service.externalTrafficPolicy`, `service.loadBalancerSourceRanges` (only with `LoadBalancer`).
+- `ingress.enabled`, `ingress.className`, `ingress.annotations`, `ingress.hosts`, `ingress.tls`. The chart renders one rule
+  per host, path `/` (Prefix), to the Service on `service.port`. Use `service.type: ClusterIP` when only the ingress needs it.
+- `api.clusterDns` and `service.nodePort` feed `VEYRON_CLUSTER_DNS` and `VEYRON_API_NODE_PORT` (see below).
+
+### Ingress with ingress-nginx and cert-manager (example, unverified)
+
+```bash
+helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx -n ingress-nginx --create-namespace \
+  -f <cloud ingress-nginx values>        # NLB / GKE / Azure annotations: see the FluxVM repo deploy/cloud/helm/
+# cert-manager and a ClusterIssuer (Let's Encrypt HTTP-01 needs port 80 reachable from the internet;
+# for an internal load balancer use a DNS-01 solver or a private CA)
+helm upgrade --install veyron-api oci://ghcr.io/zyvorai/charts/veyron -n veyron-system --create-namespace \
+  -f charts/veyron/examples/values-eks.yaml        # or -gke / -aks
+```
+
+The key lines of the example values are:
+
+```yaml
+service: {type: ClusterIP}
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"   # the pod serves HTTPS
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"  # console and log streams
+    cert-manager.io/cluster-issuer: letsencrypt-staging
+  hosts: [veyron.example.com]
+  tls: [{secretName: veyron-public-tls, hosts: [veyron.example.com]}]
+```
+
+The ingress certificate (`veyron-public-tls`, made by cert-manager) is the one browsers see. It is separate from the pod's
+own certificate (`tls.*`), which ingress-nginx does not verify by default. If you want it verified, give the pod a
+certificate from your private CA with `tls.existingSecret` and configure the controller accordingly (not tried).
+
+The native controllers (AWS Load Balancer Controller `alb` class, GKE `gce` Ingress, Azure Application Gateway) are not
+covered by an example: each needs backend-protocol HTTPS, health-check and certificate settings of its own that were not
+checked.
+
+Things to check that no one has run:
+
+- **WebSocket and long streams.** The console uses console tickets and streaming; confirm a VNC or serial console and
+  `veyron logs --follow` survive the controller's idle timeouts.
+- **Rate limit keys on the peer address.** `--rate-limit` is per client (peer IP plus credential) and `X-Forwarded-For` is
+  ignored ([api.md](api.md#limits-worth-knowing)). Behind an ingress or a load balancer that does not preserve the client
+  address, every user shares the proxy's address; raise `rateLimit.perMinute` accordingly.
+- **`VEYRON_PUBLIC_HOST`.** Set it (for example `extraEnv`) so the HTTP-to-HTTPS redirect target is fixed and does not follow
+  the Host header. The chart does not expose the redirect port, so this matters only if you add it.
+- **`VEYRON_CORS_ORIGINS`** stays unset for a same-origin console.
+
+### Cluster DNS and the NodePort variables
+
+The chart sets `VEYRON_CLUSTER_DNS` (default `10.43.0.10`, the k3s address) and `VEYRON_API_NODE_PORT` (default `30151`).
+They feed the egress rules offered to VM guests so a guest agent can reach Veyron and cluster DNS
+(`src/kairon/egress.rs`). On EKS, GKE and AKS the DNS Service IP differs. Set `api.clusterDns` to the real one:
+
+```bash
+kubectl -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}'
+```
+
+`VEYRON_API_NODE_PORT` now follows `service.nodePort`. With `ClusterIP` or `LoadBalancer` the node-port rule has no
+Service behind it; whether guest-agent callbacks then work through the cluster IP or pod CIDR rules was not tested.
+
+## Secrets from a cloud secret manager (optional, unverified)
+
+The chart takes secrets from Kubernetes Secrets. Nothing in Veyron talks to a cloud secret manager. If you use one, sync it
+into a Kubernetes Secret first and point the chart at that Secret. Two common ways, neither tried with Veyron:
+
+**External Secrets Operator** (a `SecretStore` per cloud: AWS Secrets Manager, GCP Secret Manager, Azure Key Vault):
+
+```yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: {name: veyron-kairon, namespace: veyron-system}
+spec:
+  refreshInterval: 1h
+  secretStoreRef: {kind: ClusterSecretStore, name: cloud-secrets}   # your store
+  target: {name: veyron-kairon}
+  data:
+    - {secretKey: KAIRON_NODE_CONSOLE_TOKEN, remoteRef: {key: veyron/kairon-console-token}}
+    - {secretKey: VEYRON_KAIRON_NODE_URL,    remoteRef: {key: veyron/kairon-node-url}}
+```
+
+**Secrets Store CSI driver** with `syncSecret` to create the Kubernetes Secret (it only exists while a pod mounts the
+volume, so the Veyron pod would need a mount of its own; the chart has no value for that, use `extraEnvFrom` with the synced
+Secret and add the volume with a patch or your own overlay).
+
+Then:
+
+```yaml
+integrations:
+  existingSecret: veyron-kairon      # envFrom: KAIRON_NODE_CONSOLE_TOKEN, VEYRON_KAIRON_NODE_URL, ...
+oidc:
+  existingSecret: veyron-oidc        # must hold every VEYRON_OIDC_* key; the other oidc.* values are then ignored
+```
+
+Console credentials: leave `auth.apiKey` and `auth.adminPassword` empty for a random first install, or pass them with
+`--set-file`. `helm template` and Argo CD cannot read the generated Secret ([deploy.md](deploy.md#2-helm)).
+Pod identity annotations (IRSA, GKE Workload Identity, Azure Workload Identity) go in `serviceAccount.annotations`; the
+examples carry them as commented blocks. **Veyron itself calls no cloud API**, so you need them only for the External
+Secrets Operator or CSI driver (which have their own service accounts), not for Veyron.
+
+## Sign-in with Haven or another OIDC issuer
+
+SSO needs the identity provider to be reachable **from the Veyron pod** (discovery, token exchange and JWKS) and **from the
+browser** (the authorization redirect), so on a cloud the issuer needs a public (or at least routable) HTTPS URL with a
+certificate the pod trusts. Details for Haven, claim mapping and role mapping are in [identity.md](identity.md#signing-in-with-haven)
+and [sso.md](sso.md). On a cloud:
+
+```yaml
+oidc:
+  issuer: https://auth.example.com/realms/demo
+  clientId: veyron
+  redirectUris: [https://veyron.example.com/api/v1/auth/sso/callback]   # exact match, https
+  roleClaim: veyron_group          # the verified Haven workaround, see identity.md
+  existingSecret: veyron-oidc      # or clientSecret via a Secret; do not commit it
+```
+
+- Register the **same** redirect URI at the provider. It must be the public console URL (the ingress host), not a node IP.
+- Haven needs Veyron 0.7.1 or newer (ES256). Use `image.tag: "0.7.1"` or later.
+- The default NetworkPolicy allows egress to port 443 on any address, so an issuer on 443 works without `extraEgress`. An
+  issuer on another port needs a rule.
+- Pods on private subnets need NAT egress to the issuer. A private CA needs the CA in the image or a proxy: there is no
+  chart value for extra trust roots (gap).
+- The Haven sign-in was tested on k3s only. No cloud issuer (Entra ID, Google, Cognito) was tried.
+
+## The Kairon relay across subnets, VPCs and peering
+
+Consoles, guest exec, logs and snapshots go from Veyron to `kairon-node` on **each node** at `http(s)://<node-ip>:8090`
+with one shared bearer token (`src/kairon/relay.rs`). Veyron fills `{node_ip}` per VM; a fixed address makes every other
+node answer "VM not found".
+
+1. Create the relay Secret (namespace of the release) with the token read from the Kairon cluster, without printing it:
+
+   ```bash
+   kubectl create secret generic veyron-kairon -n veyron-system \
+     --from-file=KAIRON_NODE_CONSOLE_TOKEN=relay-token \
+     --from-literal=VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' \
+     --from-literal=VEYRON_KAIRON_NODE_TLS_INSECURE=1       # only for a self-signed relay certificate
+   ```
+
+   Set `integrations.existingSecret=veyron-kairon`. The chart does not load `veyron-kairon` by name
+   ([deploy.md](deploy.md#2-helm)).
+
+2. Allow the egress. The default NetworkPolicy blocks 8090. Allow the **node addresses** (not one Kairon address), for
+   example the node subnet of the Kairon cluster:
+
+   ```yaml
+   networkPolicy:
+     extraEgress:
+       - to:
+           - ipBlock: {cidr: 10.20.0.0/16}     # Kairon node subnet; a peered VPC range works the same
+         ports:
+           - {port: 8090, protocol: TCP}
+   ```
+
+3. Open the path in the cloud: the node security group, firewall rule or NSG must accept TCP 8090 from the Veyron pods
+   (or nodes, depending on the CNI's SNAT), and routes must exist (VPC peering, Transit Gateway, VNet peering, VPN).
+   With a cluster-IP-only CNI mode that hides pod addresses, the source address Kairon sees is the node's.
+
+Relay security on a cloud is the weak part, and the design notes say so: the default URL is plain `http://` with one
+shared token for every node. Prefer `https://` and a network that does not leave your private address space. Do not expose
+port 8090 on a public address. Per-cluster tokens, and TLS defaults for cloud installs, are open work.
+
+## Several clusters, several clouds
+
+What exists ([multicluster.md](multicluster.md), read from `src/multi_cluster` and `src/api/handlers/clusters.rs`;
+**not tested live**):
+
+- One Veyron API lists every context of **one kubeconfig file** and points itself at **one** of them (the active one) for
+  **all users**. It does not merge clusters.
+- `GET /api/v1/clusters`, `GET /api/v1/clusters/:name/sync`, `POST /api/v1/clusters/:name/activate`. The console shows the
+  list only; sync and activate have no button.
+- A kubeconfig must be mounted on the pod with `KUBECONFIG` set. The chart does not do this. In-cluster service accounts
+  alone do not work for a second cluster.
+- Veyron's own state (users, settings) stays on the cluster where the API started.
+
+What that means across clouds, and what is missing:
+
+- **Reaching another cloud's API server.** The kubeconfig contexts must point at an API endpoint the Veyron pod can reach
+  (public endpoint with an allow-list, or a private endpoint over peering/VPN). Not tried.
+- **Credentials.** A static token or client certificate in the kubeconfig works the way any kubeconfig does. The usual
+  cloud kubeconfigs use an **exec plugin** (`aws eks get-token`, `gke-gcloud-auth-plugin`, `kubelogin`). The Veyron image
+  (Alpine) contains none of these binaries, so those kubeconfigs will not work in the pod as shipped. Whether the client
+  runs the plugin at all was not checked. Gap: documented static-credential recipe (a ServiceAccount token per remote
+  cluster) or an image with the plugins.
+- **Relay settings are one set per API** (`VEYRON_KAIRON_NODE_URL`, one token). Consoles, logs and snapshots of a second
+  cluster work only if its relay answers on the same URL pattern and token. Per-cluster relay settings do not exist.
+- **No side-by-side or merged VM list, no per-cluster credentials, no fleet view.** The design notes list "real
+  multi-cluster" as a large piece of work, not started.
+- **No cloud inventory.** Veyron does not know which cloud, region or instance type a cluster runs on; the region column
+  reads `unknown` and the environment is guessed from the context name.
+- **Prices are placeholders.** FinOps and chargeback use unit prices from `VEYRON_PRICE_*` environment variables, not cloud
+  price APIs.
+- For two sites under one control plane (one cluster stretched over WireGuard) see [multi-site.md](multi-site.md).
+
+## k3s on a cloud VM
+
+The simplest and the only live-tested shape: one Ubuntu VM (with KVM available to Kairon), k3s, Kairon, Veyron. Follow
+[install.md](install.md); the NodePort default works as is. On a cloud VM additionally:
+
+- Open **TCP 30151** (and nothing else for Veyron) in the security group, firewall rule or NSG, only to your own CIDRs. Never
+  `0.0.0.0/0`. The FluxVM repository's `deploy/cloud/` OpenTofu modules do this by CIDR (never applied either).
+- Put the public IP or name in `tls.extraSANs` so the generated certificate matches, or use `tls.existingSecret`.
+- The k3s DNS address `10.43.0.10` is the chart default, so `api.clusterDns` needs no change.
+- Without an ingress controller, put a reverse proxy (Caddy, nginx) on the VM in front of 30151, or use an ssh tunnel.
+
+## Sizing
+
+From the chart defaults (not measured on a cloud): the pod requests **50m CPU / 128Mi** and is limited to **1 CPU / 1Gi**;
+the image-store volume is **50Gi** `ReadWriteOnce` (kept on uninstall). Keep `replicaCount: 1`: console tickets, rate limits
+and the login limiter live in each pod's memory ([deploy.md](deploy.md#2-helm)). A single small node (2 vCPU, 4 GiB) is enough
+for the pod itself. The disk class for the image store is yours to choose (`imageStore.storageClass`: EBS gp3, Persistent
+Disk balanced, Azure managed-csi); the uploaded images are served to `kairon-node` from the Veyron API's address, so the
+nodes must reach the Service. Losing the volume loses uploads, not VMs.
+
+## Scheduling and availability
+
+All of these are chart values and are covered by `scripts/tests/chart-cloud.test.sh`:
+`nodeSelector`, `tolerations`, `affinity`, `topologySpreadConstraints` (labelSelector filled in for you),
+`priorityClassName`, `podDisruptionBudget` (on by default, `maxUnavailable: 1`; with one replica this lets a node drain
+proceed and takes Veyron down briefly), `serviceAccount.annotations`, `podAnnotations`, `podLabels`.
+
+## Verification checklist
+
+Offline, no cluster (this was done):
+
+- [ ] `helm lint charts/veyron -f charts/veyron/examples/values-<cloud>.yaml`
+- [ ] `helm template` the same, then `kubeconform -strict -ignore-missing-schemas`
+- [ ] `bash scripts/tests/chart-cloud.test.sh` (and `chart-oidc`, `chart-gateway`)
+
+On a real cluster (**not done**; mark each when you do it):
+
+- [ ] Pod `Running` on an amd64 node; image pulled from `ghcr.io/zyvorai/veyron` without a Secret
+- [ ] `kubectl -n veyron-system exec deploy/veyron-api -- veyron preflight --strict` has no `fail` ([deploy.md](deploy.md#preflight-veyron-preflight))
+- [ ] `veyron doctor` from the pod or a workstation: cluster reachable, Kairon CRD present, relay token set
+- [ ] The console loads at the public name with a trusted certificate; the HTTP port is closed or redirected
+- [ ] Sign in with the bootstrap admin; change the password; SSO sign-in lands on `/console` with the expected role
+- [ ] A VM console, `veyron logs --follow` and a snapshot work through the relay (every node, not one)
+- [ ] From a pod outside the Veyron namespace the API port is unreachable except through the ingress or load balancer
+- [ ] `kubectl -n veyron-system get networkpolicy,pdb,svc,ingress` shows what you expect; `veyron-api-image-store` is `Bound`
+- [ ] An upgrade (`helm upgrade`) keeps the Secrets and the image-store volume
+
+## Proof levels and gaps
+
+| Item | Level |
+|---|---|
+| Chart renders with the three cloud example files, lints, passes `kubeconform` | Run (offline) |
+| Chart tests for scheduling, PDB, annotations, LoadBalancer fields, Ingress, DNS and node port | Run (offline), 50 checks |
+| Cloud load balancer annotations, ingress-nginx, cert-manager, IRSA / Workload Identity | Written from memory, **never applied** |
+| External Secrets Operator and CSI examples | Written from memory, **never applied** |
+| Haven sign-in | Tested on k3s only |
+| Kairon relay across peered networks | **Not tested**; relay itself tested on one node |
+| Multi-cluster across clouds | **Not tested**; the feature is not tested live at all |
+
+Gaps found while writing this page:
+
+1. **No arm64 image.** Graviton, Axion, Tau T2A, Ampere and Cobalt node pools are not supported.
+2. **Cloud kubeconfigs with exec plugins** will not work in the pod; no documented static-credential recipe.
+3. **One relay URL and token per API**, plain `http://` by default, shared by every node; no per-cluster settings.
+4. **One active cluster for everyone**; no fleet view, no region or cloud data.
+5. **No chart value** for a private CA bundle, for mounting a kubeconfig, or for a Secrets Store CSI volume.
+6. **Guest-agent callbacks** assume NodePort or cluster IP rules from `egress.rs`; behaviour with `LoadBalancer` or
+   `Ingress` only was not tested.
+7. **Prices** are environment-variable placeholders, not cloud price data.
+8. **The chart does not expose the HTTP redirect port** (5150).

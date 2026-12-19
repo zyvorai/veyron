@@ -23,6 +23,7 @@ Kubernetes API.
 | Run Veyron, Kairon and FluxVM together on one Apple Silicon Mac | [macos-server.md](macos-server.md) |
 | How the pieces fit | [architecture.md](architecture.md) |
 | Deploy to a cluster, Helm, client tarball, trial builds | [deploy.md](deploy.md) |
+| Run on EKS, GKE, AKS or k3s on a cloud VM: ingress, TLS, relay, OIDC, limits (unverified on a cloud) | [cloud-deployment.md](cloud-deployment.md) |
 | Serve the console at a hostname through the Setura gateway (optional) | [setura.md](setura.md) |
 | API keys, roles, routes | [api.md](api.md) |
 | Failover check and VM protection report (read-only) | [failover-protection.md](failover-protection.md) |
