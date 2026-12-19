@@ -10,7 +10,7 @@
 //!    redirects to the provider.
 //! 2. `GET /api/v1/auth/sso/callback` opens the cookie, compares `state` in constant time (this is
 //!    the CSRF defence: a callback that was not started from this browser has no matching
-//!    cookie), exchanges the code with the PKCE verifier, and validates the ID token: RS256
+//!    cookie), exchanges the code with the PKCE verifier, and validates the ID token: RS256 or ES256
 //!    signature against the provider's JWKS, `iss`, `aud` (and `azp`), `exp`/`nbf`, and `nonce`.
 //! 3. The role comes from the configured group claim, plus groups pushed over SCIM; no match
 //!    gives the default role (read-only) or, with `VEYRON_OIDC_DEFAULT_ROLE=deny`, no access.
@@ -386,6 +386,7 @@ pub async fn endpoints(cfg: &SsoConfig) -> Result<Endpoints, &'static str> {
         .and_then(Value::as_str)
         .map(|i| i.trim_end_matches('/'))
         != Some(cfg.issuer.trim_end_matches('/'))
+        || !discovery_algs_usable(&doc)
     {
         return Err("idp_misconfigured");
     }
@@ -469,14 +470,18 @@ pub async fn exchange_code(
         .ok_or("no_id_token")
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct Jwk {
     pub kid: Option<String>,
     pub kty: Option<String>,
     #[serde(rename = "use")]
     pub key_use: Option<String>,
+    pub alg: Option<String>,
     pub n: Option<String>,
     pub e: Option<String>,
+    pub crv: Option<String>,
+    pub x: Option<String>,
+    pub y: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -524,24 +529,114 @@ pub async fn fetch_jwks(url: &str, force: bool) -> Result<Jwks, &'static str> {
     Ok(jwks)
 }
 
-fn find_key<'a>(jwks: &'a Jwks, kid: Option<&str>) -> Option<&'a Jwk> {
-    let rsa: Vec<&Jwk> = jwks
-        .keys
-        .iter()
-        .filter(|k| {
-            k.kty.as_deref() == Some("RSA") && k.key_use.as_deref().is_none_or(|u| u == "sig")
-        })
-        .collect();
+/// The ID token algorithms Veyron verifies: RS256 (RSA keys) and ES256 (EC P-256 keys).
+pub fn supported_alg(alg: jsonwebtoken::Algorithm) -> bool {
+    matches!(
+        alg,
+        jsonwebtoken::Algorithm::RS256 | jsonwebtoken::Algorithm::ES256
+    )
+}
+
+/// Does the key's own metadata allow `alg`? `kty` (and `crv` for EC) must fit the algorithm, `use`
+/// must be absent or `sig`, and a key-level `alg` must equal the token's.
+fn key_allows(k: &Jwk, alg: jsonwebtoken::Algorithm) -> bool {
+    use jsonwebtoken::Algorithm;
+    let family_ok = match alg {
+        Algorithm::RS256 => k.kty.as_deref() == Some("RSA"),
+        Algorithm::ES256 => k.kty.as_deref() == Some("EC") && k.crv.as_deref() == Some("P-256"),
+        _ => false,
+    };
+    family_ok
+        && k.key_use.as_deref().is_none_or(|u| u == "sig")
+        && k.alg.as_deref().is_none_or(|a| a == alg_name(alg))
+}
+
+fn alg_name(alg: jsonwebtoken::Algorithm) -> &'static str {
+    match alg {
+        jsonwebtoken::Algorithm::RS256 => "RS256",
+        jsonwebtoken::Algorithm::ES256 => "ES256",
+        _ => "",
+    }
+}
+
+/// Picks the verification key for a token that names `alg` and (maybe) `kid`.
+///
+/// With a `kid` the key with that id is used, and it must itself allow `alg`
+/// (`Err("key_alg_mismatch")` otherwise, so a token cannot pick an algorithm the key does not
+/// allow). Without a `kid` there must be exactly one key that allows `alg`.
+/// `Err("unknown_signing_key")` means no usable key (the caller may refetch the JWKS).
+pub fn select_key<'a>(
+    keys: &'a [Jwk],
+    alg: jsonwebtoken::Algorithm,
+    kid: Option<&str>,
+) -> Result<&'a Jwk, &'static str> {
     match kid {
-        Some(kid) => rsa.into_iter().find(|k| k.kid.as_deref() == Some(kid)),
-        None if rsa.len() == 1 => rsa.into_iter().next(),
-        None => None,
+        Some(kid) => {
+            let k = keys
+                .iter()
+                .find(|k| k.kid.as_deref() == Some(kid) && key_allows(k, alg))
+                .or_else(|| keys.iter().find(|k| k.kid.as_deref() == Some(kid)));
+            match k {
+                Some(k) if key_allows(k, alg) => Ok(k),
+                Some(_) => Err("key_alg_mismatch"),
+                None => Err("unknown_signing_key"),
+            }
+        }
+        None => {
+            let mut it = keys.iter().filter(|k| key_allows(k, alg));
+            match (it.next(), it.next()) {
+                (Some(k), None) => Ok(k),
+                _ => Err("unknown_signing_key"),
+            }
+        }
+    }
+}
+
+/// Builds the verification key for `alg` from the JWK members. An EC key must carry 32-byte
+/// `x` and `y`.
+pub fn decoding_key(
+    k: &Jwk,
+    alg: jsonwebtoken::Algorithm,
+) -> Result<jsonwebtoken::DecodingKey, &'static str> {
+    use jsonwebtoken::{Algorithm, DecodingKey};
+    let bad = "unknown_signing_key";
+    match alg {
+        Algorithm::RS256 => {
+            DecodingKey::from_rsa_components(k.n.as_deref().ok_or(bad)?, k.e.as_deref().ok_or(bad)?)
+                .map_err(|_| bad)
+        }
+        Algorithm::ES256 => {
+            let (x, y) = (k.x.as_deref().ok_or(bad)?, k.y.as_deref().ok_or(bad)?);
+            if b64_decode(x).is_none_or(|v| v.len() != 32)
+                || b64_decode(y).is_none_or(|v| v.len() != 32)
+            {
+                return Err(bad);
+            }
+            DecodingKey::from_ec_components(x, y).map_err(|_| bad)
+        }
+        _ => Err(bad),
+    }
+}
+
+/// Whether discovery's `id_token_signing_alg_values_supported` leaves us a usable algorithm.
+/// An absent list means "not stated" (the OIDC default is RS256) and is accepted.
+fn discovery_algs_usable(doc: &Value) -> bool {
+    match doc
+        .get("id_token_signing_alg_values_supported")
+        .and_then(Value::as_array)
+    {
+        Some(a) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|s| s == "RS256" || s == "ES256"),
+        None => true,
     }
 }
 
 /// Checks an ID token and returns its claims. Short error codes only.
 ///
-/// Verified: RS256 signature (any other algorithm, including `none` and HMAC, is refused),
+/// Verified: RS256 or ES256 signature (the token's `alg` must be one the selected key allows by its
+/// `kty`/`crv`/`alg`/`use`; any other algorithm, including `none` and HMAC, is refused),
 /// `iss` equals the configured issuer, `aud` contains the client id (and `azp` equals it when
 /// there are several audiences), `exp` and `nbf` with 60 s leeway, and `nonce` equals the one
 /// this browser started the flow with.
@@ -551,18 +646,14 @@ pub fn validate_id_token(
     token: &str,
     expected_nonce: &str,
 ) -> Result<Value, &'static str> {
-    use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
+    use jsonwebtoken::{Validation, decode, decode_header};
     let header = decode_header(token).map_err(|_| "bad_id_token")?;
-    if header.alg != Algorithm::RS256 {
+    if !supported_alg(header.alg) {
         return Err("bad_id_token_alg");
     }
-    let key = find_key(jwks, header.kid.as_deref()).ok_or("unknown_signing_key")?;
-    let (n, e) = (
-        key.n.as_deref().ok_or("unknown_signing_key")?,
-        key.e.as_deref().ok_or("unknown_signing_key")?,
-    );
-    let dk = DecodingKey::from_rsa_components(n, e).map_err(|_| "unknown_signing_key")?;
-    let mut v = Validation::new(Algorithm::RS256);
+    let key = select_key(&jwks.keys, header.alg, header.kid.as_deref())?;
+    let dk = decoding_key(key, header.alg)?;
+    let mut v = Validation::new(header.alg);
     v.set_issuer(&[cfg.issuer.as_str()]);
     v.set_audience(&[cfg.client_id.as_str()]);
     v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
@@ -715,6 +806,7 @@ mod tests {
                 key_use: Some("sig".into()),
                 n: Some(TEST_N.into()),
                 e: Some("AQAB".into()),
+                ..Default::default()
             }],
         }
     }
@@ -1099,6 +1191,318 @@ mod tests {
         assert_eq!(identity_of(&json!({"sub": "s"})).as_deref(), Some("s"));
         assert_eq!(identity_of(&json!({})), None);
         assert_eq!(identity_of(&json!({"sub": "a\nb"})), None);
+    }
+
+    // TEST ONLY: throwaway P-256 keys (A signs, B is "the wrong key"). They protect nothing.
+    const EC_A_PEM: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgU9janM33hpyOWBRF\nszU9UHclln2VC8NPWH7G0zIZPcOhRANCAAQVcVG9irt0GCUt9wdh9yrR6LNhc8F7\n3BH35Jg/9ws2jGispzeDYAp7DMEk2at7LRG3ebB5KHBhMkilPlUq4KrT\n-----END PRIVATE KEY-----\n";
+    const EC_A_X: &str = "FXFRvYq7dBglLfcHYfcq0eizYXPBe9wR9-SYP_cLNow";
+    const EC_A_Y: &str = "aKynN4NgCnsMwSTZq3stEbd5sHkocGEySKU-VSrgqtM";
+    const EC_B_PEM: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg3uVT0CDMh7eAzLAr\n3Wdyi74maJm53ecMcnMQco9lbHmhRANCAAQp2+DceL+bbJMBQRzc0LBGiOrhXJUM\nqTPEOsZIBOvxgjWpPwkW0D2TeyGQ0JSo4YbRbrVZqQUgEF1Paa3bPANS\n-----END PRIVATE KEY-----\n";
+    const EC_B_X: &str = "Kdvg3Hi_m2yTAUEc3NCwRojq4VyVDKkzxDrGSATr8YI";
+    const EC_B_Y: &str = "Nak_CRbQPZN7IZDQlKjhhtFutVmpBSAQXU9prds8A1I";
+
+    fn ec_jwk(kid: &str, x: &str, y: &str) -> Jwk {
+        Jwk {
+            kid: Some(kid.into()),
+            kty: Some("EC".into()),
+            key_use: Some("sig".into()),
+            alg: Some("ES256".into()),
+            crv: Some("P-256".into()),
+            x: Some(x.into()),
+            y: Some(y.into()),
+            ..Default::default()
+        }
+    }
+
+    fn ec_jwks() -> Jwks {
+        Jwks {
+            keys: vec![ec_jwk("e1", EC_A_X, EC_A_Y)],
+        }
+    }
+
+    fn es_token(claims: Value, kid: Option<&str>, pem: &str) -> String {
+        let mut h = Header::new(Algorithm::ES256);
+        h.kid = kid.map(str::to_string);
+        jsonwebtoken::encode(
+            &h,
+            &claims,
+            &EncodingKey::from_ec_pem(pem.as_bytes()).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn es256_valid_token_is_accepted() {
+        let t = es_token(good("n1"), Some("e1"), EC_A_PEM);
+        let c = validate_id_token(&cfg(), &ec_jwks(), &t, "n1").unwrap();
+        assert_eq!(c["sub"], "u-1");
+        // no kid: exactly one EC key allows ES256
+        let t = es_token(good("n1"), None, EC_A_PEM);
+        assert!(validate_id_token(&cfg(), &ec_jwks(), &t, "n1").is_ok());
+        // a key without alg/use members is fine too
+        let mut k = ec_jwks();
+        k.keys[0].alg = None;
+        k.keys[0].key_use = None;
+        let t = es_token(good("n1"), Some("e1"), EC_A_PEM);
+        assert!(validate_id_token(&cfg(), &k, &t, "n1").is_ok());
+    }
+
+    #[test]
+    fn es256_claim_checks_are_unchanged() {
+        let (c, k) = (cfg(), ec_jwks());
+        let tok = |v: Value| es_token(v, Some("e1"), EC_A_PEM);
+        let mut expired = good("n1");
+        expired["exp"] = json!(now() - 3600);
+        assert_eq!(
+            validate_id_token(&c, &k, &tok(expired), "n1").unwrap_err(),
+            "id_token_expired"
+        );
+        let mut not_yet = good("n1");
+        not_yet["nbf"] = json!(now() + 3600);
+        assert!(validate_id_token(&c, &k, &tok(not_yet), "n1").is_err());
+        let mut iss = good("n1");
+        iss["iss"] = json!("https://evil.test");
+        assert_eq!(
+            validate_id_token(&c, &k, &tok(iss), "n1").unwrap_err(),
+            "id_token_issuer"
+        );
+        let mut aud = good("n1");
+        aud["aud"] = json!("someone-else");
+        assert_eq!(
+            validate_id_token(&c, &k, &tok(aud), "n1").unwrap_err(),
+            "id_token_audience"
+        );
+        assert_eq!(
+            validate_id_token(&c, &k, &tok(good("n1")), "other").unwrap_err(),
+            "nonce_mismatch"
+        );
+    }
+
+    #[test]
+    fn es256_wrong_key_and_tampered_payload_are_refused() {
+        let (c, k) = (cfg(), ec_jwks());
+        // signed by key B, published key is A
+        let t = es_token(good("n1"), Some("e1"), EC_B_PEM);
+        assert_eq!(
+            validate_id_token(&c, &k, &t, "n1").unwrap_err(),
+            "id_token_signature"
+        );
+        // payload swapped under a valid signature
+        let real = es_token(good("n1"), Some("e1"), EC_A_PEM);
+        let mut parts: Vec<&str> = real.split('.').collect();
+        let forged = b64(
+            json!({"iss": ISS, "aud": CID, "sub": "admin", "exp": now() + 300, "nonce": "n1"})
+                .to_string()
+                .as_bytes(),
+        );
+        parts[1] = &forged;
+        assert_eq!(
+            validate_id_token(&c, &k, &parts.join("."), "n1").unwrap_err(),
+            "id_token_signature"
+        );
+        // a malformed key (short x) is unusable, not a panic
+        let mut bad = ec_jwks();
+        bad.keys[0].x = Some("AAAA".into());
+        assert_eq!(
+            validate_id_token(&c, &bad, &real, "n1").unwrap_err(),
+            "unknown_signing_key"
+        );
+    }
+
+    #[test]
+    fn alg_must_fit_the_key_type() {
+        let c = cfg();
+        // ES256 token whose kid names the RSA key
+        let mixed = Jwks {
+            keys: vec![jwks().keys.remove(0), ec_jwk("e1", EC_A_X, EC_A_Y)],
+        };
+        let es_on_rsa = es_token(good("n1"), Some("k1"), EC_A_PEM);
+        assert_eq!(
+            validate_id_token(&c, &mixed, &es_on_rsa, "n1").unwrap_err(),
+            "key_alg_mismatch"
+        );
+        // RS256 token whose kid names the EC key
+        let rs_on_ec = id_token(good("n1"), Some("e1"));
+        assert_eq!(
+            validate_id_token(&c, &mixed, &rs_on_ec, "n1").unwrap_err(),
+            "key_alg_mismatch"
+        );
+        // key-level alg pins the algorithm
+        let mut pinned = ec_jwks();
+        pinned.keys[0].alg = Some("RS256".into());
+        let t = es_token(good("n1"), Some("e1"), EC_A_PEM);
+        assert_eq!(
+            validate_id_token(&c, &pinned, &t, "n1").unwrap_err(),
+            "key_alg_mismatch"
+        );
+        // key meant for encryption, or another curve, is not a signing key for ES256
+        let mut enc = ec_jwks();
+        enc.keys[0].key_use = Some("enc".into());
+        assert!(validate_id_token(&c, &enc, &t, "n1").is_err());
+        let mut p384 = ec_jwks();
+        p384.keys[0].crv = Some("P-384".into());
+        assert!(validate_id_token(&c, &p384, &t, "n1").is_err());
+    }
+
+    #[test]
+    fn es256_rejects_none_and_hmac_confusion() {
+        let (c, k) = (cfg(), ec_jwks());
+        // HS256 with the public point (and x) as the secret
+        let mut point = vec![4u8];
+        point.extend(b64_decode(EC_A_X).unwrap());
+        point.extend(b64_decode(EC_A_Y).unwrap());
+        for secret in [point.as_slice(), EC_A_X.as_bytes()] {
+            let mut h = Header::new(Algorithm::HS256);
+            h.kid = Some("e1".into());
+            let hs =
+                jsonwebtoken::encode(&h, &good("n1"), &EncodingKey::from_secret(secret)).unwrap();
+            assert_eq!(
+                validate_id_token(&c, &k, &hs, "n1").unwrap_err(),
+                "bad_id_token_alg"
+            );
+        }
+        // ES384 / PS256 / EdDSA headers are not on the list either
+        for alg in ["ES384", "PS256", "EdDSA", "RS512", "none", "None", "HS512"] {
+            let h = b64(format!(r#"{{"alg":"{alg}","kid":"e1"}}"#).as_bytes());
+            let p = b64(good("n1").to_string().as_bytes());
+            assert!(
+                validate_id_token(&c, &k, &format!("{h}.{p}.AAAA"), "n1").is_err(),
+                "{alg}"
+            );
+        }
+        let h = b64(br#"{"alg":"none","typ":"JWT"}"#);
+        let p = b64(good("n1").to_string().as_bytes());
+        assert!(validate_id_token(&c, &k, &format!("{h}.{p}."), "n1").is_err());
+    }
+
+    #[test]
+    fn mixed_jwks_selects_by_kid_and_alg() {
+        let (c, rsa) = (cfg(), jwks().keys.remove(0));
+        let mixed = Jwks {
+            keys: vec![
+                rsa,
+                ec_jwk("e0", EC_B_X, EC_B_Y),
+                ec_jwk("e1", EC_A_X, EC_A_Y),
+            ],
+        };
+        assert!(
+            validate_id_token(
+                &c,
+                &mixed,
+                &es_token(good("n1"), Some("e1"), EC_A_PEM),
+                "n1"
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_id_token(
+                &c,
+                &mixed,
+                &es_token(good("n1"), Some("e0"), EC_B_PEM),
+                "n1"
+            )
+            .is_ok()
+        );
+        assert!(validate_id_token(&c, &mixed, &id_token(good("n1"), Some("k1")), "n1").is_ok());
+        // the right kid with the other EC key's signature fails
+        assert_eq!(
+            validate_id_token(
+                &c,
+                &mixed,
+                &es_token(good("n1"), Some("e0"), EC_A_PEM),
+                "n1"
+            )
+            .unwrap_err(),
+            "id_token_signature"
+        );
+        assert_eq!(
+            validate_id_token(
+                &c,
+                &mixed,
+                &es_token(good("n1"), Some("zz"), EC_A_PEM),
+                "n1"
+            )
+            .unwrap_err(),
+            "unknown_signing_key"
+        );
+        // no kid: two EC keys are ambiguous, one RSA key among them is not
+        assert_eq!(
+            validate_id_token(&c, &mixed, &es_token(good("n1"), None, EC_A_PEM), "n1").unwrap_err(),
+            "unknown_signing_key"
+        );
+        assert!(validate_id_token(&c, &mixed, &id_token(good("n1"), None), "n1").is_ok());
+    }
+
+    #[test]
+    fn discovery_signing_algs() {
+        assert!(discovery_algs_usable(&json!({})));
+        assert!(discovery_algs_usable(
+            &json!({"id_token_signing_alg_values_supported": ["ES256"]})
+        ));
+        assert!(discovery_algs_usable(
+            &json!({"id_token_signing_alg_values_supported": ["PS256", "RS256"]})
+        ));
+        assert!(!discovery_algs_usable(
+            &json!({"id_token_signing_alg_values_supported": ["PS256", "EdDSA"]})
+        ));
+    }
+
+    #[test]
+    fn bearer_verifier_accepts_es256_and_refuses_confusion() {
+        let k = ec_jwks();
+        let t = es_token(good("n1"), Some("e1"), EC_A_PEM);
+        let claims = crate::api::oidc::verify_with_jwks(&t, &k).expect("valid ES256 bearer");
+        assert_eq!(claims["sub"], "u-1");
+        let wrong = es_token(good("n1"), Some("e1"), EC_B_PEM);
+        assert!(crate::api::oidc::verify_with_jwks(&wrong, &k).is_none());
+        let mut expired = good("n1");
+        expired["exp"] = json!(now() - 3600);
+        assert!(
+            crate::api::oidc::verify_with_jwks(&es_token(expired, Some("e1"), EC_A_PEM), &k)
+                .is_none()
+        );
+        let hs = jsonwebtoken::encode(
+            &Header::new(Algorithm::HS256),
+            &good("n1"),
+            &EncodingKey::from_secret(EC_A_X.as_bytes()),
+        )
+        .unwrap();
+        assert!(crate::api::oidc::verify_with_jwks(&hs, &k).is_none());
+        let rsa = id_token(good("n1"), Some("k1"));
+        assert!(crate::api::oidc::verify_with_jwks(&rsa, &jwks()).is_some());
+        assert!(crate::api::oidc::verify_with_jwks(&rsa, &k).is_none());
+    }
+
+    /// Live check against a real Haven (`haven-idp dev`): discovery (which lists only ES256),
+    /// the JWKS endpoint and a Haven-issued ID token. Not part of CI. Needs `HAVEN_E2E_DIR` with
+    /// `id_token`, `nonce` (the files a sign-in script wrote) and `HAVEN_E2E_ISSUER`.
+    /// Run: `HAVEN_E2E_DIR=... HAVEN_E2E_ISSUER=... cargo test --lib haven_live -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn haven_live_es256_id_token_verifies() {
+        let dir = std::env::var("HAVEN_E2E_DIR").expect("HAVEN_E2E_DIR");
+        let iss = std::env::var("HAVEN_E2E_ISSUER").expect("HAVEN_E2E_ISSUER");
+        let read = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).unwrap();
+        let (token, nonce) = (read("id_token"), read("nonce"));
+        let lookup = move |k: &str| match k {
+            "VEYRON_OIDC_ISSUER" => Some(iss.clone()),
+            "VEYRON_OIDC_CLIENT_ID" => Some("veyron".to_string()),
+            "VEYRON_OIDC_REDIRECT_URIS" => {
+                Some("http://127.0.0.1:18443/api/v1/auth/sso/callback".to_string())
+            }
+            _ => None,
+        };
+        let cfg = SsoConfig::from_lookup(&lookup).unwrap();
+        let ep = endpoints(&cfg)
+            .await
+            .expect("discovery accepts an ES256-only list");
+        let keys = fetch_jwks(&ep.jwks, true).await.expect("jwks");
+        assert!(keys.keys.iter().any(|k| k.kty.as_deref() == Some("EC")));
+        let claims = validate_id_token(&cfg, &keys, token.trim(), nonce.trim()).unwrap();
+        assert_eq!(claims["aud"], "veyron");
+        let mut parts: Vec<String> = token.trim().split('.').map(str::to_string).collect();
+        parts[1] = b64(json!({"sub": "admin"}).to_string().as_bytes());
+        assert!(validate_id_token(&cfg, &keys, &parts.join("."), nonce.trim()).is_err());
     }
 
     // ---- a fake identity provider on loopback ----

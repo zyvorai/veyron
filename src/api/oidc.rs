@@ -4,30 +4,13 @@
 //! OpenID Connect JWKS bearer validation for enterprise SSO.
 
 #[cfg(feature = "web")]
+use crate::api::sso::Jwks;
+#[cfg(feature = "web")]
 use anyhow::{Context, Result};
 #[cfg(feature = "web")]
 use serde::Deserialize;
 #[cfg(feature = "web")]
 use std::sync::OnceLock;
-
-#[cfg(feature = "web")]
-#[derive(Debug, Clone, Deserialize)]
-struct Jwks {
-    keys: Vec<Jwk>,
-}
-
-#[cfg(feature = "web")]
-#[derive(Debug, Clone, Deserialize)]
-#[allow(dead_code)] // n/e/alg reserved for full RS256 verify
-struct Jwk {
-    kid: Option<String>,
-    kty: Option<String>,
-    #[serde(rename = "use")]
-    key_use: Option<String>,
-    n: Option<String>,
-    e: Option<String>,
-    alg: Option<String>,
-}
 
 #[cfg(feature = "web")]
 static JWKS_CACHE: OnceLock<Jwks> = OnceLock::new();
@@ -212,16 +195,6 @@ fn decode_jwt_payload(token: &str) -> Option<serde_json::Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-#[cfg(feature = "web")]
-fn decode_jwt_header(token: &str) -> Option<serde_json::Value> {
-    let parts: Vec<&str> = token.split('.').collect();
-    if parts.len() != 3 {
-        return None;
-    }
-    let bytes = base64url_decode(parts[0])?;
-    serde_json::from_slice(&bytes).ok()
-}
-
 /// Comma-separated, case-insensitive group name list from an env var.
 #[cfg(feature = "web")]
 fn configured_groups(var: &str, default: &str) -> Vec<String> {
@@ -377,6 +350,43 @@ fn token_not_expired(payload: &serde_json::Value) -> bool {
 }
 
 /// Validate OIDC bearer via JWKS signature verification or userinfo fallback.
+/// Verifies the signature (RS256 with an RSA key, or ES256 with an EC P-256 key), expiry and, when
+/// configured, issuer and audience, and returns the claims. The token's `alg` must be one the
+/// selected key allows (see `sso::select_key`); HMAC, `none` and anything else is refused.
+#[cfg(feature = "web")]
+pub(crate) fn verify_with_jwks(token: &str, jwks: &Jwks) -> Option<serde_json::Value> {
+    let header = jsonwebtoken::decode_header(token).ok()?;
+    if !crate::api::sso::supported_alg(header.alg) {
+        return None;
+    }
+    let key = crate::api::sso::select_key(&jwks.keys, header.alg, header.kid.as_deref()).ok()?;
+    let decoding_key = crate::api::sso::decoding_key(key, header.alg).ok()?;
+    let mut validation = jsonwebtoken::Validation::new(header.alg);
+    if let Some(ref iss) = crate::api::integrations::env_var("VEYRON_OIDC_ISSUER") {
+        if !iss.is_empty() {
+            validation.set_issuer(&[iss.as_str()]);
+        }
+    }
+    validation.validate_exp = true;
+    // jsonwebtoken defaults validate_aud=true with no expected audience configured; since the
+    // token carries an `aud` claim (Keycloak defaults to "account", unrelated to our client_id),
+    // decode() would otherwise fail with InvalidAudience and this whole branch would silently
+    // fall through to the (unconfigured) userinfo fallback, resolving every OIDC bearer to no
+    // role. We already trust issuer + signature + expiry; audience isn't part of our
+    // role-mapping trust boundary.
+    validation.validate_aud = false;
+    // Unless an audience is configured: then enforce it on the signature-verified claims too.
+    if let Some(aud) =
+        crate::api::integrations::env_var("VEYRON_OIDC_AUDIENCE").filter(|a| !a.trim().is_empty())
+    {
+        validation.set_audience(&[aud.trim()]);
+        validation.validate_aud = true;
+    }
+    jsonwebtoken::decode::<serde_json::Value>(token, &decoding_key, &validation)
+        .ok()
+        .map(|d| d.claims)
+}
+
 /// Returns role string: admin | write | readonly.
 #[cfg(feature = "web")]
 pub async fn oidc_role_from_bearer(token: &str) -> Option<String> {
@@ -395,51 +405,8 @@ pub async fn oidc_role_from_bearer_for(token: &str, namespace: Option<&str>) -> 
 
     if crate::api::integrations::env_var("VEYRON_OIDC_JWKS_URL").is_some() {
         if let Ok(jwks) = fetch_jwks().await {
-            let header = decode_jwt_header(token)?;
-            let kid = header.get("kid").and_then(|v| v.as_str());
-            if let Some(key) = jwks.keys.iter().find(|k| {
-                k.kty.as_deref() == Some("RSA")
-                    && kid.map(|id| k.kid.as_deref() == Some(id)).unwrap_or(true)
-            }) {
-                if let (Some(n), Some(e)) = (key.n.as_deref(), key.e.as_deref()) {
-                    if let Ok(decoding_key) = jsonwebtoken::DecodingKey::from_rsa_components(n, e) {
-                        let mut validation =
-                            jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::RS256);
-                        if let Some(ref iss) =
-                            crate::api::integrations::env_var("VEYRON_OIDC_ISSUER")
-                        {
-                            if !iss.is_empty() {
-                                validation.set_issuer(&[iss.as_str()]);
-                            }
-                        }
-                        validation.validate_exp = true;
-                        // jsonwebtoken defaults validate_aud=true with no expected
-                        // audience configured — since the token carries an `aud`
-                        // claim (Keycloak defaults to "account", unrelated to our
-                        // client_id), decode() would otherwise fail with
-                        // InvalidAudience and this whole branch would silently
-                        // fall through to the (unconfigured) userinfo fallback,
-                        // resolving every OIDC bearer to no role. We already trust
-                        // issuer + RS256 signature + expiry; audience isn't part
-                        // of our role-mapping trust boundary.
-                        validation.validate_aud = false;
-                        // Unless an audience is configured: then enforce it on the
-                        // signature-verified claims too.
-                        if let Some(aud) = crate::api::integrations::env_var("VEYRON_OIDC_AUDIENCE")
-                            .filter(|a| !a.trim().is_empty())
-                        {
-                            validation.set_audience(&[aud.trim()]);
-                            validation.validate_aud = true;
-                        }
-                        if let Ok(data) = jsonwebtoken::decode::<serde_json::Value>(
-                            token,
-                            &decoding_key,
-                            &validation,
-                        ) {
-                            return role_for_claims(&data.claims, namespace);
-                        }
-                    }
-                }
+            if let Some(claims) = verify_with_jwks(token, &jwks) {
+                return role_for_claims(&claims, namespace);
             }
         }
     }

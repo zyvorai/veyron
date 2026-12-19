@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Added (ES256 ID tokens for OIDC sign-in)
+
+- OIDC sign-in and bearer-token checks verify ES256 (ECDSA P-256) signatures from JWKS keys with `kty` `EC`, `crv` `P-256` next to RS256, so
+  [Haven](https://github.com/zyvorai/zyvor-haven) (which signs ES256) works as the provider. Uses the `jsonwebtoken` and `ring` already in
+  the build; no new dependency. The key is picked by `kid` (or the single fitting key) and must itself allow the token's `alg` through
+  `kty`/`crv`/`alg`/`use`; `none`, HMAC (including a token HMAC-signed with the public key) and every other algorithm stay refused. Mixed RSA and EC
+  JWKS work. Discovery: an `id_token_signing_alg_values_supported` that lists neither RS256 nor ES256 now answers `idp_misconfigured`
+  (a missing list is accepted as before). Issuer, audience, expiry, `nbf` and nonce checks are unchanged. Without a `kid` the bearer check now needs
+  exactly one fitting key (it used to take the first RSA key).
+- Docs: supported algorithms in [sso.md](docs/sso.md), "Signing in with Haven" in [identity.md](docs/identity.md) with the real redirect URI
+  (`/api/v1/auth/sso/callback`, not `/console`) and the groups gap.
+- Tested with throwaway P-256 keys in unit tests (valid, wrong key, tampered payload, alg/key mismatch, `none`, HS256 confusion, mixed JWKS with `kid`,
+  expired, discovery list) and once against a live `haven-idp dev` ID token (ignored test). **Not tested**: a full sign-in on a running
+  Veyron with a cluster, a production Haven, or other ES256 providers.
+
 ### Added (WebAuthn attestation, EdDSA and RS256)
 
 - Passkey attestation statements are now checked: `none` is recorded as `none`; `packed` (with an `x5c` leaf certificate, or self attestation) and

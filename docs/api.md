@@ -38,7 +38,7 @@ Notes that matter in practice:
 - The legacy `?token=<key>` query parameter is accepted only on WebSocket upgrade requests (`/vms/:ns/:name/{vnc,serial,tunnel}`
   and `/ws/metrics`), where browsers cannot set headers. On every other route it is ignored and the request answers
   `401`. Use headers; consoles should use a ticket.
-- OIDC bearer tokens are checked for signature (RS256 via `VEYRON_OIDC_JWKS_URL`), issuer and expiry, and for
+- OIDC bearer tokens are checked for signature (RS256 or ES256 via `VEYRON_OIDC_JWKS_URL`), issuer and expiry, and for
   audience when `VEYRON_OIDC_AUDIENCE` is set (unset: not checked). Without a JWKS URL, tokens are validated by calling `VEYRON_OIDC_USERINFO_URL` when set,
   and rejected otherwise.
 
