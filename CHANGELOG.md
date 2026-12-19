@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Fixed (Helm chart SSO redirect env)
+
+- Helm chart: `oidc.redirectUri` set `VEYRON_OIDC_REDIRECT_URI`, but the SSO sign-in reads `VEYRON_OIDC_REDIRECT_URIS`, so SSO stayed off. The chart now
+  emits `VEYRON_OIDC_REDIRECT_URIS`. New `oidc.redirectUris` (list) is comma-joined; the old `oidc.redirectUri` still works as a one-entry list (and
+  is still emitted as the singular variable). The code also falls back to the singular variable when the plural is unset; a relative value such as
+  `/console` is not a valid entry, so SSO stays off. Tests: `scripts/tests/chart-oidc.test.sh` and a unit test in `src/api/sso.rs`.
+  `docs/sso.md` and the chart README name the right variable.
+
 ### Fixed (identity sign-in found in the 2026-12-19 end-to-end test with Haven)
 
 - `VEYRON_OIDC_CLIENT_SECRET` is trimmed on every read (the sign-in flow already did; the bearer-token code exchange in `src/api/oidc.rs` did not), so a

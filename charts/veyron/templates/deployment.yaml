@@ -214,6 +214,19 @@ spec:
             - name: VEYRON_OIDC_JWKS_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- /* The SSO sign-in reads the plural allow-list VEYRON_OIDC_REDIRECT_URIS. redirectUris (list) wins;
+                   the older single redirectUri is used as a one-entry list. The singular variable is still emitted
+                   for the bearer-token flow in src/api/oidc.rs. */}}
+            {{- $redirectUris := list }}
+            {{- if .Values.oidc.redirectUris }}
+            {{- $redirectUris = .Values.oidc.redirectUris }}
+            {{- else if .Values.oidc.redirectUri }}
+            {{- $redirectUris = list .Values.oidc.redirectUri }}
+            {{- end }}
+            {{- if $redirectUris }}
+            - name: VEYRON_OIDC_REDIRECT_URIS
+              value: {{ join "," $redirectUris | quote }}
+            {{- end }}
             {{- with .Values.oidc.redirectUri }}
             - name: VEYRON_OIDC_REDIRECT_URI
               value: {{ . | quote }}
