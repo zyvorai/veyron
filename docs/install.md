@@ -188,8 +188,49 @@ on that node (`imagePullPolicy: Never`). To use a registry instead, see [deploy.
   --from-literal=VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' --from-literal=VEYRON_KAIRON_NODE_TLS_INSECURE=1`,
   and restart the API. **The Helm chart does not load `veyron-kairon`**: pass the Secret name as
   `integrations.existingSecret`. **The chart's default NetworkPolicy blocks port 8090** (and any LLM endpoint, and
-  Prometheus and similar): add a policy for them or set `networkPolicy.enabled=false`. Clean-room run 2026-12-19 (Kairon 0.10.14, Veyron 0.7.0 from the public image, Helm values
-  `integrations.existingSecret=veyron-kairon` and `networkPolicy.enabled=false`): a VM created with `POST /api/v1/vms` (`{"name":..., "template":"debian-12"}`) became a Kairon Machine, reached Running, and `GET /api/v1/vms/default/NAME/logs?tail=15` returned its boot output through the relay (HTTP 200). Not run: the browser console, snapshots and backups through the relay, and the default NetworkPolicy with a policy for port 8090.
+  Prometheus and similar): with it on, logs, snapshots and the console fail with HTTP 502 ("Connection refused" or
+  "invalid international domain name"). Either set `networkPolicy.enabled=false`, or keep the policy and allow the node
+  with `networkPolicy.extraEgress`. Use the node's **IPv4** address as a `/32` (an IPv6 address in an `ipBlock` makes
+  Helm fail):
+
+  ```yaml
+  # netpol-values.yaml
+  networkPolicy:
+    extraEgress:
+      - to:
+          - ipBlock:
+              cidr: 10.0.2.15/32      # kubectl get nodes -o wide: INTERNAL-IP (IPv4)
+        ports:
+          - protocol: TCP
+            port: 8090
+  ```
+
+  ```bash
+  helm upgrade veyron charts/veyron -n veyron-system --reuse-values -f netpol-values.yaml
+  ```
+
+  **The browser VNC console needs node setup on every Kairon node.** Install or upgrade Kairon with
+  `--set console.vmSocketDir=/var/lib/fluxvm/instances`, give the relay user access to the VM sockets
+  (`sudo setfacl -R -m u:65532:rwX,d:u:65532:rwX /var/lib/fluxvm/instances`), and make FluxVM create group-writable
+  files (a drop-in `/etc/systemd/system/fluxvm.service.d/console-acl.conf` with `[Service]` and `UMask=0002`, then
+  `systemctl daemon-reload && systemctl restart fluxvm`). Without it the console dialog stays black. The same steps are in
+  [Kairon's getting started](https://github.com/zyvorai/zyvor-kairon/blob/main/docs/getting-started.md). The **serial**
+  console only works for a VM whose Machine has `spec.guestAgent.console` set; other VMs answer 502 there, which is
+  expected, and the VNC console is the one to use.
+
+  **Snapshots and backups are two different things.** `veyron snapshot-*`, `veyron backup-*` and the Snapshots page
+  take checkpoints (memory and disk) through the relay. The Backups page and `GET /api/v1/backups` are S3 disk backups:
+  they stay empty until Kairon runs with `node.cbtBackup.enabled=true` and the namespace has S3 credentials. A
+  checkpoint that you made with `veyron backup-create` therefore appears under Snapshots, not Backups.
+
+  Clean-room run 2026-12-19 (Kairon 0.10.14, Veyron 0.7.0 from the public image, Ubuntu 24.04 VM, k3s): with
+  `integrations.existingSecret=veyron-kairon`, a VM created with `POST /api/v1/vms` (`{"name":..., "template":"debian-12"}`,
+  a `template` alone works; `image` needs a published MachineImage) became a Kairon Machine and reached Running.
+  Through the relay: logs (CLI and API, HTTP 200), snapshots created by the CLI and the API (Ready), a snapshot restored
+  from the browser (the VM stopped, started from the snapshot and was Running again), and the **VNC console rendered the
+  guest's login prompt in Chrome**. With the default NetworkPolicy the relay was blocked (HTTP 502) and the
+  `extraEgress` rule above fixed it (HTTP 200). Not run: the serial console on a VM with the guest-agent console, S3
+  backups, and `veyron snapshot-restore` from the CLI.
 - **The image cache.** Every Kairon node needs an image cache directory writable by UID 65532, or VMs booted from
   templates stop in `Error` ([getting-started.md](getting-started.md#1-install-kairon)).
 
