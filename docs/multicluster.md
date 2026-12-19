@@ -46,6 +46,22 @@ cluster, the *active* one.
 
   (Replace `127.0.0.1:5151` and the file with your own. Not run for this page.)
 
+## The Fleet page (read only, first version)
+
+`GET /api/v1/fleet/clusters` (any role that can read, the console page **Fleet** under Platform) lists every kubeconfig
+context side by side: name, whether it is the active one, reachable, apiserver version, node count, and **cloud, region, zone
+and instance types** read from the nodes (`providerID`, `topology.kubernetes.io/region|zone`,
+`node.kubernetes.io/instance-type`, and the EKS, GKE and AKS labels). A cluster whose nodes say nothing (k3s, kind, bare
+metal) reads `unknown`; a region is only derived from a zone for AWS and GCP zone names. Each cluster gets two reads
+(`/version`, then up to 500 nodes) with a 5 s limit, up to 8 at a time, at most 50 clusters; the answer is cached for 30 s
+(`cached: true`), the `active` flag is not. With no kubeconfig there is one row, `in-cluster`.
+
+Not done: switching which cluster a given user sees (activation is still one cluster for everyone), a merged VM list, VM
+counts and health per cluster on this page (the Clusters page's Sync has them), per-cluster credentials beyond the
+kubeconfig. Probing runs each context's credential plugin, if it has one, once per refresh. Tested against a fake kube API
+on loopback (reachable, unreachable, slow, unconfigured); **not run against a real EKS, GKE or AKS cluster**, so the label
+rules are checked against label sets written from the documented names, not captured from real nodes.
+
 ## Known limits
 
 - Single active cluster, switched for all users; no side-by-side or merged VM list.

@@ -282,10 +282,13 @@ What that means across clouds, and what is missing:
   per-cluster URL template, token, CA and TLS mode, see
   [Per-cluster relay settings](#per-cluster-relay-settings). Still open: it is one active cluster at a time, and none of
   it was tested against a real second cluster.
-- **No side-by-side or merged VM list, no per-cluster credentials, no fleet view.** The design notes list "real
-  multi-cluster" as a large piece of work, not started.
-- **No cloud inventory.** Veyron does not know which cloud, region or instance type a cluster runs on; the region column
-  reads `unknown` and the environment is guessed from the context name.
+- **No merged VM list and no per-cluster credentials.** ~~No fleet view.~~ A read-only **Fleet** page and
+  `GET /api/v1/fleet/clusters` now list the kubeconfig's clusters side by side ([multicluster.md](multicluster.md#the-fleet-page-read-only-first-version)).
+  Still open: per-user cluster switching (activation is one cluster for everyone), merged VM lists, per-cluster
+  credentials. The design notes list "real multi-cluster" as a large piece of work, mostly not started.
+- ~~**No cloud inventory.**~~ Cloud, region, zone and instance types are now read from node labels and `providerID`
+  (`unknown` when a cluster does not set them). Not verified on a real EKS, GKE or AKS cluster. The Clusters page's
+  region column still reads `unknown` until a later change reuses the detection.
 - **Prices are placeholders.** FinOps and chargeback use unit prices from `VEYRON_PRICE_*` environment variables, not cloud
   price APIs.
 - For two sites under one control plane (one cluster stretched over WireGuard) see [multi-site.md](multi-site.md).

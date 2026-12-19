@@ -1178,6 +1178,7 @@ export const api = {
     listOf(await request('/api/v1/custom-resources', { timeout: 45_000 }), 'resources'),
   listVeyronCrs: async (kind) => listOf(await request(`/api/v1/crds/${kind}?namespace=all`), 'items'),
   listClusters: async () => unwrap(await request('/api/v1/clusters')) || {},
+  fleetClusters: async () => unwrap(await request('/api/v1/fleet/clusters')) || {},
   syncCluster: async (name) => unwrap(await request(`/api/v1/clusters/${encodeURIComponent(name)}/sync`)),
   activateCluster: async (name) =>
     unwrap(await request(`/api/v1/clusters/${encodeURIComponent(name)}/activate`, { method: 'POST' })),

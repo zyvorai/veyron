@@ -123,6 +123,7 @@ pub const UNSCOPED: &[(&str, &str)] = &[
     ("pods", FLEET),
     ("namespaces", FLEET),
     ("clusters", FLEET),
+    ("fleet", FLEET),
     ("balancer", FLEET),
     ("autoscaler", FLEET),
     ("hpa", FLEET),

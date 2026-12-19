@@ -33,6 +33,7 @@
 //! ```
 
 pub mod cli;
+pub mod cloud_detect;
 pub mod config;
 pub mod copilot;
 pub mod error_render;
