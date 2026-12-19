@@ -14,7 +14,7 @@ install them for you ([path 3](#path-3-one-command-on-a-bare-server)).
 | Path | Pick it when | You need | Registry login? | Tested |
 |---|---|---|---|---|
 | [1. Release binary](#path-1-release-binary) | You have a cluster with Kairon and want Veyron running in five minutes, on a laptop, a VM or a cluster node | A kubeconfig for that cluster; Kairon with `v1beta1` CRDs | No | Yes: clean-room run, Ubuntu 24.04 VM, k3s, Kairon 0.10.12, Veyron v0.7.0 |
-| [2. In the cluster](#path-2-in-the-cluster-helm-or-manifests) | You want Veyron to run as a Deployment, kept running and upgraded by Kubernetes | A cluster with Kairon and Helm | No (public image) | Not verified end to end |
+| [2. In the cluster](#path-2-in-the-cluster-helm-or-manifests) | You want Veyron to run as a Deployment, kept running and upgraded by Kubernetes | A cluster with Kairon and Helm | No (public image) | Partly: clean-room run 2026-12-19 (Ubuntu 24.04 VM, k3s, Kairon 0.10.14, Helm 3.22, chart from tag v0.7.0, `image.tag=0.7.0`, no pull Secret): the image pulled anonymously in 20 s, the pod was 1/1, the console answered 200 on port 30151. The Kairon relay, VM creation and `integrations.existingSecret` were not exercised |
 | [3. One command on a bare server](#path-3-one-command-on-a-bare-server) | A fresh Ubuntu or Debian server and you want k3s, FluxVM, Kairon and Veyron together | A server with virtualization on, 8 GB of memory (16 GB recommended) and 40 GB of disk | No (public image; `--build-from-source` is optional) | Installer logic only (fake `k3s`, `helm`, `curl`); never run for real |
 | [macOS server](macos-server.md) | One Apple Silicon Mac | A Mac | n/a | See that page |
 
