@@ -219,10 +219,12 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         log_level
     };
 
-    env_logger::Builder::from_default_env()
-        .filter_level(log_level)
-        .try_init()
-        .ok();
+    let mut logger = env_logger::Builder::from_default_env();
+    logger.filter_level(log_level);
+    if quiet_kube_client_warnings(std::env::var("RUST_LOG").ok().as_deref()) {
+        logger.filter_module("kube_client::client", log::LevelFilter::Error);
+    }
+    logger.try_init().ok();
 
     match *cli.command {
         // ========== CORE VM MANAGEMENT ==========
@@ -2015,4 +2017,30 @@ pub async fn run(mut cli: Cli) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// kube-client logs `Unsuccessful data error parse: 404 page not found` at WARN whenever the API server
+/// answers a request with a plain-text (non-`Status`) error body. That is what an apiserver sends for a
+/// path it does not serve, such as an optional CRD that is not installed (Argo CD, Flux, Velero, Cilium,
+/// Gateway API) or `metrics.k8s.io` without a metrics server. Veyron treats those calls as "feature not
+/// available" and carries on, so the line is noise on a plain cluster. It is hidden at WARN unless the
+/// operator names `kube_client` in `RUST_LOG`, which keeps the full detail one setting away.
+fn quiet_kube_client_warnings(rust_log: Option<&str>) -> bool {
+    !rust_log.is_some_and(|v| v.contains("kube_client") || v.contains("kube="))
+}
+
+#[cfg(test)]
+mod log_noise_tests {
+    use super::quiet_kube_client_warnings;
+
+    #[test]
+    fn hidden_by_default_and_overridable_through_rust_log() {
+        assert!(quiet_kube_client_warnings(None));
+        assert!(quiet_kube_client_warnings(Some("info")));
+        assert!(quiet_kube_client_warnings(Some("veyron=debug")));
+        assert!(!quiet_kube_client_warnings(Some("info,kube_client=debug")));
+        assert!(!quiet_kube_client_warnings(Some(
+            "kube_client::client=warn"
+        )));
+    }
 }

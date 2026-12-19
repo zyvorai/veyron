@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Fixed (identity sign-in found in the 2026-12-19 end-to-end test with Haven)
+
+- `VEYRON_OIDC_CLIENT_SECRET` is trimmed on every read (the sign-in flow already did; the bearer-token code exchange in `src/api/oidc.rs` did not), so a
+  secret taken from a file with a trailing newline no longer makes the provider answer `invalid_client`. Unit tests for both.
+- New `VEYRON_OIDC_SCOPES` (space or comma separated, default `openid profile email`, must include `openid` or the default is used) sets the scopes
+  requested at sign-in. The default behaviour is unchanged.
+- The kube client's WARN `Unsuccessful data error parse: 404 page not found` (an apiserver path that is not served, such as an optional CRD that is
+  not installed) is hidden unless `RUST_LOG` names `kube_client`. Behaviour is unchanged; the error is still returned to the caller.
+- Docs: [identity.md](docs/identity.md) says the registered redirect URI must be `<base>/api/v1/auth/sso/callback`, documents the verified Haven
+  claim-mapping workaround (`veyron_group` plus `VEYRON_OIDC_ROLE_CLAIM`), the missing `groups` claim, and that signing in with Haven needs a
+  release newer than 0.7.0 or a build from `main`. [install.md](docs/install.md): the image is public.
+
 ### Added (ES256 ID tokens for OIDC sign-in)
 
 - OIDC sign-in and bearer-token checks verify ES256 (ECDSA P-256) signatures from JWKS keys with `kty` `EC`, `crv` `P-256` next to RS256, so

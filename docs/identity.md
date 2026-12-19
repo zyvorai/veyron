@@ -8,7 +8,7 @@ Three things, all server-side and all in Settings > Sign-in and provisioning:
 
 | Feature | What it does | Verification level |
 |---|---|---|
-| **Sign in with your provider** | A button on the console sign-in page: OIDC authorization code flow with PKCE, brokered by the API | Unit-tested against a fake provider on loopback. **Not verified against a real identity provider.** |
+| **Sign in with your provider** | A button on the console sign-in page: OIDC authorization code flow with PKCE, brokered by the API | Unit-tested against a fake provider on loopback. Browser sign-in verified against [Haven](#signing-in-with-haven) (ES256) on 2026-12-19; no other real provider has been tried. |
 | **Sessions** | List who is signed in, from where; revoke one, all of one user's, or everyone (emergency) | Unit tests plus the in-process router test with an in-memory ConfigMap store. Not run against a live cluster. |
 | **SCIM 2.0** | Your provider creates, updates and disables users and pushes groups | Unit tests plus the router test. **Not verified against Okta, Entra ID or any real provider.** |
 
@@ -22,11 +22,12 @@ Set these on the API (the same `VEYRON_OIDC_*` family the bearer-token check in 
 |---|---|
 | `VEYRON_OIDC_ISSUER` | Required. The ID token's `iss` must equal it exactly. |
 | `VEYRON_OIDC_CLIENT_ID` | Required. The ID token's `aud` must contain it (and `azp` must equal it when there are several audiences). |
-| `VEYRON_OIDC_CLIENT_SECRET` | Optional (a public client leaves it out). Server side only: never sent to the browser, never logged. |
+| `VEYRON_OIDC_CLIENT_SECRET` | Optional (a public client leaves it out). Server side only: never sent to the browser, never logged. Surrounding whitespace, including the newline at the end of a file, is removed when it is read, so `kubectl create secret generic ... --from-file=VEYRON_OIDC_CLIENT_SECRET=./veyron.secret` works. |
 | `VEYRON_OIDC_REDIRECT_URIS` | Required. Comma-separated allow-list, exact match, for example `https://veyron.example.com/api/v1/auth/sso/callback`. `https` only, except `localhost`. Register the same URL at the provider. SSO stays off if this is missing or any entry is invalid. |
 | `VEYRON_OIDC_AUTHORIZATION_URL`, `VEYRON_OIDC_TOKEN_URL`, `VEYRON_OIDC_JWKS_URL` | Optional when the provider publishes `/.well-known/openid-configuration` under the issuer (then discovered, and cached for an hour). Explicit values win. |
 | `VEYRON_OIDC_PROVIDER_NAME` | Button label: "Sign in with *Name*". Default `SSO`. |
-| `VEYRON_OIDC_ROLE_CLAIM` | Claim holding groups. Default `groups`. |
+| `VEYRON_OIDC_SCOPES` | Scopes requested at the provider, separated by spaces or commas. Default `openid profile email` (unchanged). Must include `openid`, otherwise the default is used. Add `groups` where the provider only releases the claim for that scope. |
+| `VEYRON_OIDC_ROLE_CLAIM` | Claim holding groups. Default `groups`. May be any claim that carries a string or a list of strings, for example a custom claim the provider derives. |
 | `VEYRON_OIDC_GROUP_ADMIN`, `_WRITE`, `_READONLY` | Exact group names (case-insensitive, comma-separated) for each role. Defaults `veyron-admins,cluster-admins`, `veyron-write,veyron-editors`, `veyron-readonly,veyron-viewers`. |
 | `VEYRON_OIDC_ROLE_MAP` | Optional JSON group-to-role map (see [sso.md](sso.md)); only its `*` grants apply to a console session. With a map set, a caller who matches nothing is denied. |
 | `VEYRON_OIDC_DEFAULT_ROLE` | Role for a caller whose groups match nothing. Default `readonly` (least privilege). `deny` refuses them. |
@@ -59,13 +60,17 @@ A SCIM-disabled user cannot sign in. A user the provider has not pushed over SCI
 
 ## Signing in with Haven
 
-[Haven](https://github.com/zyvorai/zyvor-haven) (`haven-idp`) signs its ID tokens with ES256, which Veyron verifies since this release
+[Haven](https://github.com/zyvorai/zyvor-haven) (`haven-idp`) signs its ID tokens with ES256, which Veyron verifies since #319
 (see [supported algorithms](sso.md#supported-signing-algorithms)). Haven's discovery document lists only `ES256` in
 `id_token_signing_alg_values_supported`, and Veyron accepts that.
 
-Tested: a real `haven-idp dev` (main) issued an ES256 ID token through the authorization-code flow with PKCE, and Veyron's discovery,
-JWKS fetch and ID-token validation accepted it (an ignored test, `haven_live_es256_id_token_verifies`). **Not tested**: a full browser
-sign-in against a running Veyron on a cluster (the callback records a session in Kubernetes), and a production Haven.
+> **Release gap: signing in with Haven needs Veyron newer than 0.7.0** (the next release) **or a build from `main`.** The published
+> image `ghcr.io/zyvorai/veyron` (`0.7.0` and `latest` of 2026-12-11) and the 0.7.0 binary predate ES256 support, so they refuse
+> Haven's ID tokens. The CI "Docker Build" job does not push, and `release.yml` publishes only on a `v*` tag, so `latest` does not follow `main`.
+
+Tested on 2026-12-19 (Veyron built from `main` at `b4cd435`, Haven `main`, Ubuntu 24.04 VM, k3s): a browser sign-in with Haven's ES256 ID
+token succeeded for three users, sessions were recorded, and the roles below were enforced by the API. Earlier an ignored test
+(`haven_live_es256_id_token_verifies`) checked a live `haven-idp dev` ID token. Not tested: a production Haven, other ES256 providers.
 
 1. Register the client in Haven. The client is **confidential** (Veyron exchanges the code on the server), id `veyron`, PKCE S256:
 
@@ -74,10 +79,10 @@ sign-in against a running Veyron on a cluster (the callback records a session in
      --url https://haven.example.com --admin-realm platform --realm platform --secret-file ./veyron.secret
    ```
 
-   That command registers `https://veyron.example.com/console` as the redirect URI. **Veyron's real redirect URI is the callback
-   `https://veyron.example.com/api/v1/auth/sso/callback`**, not `/console` (Veyron sends the browser to `/console` only after it has signed
-   you in). Add the callback URL to the client's redirect URIs in Haven (its Admin API or console); until then Haven will not accept the sign-in
-   (the redirect URI must match a registered one).
+   **The redirect URI that must be registered is the callback `https://veyron.example.com/api/v1/auth/sso/callback`**, not `/console`
+   (Veyron sends the browser to `/console` only after it has signed you in). The Haven preset used for the 2026-12-19 test registered
+   `<base>/console`; if yours does too, add the callback URL to the client's redirect URIs (Haven's Admin API or console). Until then Haven
+   refuses the sign-in because the redirect URI does not match a registered one.
 
 2. Set these on the Veyron API:
 
@@ -89,16 +94,41 @@ sign-in against a running Veyron on a cluster (the callback records a session in
    VEYRON_OIDC_PROVIDER_NAME=Haven
    ```
 
+   A trailing newline in the secret file is harmless: Veyron trims the secret when it reads it. (Before this was fixed, a copy with a newline
+   made the provider answer `invalid_client`; keep it in mind for other products, for example Kairon's dashboard needs a release that trims too.)
+
    The authorization, token and JWKS URLs are discovered from `<issuer>/.well-known/openid-configuration`; set `VEYRON_OIDC_AUTHORIZATION_URL`,
    `VEYRON_OIDC_TOKEN_URL` and `VEYRON_OIDC_JWKS_URL` (`.../protocol/openid-connect/auth`, `/token`, `/certs`) only if discovery is not reachable
    from the Veyron pod. `VEYRON_JWT_ISSUER` and a session signing key are needed as for any sign-in. `VEYRON_OIDC_AUDIENCE=veyron` is only
    used by the API bearer-token check, not by this sign-in (which always requires the client id in `aud`).
 
-3. Roles. Veyron reads the `groups` claim of the **ID token**, and Haven puts it there only when the client is listed in
-   `HAVEN_IDP_GROUPS_CLAIM_CLIENTS` (for example `platform/veyron`) **and** the sign-in asks for the `groups` scope. Veyron asks for
-   `openid profile email` only, so today a Haven sign-in carries no groups and every user gets the default role (`readonly`, or no access
-   with `VEYRON_OIDC_DEFAULT_ROLE=deny`). Groups pushed over SCIM still apply. Haven's access tokens carry `realm_access.roles`, which Veyron does
-   not read. Making the scope configurable is not done yet.
+3. Roles: **there is no `groups` claim by default, so everyone is read-only until you add a role claim.** Veyron reads the claim named by
+   `VEYRON_OIDC_ROLE_CLAIM` (default `groups`) from the **ID token**. Haven puts `groups` in the ID token only when the client is listed in
+   `HAVEN_IDP_GROUPS_CLAIM_CLIENTS` (for example `platform/veyron`) **and** the sign-in asks for the `groups` scope. Veyron asks for `openid profile email`
+   unless you set `VEYRON_OIDC_SCOPES`, so a plain Haven sign-in carries no groups and every user gets the default role (`readonly`, or no
+   access with `VEYRON_OIDC_DEFAULT_ROLE=deny`). Groups pushed over SCIM still apply. Haven's access tokens carry `realm_access.roles`, which Veyron
+   does not read. Two ways to get roles:
+
+   - **Verified workaround: a Haven claim mapping.** Give the `veyron` client a rule that emits a custom claim `veyron_group` from the user's Haven
+     groups (a mapped claim is released with the `profile` scope, which Veyron already asks for), and point Veyron at it
+     (see Haven's [claim-mapping.md](https://github.com/zyvorai/zyvor-haven/blob/main/docs/claim-mapping.md)):
+
+     ```json
+     "claimMappings": [
+       {"claim": "veyron_group", "from": "group", "match": "veyron-admins", "value": "veyron-admins", "priority": 100},
+       {"claim": "veyron_group", "from": "group", "match": "editors",       "value": "editors",       "priority": 50}
+     ]
+     ```
+
+     ```
+     VEYRON_OIDC_ROLE_CLAIM=veyron_group
+     ```
+
+     With Veyron's default group names (`veyron-admins` admin, `veyron-editors` write) adjust the emitted values or set
+     `VEYRON_OIDC_GROUP_ADMIN` / `_WRITE` / `_READONLY` to match. Result on 2026-12-19: the admin user got `admin` (200 on `/api/v1/auth/sessions`),
+     the editor `write` and the viewer `readonly` (403 on `/api/v1/auth/sessions`; the viewer's `DELETE` of a VM was 403).
+   - **Ask for the `groups` scope** with `VEYRON_OIDC_SCOPES="openid profile email groups"` and list the client in
+     `HAVEN_IDP_GROUPS_CLAIM_CLIENTS`. Not run end to end; the workaround above is the one that was.
 
 ## Sessions
 

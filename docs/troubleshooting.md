@@ -38,6 +38,9 @@ Start with **Operations → Health** in the console. It names most problems and 
 | The browser warns the connection is not private | Veyron's own certificate is self-signed; expected on a new install. Accept it once, or [use your own certificate](install.md#the-https-certificate). `curl` needs `-k` for the same reason |
 | Console sign-in is refused but the API key works | Console sign-in needs `VEYRON_JWT_ISSUER` (and normally `VEYRON_JWT_SECRET`) set; the `admin` password is `VEYRON_BOOTSTRAP_ADMIN_PASSWORD`, else the API key |
 | `503 AUTH_NOT_CONFIGURED` on sign-in only | `VEYRON_JWT_ISSUER` is not set |
+| Every user who signs in with your provider is read-only | The ID token has no group claim: Veyron asks for `openid profile email` only. Emit a role claim at the provider and set `VEYRON_OIDC_ROLE_CLAIM`, or set `VEYRON_OIDC_SCOPES` ([identity.md, roles](identity.md#signing-in-with-haven)) |
+| The provider answers `invalid_client` at sign-in | The client secret does not match. A newline at the end of the secret file is trimmed from this version on; with an older build, remove it (`tr -d '\n'`) |
+| `kube_client::client Unsuccessful data error parse: 404 page not found` in the log (older builds), repeatedly after a sign-in | Not an error in Veyron. The Kubernetes API server answers a path it does not serve (an optional CRD such as Argo CD, Flux, Velero, Cilium or Gateway API that is not installed, or no metrics server) with plain text instead of a `Status` object, and the kube client logs that at WARN. Veyron treats the feature as absent and carries on; nothing is missing from the `veyron-sessions` ConfigMap (a missing ConfigMap gives a normal JSON 404, and the sessions store creates it). This version hides that one line; to see it again set `RUST_LOG=info,kube_client=warn` |
 | `429 RATE_LIMITED` on sign-in | Too many attempts from this address; wait 5 minutes ([limits](api.md#limits-worth-knowing)) |
 
 ## Machines

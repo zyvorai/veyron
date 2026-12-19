@@ -73,7 +73,9 @@ pub async fn exchange_oidc_authorization_code(
         ("client_id", client_id.as_str()),
         ("code_verifier", code_verifier),
     ];
-    let client_secret = crate::api::integrations::env_var("VEYRON_OIDC_CLIENT_SECRET");
+    let client_secret = trimmed_secret(crate::api::integrations::env_var(
+        "VEYRON_OIDC_CLIENT_SECRET",
+    ));
     if let Some(ref secret) = client_secret {
         if !secret.is_empty() {
             form.push(("client_secret", secret.as_str()));
@@ -455,5 +457,26 @@ mod tests {
         assert!(!m(Some("veyron"), &json!({"aud": "account"})));
         assert!(!m(Some("veyron"), &json!({"aud": ["account"]})));
         assert!(!m(Some("veyron"), &json!({})));
+    }
+}
+
+/// A secret taken from a file or `$(cat file)` ends in a newline; the provider then answers `invalid_client`.
+fn trimmed_secret(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod client_secret_tests {
+    use super::trimmed_secret;
+
+    #[test]
+    fn trailing_newline_is_removed() {
+        assert_eq!(trimmed_secret(Some("abc\n".into())).as_deref(), Some("abc"));
+        assert_eq!(
+            trimmed_secret(Some(" a b \r\n".into())).as_deref(),
+            Some("a b")
+        );
+        assert_eq!(trimmed_secret(Some("\n".into())), None);
+        assert_eq!(trimmed_secret(None), None);
     }
 }
