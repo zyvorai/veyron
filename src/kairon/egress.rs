@@ -451,8 +451,58 @@ pub struct PlatformEndpoints {
     pub pod_cidr_source: &'static str,
 }
 
+/// Cluster DNS Service address of a stock k3s; the last resort when nothing better is known.
+pub const K3S_CLUSTER_DNS: &str = "10.43.0.10";
+
+/// First IPv4 `nameserver` of a resolv.conf text. In a pod with the default `ClusterFirst` DNS policy
+/// this is the cluster DNS Service (kube-dns / CoreDNS) on any distribution.
+pub fn resolv_conf_nameserver(text: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let mut it = l.split_whitespace();
+        match (it.next(), it.next()) {
+            (Some("nameserver"), Some(ip)) if ip.parse::<Ipv4Addr>().is_ok() => {
+                Some(ip.to_string())
+            }
+            _ => None,
+        }
+    })
+}
+
+/// Cluster DNS address: `VEYRON_CLUSTER_DNS` when set, else this pod's own resolver, else the k3s address.
+pub fn cluster_dns(env_value: Option<String>, resolv_conf: Option<&str>) -> String {
+    env_value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| resolv_conf.and_then(resolv_conf_nameserver))
+        .unwrap_or_else(|| K3S_CLUSTER_DNS.to_string())
+}
+
+fn read_resolv_conf() -> Option<String> {
+    if cfg!(test) {
+        None
+    } else {
+        std::fs::read_to_string("/etc/resolv.conf").ok()
+    }
+}
+
+/// `cluster_dns` for this process: the environment and `/etc/resolv.conf` (not read under `cargo test`).
+pub fn cluster_dns_for_process() -> String {
+    cluster_dns(
+        std::env::var("VEYRON_CLUSTER_DNS").ok(),
+        read_resolv_conf().as_deref(),
+    )
+}
+
 impl PlatformEndpoints {
     pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Self {
+        Self::from_env_with_resolv(env, read_resolv_conf().as_deref())
+    }
+
+    /// `from_env` with the text of the pod's resolv.conf passed in (for tests).
+    pub fn from_env_with_resolv(
+        env: &dyn Fn(&str) -> Option<String>,
+        resolv_conf: Option<&str>,
+    ) -> Self {
         let get = |k: &str| {
             env(k)
                 .map(|v| v.trim().to_string())
@@ -479,7 +529,7 @@ impl PlatformEndpoints {
             api_port: get("VEYRON_API_PORT")
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(5151),
-            cluster_dns: valid_ip(get("VEYRON_CLUSTER_DNS").or_else(|| Some("10.43.0.10".into()))),
+            cluster_dns: valid_ip(Some(cluster_dns(get("VEYRON_CLUSTER_DNS"), resolv_conf))),
             pod_cidr_source: source,
         }
     }
@@ -1053,6 +1103,37 @@ mod tests {
 
     fn rule(c: &str, p: EgressProto, port: Option<u16>) -> EgressRule {
         EgressRule::new(c, p, port, "")
+    }
+
+    #[test]
+    fn resolv_conf_nameserver_picks_the_first_ipv4() {
+        let text = "search veyron-system.svc.cluster.local svc.cluster.local\nnameserver fd00::a\nnameserver 172.20.0.10\nnameserver 8.8.8.8\noptions ndots:5\n";
+        assert_eq!(resolv_conf_nameserver(text).as_deref(), Some("172.20.0.10"));
+        assert_eq!(
+            resolv_conf_nameserver("# nameserver 1.2.3.4\nsearch x\n"),
+            None
+        );
+        assert_eq!(resolv_conf_nameserver(""), None);
+    }
+
+    #[test]
+    fn cluster_dns_prefers_env_then_resolv_conf_then_k3s() {
+        let rc = "nameserver 10.100.0.10\n";
+        assert_eq!(
+            cluster_dns(Some("172.20.0.10".into()), Some(rc)),
+            "172.20.0.10"
+        );
+        assert_eq!(cluster_dns(Some("  ".into()), Some(rc)), "10.100.0.10");
+        assert_eq!(cluster_dns(None, Some(rc)), "10.100.0.10");
+        assert_eq!(cluster_dns(None, Some("search x\n")), "10.43.0.10");
+        assert_eq!(cluster_dns(None, None), "10.43.0.10");
+        let ep = PlatformEndpoints::from_env_with_resolv(&|_| None, Some(rc));
+        assert_eq!(ep.cluster_dns.as_deref(), Some("10.100.0.10"));
+        let set = PlatformEndpoints::from_env_with_resolv(
+            &env_of(&[("VEYRON_CLUSTER_DNS", "172.20.0.10")]),
+            Some(rc),
+        );
+        assert_eq!(set.cluster_dns.as_deref(), Some("172.20.0.10"));
     }
 
     #[test]

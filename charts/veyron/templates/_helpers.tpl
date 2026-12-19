@@ -68,8 +68,33 @@ API key Secret name (veyron-api-key, not veyron-api-api-key).
 {{/*
 Image tag
 */}}
+{{/* Image tag. image.variant "cloud" selects the <tag>-cloud image (kubeconfig exec plugins); a tag that already ends in -cloud is kept. */}}
 {{- define "veyron.imageTag" -}}
-{{- default .Chart.AppVersion .Values.image.tag }}
+{{- $tag := toString (default .Chart.AppVersion .Values.image.tag) -}}
+{{- $variant := default "" .Values.image.variant -}}
+{{- if not (has $variant (list "" "cloud")) -}}
+{{- fail (printf "image.variant must be empty or \"cloud\", got %q" $variant) -}}
+{{- end -}}
+{{- if and (eq $variant "cloud") (not (hasSuffix "-cloud" $tag)) -}}
+{{- printf "%s-cloud" $tag -}}
+{{- else -}}
+{{- $tag -}}
+{{- end -}}
+{{- end }}
+
+{{/* Fixed mount points (documented in the chart README). */}}
+{{- define "veyron.kubeconfigDir" -}}/etc/veyron/kubeconfig{{- end }}
+{{- define "veyron.caBundleDir" -}}/etc/veyron/ca-bundle{{- end }}
+{{- define "veyron.extraCADir" -}}/etc/veyron/extra-ca{{- end }}
+
+{{/* True when an extra CA bundle is configured; fails when both a ConfigMap and a Secret are named. */}}
+{{- define "veyron.extraCAEnabled" -}}
+{{- $cm := default "" .Values.extraCABundle.existingConfigMap -}}
+{{- $sec := default "" .Values.extraCABundle.existingSecret -}}
+{{- if and $cm $sec -}}
+{{- fail "extraCABundle: set existingConfigMap or existingSecret, not both" -}}
+{{- end -}}
+{{- if or $cm $sec -}}true{{- end -}}
 {{- end }}
 
 {{/* Name of the Secret holding tls.crt / tls.key: yours (tls.existingSecret) or the chart-managed one. */}}

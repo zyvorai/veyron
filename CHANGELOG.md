@@ -148,6 +148,26 @@ All notable changes to this project are documented here. The format follows
 - Chart: `kaironRelay.secretName` and `kaironRelay.clusters` render the file as a ConfigMap (key names only) and mount the Secret. Tests: unit tests with two
   fake relays, and `scripts/tests/chart-cloud.test.sh`. Not tested against a real relay or second cluster.
 
+### Added (multi-arch image, cloud variant, kubeconfig and CA bundle values)
+
+- Container image for **linux/amd64 and linux/arm64**: the release workflow builds one multi-arch index per tag (QEMU only for the runtime stage; the
+  Dockerfile cross-compiles the static musl binary on the build machine) and signs its digest once. Pull requests build both architectures without pushing.
+  Not built or run by the author; the first real build is the pull request check.
+- Image variant `ghcr.io/zyvorai/veyron:<version>-cloud` (and `latest-cloud`): the plain image plus `aws-iam-authenticator` 0.7.25, `gke-gcloud-auth-plugin` 0.5.22 and
+  `kubelogin` 0.2.23, each downloaded at a pinned version with SHA256 verification, per architecture. No AWS CLI v2 (needs glibc). Select it with
+  `image.variant: cloud` in the chart.
+- Helm chart: `kubeconfig.existingSecret` / `kubeconfig.key` (Secret mounted read-only at `/etc/veyron/kubeconfig`, `KUBECONFIG` set), `extraCABundle.*`
+  (ConfigMap or Secret joined with the system roots by an init container, `SSL_CERT_FILE` set), `image.variant`.
+- Cluster DNS is auto-detected: the API takes the first IPv4 nameserver of the pod's `/etc/resolv.conf` when `VEYRON_CLUSTER_DNS` is unset (fallback `10.43.0.10`);
+  also used for the resolver written into guest cloud-init. Unit-tested.
+- Tests: `scripts/tests/chart-kubeconfig.test.sh` (run by `make scripts-lint`).
+- docs/cloud-deployment.md: static ServiceAccount-token kubeconfig recipe, exec plugins, private CA bundle, architecture section; resolved gaps struck through.
+
+### Changed
+
+- Helm chart: `api.clusterDns` now defaults to empty and the chart omits `VEYRON_CLUSTER_DNS` (was `10.43.0.10`). Installs that set it are unchanged. A 0.7.1 or older image
+  ignores the omission and uses `10.43.0.10`, so on a cloud with such an image set it. The EKS, GKE and AKS example files no longer set it.
+
 ### Added (cloud deployment: EKS, GKE, AKS, k3s on a cloud VM)
 
 - New guide [docs/cloud-deployment.md](docs/cloud-deployment.md): exposing the console (NodePort 30151, `LoadBalancer`, Ingress with cert-manager),

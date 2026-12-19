@@ -497,7 +497,7 @@ pub const GUESTKIT_RELEASE_WINDOWS_ISO_URL: &str =
     "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.3.3/zyvor-vm-tools.iso";
 
 fn guestkit_resolv_conf_yaml() -> String {
-    let dns = std::env::var("VEYRON_CLUSTER_DNS").unwrap_or_else(|_| "10.43.0.10".into());
+    let dns = crate::kairon::egress::cluster_dns_for_process();
     format!(
         r#"manage_resolv_conf: true
 resolv_conf:

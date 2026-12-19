@@ -27,7 +27,7 @@ eq "PodDisruptionBudget on" "$(kinds PodDisruptionBudget)" "1"
 has "NodePort Service" "type: NodePort"
 has "nodePort 30151" "nodePort: 30151"
 eq "node port env" "$(envval VEYRON_API_NODE_PORT)" '"30151"'
-eq "cluster DNS env is the k3s address" "$(envval VEYRON_CLUSTER_DNS)" '"10.43.0.10"'
+eq "cluster DNS env omitted by default (the API detects it)" "$(envval VEYRON_CLUSTER_DNS)" ""
 hasnt "no nodeSelector" "nodeSelector:"
 hasnt "no tolerations" "tolerations:"
 hasnt "no externalTrafficPolicy" "externalTrafficPolicy"

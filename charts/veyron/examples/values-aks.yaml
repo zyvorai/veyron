@@ -12,14 +12,13 @@
 image:
   tag: "0.7.1"
 
-# The published image is linux/amd64 only. Keep Veyron off Ampere / Cobalt (arm64) node pools.
+# Releases up to 0.7.1 publish a linux/amd64 image only: keep the selector while image.tag is 0.7.1. Releases after it are
+# multi-arch (amd64 + arm64); then delete this selector to allow arm64 node pools.
 nodeSelector:
   kubernetes.io/arch: amd64
 
-# AKS default DNS Service IP is 10.0.0.10 (the Service CIDR is configurable). Read yours:
-#   kubectl -n kube-system get svc kube-dns -o jsonpath="{.spec.clusterIP}"
-api:
-  clusterDns: "10.0.0.10"
+# Cluster DNS: nothing to set. The API reads the cluster DNS address from the pod's /etc/resolv.conf (needs a release after 0.7.1;
+# on 0.7.1 it uses the k3s address and you must set api.clusterDns to `kubectl -n kube-system get svc kube-dns -o jsonpath={.spec.clusterIP}`).
 
 # Azure Workload Identity (optional, only if Veyron itself needs to call an Azure API; the console does not today).
 # The pod also needs the label azure.workload.identity/use: "true" (podLabels).

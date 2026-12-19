@@ -10,6 +10,10 @@ image:
   # 0.4.0 was never published as an image; tags 0.3.x are pre-Kairon.
   tag: "latest"
   pullPolicy: IfNotPresent
+  # "" = the plain image. "cloud" = the <tag>-cloud image, which adds the kubeconfig exec plugins aws-iam-authenticator,
+  # gke-gcloud-auth-plugin and kubelogin for kubeconfigs of EKS / GKE / AKS clusters (a tag already ending in -cloud is
+  # kept as is). Needs a release that publishes -cloud tags. Both images are multi-arch (linux/amd64, linux/arm64) from that release.
+  variant: ""
 
 imagePullSecrets: []
 nameOverride: ""
@@ -57,10 +61,13 @@ api:
   host: "0.0.0.0"
   port: 5151
   namespace: "default"
-  # Cluster DNS Service IP, sent to the VM egress filter (VEYRON_CLUSTER_DNS). The default is the k3s address.
-  # Other distributions differ (EKS commonly 172.20.0.10, AKS 10.0.0.10, GKE varies): read it with
+  # Cluster DNS Service IP for the VM egress filter and guest resolv.conf (VEYRON_CLUSTER_DNS). Empty (default): the chart
+  # does not set the variable and the API uses the first nameserver in the pod's /etc/resolv.conf, which is the cluster DNS
+  # Service on any distribution (k3s, EKS, GKE, AKS); it falls back to 10.43.0.10 only if that file has none.
+  # Set it only to override, e.g. when the pod runs with another dnsPolicy:
   #   kubectl -n kube-system get svc kube-dns -o jsonpath={.spec.clusterIP}
-  clusterDns: "10.43.0.10"
+  # Needs a Veyron release newer than 0.7.1; older images ignore the empty value and use 10.43.0.10.
+  clusterDns: ""
 
 tls:
   enabled: true
@@ -111,6 +118,26 @@ imageStore:
   size: 50Gi
   storageClass: ""
   existingClaim: ""
+
+# Kubeconfig for further clusters (docs/multicluster.md, docs/cloud-deployment.md). The Secret is mounted read-only at
+# /etc/veyron/kubeconfig and KUBECONFIG points at <that dir>/<key>. Empty = in-cluster service account only, as before.
+# The kubeconfig must work without a browser: a ServiceAccount token (any image) or an exec plugin from the -cloud image
+# (image.variant: cloud). When set, an emptyDir is mounted at /tmp and HOME=/tmp so plugins can keep a token cache.
+#   kubectl create secret generic veyron-kubeconfig -n veyron-system --from-file=config=./kubeconfig
+kubeconfig:
+  existingSecret: ""
+  key: config
+
+# Extra trusted CA certificates (PEM) for outbound HTTPS: an OIDC issuer, Prometheus, an LLM endpoint or a git remote behind a
+# private CA. Name an existing ConfigMap OR Secret (not both) and the key that holds the PEM bundle. An init container joins
+# it with the image's system roots into /etc/veyron/ca-bundle/ca-bundle.crt and SSL_CERT_FILE points there (the HTTP client
+# and git read SSL_CERT_FILE and then use ONLY that file, which is why the system roots are copied in). The Kubernetes API
+# client is not affected: it trusts the CA of its kubeconfig or service account.
+#   kubectl create configmap corp-ca -n veyron-system --from-file=ca.crt=./corp-ca.pem
+extraCABundle:
+  existingConfigMap: ""
+  existingSecret: ""
+  key: ca.crt
 
 # Extra container environment, appended after the chart's own variables. Use it for settings that
 # have no value of their own, e.g. VEYRON_PUBLIC_HOST or VEYRON_CORS_ORIGINS. Do not repeat a

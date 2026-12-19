@@ -24,9 +24,41 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if .Values.tls.enabled }}
+      {{- if or .Values.tls.enabled .Values.kubeconfig.existingSecret }}
       securityContext:
         fsGroup: 10001
+      {{- end }}
+      {{- if include "veyron.extraCAEnabled" . }}
+      initContainers:
+        - name: ca-bundle
+          image: "{{ .Values.image.repository }}:{{ include "veyron.imageTag" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - cat /etc/ssl/certs/ca-certificates.crt "{{ include "veyron.extraCADir" . }}/$CA_KEY" > "{{ include "veyron.caBundleDir" . }}/ca-bundle.crt"
+          env:
+            - name: CA_KEY
+              value: {{ required "extraCABundle.key must not be empty" .Values.extraCABundle.key | quote }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: extra-ca
+              mountPath: {{ include "veyron.extraCADir" . }}
+              readOnly: true
+            - name: ca-bundle
+              mountPath: {{ include "veyron.caBundleDir" . }}
       {{- end }}
       containers:
         - name: veyron
@@ -86,8 +118,20 @@ spec:
                   fieldPath: status.hostIP
             - name: VEYRON_API_NODE_PORT
               value: {{ .Values.service.nodePort | default 30151 | quote }}
+            {{- with .Values.api.clusterDns }}
             - name: VEYRON_CLUSTER_DNS
-              value: {{ .Values.api.clusterDns | default "10.43.0.10" | quote }}
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.kubeconfig.existingSecret }}
+            - name: KUBECONFIG
+              value: {{ printf "%s/%s" (include "veyron.kubeconfigDir" .) (required "kubeconfig.key must not be empty" .Values.kubeconfig.key) | quote }}
+            - name: HOME
+              value: /tmp
+            {{- end }}
+            {{- if include "veyron.extraCAEnabled" . }}
+            - name: SSL_CERT_FILE
+              value: {{ include "veyron.caBundleDir" . }}/ca-bundle.crt
+            {{- end }}
             - name: POD_IP
               valueFrom:
                 fieldRef:
@@ -334,6 +378,18 @@ spec:
               readOnly: true
             {{- end }}
             {{- end }}
+            {{- if .Values.kubeconfig.existingSecret }}
+            - name: kubeconfig
+              mountPath: {{ include "veyron.kubeconfigDir" . }}
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- end }}
+            {{- if include "veyron.extraCAEnabled" . }}
+            - name: ca-bundle
+              mountPath: {{ include "veyron.caBundleDir" . }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: image-store
           {{- if .Values.imageStore.persistence }}
@@ -358,6 +414,26 @@ spec:
           secret:
             secretName: {{ include "veyron.tlsSecretName" . }}
             defaultMode: 0440
+        {{- end }}
+        {{- if .Values.kubeconfig.existingSecret }}
+        - name: kubeconfig
+          secret:
+            secretName: {{ .Values.kubeconfig.existingSecret }}
+            defaultMode: 0440
+        - name: tmp
+          emptyDir: {}
+        {{- end }}
+        {{- if include "veyron.extraCAEnabled" . }}
+        - name: extra-ca
+          {{- if .Values.extraCABundle.existingSecret }}
+          secret:
+            secretName: {{ .Values.extraCABundle.existingSecret }}
+          {{- else }}
+          configMap:
+            name: {{ .Values.extraCABundle.existingConfigMap }}
+          {{- end }}
+        - name: ca-bundle
+          emptyDir: {}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

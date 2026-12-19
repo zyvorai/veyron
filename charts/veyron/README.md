@@ -38,7 +38,10 @@ helm install veyron ./charts/veyron \
 | `service.type`, `service.port`, `service.nodePort` | `NodePort`, `5151`, `30151` | `VEYRON_API_NODE_PORT` follows `nodePort` |
 | `service.annotations`, `service.externalTrafficPolicy`, `service.loadBalancerSourceRanges` | `{}`, `""`, `[]` | Cloud load balancer settings; the source ranges apply to `type: LoadBalancer` only ([docs/cloud-deployment.md](../../docs/cloud-deployment.md)) |
 | `ingress.enabled`, `className`, `annotations`, `hosts`, `tls` | `false`, `""`, `{}`, `[]`, `[]` | Optional Ingress to the Service. The API serves HTTPS, so ingress-nginx needs `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`. `hosts` is required when enabled |
-| `api.clusterDns` | `10.43.0.10` | `VEYRON_CLUSTER_DNS` (k3s address); set the cluster's own on EKS, GKE and AKS |
+| `api.clusterDns` | `""` | `VEYRON_CLUSTER_DNS`. Empty: the chart omits it and the API (release after 0.7.1) uses the pod's resolv.conf nameserver, falling back to the k3s `10.43.0.10`. With a 0.7.1 or older image set it on non-k3s clusters |
+| `image.variant` | `""` | `cloud` selects `<tag>-cloud`: plain image plus `aws-iam-authenticator`, `gke-gcloud-auth-plugin` and `kubelogin` for exec-plugin kubeconfigs. A tag ending in `-cloud` works too. Images are multi-arch (amd64, arm64) from the first release after 0.7.1 |
+| `kubeconfig.existingSecret`, `kubeconfig.key` | `""`, `config` | Secret with a kubeconfig for further clusters, mounted read-only at `/etc/veyron/kubeconfig`; `KUBECONFIG=/etc/veyron/kubeconfig/<key>`; `HOME=/tmp` (emptyDir) for plugin caches. See [docs/cloud-deployment.md](../../docs/cloud-deployment.md) |
+| `extraCABundle.existingConfigMap` / `existingSecret`, `extraCABundle.key` | `""`, `""`, `ca.crt` | PEM bundle for a private CA (not both). An init container joins it with the system roots into `/etc/veyron/ca-bundle/ca-bundle.crt` and `SSL_CERT_FILE` points there |
 | `api.host`, `api.port` | `0.0.0.0`, `5151` | Passed to `veyron api-serve` |
 | `api.namespace` | `default` | Sets `VEYRON_NAMESPACE`: where the `veyron-users` Secret and the SOC and settings ConfigMaps live (not the release namespace) |
 | `tls.enabled`, `tls.autoGenerate`, `tls.existingSecret` | `true`, `true`, `""` | The generated certificate is self-signed and created once in Secret `<release>-tls` (reused on `helm upgrade` through `lookup`, kept on uninstall; delete it to rotate). Set `existingSecret` (`tls.crt`, `tls.key`) for a real one. `tls.extraSANs` adds names or IPs (e.g. the node IP) |
@@ -63,7 +66,7 @@ helm install veyron ./charts/veyron \
 | `resources`, `nodeSelector`, `tolerations`, `affinity`, `serviceAccount.*` | | Standard. `serviceAccount.annotations` carries IRSA / GKE / Azure Workload Identity annotations |
 
 Cloud examples (unverified on a cloud; `helm lint` and `helm template` only): `examples/values-eks.yaml`, `values-gke.yaml`,
-`values-aks.yaml`. The image is linux/amd64 only; the examples pin `kubernetes.io/arch: amd64`.
+`values-aks.yaml`. Images up to 0.7.1 are linux/amd64 only; the examples pin `kubernetes.io/arch: amd64` and 0.7.1. Later releases are multi-arch.
 
 ## What the chart does not set up
 
