@@ -216,6 +216,10 @@ spec:
             - name: VEYRON_AI_MODEL
               value: {{ . | quote }}
             {{- end }}
+            {{- if .Values.rateLimit.trustedProxies }}
+            - name: VEYRON_TRUSTED_PROXIES
+              value: {{ if kindIs "slice" .Values.rateLimit.trustedProxies }}{{ join "," .Values.rateLimit.trustedProxies | quote }}{{ else }}{{ .Values.rateLimit.trustedProxies | quote }}{{ end }}
+            {{- end }}
             {{- with .Values.ai.mode }}
             - name: VEYRON_AI_MODE
               value: {{ . | quote }}

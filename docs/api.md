@@ -29,8 +29,9 @@ Notes that matter in practice:
 - Login needs `VEYRON_JWT_ISSUER` (otherwise `503`); without `VEYRON_JWT_SECRET` a generated key from the Secret
   `veyron-session-key` signs the tokens. Logins are rate limited per client: 30
   attempts per 5 minutes per client IP and 10 per 5 minutes per IP and username (`429 RATE_LIMITED`); one client's
-  flood does not lock out others. The client IP is the TCP peer address (`X-Forwarded-For` is not trusted), so behind
-  a reverse proxy all users share the proxy's address and its budget. Passwords are at least 8 characters, stored as
+  flood does not lock out others. The client IP is the TCP peer address; behind a reverse proxy set `VEYRON_TRUSTED_PROXIES`
+  (comma-separated IPs or CIDRs of the proxy) and it is the right-most untrusted `X-Forwarded-For` entry instead.
+  Without it all users share the proxy's address and its budget. Passwords are at least 8 characters, stored as
   Argon2 hashes in the `veyron-users` Secret. Session tokens last 24 h but are revocable: deleting a user or
   resetting their password invalidates every token issued before (checked against the user list, cached for up to
   5 s). Changing a user's role is not applied to tokens already issued (the role is in the token), and tokens issued
@@ -346,7 +347,7 @@ Quote it when reporting a problem so the request can be found in the proxy and s
 
 | Limit | Behaviour |
 |---|---|
-| Global rate limit | One fixed 60 s window per client (peer IP plus credential; `X-Forwarded-For` is ignored): `--rate-limit` requests per minute (default 600, sized for ~70 requests a minute from one console session on its heaviest page; `0` disables), then `429 RATE_LIMITED`. Exempt: `/api/v1/health`, `/auth/oidc/config`, `/auth/oidc/token`, `/`, and `GET`/`HEAD` polling of the console's read routes (`/vms`, `/nodes`, `/events`, `/alerts`, ...). The console shell and its asset files skip authentication but do count against the limit. Copilot LLM calls have their own limit (`VEYRON_AI_RATE_LIMIT_PER_MIN`, default 20: `429 AI_RATE_LIMITED`) |
+| Global rate limit | One fixed 60 s window per client (client IP plus credential; the client IP is the peer, or the right-most untrusted `X-Forwarded-For` entry when the peer is in `VEYRON_TRUSTED_PROXIES`, empty by default): `--rate-limit` requests per minute (default 600, sized for ~70 requests a minute from one console session on its heaviest page; `0` disables), then `429 RATE_LIMITED`. Exempt: `/api/v1/health`, `/auth/oidc/config`, `/auth/oidc/token`, `/`, and `GET`/`HEAD` polling of the console's read routes (`/vms`, `/nodes`, `/events`, `/alerts`, ...). The console shell and its asset files skip authentication but do count against the limit. Copilot LLM calls have their own limit (`VEYRON_AI_RATE_LIMIT_PER_MIN`, default 20: `429 AI_RATE_LIMITED`) |
 | Login | 30 attempts per 5 minutes per client IP and 10 per IP and username (`429 RATE_LIMITED`) |
 | Request timeout | 30 s for ordinary routes (`VEYRON_HTTP_REQUEST_TIMEOUT_SECS`); the VNC, serial, tunnel and `/ws/metrics` WebSockets, the long-running AI routes (`/ai/chat*`, `/ai/search`, `/ai/investigations/run`, ...), `/mcp`, `/sandboxes*` and the image-store transfer routes are exempt. On a change (non-GET) the `408` ends only the waiting: the work carries on (up to 15 minutes) and logs how it ended. Restart and cold resize answer `202` with `in_progress: true` instead; the VM list's `power_operation` shows how they end |
 | JSON bodies | 10 MiB. Image-store uploads stream and are not subject to it; they have their own cap, `VEYRON_IMAGE_STORE_MAX_BYTES` (default 64 GiB, `0` = unlimited): `413 UPLOAD_TOO_LARGE`, and the partial file is removed |

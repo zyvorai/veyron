@@ -102,6 +102,11 @@ auth:
 rateLimit:
   # Per client (peer IP + credential). The console's heaviest page makes ~70 requests a minute.
   perMinute: 600
+  # Proxies (IPs or CIDRs, a list or one comma-separated string) whose X-Forwarded-For is believed:
+  # VEYRON_TRUSTED_PROXIES. Set it to the ingress controller's pod or node range so users behind it
+  # get separate rate-limit buckets and the audit log records the real client. Empty (default) keeps
+  # the peer IP, and the header is ignored. Never put a range clients can reach directly in here.
+  trustedProxies: ""
 
 resources:
   requests:

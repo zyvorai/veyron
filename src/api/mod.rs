@@ -9,6 +9,7 @@ use std::collections::HashMap;
 pub mod atlas;
 #[cfg(feature = "web")]
 pub mod auth_context;
+pub mod client_ip;
 #[cfg(feature = "web")]
 pub mod contract_types;
 #[cfg(feature = "web")]

@@ -89,6 +89,14 @@ has "backend port" "number: 5151"
 has "backend protocol annotation" "nginx.ingress.kubernetes.io/backend-protocol: HTTPS"
 has "tls secret" "secretName: veyron-public-tls"
 
+echo "trusted proxies (rate limit and audit client IP behind an ingress)"
+render
+hasnt "unset by default" "VEYRON_TRUSTED_PROXIES"
+render --set rateLimit.trustedProxies=10.0.0.0/8
+eq "string value" "$(envval VEYRON_TRUSTED_PROXIES)" '"10.0.0.0/8"'
+render --set 'rateLimit.trustedProxies={10.0.0.0/8,fd00::/8}'
+eq "list value is joined" "$(envval VEYRON_TRUSTED_PROXIES)" '"10.0.0.0/8,fd00::/8"'
+
 echo "cloud examples"
 for c in eks gke aks; do
   f="${CHART}/examples/values-${c}.yaml"

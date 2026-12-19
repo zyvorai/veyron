@@ -342,6 +342,7 @@ pub async fn record_api_audit(
     path: &str,
     outcome: &str,
     subject: Option<crate::soc::collect::AuditSubject>,
+    client_ip: &str,
 ) {
     if !is_soc_audit_path(path, method) {
         return;
@@ -355,6 +356,9 @@ pub async fn record_api_audit(
         _ => outcome,
     };
     let mut ev = collect::api_audit_event(actor, method, path, outcome, None);
+    if !client_ip.is_empty() && client_ip != "unknown" {
+        ev.labels.insert("client_ip".into(), client_ip.to_string());
+    }
     if let Some(s) = &subject {
         ev = ev.with_audit_subject(s);
     }
