@@ -2743,6 +2743,13 @@ pub mod web {
             }
         }
 
+        #[tokio::test]
+        async fn fleet_clusters_needs_a_credential() {
+            let p = "/api/v1/fleet/clusters";
+            assert_eq!(status_via_router(None, Method::GET, p).await, 401);
+            assert_eq!(status_via_router(Some("wrong"), Method::GET, p).await, 401);
+        }
+
         #[test]
         fn rate_limit_zero_disables_the_limiter() {
             let off = ClientRateLimiter::new(0, 60);

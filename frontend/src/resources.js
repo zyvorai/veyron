@@ -1012,6 +1012,7 @@ export const NAV = [
       ['gitops', 'GitOps and catalog', 'Repository sync and the template catalog.'],
       ['crds', null, 'Every CRD and how many objects it has.'],
       ['clusters', 'Clusters', 'Kubeconfig contexts this API can switch to.'],
+      ['fleet', 'Fleet', 'Every cluster side by side: reachable, version, nodes, cloud and region.'],
     ],
   },
   {
@@ -1058,7 +1059,7 @@ export function pageBlurb(id) {
 
 /** Dashboards served by insights.jsx rather than the resource table. */
 export const INSIGHT_PAGES = [
-  'costs', 'slo', 'compliance', 'hunting', 'users', 'tenancy', 'gitops', 'clusters', 'storagehealth', 'cilium', 'health',
+  'costs', 'slo', 'compliance', 'hunting', 'users', 'tenancy', 'gitops', 'clusters', 'fleet', 'storagehealth', 'cilium', 'health',
 ];
 
 /** Veyron AI pages, served by aipages.jsx. */
@@ -1105,6 +1106,7 @@ export const CHAPTER_ICONS = {
   tenancy: Users,
   gitops: GitBranch,
   clusters: Globe,
+  fleet: Globe,
   storagehealth: HeartPulse,
   cilium: Shuffle,
   health: HeartPulse,

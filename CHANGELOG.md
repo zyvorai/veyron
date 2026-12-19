@@ -148,6 +148,13 @@ All notable changes to this project are documented here. The format follows
 - Chart: `kaironRelay.secretName` and `kaironRelay.clusters` render the file as a ConfigMap (key names only) and mount the Secret. Tests: unit tests with two
   fake relays, and `scripts/tests/chart-cloud.test.sh`. Not tested against a real relay or second cluster.
 
+### Added (fleet view, first version)
+
+- `GET /api/v1/fleet/clusters` and a **Fleet** page (Platform menu): every kubeconfig context with active flag, reachable, apiserver version, node count and cloud,
+  region, zone and instance types derived from node labels and `providerID` (`unknown` when absent). Short timeouts, 8 in parallel, 30 s cache. Read only.
+  New module `cloud_detect` holds the detection. Tests: Rust with a fake kube API, label cases for EKS, GKE, AKS and unknown; frontend helper and render tests.
+  Not done: per-user cluster switching, merged VM lists. Not run against a real cloud cluster.
+
 ### Added (cloud deployment: EKS, GKE, AKS, k3s on a cloud VM)
 
 - New guide [docs/cloud-deployment.md](docs/cloud-deployment.md): exposing the console (NodePort 30151, `LoadBalancer`, Ingress with cert-manager),

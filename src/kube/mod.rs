@@ -106,6 +106,11 @@ pub fn set_kubeconfig_path(path: String) {
 ///
 /// The config is pure data (no runtime handles), so it is safe to cache
 /// across await points and even across tokio runtimes in tests.
+/// The client configuration for a kubeconfig context (the caller may tighten timeouts).
+pub async fn config_for_context(ctx: &str) -> Result<Config> {
+    resolve_config_for_context(ctx).await
+}
+
 async fn resolve_config_for_context(ctx: &str) -> Result<Config> {
     let path = kubeconfig_path_string()
         .filter(|p| std::path::Path::new(p).exists())
