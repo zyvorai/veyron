@@ -1,8 +1,7 @@
 # Veyron Helm chart
 
-> **Image caveat.** The `ghcr.io/zyvorai/veyron` package is not public:
-> create a docker-registry Secret and pass it with `--set 'imagePullSecrets[0].name=<secret>'`, or use your own registry
-> (`--set image.repository=...`); see [docs/deploy.md](../../docs/deploy.md#container-image). `image.tag` defaults to
+> **Image.** The `ghcr.io/zyvorai/veyron` package is public, so no pull Secret is needed. To use your own registry
+> (`--set image.repository=...`, plus `imagePullSecrets` if it needs a login); see [docs/deploy.md](../../docs/deploy.md#container-image). `image.tag` defaults to
 > `latest`, which moves with each release; pin it (`--set image.tag=0.7.0`, the chart's version) for reproducible installs.
 > There is no default password: a first install generates a random console password and API key unless you set
 > `auth.adminPassword` / `auth.apiKey`. Read the password of the `admin` user with
@@ -34,7 +33,7 @@ helm install veyron ./charts/veyron \
 
 | Value | Default | Notes |
 |---|---|---|
-| `image.repository`, `image.tag`, `image.pullPolicy` | `ghcr.io/zyvorai/veyron`, `latest`, `IfNotPresent` | See the caveat above. `imagePullSecrets` for a private registry |
+| `image.repository`, `image.tag`, `image.pullPolicy` | `ghcr.io/zyvorai/veyron`, `latest`, `IfNotPresent` | See the note above. `imagePullSecrets` only for a private mirror |
 | `replicaCount` | `1` | Console tickets, rate limits and the login limiter live in each pod's memory; use session affinity before raising it |
 | `service.type`, `service.port`, `service.nodePort` | `NodePort`, `5151`, `30151` | |
 | `api.host`, `api.port` | `0.0.0.0`, `5151` | Passed to `veyron api-serve` |

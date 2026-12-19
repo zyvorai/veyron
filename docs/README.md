@@ -8,7 +8,7 @@ Kubernetes API.
 
 | Goal | Guide |
 |---|---|
-| Install Veyron: which path to pick, the tested release-binary path, in a cluster (private image), one bare server | [install.md](install.md) |
+| Install Veyron: which path to pick, the tested release-binary path, in a cluster (public image), one bare server | [install.md](install.md) |
 | Connect Veyron to Kairon: relay Secret, Helm and NetworkPolicy gaps | [install.md § How Veyron connects to Kairon](install.md#how-veyron-connects-to-kairon) |
 | Turn on the AI assistant (any OpenAI-compatible endpoint with tool calling) | [install.md § AI](install.md#turn-on-the-ai-assistant-optional) · [ai.md](ai.md) |
 | Install Kairon, sign in and create a first VM | [getting-started.md](getting-started.md) |
@@ -39,7 +39,7 @@ Kubernetes API.
 | Kairon and FluxVM operations: relay routes, per-VM network access, lifecycle, fleet objects | [kairon-ops.md](kairon-ops.md) |
 | Live-fork a running VM; agent sandboxes | [fork.md](fork.md) |
 | Durable power operations, tenant quotas, namespace authorization | [enterprise-workflows.md](enterprise-workflows.md) |
-| Release binaries, checksums, the private container image | [deploy.md § Release binaries](deploy.md#release-binaries) · [deploy.md § Container image](deploy.md#container-image) · [pull credentials](install.md#give-the-cluster-pull-credentials) |
+| Release binaries, checksums, the public container image | [deploy.md § Release binaries](deploy.md#release-binaries) · [deploy.md § Container image](deploy.md#container-image) |
 | Alerts and notification channels | [alerting.md](alerting.md) |
 | VM autoscaler · balancer · machine groups · leases and health score | [autoscaler.md](autoscaler.md) · [balancer.md](balancer.md) · [machine-groups.md](machine-groups.md) · [machine-leases-health.md](machine-leases-health.md) |
 | Change approvals and maintenance windows · closed-loop remediation · patch center | [change-approvals.md](change-approvals.md) · [remediation.md](remediation.md) · [patch-center.md](patch-center.md) |

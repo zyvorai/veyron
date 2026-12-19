@@ -11,11 +11,11 @@ install them for you ([path 3](#path-3-one-command-on-a-bare-server)).
 
 ## Which path should I pick
 
-| Path | Pick it when | You need | Private image? | Tested |
+| Path | Pick it when | You need | Registry login? | Tested |
 |---|---|---|---|---|
 | [1. Release binary](#path-1-release-binary) | You have a cluster with Kairon and want Veyron running in five minutes, on a laptop, a VM or a cluster node | A kubeconfig for that cluster; Kairon with `v1beta1` CRDs | No | Yes: clean-room run, Ubuntu 24.04 VM, k3s, Kairon 0.10.12, Veyron v0.7.0 |
-| [2. In the cluster](#path-2-in-the-cluster-helm-or-manifests) | You want Veyron to run as a Deployment, kept running and upgraded by Kubernetes | A cluster with Kairon, and either pull access to the private image or a source build | **Yes**, unless you build your own | Not verified end to end |
-| [3. One command on a bare server](#path-3-one-command-on-a-bare-server) | A fresh Ubuntu or Debian server and you want k3s, FluxVM, Kairon and Veyron together | A server with virtualization on, 8 GB of memory (16 GB recommended) and 40 GB of disk | Yes (falls back to a source build) | Installer logic only (fake `k3s`, `helm`, `curl`); never run for real |
+| [2. In the cluster](#path-2-in-the-cluster-helm-or-manifests) | You want Veyron to run as a Deployment, kept running and upgraded by Kubernetes | A cluster with Kairon and Helm | No (public image) | Not verified end to end |
+| [3. One command on a bare server](#path-3-one-command-on-a-bare-server) | A fresh Ubuntu or Debian server and you want k3s, FluxVM, Kairon and Veyron together | A server with virtualization on, 8 GB of memory (16 GB recommended) and 40 GB of disk | No (public image; `--build-from-source` is optional) | Installer logic only (fake `k3s`, `helm`, `curl`); never run for real |
 | [macOS server](macos-server.md) | One Apple Silicon Mac | A Mac | n/a | See that page |
 
 If you are unsure, start with path 1. It uses nothing private and does not change your cluster.
@@ -110,31 +110,11 @@ image-store volume of the in-cluster install is also absent. Next: [create a VM]
 
 ## Path 2: in the cluster (Helm or manifests)
 
-**The container image is private.** `ghcr.io/zyvorai/veyron` cannot be pulled anonymously (checked 2026-12-08), so
-`helm install` on its own ends in `ImagePullBackOff`. You have three options:
-
-1. **Pull access.** Someone who can read the package gives you a GitHub token with `read:packages`.
-2. **Build the image yourself** and push it to a registry you control (below).
-3. **Skip the image** and use [path 1](#path-1-release-binary) on a node or workstation.
-
-### Give the cluster pull credentials
-
-These are the standard Docker and Kubernetes forms; they were not run against this package, and the image signature
-was not verified. The token is read without echo and goes into a file, never onto a command line:
-
-```bash
-umask 077
-read -r -p 'GitHub user: ' GH_USER
-read -r -s -p 'Token (not shown): ' GHCR_TOKEN; echo
-printf '{"auths":{"ghcr.io":{"auth":"%s"}}}' "$(printf '%s:%s' "$GH_USER" "$GHCR_TOKEN" | base64 | tr -d '\n')" > ghcr.json
-unset GHCR_TOKEN
-kubectl create namespace veyron-system
-kubectl -n veyron-system create secret generic ghcr-pull \
-  --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=ghcr.json
-shred -u ghcr.json 2>/dev/null || rm -f ghcr.json
-```
-
-(`read -s` is bash and zsh.) Then name the Secret when you install: `--set 'imagePullSecrets[0].name=ghcr-pull'`.
+**The container image is public.** `ghcr.io/zyvorai/veyron` can be pulled without logging in (it was made public on
+2026-12-19; anonymous pulls of `latest` and `0.7.0` were checked that day), so `helm install` needs no pull Secret. Pin the
+tag: the chart's default `latest` moves with each release. If you mirror the image into a private registry of your own,
+set `image.repository` and, for a registry that needs a login, `imagePullSecrets` (a standard `kubernetes.io/dockerconfigjson`
+Secret; see the Kubernetes documentation). You can also skip the image and use [path 1](#path-1-release-binary).
 
 ### Install with Helm
 
@@ -148,7 +128,7 @@ umask 077
   printf 'auth:\n  apiKey: "%s"\n  adminPassword: "%s"\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 16)"
 } > veyron-secrets.yaml
 helm upgrade --install veyron ./charts/veyron -n veyron-system --create-namespace \
-  --set image.tag=0.7.0 --set 'imagePullSecrets[0].name=ghcr-pull' -f veyron-secrets.yaml
+  --set image.tag=0.7.0 -f veyron-secrets.yaml
 ```
 
 Helm stores the values you pass in its release record in the cluster, so treat `veyron-secrets.yaml` and that record as
@@ -162,7 +142,7 @@ Kairon](#how-veyron-connects-to-kairon) and [deploy.md](deploy.md#2-helm).
 
 ### Plain manifests
 
-[deploy.md, section 3](deploy.md#3-plain-manifests). The same pull-secret and image-tag rules apply.
+[deploy.md, section 3](deploy.md#3-plain-manifests). The same image-tag rule applies.
 
 ### Build the image yourself
 
@@ -356,7 +336,7 @@ exists it is updated. If you installed with `curl | bash`, the script is also at
 
 Other environment: `KAIRON_VERSION`, `FLUXVM_VERSION`, `K3S_VERSION`, `HELM_VERSION`, `VEYRON_INSTALL_REF` (source to fetch when run through `curl`).
 
-If the image cannot be downloaded, the step fails with a message telling you to use `--build-from-source`.
+If the image cannot be downloaded (no network to ghcr.io, or a mirror you set with `--image`), the step fails with a message telling you to use `--build-from-source`.
 
 ## Serving through the Setura gateway (optional)
 

@@ -5,7 +5,7 @@
 [Docs home](README.md) · [Install](install.md) · [First VM](getting-started.md) · [Operations](operations.md) · [Upgrade](upgrade.md) · [Troubleshooting](troubleshooting.md) · [Reference](reference.md)
 
 From a Kubernetes cluster to a running VM you can log in to. The quickest way to get Veyron itself running is the
-tested path in [install.md](install.md#path-1-release-binary): download the release binary, no private image needed.
+tested path in [install.md](install.md#path-1-release-binary): download the release binary, no container image needed.
 This page covers installing Kairon, the in-cluster deploy and what to do once you can sign in. Starting from a bare
 server instead? Use the [one-command installer](install.md#path-3-one-command-on-a-bare-server), then come back at
 [Create a VM](#4-create-a-vm).
@@ -76,9 +76,8 @@ The remote script syncs the source to a node, builds the images there and applie
 ```
 
 Or use the Helm chart in [`charts/veyron`](../charts/veyron) (see [deploy.md](deploy.md#2-helm)). The
-`ghcr.io/zyvorai/veyron` image cannot be pulled anonymously, so the cluster needs pull credentials
-([how](install.md#give-the-cluster-pull-credentials)), or build from source with the script above. Without them a pod
-stays in `ImagePullBackOff`. The [release binary](install.md#path-1-release-binary) runs the API and console outside the
+`ghcr.io/zyvorai/veyron` image is public, so the cluster needs no pull credentials; pin `--set image.tag=0.7.0`. A pod in
+`ImagePullBackOff` means the node cannot reach ghcr.io or the tag does not exist. The [release binary](install.md#path-1-release-binary) runs the API and console outside the
 cluster and needs no image.
 
 For the browser console, guest commands and VM-state snapshots, Veyron talks to each node's

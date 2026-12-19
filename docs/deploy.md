@@ -179,11 +179,9 @@ Veyron runs VMs on Kairon (FluxVM/QEMU runtime). It needs:
 
 ## 2. Helm
 
-> **Image caveat.** The `ghcr.io/zyvorai/veyron` package cannot be pulled anonymously: the cluster needs credentials
-> ([how to create the pull Secret](install.md#give-the-cluster-pull-credentials)); without them the pod sits in
-> `ImagePullBackOff` ([troubleshooting](troubleshooting.md#install)). The chart's `image.tag` defaults to `latest`, which moves with each
-> release; pin `--set image.tag=0.7.0` for reproducible installs. Without pull credentials, or to use your own registry, set `image.repository` / `image.tag`
-> (and `imagePullSecrets`), or use the remote deploy script, which builds on a node.
+> **Image.** The `ghcr.io/zyvorai/veyron` package is public: no pull Secret is needed. The chart's `image.tag` defaults to `latest`,
+> which moves with each release; pin `--set image.tag=0.7.0` for reproducible installs. To use your own registry, set `image.repository` /
+> `image.tag` (and `imagePullSecrets` if it needs a login), or use the remote deploy script, which builds on a node.
 
 ```bash
 umask 077
@@ -258,12 +256,11 @@ for HTTPS, 30150 for the redirect), and loads these Secrets if present: `veyron-
 
 The `Release` workflow (`.github/workflows/release.yml`) builds `ghcr.io/zyvorai/veyron` with an SBOM and provenance
 attestation, pushes `:<version>` and `:latest` (not `:latest` for a pre-release tag with a hyphen), and signs the digest
-with keyless cosign. Which tags exist in the registry was not checked for this revision.
+with keyless cosign. Tags in the registry on 2026-12-19: `0.3.0`, `0.3.1`, `0.3.2`, `0.4.1`, `0.5.0`, `0.6.0`, `0.6.1`, `0.7.0` and `latest` (no `v` prefix).
 
-**The package is not public** (an anonymous pull token is refused, checked 2026-12-08). Pulling needs a GitHub token that
-can read packages. The instructions to give the cluster pull credentials (a Secret built from a file, with the token read
-without echo, then `imagePullSecrets`) live in [install.md](install.md#give-the-cluster-pull-credentials), the page
-people read first. Without pull credentials the pod shows `ErrImagePull` then `ImagePullBackOff`.
+**The package is public** (made public on 2026-12-19; an anonymous pull token and manifest requests for `latest`, `0.7.0` and
+`0.5.0` succeeded that day, the layers were not pulled). No pull Secret is needed. A pod in `ErrImagePull` then
+`ImagePullBackOff` means no route to ghcr.io, a tag that does not exist, or a private mirror without its Secret.
 
 The image signature was not verified here. The workflow signs `ghcr.io/zyvorai/veyron@<digest>` keyless, so `cosign
 verify` needs the digest, the release workflow identity and the GitHub OIDC issuer.
@@ -303,7 +300,7 @@ ClusterRole for dashboards.
       echoes a client-supplied `Host`.
 - [ ] Turn on SSO ([sso.md](sso.md)) and set `VEYRON_OIDC_AUDIENCE`.
 - [ ] Behind a reverse proxy, remember that the login limiter and rate limiter see the proxy's address.
-- [ ] Pin `image.tag` (for example `0.7.0`) instead of the moving default `latest`, and give the cluster pull credentials for the private GHCR package, or use your own registry ([Container image](#container-image)).
+- [ ] Pin `image.tag` (for example `0.7.0`) instead of the moving default `latest`, and (only if you mirror the image to a private registry) give the cluster pull credentials ([Container image](#container-image)).
 - [ ] Keep RDP behind a VPN or gateway. Public RDP NodePorts are refused unless
       `VEYRON_ALLOW_PUBLIC_RDP=1`.
 - [ ] Wire Prometheus and Alertmanager ([integrations.md](integrations.md)).
