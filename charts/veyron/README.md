@@ -35,7 +35,10 @@ helm install veyron ./charts/veyron \
 |---|---|---|
 | `image.repository`, `image.tag`, `image.pullPolicy` | `ghcr.io/zyvorai/veyron`, `latest`, `IfNotPresent` | See the note above. `imagePullSecrets` only for a private mirror |
 | `replicaCount` | `1` | Console tickets, rate limits and the login limiter live in each pod's memory; use session affinity before raising it |
-| `service.type`, `service.port`, `service.nodePort` | `NodePort`, `5151`, `30151` | |
+| `service.type`, `service.port`, `service.nodePort` | `NodePort`, `5151`, `30151` | `VEYRON_API_NODE_PORT` follows `nodePort` |
+| `service.annotations`, `service.externalTrafficPolicy`, `service.loadBalancerSourceRanges` | `{}`, `""`, `[]` | Cloud load balancer settings; the source ranges apply to `type: LoadBalancer` only ([docs/cloud-deployment.md](../../docs/cloud-deployment.md)) |
+| `ingress.enabled`, `className`, `annotations`, `hosts`, `tls` | `false`, `""`, `{}`, `[]`, `[]` | Optional Ingress to the Service. The API serves HTTPS, so ingress-nginx needs `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`. `hosts` is required when enabled |
+| `api.clusterDns` | `10.43.0.10` | `VEYRON_CLUSTER_DNS` (k3s address); set the cluster's own on EKS, GKE and AKS |
 | `api.host`, `api.port` | `0.0.0.0`, `5151` | Passed to `veyron api-serve` |
 | `api.namespace` | `default` | Sets `VEYRON_NAMESPACE`: where the `veyron-users` Secret and the SOC and settings ConfigMaps live (not the release namespace) |
 | `tls.enabled`, `tls.autoGenerate`, `tls.existingSecret` | `true`, `true`, `""` | The generated certificate is self-signed and created once in Secret `<release>-tls` (reused on `helm upgrade` through `lookup`, kept on uninstall; delete it to rotate). Set `existingSecret` (`tls.crt`, `tls.key`) for a real one. `tls.extraSANs` adds names or IPs (e.g. the node IP) |
@@ -56,7 +59,10 @@ helm install veyron ./charts/veyron \
 | `extraEnv`, `extraEnvFrom` | `[]` | Extra container environment (standard `EnvVar` entries, so `valueFrom` works) and `envFrom` sources (`secretRef` / `configMapRef`), for settings that have no value of their own |
 | `topologySpreadConstraints`, `priorityClassName` | `[]`, `""` | Standard Kubernetes pod spec fields. A constraint without a `labelSelector` gets the pod's own selector labels filled in, so `maxSkew`, `topologyKey` and `whenUnsatisfiable` are enough. Only useful with `replicaCount` above 1. The PriorityClass must already exist |
 | `podAnnotations`, `podLabels` | `{}`, `{}` | Extra annotations and labels on the API pod (sidecar injection opt-out, cost allocation, policy engines). The chart's `app.kubernetes.io/*` selector labels always win over a `podLabels` key of the same name |
-| `resources`, `nodeSelector`, `tolerations`, `affinity`, `serviceAccount.*` | | Standard |
+| `resources`, `nodeSelector`, `tolerations`, `affinity`, `serviceAccount.*` | | Standard. `serviceAccount.annotations` carries IRSA / GKE / Azure Workload Identity annotations |
+
+Cloud examples (unverified on a cloud; `helm lint` and `helm template` only): `examples/values-eks.yaml`, `values-gke.yaml`,
+`values-aks.yaml`. The image is linux/amd64 only; the examples pin `kubernetes.io/arch: amd64`.
 
 ## What the chart does not set up
 
