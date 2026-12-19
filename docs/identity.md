@@ -64,13 +64,11 @@ A SCIM-disabled user cannot sign in. A user the provider has not pushed over SCI
 (see [supported algorithms](sso.md#supported-signing-algorithms)). Haven's discovery document lists only `ES256` in
 `id_token_signing_alg_values_supported`, and Veyron accepts that.
 
-> **Release gap: signing in with Haven needs Veyron newer than 0.7.0** (the next release) **or a build from `main`.** The published
-> image `ghcr.io/zyvorai/veyron` (`0.7.0` and `latest` of 2026-12-11) and the 0.7.0 binary predate ES256 support, so they refuse
-> Haven's ID tokens. The CI "Docker Build" job does not push, and `release.yml` publishes only on a `v*` tag, so `latest` does not follow `main`.
+Haven sign-in needs Veyron 0.7.1 or newer; 0.7.0 and older refuse Haven's ES256 ID tokens. The 0.7.1 release binary has it (and `VEYRON_OIDC_SCOPES`, and trims the client secret); the `0.7.1` image is built from the same tag.
 
 Tested on 2026-12-19 (Veyron built from `main` at `b4cd435`, Haven `main`, Ubuntu 24.04 VM, k3s): a browser sign-in with Haven's ES256 ID
 token succeeded for three users, sessions were recorded, and the roles below were enforced by the API. Earlier an ignored test
-(`haven_live_es256_id_token_verifies`) checked a live `haven-idp dev` ID token. Not tested: a production Haven, other ES256 providers.
+(`haven_live_es256_id_token_verifies`) checked a live `haven-idp dev` ID token. On 2026-12-20 the **v0.7.1 release binary** (darwin-arm64, checksum verified) signed in against `haven-idp dev` (realm `demo`, Haven `main`): the ID token header was `alg: ES256`, the `veyron_group` claim mapped the user to `admin` with `VEYRON_OIDC_ROLE_CLAIM=veyron_group`, and `/api/v1/auth/sessions` answered 200 with the new session. That run used a stub Kubernetes API, so session storage on a real cluster was covered only by the 2026-12-19 test. Not tested: the published container image itself, a production Haven, other ES256 providers.
 
 1. Register the client in Haven. The client is **confidential** (Veyron exchanges the code on the server), id `veyron`, PKCE S256:
 
