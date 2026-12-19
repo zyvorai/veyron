@@ -161,7 +161,7 @@ on that node (`imagePullPolicy: Never`). To use a registry instead, see [deploy.
   step 1](getting-started.md#1-install-kairon). `veyron doctor` checks the kubeconfig, the cluster and the Machine CRD.
 - **FluxVM.** Veyron never talks to FluxVM directly. Kairon's node agent (`kairon-node`) does, so FluxVM is reached only
   through Kairon.
-- **The node relay.** The browser console (VNC, serial), guest commands, `veyron logs` and VM-state snapshots go
+- **The node relay.** **Kairon runs the relay only if it was installed with `console.enabled=true`** (off by default: without it `kairon-node` logs "VNC console relay disabled", nothing listens on 8090 and the Secret `kairon-console-token` does not exist). Turn it on with `kaironctl upgrade --reuse-values --set console.enabled=true --wait`. The browser console (VNC, serial), guest commands, `veyron logs` and VM-state snapshots go
   through `kairon-node`'s relay on port 8090 of the node a VM runs on. Veyron needs two settings:
 
   | Variable | Value |
@@ -188,8 +188,8 @@ on that node (`imagePullPolicy: Never`). To use a registry instead, see [deploy.
   --from-literal=VEYRON_KAIRON_NODE_URL='https://{node_ip}:8090' --from-literal=VEYRON_KAIRON_NODE_TLS_INSECURE=1`,
   and restart the API. **The Helm chart does not load `veyron-kairon`**: pass the Secret name as
   `integrations.existingSecret`. **The chart's default NetworkPolicy blocks port 8090** (and any LLM endpoint, and
-  Prometheus and similar): add a policy for them or set `networkPolicy.enabled=false`. The relay settings were not part
-  of the clean-room run, which only exercised the Machine API.
+  Prometheus and similar): add a policy for them or set `networkPolicy.enabled=false`. Clean-room run 2026-12-19 (Kairon 0.10.14, Veyron 0.7.0 from the public image, Helm values
+  `integrations.existingSecret=veyron-kairon` and `networkPolicy.enabled=false`): a VM created with `POST /api/v1/vms` (`{"name":..., "template":"debian-12"}`) became a Kairon Machine, reached Running, and `GET /api/v1/vms/default/NAME/logs?tail=15` returned its boot output through the relay (HTTP 200). Not run: the browser console, snapshots and backups through the relay, and the default NetworkPolicy with a policy for port 8090.
 - **The image cache.** Every Kairon node needs an image cache directory writable by UID 65532, or VMs booted from
   templates stop in `Error` ([getting-started.md](getting-started.md#1-install-kairon)).
 
