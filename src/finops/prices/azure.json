@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "cloud": "azure",
+  "currency": "USD",
+  "kind": "list-price, on-demand, Linux, not live, may be stale",
+  "source": "Azure Retail Prices API (vendor, public, unauthenticated)",
+  "source_url": "https://prices.azure.com/api/retail/prices?$filter=armRegionName eq 'eastus' and priceType eq 'Consumption' and serviceName eq 'Virtual Machines'",
+  "retrieved": "2026-12-20",
+  "note": "Pay-as-you-go retailPrice per hour for the SKU, excluding Windows, Spot and Low Priority meters. Only eastus was fetched; no other region is listed. Dsv5, Dsv6 and Esv5 are families Microsoft documents as nested-virtualization capable, which was not re-checked on retrieval.",
+  "region_groups": {
+    "eastus": {
+      "regions": [
+        "eastus"
+      ],
+      "hourly_usd": {
+        "Standard_D2s_v5": 0.096,
+        "Standard_D4s_v5": 0.192,
+        "Standard_D4s_v6": 0.202,
+        "Standard_E4s_v5": 0.252
+      }
+    }
+  }
+}
