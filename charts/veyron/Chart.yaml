@@ -2,8 +2,8 @@ apiVersion: v2
 name: veyron
 description: Veyron — console, API and CLI for VMs on Kubernetes (Kairon engine)
 type: application
-version: 0.7.0
-appVersion: "0.7.0"
+version: 0.7.1
+appVersion: "0.7.1"
 keywords:
   - veyron
   - kairon
