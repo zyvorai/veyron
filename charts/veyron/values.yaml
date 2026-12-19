@@ -215,6 +215,22 @@ rbac:
   # ClusterRole name (distinct from Deployment veyron-api).
   clusterRoleName: "veyron"
 
+# Per-cluster kairon-node relay settings (VEYRON_KAIRON_RELAY_CLUSTERS_FILE). The cluster name is the
+# kubeconfig context name. A cluster not listed here uses the single VEYRON_KAIRON_NODE_URL / token pair
+# from integrations.existingSecret, as before. Tokens and CA bundles are keys of one Secret (secretName)
+# that you create; they are mounted as files and never put in a ConfigMap or the values.
+#   kaironRelay:
+#     secretName: veyron-relay
+#     clusters:
+#       prod-eks:
+#         urlTemplate: "https://{node_ip}:8090"
+#         tokenSecretKey: prod-eks.token
+#         caSecretKey: prod-eks.ca.pem      # optional PEM bundle
+#         tlsInsecure: false                # optional
+kaironRelay:
+  secretName: ""
+  clusters: {}
+
 integrations:
   prometheusUrl: ""
   opencostUrl: ""

@@ -139,6 +139,15 @@ All notable changes to this project are documented here. The format follows
   hardware. See docs/patch-center.md.
 ## [Unreleased]
 
+### Added (per-cluster kairon-node relay settings)
+
+- `VEYRON_KAIRON_RELAY_CLUSTERS_FILE` (TOML or JSON, keyed by kubeconfig context name) gives a cluster its own relay `urlTemplate`, `tokenFile`, `caBundleFile` and
+  `tlsInsecure`; missing fields and unlisted clusters use the existing single pair, so nothing changes without the file. New `VEYRON_KAIRON_NODE_CA_FILE`
+  trusts a private CA for the default relay. A listed cluster never falls back to the default token, an invalid file fails relay calls, and tokens are
+  never logged or shown in `Debug` or errors (`RelayTarget` no longer derives `Debug`). The console WebSocket uses the same CA and TLS mode.
+- Chart: `kaironRelay.secretName` and `kaironRelay.clusters` render the file as a ConfigMap (key names only) and mount the Secret. Tests: unit tests with two
+  fake relays, and `scripts/tests/chart-cloud.test.sh`. Not tested against a real relay or second cluster.
+
 ### Added (cloud deployment: EKS, GKE, AKS, k3s on a cloud VM)
 
 - New guide [docs/cloud-deployment.md](docs/cloud-deployment.md): exposing the console (NodePort 30151, `LoadBalancer`, Ingress with cert-manager),
