@@ -44,7 +44,9 @@ How the flow stays safe:
   browser did not start has no matching cookie and is refused.
 - **Redirect URIs** come only from the allow-list. The post-sign-in target (`return=`) must be a console path: `//host`, other
   schemes, backslashes, encoded slashes, dot segments and control characters fall back to `/console/`. There is no open redirect.
-- **ID token**: RS256 signature against the provider's JWKS (any other algorithm, including `none` and HMAC, is refused; keys are cached
+- **ID token**: RS256 (RSA key) or ES256 (EC P-256 key) signature against the provider's JWKS. The token's `alg` must be one the chosen
+  key allows by its own `kty`, `crv`, `alg` and `use` (an `enc` key never signs; an RSA key never verifies ES256 and the reverse); any other
+  algorithm, including `none` and HMAC, is refused (keys are cached
   ten minutes and refetched at most every 30 seconds when a token names an unknown `kid`), `iss`, `aud`/`azp`, `exp` and `nbf` (60 s
   leeway) and `nonce` are all checked. Provider error bodies are never echoed or logged; the console only sees short codes.
 - **Identity** is the verified e-mail, else `preferred_username`, else `sub`.
@@ -54,6 +56,49 @@ How the flow stays safe:
 - The login and callback share the login rate limit (peer address only).
 
 A SCIM-disabled user cannot sign in. A user the provider has not pushed over SCIM can (just-in-time), with the role their groups give.
+
+## Signing in with Haven
+
+[Haven](https://github.com/zyvorai/zyvor-haven) (`haven-idp`) signs its ID tokens with ES256, which Veyron verifies since this release
+(see [supported algorithms](sso.md#supported-signing-algorithms)). Haven's discovery document lists only `ES256` in
+`id_token_signing_alg_values_supported`, and Veyron accepts that.
+
+Tested: a real `haven-idp dev` (main) issued an ES256 ID token through the authorization-code flow with PKCE, and Veyron's discovery,
+JWKS fetch and ID-token validation accepted it (an ignored test, `haven_live_es256_id_token_verifies`). **Not tested**: a full browser
+sign-in against a running Veyron on a cluster (the callback records a session in Kubernetes), and a production Haven.
+
+1. Register the client in Haven. The client is **confidential** (Veyron exchanges the code on the server), id `veyron`, PKCE S256:
+
+   ```bash
+   haven-idp client create --product veyron --base-url https://veyron.example.com \
+     --url https://haven.example.com --admin-realm platform --realm platform --secret-file ./veyron.secret
+   ```
+
+   That command registers `https://veyron.example.com/console` as the redirect URI. **Veyron's real redirect URI is the callback
+   `https://veyron.example.com/api/v1/auth/sso/callback`**, not `/console` (Veyron sends the browser to `/console` only after it has signed
+   you in). Add the callback URL to the client's redirect URIs in Haven (its Admin API or console); until then Haven will not accept the sign-in
+   (the redirect URI must match a registered one).
+
+2. Set these on the Veyron API:
+
+   ```
+   VEYRON_OIDC_ISSUER=https://haven.example.com/realms/platform
+   VEYRON_OIDC_CLIENT_ID=veyron
+   VEYRON_OIDC_CLIENT_SECRET=<contents of veyron.secret>
+   VEYRON_OIDC_REDIRECT_URIS=https://veyron.example.com/api/v1/auth/sso/callback
+   VEYRON_OIDC_PROVIDER_NAME=Haven
+   ```
+
+   The authorization, token and JWKS URLs are discovered from `<issuer>/.well-known/openid-configuration`; set `VEYRON_OIDC_AUTHORIZATION_URL`,
+   `VEYRON_OIDC_TOKEN_URL` and `VEYRON_OIDC_JWKS_URL` (`.../protocol/openid-connect/auth`, `/token`, `/certs`) only if discovery is not reachable
+   from the Veyron pod. `VEYRON_JWT_ISSUER` and a session signing key are needed as for any sign-in. `VEYRON_OIDC_AUDIENCE=veyron` is only
+   used by the API bearer-token check, not by this sign-in (which always requires the client id in `aud`).
+
+3. Roles. Veyron reads the `groups` claim of the **ID token**, and Haven puts it there only when the client is listed in
+   `HAVEN_IDP_GROUPS_CLAIM_CLIENTS` (for example `platform/veyron`) **and** the sign-in asks for the `groups` scope. Veyron asks for
+   `openid profile email` only, so today a Haven sign-in carries no groups and every user gets the default role (`readonly`, or no access
+   with `VEYRON_OIDC_DEFAULT_ROLE=deny`). Groups pushed over SCIM still apply. Haven's access tokens carry `realm_access.roles`, which Veyron does
+   not read. Making the scope configurable is not done yet.
 
 ## Sessions
 

@@ -17,12 +17,28 @@ the local `admin` account remains as break-glass access.
 2. The client posts `{code, redirect_uri, code_verifier}` to `POST /api/v1/auth/oidc/token`. The
    API exchanges the code on the server side, so a confidential client's secret never reaches the
    browser.
-3. The client sends `Authorization: Bearer <access_token>` on every call. Veyron checks the RS256
-   signature (JWKS), issuer and expiry, then maps the group claim to a role. The `aud` claim is checked
+3. The client sends `Authorization: Bearer <access_token>` on every call. Veyron checks the RS256 or ES256
+   signature (JWKS, see [supported algorithms](#supported-signing-algorithms)), issuer and expiry, then maps the group claim to a role. The `aud` claim is checked
    only when `VEYRON_OIDC_AUDIENCE` is set; otherwise any token your IdP issues for this issuer is accepted,
    whichever client it was minted for. Set it (for Keycloak, add an audience mapper for your client) or restrict
    who can obtain tokens (or use a dedicated realm). `VEYRON_API_KEY` must also be set:
    without it the API answers `503` before it looks at the bearer token.
+
+## Supported signing algorithms
+
+| `alg` | JWKS key | Notes |
+|---|---|---|
+| `RS256` | `kty` `RSA` (`n`, `e`) | Keycloak, Okta, Auth0, Azure AD defaults |
+| `ES256` | `kty` `EC`, `crv` `P-256` (`x`, `y`) | ECDSA P-256 with SHA-256, for example [Haven](identity.md#signing-in-with-haven) |
+
+- The key is chosen by the token's `kid`. Without a `kid` there must be exactly one key in the JWKS that fits the token's `alg`. A JWKS may
+  mix RSA and EC keys.
+- A token never chooses an algorithm the key does not allow: the key's `kty` (and `crv`) must fit the header `alg`, its `use` must be absent
+  or `sig`, and its own `alg`, when present, must equal the header's. An ES256 token that names an RSA key (or the reverse) is refused.
+- Everything else is refused, including `none`, `HS256` (so a token HMAC-signed with a public key does not work), `ES384`, `PS256`, `EdDSA`
+  and `RS384`/`RS512`. Issuer, audience, expiry, `nbf` and nonce checks are the same for both algorithms.
+- Discovery: if the provider's `id_token_signing_alg_values_supported` is present it must include `RS256` or `ES256` (a list with only
+  `ES256` is fine); otherwise sign-in answers `idp_misconfigured`. A missing list is accepted.
 
 ## Settings
 
