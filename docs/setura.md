@@ -94,8 +94,9 @@ miss the new defaults.) All values are under `console.gateway` in
 
 ## What changes behind a gateway
 
-- **Veyron sees Setura's address, not the browser's.** It does not trust `X-Forwarded-For`. All users coming through the
-  gateway therefore share one sign-in attempt budget (30 per 5 minutes, and 10 per username): someone guessing `admin`'s
+- **Veyron sees Setura's address, not the browser's.** It does not trust `X-Forwarded-For` unless the gateway's address is
+  listed in `VEYRON_TRUSTED_PROXIES` (and the gateway sets the header, which is not verified). Otherwise all users coming through the
+  gateway share one sign-in attempt budget (30 per 5 minutes, and 10 per username): someone guessing `admin`'s
   password through the gateway can block `admin` sign-in there for a few minutes. The NodePort has its own budget.
   Audit and server logs show Setura's address; Setura's access log has the client's.
 - Restarting or upgrading Setura closes open console sessions once its shutdown timeout passes.

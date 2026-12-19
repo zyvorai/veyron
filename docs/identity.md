@@ -148,8 +148,8 @@ first, then the oldest, which signs that person out). If the store cannot be wri
 token. If it cannot be read, a copy up to 60 seconds old is used, then requests are refused.
 
 What is not a session: API keys, bearer tokens from your provider, the environment admin key, WebSocket tickets. Revoke API keys with
-`api-key-delete`. The address shown is the peer address the API saw (an ingress or proxy address when behind one: `X-Forwarded-For` is
-client-controlled and not trusted). Existing sessions from before this version have no record and keep working until they expire, until
+`api-key-delete`. The address shown is the peer address the API saw (an ingress or proxy address when behind one, unless `VEYRON_TRUSTED_PROXIES` names the proxy: `X-Forwarded-For` is
+client-controlled and otherwise not trusted). Existing sessions from before this version have no record and keep working until they expire, until
 the user's password is reset or their account is deleted.
 
 ## SCIM 2.0

@@ -118,8 +118,8 @@ pub mod web {
     /// Per-client request limiter for the API. A client is the peer IP plus a hash of the
     /// credential it presents (so several console users behind one ingress address do not share
     /// a budget), with a looser per-IP ceiling so rotating bogus credentials cannot dodge the
-    /// limit. `X-Forwarded-For` is never used: no trusted-proxy setting exists, and the header
-    /// is client-controlled. `max_requests == 0` disables the limiter. Memory is bounded by
+    /// limit. `X-Forwarded-For` is used only when the peer is listed in `VEYRON_TRUSTED_PROXIES`
+    /// (empty by default), see `request_client_ip`; otherwise the header is client-controlled. `max_requests == 0` disables the limiter. Memory is bounded by
     /// `KeyedRateLimiter`.
     struct ClientRateLimiter {
         per_client: KeyedRateLimiter,
@@ -162,14 +162,35 @@ pub mod web {
         h.finish()
     }
 
-    /// Peer IP and presented credential (X-API-Key or Bearer token) of a request.
-    fn rate_limit_identity(request: &axum::extract::Request) -> (String, Option<String>) {
-        let ip = request
+    /// Client address of a request: the peer, or the right-most untrusted `X-Forwarded-For`
+    /// entry when the peer is a configured trusted proxy (`VEYRON_TRUSTED_PROXIES`).
+    pub(crate) fn request_client_ip(
+        trusted: &crate::api::client_ip::TrustedProxies,
+        peer: Option<std::net::IpAddr>,
+        headers: &HeaderMap,
+    ) -> String {
+        let Some(peer) = peer else {
+            return "unknown".to_string();
+        };
+        let xff: Vec<&str> = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        trusted.client_ip(peer, &xff).to_string()
+    }
+
+    /// Client IP and presented credential (X-API-Key or Bearer token) of a request.
+    fn rate_limit_identity(
+        trusted: &crate::api::client_ip::TrustedProxies,
+        request: &axum::extract::Request,
+    ) -> (String, Option<String>) {
+        let peer = request
             .extensions()
             .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-            .map(|c| c.0.ip().to_string())
-            .unwrap_or_else(|| "unknown".to_string());
+            .map(|c| c.0.ip());
         let h = request.headers();
+        let ip = request_client_ip(trusted, peer, h);
         let cred = h
             .get("x-api-key")
             .and_then(|v| v.to_str().ok())
@@ -257,6 +278,7 @@ pub mod web {
         rate_limiter: ClientRateLimiter,
         ai_rate_limiter: ClientRateLimiter,
         login_rate_limiter: LoginRateLimiter,
+        pub(crate) trusted_proxies: crate::api::client_ip::TrustedProxies,
     }
 
     impl WebState {
@@ -333,6 +355,7 @@ pub mod web {
                 ai_rate_limiter: ClientRateLimiter::new(copilot::ai_rate_limit_per_min(), 60),
                 // Brute-force guard on the public, unauthenticated login endpoint.
                 login_rate_limiter: LoginRateLimiter::new(),
+                trusted_proxies: crate::api::client_ip::TrustedProxies::from_env(),
             })
         }
 
@@ -351,6 +374,7 @@ pub mod web {
                 rate_limiter: ClientRateLimiter::new(60, 60),
                 ai_rate_limiter: ClientRateLimiter::new(60, 60),
                 login_rate_limiter: LoginRateLimiter::new(),
+                trusted_proxies: Default::default(),
             }
         }
 
@@ -752,6 +776,14 @@ pub mod web {
             .get::<AuthContext>()
             .map(|c| c.subject.clone())
             .unwrap_or_else(|| "api".to_string());
+        let client_ip = {
+            let peer = request
+                .extensions()
+                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                .map(|c| c.0.ip());
+            let s = state.read().await;
+            request_client_ip(&s.trusted_proxies, peer, request.headers())
+        };
         let (request, from_request) = audit_request_subject(request).await;
         let response = next.run(request).await;
         // What the handler says about its own work wins over what the request said.
@@ -783,7 +815,7 @@ pub mod web {
         let outcome_c = outcome.to_string();
         tokio::spawn(async move {
             crate::api::handlers::soc::record_api_audit(
-                &state_c, &actor, &method_c, &path_c, &outcome_c, subject,
+                &state_c, &actor, &method_c, &path_c, &outcome_c, subject, &client_ip,
             )
             .await;
         });
@@ -1178,8 +1210,8 @@ pub mod web {
             return next.run(request).await.into_response();
         }
 
-        let (ip, cred) = rate_limit_identity(&request);
         let s = state.read().await;
+        let (ip, cred) = rate_limit_identity(&s.trusted_proxies, &request);
         if !s.rate_limiter.check(&ip, cred.as_deref()) {
             let (status, json) =
                 err_json(429, "RATE_LIMITED", "Too many requests. Please slow down.");
@@ -2798,9 +2830,45 @@ pub mod web {
                     .parse::<std::net::SocketAddr>()
                     .expect("addr"),
             ));
-            let (ip, cred) = rate_limit_identity(&req);
+            let (ip, cred) = rate_limit_identity(&Default::default(), &req);
             assert_eq!(ip, "10.1.2.3");
             assert_eq!(cred.as_deref(), Some("abc"));
+        }
+
+        fn req_from(peer: &str, xff: &str) -> axum::extract::Request {
+            let mut req = axum::extract::Request::builder()
+                .header("x-forwarded-for", xff)
+                .body(axum::body::Body::empty())
+                .expect("request");
+            req.extensions_mut().insert(axum::extract::ConnectInfo(
+                peer.parse::<std::net::SocketAddr>().expect("addr"),
+            ));
+            req
+        }
+
+        #[test]
+        fn trusted_proxy_peer_gets_per_client_rate_limit_buckets() {
+            let (trusted, _) = crate::api::client_ip::TrustedProxies::parse("10.0.0.0/8");
+            let l = ClientRateLimiter::new(1, 60);
+            // Two users behind the same ingress (10.1.1.1) are separate buckets.
+            let (a, _) =
+                rate_limit_identity(&trusted, &req_from("10.1.1.1:1", "6.6.6.6, 198.51.100.1"));
+            let (b, _) = rate_limit_identity(&trusted, &req_from("10.1.1.1:2", "198.51.100.2"));
+            assert_eq!((a.as_str(), b.as_str()), ("198.51.100.1", "198.51.100.2"));
+            assert!(l.check_at(&a, None, 1));
+            assert!(!l.check_at(&a, None, 1));
+            assert!(l.check_at(&b, None, 1));
+            // Rotating the spoofed left entry does not get a fresh bucket.
+            let (c, _) =
+                rate_limit_identity(&trusted, &req_from("10.1.1.1:3", "7.7.7.7, 198.51.100.1"));
+            assert_eq!(c, "198.51.100.1");
+            // Without the setting everyone shares the peer, as before.
+            let (d, _) =
+                rate_limit_identity(&Default::default(), &req_from("10.1.1.1:3", "198.51.100.2"));
+            assert_eq!(d, "10.1.1.1");
+            // An untrusted peer cannot choose its bucket.
+            let (e, _) = rate_limit_identity(&trusted, &req_from("203.0.113.5:3", "198.51.100.2"));
+            assert_eq!(e, "203.0.113.5");
         }
 
         /// A read-only key must not reach the interactive VNC/serial consoles (403 before the

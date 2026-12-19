@@ -101,9 +101,14 @@ Things to check that no one has run:
 
 - **WebSocket and long streams.** The console uses console tickets and streaming; confirm a VNC or serial console and
   `veyron logs --follow` survive the controller's idle timeouts.
-- **Rate limit keys on the peer address.** `--rate-limit` is per client (peer IP plus credential) and `X-Forwarded-For` is
-  ignored ([api.md](api.md#limits-worth-knowing)). Behind an ingress or a load balancer that does not preserve the client
-  address, every user shares the proxy's address; raise `rateLimit.perMinute` accordingly.
+- **Rate limit and audit behind an ingress.** ~~Rate limit keys on the peer address.~~ Resolved by `VEYRON_TRUSTED_PROXIES`
+  (chart `rateLimit.trustedProxies`): set it to the ingress controller's pod or node range and Veyron reads the client
+  from the right-most untrusted `X-Forwarded-For` entry, for the rate limiter, the sign-in limiter and the audit log
+  (`client_ip` label). Unset (the default) it is the peer address as before, and the header is ignored. Covered by unit
+  tests and a chart render test; not run behind a real cloud load balancer. Only `X-Forwarded-For` is read, not
+  `Forwarded`. SSO, MFA and WebAuthn endpoints still key their own limits on the peer. If the controller does not
+  preserve the client address (an `externalTrafficPolicy: Cluster` service source-NATs it), the header is the only
+  source, so set `externalTrafficPolicy: Local` or use a proxy-protocol / L7 load balancer that sets the header.
 - **`VEYRON_PUBLIC_HOST`.** Set it (for example `extraEnv`) so the HTTP-to-HTTPS redirect target is fixed and does not follow
   the Host header. The chart does not expose the redirect port, so this matters only if you add it.
 - **`VEYRON_CORS_ORIGINS`** stays unset for a same-origin console.

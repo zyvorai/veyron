@@ -49,7 +49,7 @@ Run the API and console with `veyron api-serve`:
 | `-p, --port` | Listen port (config default 8080; the in-cluster Deployment uses 5151) |
 | `--host` | Bind address (config default `127.0.0.1`; the Deployment uses `0.0.0.0`) |
 | `--tls`, `--tls-cert`, `--tls-key` | Serve HTTPS from a PEM certificate and key. Both paths are required with `--tls`. Without `--tls` the server speaks plain HTTP, so API keys cross the network in clear text |
-| `--rate-limit` | Requests per minute per client, keyed on peer IP plus the credential presented (default 600; `0` disables the limit; `X-Forwarded-For` is ignored, and a per-IP ceiling of 20x stops rotating credentials dodging it). Exempt: health, OIDC config/token and `GET` polling of the console's read routes; the console shell and assets are not exempt ([limits](api.md#limits-worth-knowing)) |
+| `--rate-limit` | Requests per minute per client, keyed on peer IP plus the credential presented (default 600; `0` disables the limit; `X-Forwarded-For` is ignored unless the peer is listed in `VEYRON_TRUSTED_PROXIES` (chart `rateLimit.trustedProxies`), and a per-IP ceiling of 20x stops rotating credentials dodging it). Exempt: health, OIDC config/token and `GET` polling of the console's read routes; the console shell and assets are not exempt ([limits](api.md#limits-worth-knowing)) |
 | `--auth` | Accepted for compatibility (`none`, `api-key`, `bearer`, `basic`, `oauth2` or `mtls`; anything else is an error) and only echoed in the startup banner. The HTTP server always requires an API key, JWT or OIDC bearer; this flag does not change that |
 
 Two more settings belong to the `veyron` command rather than `api-serve`, so they go **before** the subcommand:

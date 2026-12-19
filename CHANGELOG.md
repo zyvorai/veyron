@@ -175,6 +175,14 @@ All notable changes to this project are documented here. The format follows
   New module `cloud_detect` holds the detection. Tests: Rust with a fake kube API, label cases for EKS, GKE, AKS and unknown; frontend helper and render tests.
   Not done: per-user cluster switching, merged VM lists. Not run against a real cloud cluster.
 
+### Added (client IP behind an ingress: `VEYRON_TRUSTED_PROXIES`)
+
+- New `VEYRON_TRUSTED_PROXIES` (comma-separated IPs and CIDRs, IPv4 and IPv6; chart value `rateLimit.trustedProxies`). When the TCP peer is in
+  the list, the client IP is the right-most `X-Forwarded-For` entry that is not itself a trusted proxy (header capped at 2 KiB and 32 hops; a
+  malformed entry falls back to the peer). It keys the request rate limiter, the sign-in limiter and a new `client_ip` label on API audit events.
+  Default empty: behaviour is exactly as before (peer IP, header ignored). `Forwarded` is not read. Unit tests cover spoofing, chains, IPv6 and
+  the empty setting; `scripts/tests/chart-cloud.test.sh` covers the chart value. Docs: cloud-deployment, api, deploy, setura, identity, SECURITY.
+
 ### Added (cloud deployment: EKS, GKE, AKS, k3s on a cloud VM)
 
 - New guide [docs/cloud-deployment.md](docs/cloud-deployment.md): exposing the console (NodePort 30151, `LoadBalancer`, Ingress with cert-manager),

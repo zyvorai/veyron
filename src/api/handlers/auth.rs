@@ -116,10 +116,13 @@ async fn login(
     Json(req): Json<LoginRequest>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let s = state.read().await;
-    // Peer address only: X-Forwarded-For is client-controlled and not trusted.
-    let client = peer
-        .map(|ConnectInfo(a)| a.ip().to_string())
-        .unwrap_or_else(|| "unknown".to_string());
+    // The peer, or the client behind a trusted proxy (VEYRON_TRUSTED_PROXIES); the header is
+    // otherwise client-controlled and ignored.
+    let client = crate::api::http_server::web::request_client_ip(
+        &s.trusted_proxies,
+        peer.map(|ConnectInfo(a)| a.ip()),
+        &headers,
+    );
     if !s.check_login_rate_limit(&client, &req.username) {
         return err_json(
             StatusCode::TOO_MANY_REQUESTS,
