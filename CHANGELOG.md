@@ -148,6 +148,12 @@ All notable changes to this project are documented here. The format follows
 - Chart: `kaironRelay.secretName` and `kaironRelay.clusters` render the file as a ConfigMap (key names only) and mount the Secret. Tests: unit tests with two
   fake relays, and `scripts/tests/chart-cloud.test.sh`. Not tested against a real relay or second cluster.
 
+### Added (pluggable cloud price table)
+
+- `src/finops/prices/{aws,gcp,azure}.json` are embedded and looked up by cloud, region and instance type (detection from the fleet view). `GET /api/v1/costs/pricing`
+  gains `node_prices`, each row `list price` (with vendor URL, retrieval date and kind) or `placeholder` (the `VEYRON_PRICE_*` rates apply). Only Azure `eastus` has
+  four verified entries (Azure Retail Prices API, 2026-12-20); AWS and GCP ship empty rather than guessed. Chargeback and findings still use the unit rates. Stacked on the fleet view change.
+
 ### Added (fleet view, first version)
 
 - `GET /api/v1/fleet/clusters` and a **Fleet** page (Platform menu): every kubeconfig context with active flag, reachable, apiserver version, node count and cloud,
