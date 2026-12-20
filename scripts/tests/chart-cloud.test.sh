@@ -104,7 +104,8 @@ for c in eks gke aks; do
   render -f "${f}"
   if [ "${RC}" != 0 ]; then t_fail "${c}: helm template: ${OUT}"; continue; fi
   t_ok "${c}: helm template"
-  has "${c}: amd64 nodeSelector" "kubernetes.io/arch: amd64"
+  hasnt "${c}: no arch nodeSelector (multi-arch image)" "kubernetes.io/arch"
+  has "${c}: cloud image tag" "ghcr.io/zyvorai/veyron:0.8.0-cloud"
   has "${c}: Ingress rendered" "kind: Ingress"
   if command -v kubeconform >/dev/null 2>&1; then
     if printf '%s\n' "${OUT}" | kubeconform -strict -ignore-missing-schemas -summary >/dev/null 2>&1; then

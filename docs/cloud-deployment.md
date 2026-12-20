@@ -24,7 +24,7 @@ design is in the FluxVM repository under `docs/cloud/`
 | Need | Notes |
 |---|---|
 | A cluster with Kairon `v1beta1` CRDs | Kairon needs KVM on its nodes, so nested virtualization or bare metal. That is Kairon's requirement and is covered in the FluxVM cloud docs, not here. Veyron itself needs no KVM and no privileges |
-| `linux/amd64` or `linux/arm64` nodes for the Veyron pod | Images from the first release after 0.7.1 are multi-arch. 0.7.1 and older are amd64 only, see [Architecture](#architecture) |
+| `linux/amd64` or `linux/arm64` nodes for the Veyron pod | Images from 0.8.0 on are multi-arch. 0.7.1 and older are amd64 only, see [Architecture](#architecture) |
 | Egress to `ghcr.io` | The image is public, anonymous pull, no pull Secret ([deploy.md](deploy.md#container-image)). Private clusters need a NAT or a registry mirror (`image.repository` plus `imagePullSecrets`) |
 | A DNS name and a certificate for the console | Browsers should not see the self-signed certificate. See [Exposing the console](#exposing-the-console) |
 | A public HTTPS identity provider, if you want SSO | See [Sign-in with Haven or another OIDC issuer](#sign-in-with-haven-or-another-oidc-issuer) |
@@ -38,10 +38,11 @@ emulated Rust build) and only the small Alpine runtime stage runs under QEMU. A 
 without pushing (`.github/workflows/ci.yml`, job "Docker Build").
 
 - **Releases up to and including 0.7.1 are amd64 only.** On a cluster with mixed pools keep `nodeSelector:
-  {kubernetes.io/arch: amd64}` while you pin one of those tags: on an arm64 node the pod fails with `exec format error`. The
-  three example files keep that selector for this reason (they pin `0.7.1`).
-- **From the first release built with this workflow** the selector can go, and arm64 node pools (AWS Graviton, GCP Axion and
-  Tau T2A, Azure Ampere and Cobalt) can run the Veyron pod. Not run on any arm64 node yet; see the gaps list.
+  {kubernetes.io/arch: amd64}` while you pin one of those tags: on an arm64 node the pod fails with `exec format error`.
+- **0.8.0 is the first release built with this workflow.** The three example files pin `0.8.0` with `image.variant: cloud` and
+  no architecture selector, so arm64 node pools (AWS Graviton, GCP Axion and Tau T2A, Azure Ampere and Cobalt) can run the
+  Veyron pod. The published `0.8.0` and `0.8.0-cloud` tags are multi-arch indexes (amd64 and arm64 entries seen in the registry
+  on 2026-12-20). Not run on any arm64 node yet; see the gaps list.
 - Kairon's own arm64 status is separate and not covered here.
 
 ## Exposing the console
@@ -121,7 +122,7 @@ cluster DNS (`src/kairon/egress.rs`), and the resolver written into guest cloud-
 - **Cluster DNS is detected.** `api.clusterDns` is empty by default and the chart then omits `VEYRON_CLUSTER_DNS`. The API
   takes the first IPv4 `nameserver` of the pod's `/etc/resolv.conf`, which is the cluster DNS Service on EKS, GKE, AKS and
   k3s alike (default `dnsPolicy: ClusterFirst`), and falls back to the k3s address `10.43.0.10` only when that file has none.
-  This needs a release **after 0.7.1**: 0.7.1 ignores the empty value and uses `10.43.0.10`, so with a 0.7.1 image on a cloud
+  This needs **0.8.0 or later**: 0.7.1 ignores the empty value and uses `10.43.0.10`, so with a 0.7.1 image on a cloud
   set `api.clusterDns` yourself. A value you set always wins and installs that set it are unchanged. Override it (for example
   with `hostNetwork` or a custom `dnsPolicy`) from `kubectl -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}'`.
   Detection is unit-tested (parsing, precedence, fallback); it was not run in a pod.
@@ -184,7 +185,7 @@ oidc:
 ```
 
 - Register the **same** redirect URI at the provider. It must be the public console URL (the ingress host), not a node IP.
-- Haven needs Veyron 0.7.1 or newer (ES256). Use `image.tag: "0.7.1"` or later.
+- Haven needs Veyron 0.7.1 or newer (ES256); the examples pin `image.tag: "0.8.0"`.
 - The default NetworkPolicy allows egress to port 443 on any address, so an issuer on 443 works without `extraEgress`. An
   issuer on another port needs a rule.
 - Pods on private subnets need NAT egress to the issuer. An issuer behind a **private CA** needs `extraCABundle`
@@ -464,7 +465,7 @@ On a real cluster (**not done**; mark each when you do it):
 | Chart tests for scheduling, PDB, annotations, LoadBalancer fields, Ingress, DNS and node port | Run (offline), 50 checks |
 | Chart tests for `kubeconfig.existingSecret`, `extraCABundle`, `image.variant`, empty `api.clusterDns` | Run (offline), 44 checks |
 | Cluster DNS detection from `/etc/resolv.conf` | Unit-tested (parser, precedence, fallback); not run in a pod |
-| Multi-arch image (amd64 + arm64) and the `-cloud` image | Workflow linted with `actionlint`; **never built** by the author, first real build is the pull request check |
+| Multi-arch image (amd64 + arm64) and the `-cloud` image | Published as `0.8.0` and `0.8.0-cloud`; the registry index lists amd64 and arm64 entries (checked 2026-12-20). **Not run** on an arm64 node, and the cloud plugins were not run in a pod |
 | Pinned plugin downloads | Checksums compared with the vendors' own files and recomputed on the downloaded files; plugins not run |
 | Cloud load balancer annotations, ingress-nginx, cert-manager, IRSA / Workload Identity | Written from memory, **never applied** |
 | External Secrets Operator and CSI examples | Written from memory, **never applied** |
@@ -474,7 +475,7 @@ On a real cluster (**not done**; mark each when you do it):
 
 Gaps found while writing this page (struck through when resolved, with what remains):
 
-1. ~~No arm64 image.~~ Multi-arch image build added (amd64 + arm64). Open: not built or run on arm64 by the author; releases up to
+1. ~~No arm64 image.~~ Multi-arch image build added (amd64 + arm64). Built and published as 0.8.0. Open: not run on arm64 by the author; releases up to
    0.7.1 stay amd64 only.
 2. ~~Cloud kubeconfigs with exec plugins will not work in the pod; no documented static-credential recipe.~~ Static-credential recipe
    and the `-cloud` image added. Open: no AWS CLI v2 (glibc), so `aws eks get-token` kubeconfigs need the
@@ -487,4 +488,4 @@ Gaps found while writing this page (struck through when resolved, with what rema
    `Ingress` only was not tested.
 7. **Prices** are environment-variable placeholders, not cloud price data.
 8. **The chart does not expose the HTTP redirect port** (5150).
-9. ~~Cluster DNS defaulted to the k3s address~~ Detected from the pod's resolv.conf (releases after 0.7.1); open: not run in a pod.
+9. ~~Cluster DNS defaulted to the k3s address~~ Detected from the pod's resolv.conf (0.8.0 and later); open: not run in a pod.

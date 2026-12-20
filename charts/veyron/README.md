@@ -2,7 +2,7 @@
 
 > **Image.** The `ghcr.io/zyvorai/veyron` package is public, so no pull Secret is needed. To use your own registry
 > (`--set image.repository=...`, plus `imagePullSecrets` if it needs a login); see [docs/deploy.md](../../docs/deploy.md#container-image). `image.tag` defaults to
-> `latest`, which moves with each release; pin it (`--set image.tag=0.7.0`, the chart's version) for reproducible installs.
+> `latest`, which moves with each release; pin it (`--set image.tag=0.8.0`, the chart's version) for reproducible installs.
 > There is no default password: a first install generates a random console password and API key unless you set
 > `auth.adminPassword` / `auth.apiKey`. Read the password of the `admin` user with
 > `kubectl -n veyron-system get secret veyron-api-key -o jsonpath='{.data.admin-password}' | base64 -d; echo`.
@@ -12,7 +12,7 @@ Installs the Veyron API and console (HTTPS, `/console`, `/api/v1` and the `/api/
 ```bash
 helm install veyron ./charts/veyron \
   -n veyron-system --create-namespace \
-  --set image.repository=registry.example.com/veyron --set image.tag=0.7.0 \
+  --set image.repository=registry.example.com/veyron --set image.tag=0.8.0 \
   --set auth.apiKey='your-key-here' --set auth.adminPassword='your-console-password'
 ```
 
@@ -67,7 +67,7 @@ helm install veyron ./charts/veyron \
 | `resources`, `nodeSelector`, `tolerations`, `affinity`, `serviceAccount.*` | | Standard. `serviceAccount.annotations` carries IRSA / GKE / Azure Workload Identity annotations |
 
 Cloud examples (unverified on a cloud; `helm lint` and `helm template` only): `examples/values-eks.yaml`, `values-gke.yaml`,
-`values-aks.yaml`. Images up to 0.7.1 are linux/amd64 only; the examples pin `kubernetes.io/arch: amd64` and 0.7.1. Later releases are multi-arch.
+`values-aks.yaml`. The examples pin `0.8.0` with `image.variant: cloud` (the `0.8.0-cloud` image). Images up to 0.7.1 are linux/amd64 only; 0.8.0 and later are multi-arch, so the examples carry no `kubernetes.io/arch` selector.
 
 ## What the chart does not set up
 

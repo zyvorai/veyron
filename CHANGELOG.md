@@ -4,6 +4,87 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.8.0] - 2026-12-20
+
+Cloud deployment: a multi-arch image (amd64, arm64) and a -cloud variant, chart kubeconfig, CA bundle and cluster DNS values, per-cluster kairon-node relay settings, the Fleet page, trusted proxies for the client IP, and the chart SSO redirect fix.
+
+### Fixed (Helm chart SSO redirect env)
+
+- Helm chart: `oidc.redirectUri` set `VEYRON_OIDC_REDIRECT_URI`, but the SSO sign-in reads `VEYRON_OIDC_REDIRECT_URIS`, so SSO stayed off. The chart now
+  emits `VEYRON_OIDC_REDIRECT_URIS`. New `oidc.redirectUris` (list) is comma-joined; the old `oidc.redirectUri` still works as a one-entry list (and
+  is still emitted as the singular variable). The code also falls back to the singular variable when the plural is unset; a relative value such as
+  `/console` is not a valid entry, so SSO stays off. Tests: `scripts/tests/chart-oidc.test.sh` and a unit test in `src/api/sso.rs`.
+  `docs/sso.md` and the chart README name the right variable.
+
+### Added (per-cluster kairon-node relay settings)
+
+- `VEYRON_KAIRON_RELAY_CLUSTERS_FILE` (TOML or JSON, keyed by kubeconfig context name) gives a cluster its own relay `urlTemplate`, `tokenFile`, `caBundleFile` and
+  `tlsInsecure`; missing fields and unlisted clusters use the existing single pair, so nothing changes without the file. New `VEYRON_KAIRON_NODE_CA_FILE`
+  trusts a private CA for the default relay. A listed cluster never falls back to the default token, an invalid file fails relay calls, and tokens are
+  never logged or shown in `Debug` or errors (`RelayTarget` no longer derives `Debug`). The console WebSocket uses the same CA and TLS mode.
+- Chart: `kaironRelay.secretName` and `kaironRelay.clusters` render the file as a ConfigMap (key names only) and mount the Secret. Tests: unit tests with two
+  fake relays, and `scripts/tests/chart-cloud.test.sh`. Not tested against a real relay or second cluster.
+
+### Added (multi-arch image, cloud variant, kubeconfig and CA bundle values)
+
+- Container image for **linux/amd64 and linux/arm64**: the release workflow builds one multi-arch index per tag (QEMU only for the runtime stage; the
+  Dockerfile cross-compiles the static musl binary on the build machine) and signs its digest once. Pull requests build both architectures without pushing.
+  Not built or run by the author; the first real build is the pull request check.
+- Image variant `ghcr.io/zyvorai/veyron:<version>-cloud` (and `latest-cloud`): the plain image plus `aws-iam-authenticator` 0.7.25, `gke-gcloud-auth-plugin` 0.5.22 and
+  `kubelogin` 0.2.23, each downloaded at a pinned version with SHA256 verification, per architecture. No AWS CLI v2 (needs glibc). Select it with
+  `image.variant: cloud` in the chart.
+- Helm chart: `kubeconfig.existingSecret` / `kubeconfig.key` (Secret mounted read-only at `/etc/veyron/kubeconfig`, `KUBECONFIG` set), `extraCABundle.*`
+  (ConfigMap or Secret joined with the system roots by an init container, `SSL_CERT_FILE` set), `image.variant`.
+- Cluster DNS is auto-detected: the API takes the first IPv4 nameserver of the pod's `/etc/resolv.conf` when `VEYRON_CLUSTER_DNS` is unset (fallback `10.43.0.10`);
+  also used for the resolver written into guest cloud-init. Unit-tested.
+- Tests: `scripts/tests/chart-kubeconfig.test.sh` (run by `make scripts-lint`).
+- docs/cloud-deployment.md: static ServiceAccount-token kubeconfig recipe, exec plugins, private CA bundle, architecture section; resolved gaps struck through.
+
+### Changed
+
+- Helm chart: `api.clusterDns` now defaults to empty and the chart omits `VEYRON_CLUSTER_DNS` (was `10.43.0.10`). Installs that set it are unchanged. A 0.7.1 or older image
+  ignores the omission and uses `10.43.0.10`, so on a cloud with such an image set it. The EKS, GKE and AKS example files no longer set it.
+
+### Added (fleet view, first version)
+
+- `GET /api/v1/fleet/clusters` and a **Fleet** page (Platform menu): every kubeconfig context with active flag, reachable, apiserver version, node count and cloud,
+  region, zone and instance types derived from node labels and `providerID` (`unknown` when absent). Short timeouts, 8 in parallel, 30 s cache. Read only.
+  New module `cloud_detect` holds the detection. Tests: Rust with a fake kube API, label cases for EKS, GKE, AKS and unknown; frontend helper and render tests.
+  Not done: per-user cluster switching, merged VM lists. Not run against a real cloud cluster.
+
+### Added (client IP behind an ingress: `VEYRON_TRUSTED_PROXIES`)
+
+- New `VEYRON_TRUSTED_PROXIES` (comma-separated IPs and CIDRs, IPv4 and IPv6; chart value `rateLimit.trustedProxies`). When the TCP peer is in
+  the list, the client IP is the right-most `X-Forwarded-For` entry that is not itself a trusted proxy (header capped at 2 KiB and 32 hops; a
+  malformed entry falls back to the peer). It keys the request rate limiter, the sign-in limiter and a new `client_ip` label on API audit events.
+  Default empty: behaviour is exactly as before (peer IP, header ignored). `Forwarded` is not read. Unit tests cover spoofing, chains, IPv6 and
+  the empty setting; `scripts/tests/chart-cloud.test.sh` covers the chart value. Docs: cloud-deployment, api, deploy, setura, identity, SECURITY.
+
+### Added (cloud deployment: EKS, GKE, AKS, k3s on a cloud VM)
+
+- New guide [docs/cloud-deployment.md](docs/cloud-deployment.md): exposing the console (NodePort 30151, `LoadBalancer`, Ingress with cert-manager),
+  optional External Secrets / CSI examples, Haven sign-in with a public issuer, the Kairon relay Secret and `networkPolicy.extraEgress` across subnets,
+  multi-cluster and multi-cloud limits, the amd64-only image (arm64 node pools are not supported), sizing, a verification checklist and proof levels.
+  Nothing in it was run on a cloud; the offline checks (`helm lint`, `helm template`, `kubeconform`, the chart tests) were.
+- Helm chart: optional `ingress.*` (class, annotations, hosts, tls; off by default), `service.annotations`, `service.externalTrafficPolicy`,
+  `service.loadBalancerSourceRanges` (LoadBalancer only), and `api.clusterDns` (default `10.43.0.10`). `VEYRON_API_NODE_PORT` now follows
+  `service.nodePort` (default unchanged, 30151). Default renders are unchanged apart from the item below.
+- Helm chart: example values `charts/veyron/examples/values-{eks,gke,aks}.yaml` (amd64 node selector, ingress or load balancer annotations, optional
+  IRSA / Workload Identity blocks). Unverified on a cloud.
+- Tests: `scripts/tests/chart-cloud.test.sh` (scheduling fields, PodDisruptionBudget, ServiceAccount annotations, LoadBalancer and Ingress rendering, the three
+  examples with `kubeconform` when installed); run by `make scripts-lint`.
+
+### Fixed
+
+- Helm chart: the Deployment metadata listed the label `app.kubernetes.io/component` twice (a duplicate YAML key that strict parsers such as
+  `kubeconform` reject). It now appears once.
+
+## [0.7.1] - 2026-12-19
+
+Sign in with Haven (ES256 ID tokens), OIDC fixes found in the end-to-end test, and the relay documentation. First release whose published image can sign in through Haven.
+
 ### Fixed (identity sign-in found in the 2026-12-19 end-to-end test with Haven)
 
 - `VEYRON_OIDC_CLIENT_SECRET` is trimmed on every read (the sign-in flow already did; the bearer-token code exchange in `src/api/oidc.rs` did not), so a
@@ -129,87 +210,6 @@ All notable changes to this project are documented here. The format follows
   or unknown with a reason and numbers, and a go / no-go verdict. `veyron patch-status|patch-check|patch-plan|upgrade-check` and an
   Operations > Patch Center console page. New RBAC: get and list on `policy/poddisruptionbudgets`. Tested with fixtures; not verified on
   hardware. See docs/patch-center.md.
-## [Unreleased]
-## [Unreleased]
-
-## [0.8.0] - 2026-12-20
-
-Cloud deployment: a multi-arch image (amd64, arm64) and a -cloud variant, chart kubeconfig, CA bundle and cluster DNS values, per-cluster kairon-node relay settings, the Fleet page, trusted proxies for the client IP, and the chart SSO redirect fix.
-
-### Fixed (Helm chart SSO redirect env)
-
-- Helm chart: `oidc.redirectUri` set `VEYRON_OIDC_REDIRECT_URI`, but the SSO sign-in reads `VEYRON_OIDC_REDIRECT_URIS`, so SSO stayed off. The chart now
-  emits `VEYRON_OIDC_REDIRECT_URIS`. New `oidc.redirectUris` (list) is comma-joined; the old `oidc.redirectUri` still works as a one-entry list (and
-  is still emitted as the singular variable). The code also falls back to the singular variable when the plural is unset; a relative value such as
-  `/console` is not a valid entry, so SSO stays off. Tests: `scripts/tests/chart-oidc.test.sh` and a unit test in `src/api/sso.rs`.
-  `docs/sso.md` and the chart README name the right variable.
-
-### Added (per-cluster kairon-node relay settings)
-
-- `VEYRON_KAIRON_RELAY_CLUSTERS_FILE` (TOML or JSON, keyed by kubeconfig context name) gives a cluster its own relay `urlTemplate`, `tokenFile`, `caBundleFile` and
-  `tlsInsecure`; missing fields and unlisted clusters use the existing single pair, so nothing changes without the file. New `VEYRON_KAIRON_NODE_CA_FILE`
-  trusts a private CA for the default relay. A listed cluster never falls back to the default token, an invalid file fails relay calls, and tokens are
-  never logged or shown in `Debug` or errors (`RelayTarget` no longer derives `Debug`). The console WebSocket uses the same CA and TLS mode.
-- Chart: `kaironRelay.secretName` and `kaironRelay.clusters` render the file as a ConfigMap (key names only) and mount the Secret. Tests: unit tests with two
-  fake relays, and `scripts/tests/chart-cloud.test.sh`. Not tested against a real relay or second cluster.
-
-### Added (multi-arch image, cloud variant, kubeconfig and CA bundle values)
-
-- Container image for **linux/amd64 and linux/arm64**: the release workflow builds one multi-arch index per tag (QEMU only for the runtime stage; the
-  Dockerfile cross-compiles the static musl binary on the build machine) and signs its digest once. Pull requests build both architectures without pushing.
-  Not built or run by the author; the first real build is the pull request check.
-- Image variant `ghcr.io/zyvorai/veyron:<version>-cloud` (and `latest-cloud`): the plain image plus `aws-iam-authenticator` 0.7.25, `gke-gcloud-auth-plugin` 0.5.22 and
-  `kubelogin` 0.2.23, each downloaded at a pinned version with SHA256 verification, per architecture. No AWS CLI v2 (needs glibc). Select it with
-  `image.variant: cloud` in the chart.
-- Helm chart: `kubeconfig.existingSecret` / `kubeconfig.key` (Secret mounted read-only at `/etc/veyron/kubeconfig`, `KUBECONFIG` set), `extraCABundle.*`
-  (ConfigMap or Secret joined with the system roots by an init container, `SSL_CERT_FILE` set), `image.variant`.
-- Cluster DNS is auto-detected: the API takes the first IPv4 nameserver of the pod's `/etc/resolv.conf` when `VEYRON_CLUSTER_DNS` is unset (fallback `10.43.0.10`);
-  also used for the resolver written into guest cloud-init. Unit-tested.
-- Tests: `scripts/tests/chart-kubeconfig.test.sh` (run by `make scripts-lint`).
-- docs/cloud-deployment.md: static ServiceAccount-token kubeconfig recipe, exec plugins, private CA bundle, architecture section; resolved gaps struck through.
-
-### Changed
-
-- Helm chart: `api.clusterDns` now defaults to empty and the chart omits `VEYRON_CLUSTER_DNS` (was `10.43.0.10`). Installs that set it are unchanged. A 0.7.1 or older image
-  ignores the omission and uses `10.43.0.10`, so on a cloud with such an image set it. The EKS, GKE and AKS example files no longer set it.
-
-### Added (fleet view, first version)
-
-- `GET /api/v1/fleet/clusters` and a **Fleet** page (Platform menu): every kubeconfig context with active flag, reachable, apiserver version, node count and cloud,
-  region, zone and instance types derived from node labels and `providerID` (`unknown` when absent). Short timeouts, 8 in parallel, 30 s cache. Read only.
-  New module `cloud_detect` holds the detection. Tests: Rust with a fake kube API, label cases for EKS, GKE, AKS and unknown; frontend helper and render tests.
-  Not done: per-user cluster switching, merged VM lists. Not run against a real cloud cluster.
-
-### Added (client IP behind an ingress: `VEYRON_TRUSTED_PROXIES`)
-
-- New `VEYRON_TRUSTED_PROXIES` (comma-separated IPs and CIDRs, IPv4 and IPv6; chart value `rateLimit.trustedProxies`). When the TCP peer is in
-  the list, the client IP is the right-most `X-Forwarded-For` entry that is not itself a trusted proxy (header capped at 2 KiB and 32 hops; a
-  malformed entry falls back to the peer). It keys the request rate limiter, the sign-in limiter and a new `client_ip` label on API audit events.
-  Default empty: behaviour is exactly as before (peer IP, header ignored). `Forwarded` is not read. Unit tests cover spoofing, chains, IPv6 and
-  the empty setting; `scripts/tests/chart-cloud.test.sh` covers the chart value. Docs: cloud-deployment, api, deploy, setura, identity, SECURITY.
-
-### Added (cloud deployment: EKS, GKE, AKS, k3s on a cloud VM)
-
-- New guide [docs/cloud-deployment.md](docs/cloud-deployment.md): exposing the console (NodePort 30151, `LoadBalancer`, Ingress with cert-manager),
-  optional External Secrets / CSI examples, Haven sign-in with a public issuer, the Kairon relay Secret and `networkPolicy.extraEgress` across subnets,
-  multi-cluster and multi-cloud limits, the amd64-only image (arm64 node pools are not supported), sizing, a verification checklist and proof levels.
-  Nothing in it was run on a cloud; the offline checks (`helm lint`, `helm template`, `kubeconform`, the chart tests) were.
-- Helm chart: optional `ingress.*` (class, annotations, hosts, tls; off by default), `service.annotations`, `service.externalTrafficPolicy`,
-  `service.loadBalancerSourceRanges` (LoadBalancer only), and `api.clusterDns` (default `10.43.0.10`). `VEYRON_API_NODE_PORT` now follows
-  `service.nodePort` (default unchanged, 30151). Default renders are unchanged apart from the item below.
-- Helm chart: example values `charts/veyron/examples/values-{eks,gke,aks}.yaml` (amd64 node selector, ingress or load balancer annotations, optional
-  IRSA / Workload Identity blocks). Unverified on a cloud.
-- Tests: `scripts/tests/chart-cloud.test.sh` (scheduling fields, PodDisruptionBudget, ServiceAccount annotations, LoadBalancer and Ingress rendering, the three
-  examples with `kubeconform` when installed); run by `make scripts-lint`.
-
-### Fixed
-
-- Helm chart: the Deployment metadata listed the label `app.kubernetes.io/component` twice (a duplicate YAML key that strict parsers such as
-  `kubeconform` reject). It now appears once.
-
-## [0.7.1] - 2026-12-19
-
-Sign in with Haven (ES256 ID tokens), OIDC fixes found in the end-to-end test, and the relay documentation. First release whose published image can sign in through Haven.
 
 ### Docs
 
@@ -1126,3 +1126,8 @@ First published release (the `v0.3.0` tag was cut before the release workflow's 
 - `presentations/`, `terraform-provider-vmrogue/`, `web/`, `e2e/`, `scripts/customer-docs/`,
   `scripts/zyvor-branding/`, `QUICK_REFERENCE.md`, `DEVELOPMENT.md`, and the PDF and welcome-page
   generation in the customer bundle.
+
+[Unreleased]: https://github.com/zyvorai/veyron/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/zyvorai/veyron/compare/v0.7.1...v0.8.0
+[0.7.1]: https://github.com/zyvorai/veyron/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/zyvorai/veyron/compare/v0.6.1...v0.7.0
