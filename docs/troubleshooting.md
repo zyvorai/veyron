@@ -24,7 +24,7 @@ Start with **Operations → Health** in the console. It names most problems and 
 |---|---|
 | A preflight check fails | The installer says what is wrong and what to do; nothing has changed yet. Fix it and run the same command |
 | `The Veyron image ... could not be downloaded` | See [If the image download fails](install.md#if-the-image-download-fails) |
-| Pod in `ErrImagePull` or `ImagePullBackOff` (Helm or manifests) | The image is public, so check the node can reach `ghcr.io` and that `image.tag` exists (`0.7.0`, not `v0.7.0`). If you set `image.repository` to a private mirror, create a pull Secret and name it in `imagePullSecrets`. Or run the [release binary](install.md#path-1-release-binary), which needs no image |
+| Pod in `ErrImagePull` or `ImagePullBackOff` (Helm or manifests) | The image is public, so check the node can reach `ghcr.io` and that `image.tag` exists (`0.8.0`, not `v0.7.0`). If you set `image.repository` to a private mirror, create a pull Secret and name it in `imagePullSecrets`. Or run the [release binary](install.md#path-1-release-binary), which needs no image |
 | `could not compile` while building | Not enough memory. The build needs about 12 GB including swap and takes about 45-60 minutes ([install.md](install.md#which-path-should-i-pick)) |
 | Anything else | `/var/log/veyron-install.log`, then `sudo bash scripts/install.sh --check`. Re-running is safe |
 

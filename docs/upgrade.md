@@ -89,7 +89,7 @@ helm rollback veyron <revision> -n veyron-system
 `helm rollback` restores the chart and values of that revision. It does not undo changes made by the new version to
 data (for example a ConfigMap an upgraded Veyron rewrote), so read the changelog for such notes.
 
-An `ImagePullBackOff` after an upgrade usually means the new tag does not exist (tags have no `v`: `0.7.0`) or, if you
+An `ImagePullBackOff` after an upgrade usually means the new tag does not exist (tags have no `v`: `0.8.0`) or, if you
 use a private mirror, that its pull Secret is gone or expired.
 
 ## Plain manifests and `deploy-remote.sh`

@@ -14,15 +14,16 @@ this page were checked against the code and scripts, not run for it.
 
 ## Release binaries
 
-The [v0.7.0 release](https://github.com/zyvorai/veyron/releases/tag/v0.7.0) carries `veyron-linux-amd64`,
-`veyron-linux-arm64`, `veyron-darwin-amd64`, `veyron-darwin-arm64`, `SHA256SUMS`, `SHA256SUMS.cosign.bundle` and an SPDX
-SBOM (`veyron.spdx.json`). The console is embedded. Linux builds link glibc dynamically.
+The [v0.8.0 release](https://github.com/zyvorai/veyron/releases/tag/v0.8.0) carries `veyron-linux-amd64`,
+`veyron-linux-arm64`, `veyron-darwin-amd64`, `veyron-darwin-arm64`, `SHA256SUMS` and an SPDX SBOM (`veyron.spdx.json`).
+v0.8.0 was built and published by hand (the release runners were unavailable), so it has **no** `SHA256SUMS.cosign.bundle` and its images are
+not cosign-signed. v0.7.1 and older carry the bundle, so use `V=v0.7.1` for the optional signature check below; check the `SHA256SUMS` hashes for v0.8.0. The console is embedded. Linux builds link glibc dynamically.
 
 The release workflow has no macOS signing step, so the macOS binaries are not Developer ID signed or notarized. A binary
 saved from a browser is quarantined by Gatekeeper; clear it with `xattr -d com.apple.quarantine veyron-darwin-*`.
 
 ```bash
-V=v0.7.0; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
+V=v0.8.0; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/veyron-$A
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS
 grep " veyron-$A\$" SHA256SUMS | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)   # expect "veyron-$A: OK"
@@ -180,14 +181,14 @@ Veyron runs VMs on Kairon (FluxVM/QEMU runtime). It needs:
 ## 2. Helm
 
 > **Image.** The `ghcr.io/zyvorai/veyron` package is public: no pull Secret is needed. The chart's `image.tag` defaults to `latest`,
-> which moves with each release; pin `--set image.tag=0.7.0` for reproducible installs. To use your own registry, set `image.repository` /
+> which moves with each release; pin `--set image.tag=0.8.0` for reproducible installs. To use your own registry, set `image.repository` /
 > `image.tag` (and `imagePullSecrets` if it needs a login), or use the remote deploy script, which builds on a node.
 
 ```bash
 umask 077
 printf 'auth:\n  apiKey: "%s"\n  adminPassword: "%s"\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 16)" > veyron-secrets.yaml
 helm upgrade --install veyron ./charts/veyron -n veyron-system --create-namespace \
-  --set image.repository=registry.example.com/veyron --set image.tag=0.7.0 \
+  --set image.repository=registry.example.com/veyron --set image.tag=0.8.0 \
   -f veyron-secrets.yaml
 ```
 
@@ -241,7 +242,7 @@ kubectl -n veyron-system create secret generic veyron-api-key \
 openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout "$d/tls.key" -out "$d/tls.crt" -subj /CN=veyron-api
 kubectl -n veyron-system create secret tls veyron-tls --cert="$d/tls.crt" --key="$d/tls.key"
 rm -r "$d"
-sed -e 's#image: docker.io/library/veyron:.*#image: registry.example.com/veyron:0.7.0#' \
+sed -e 's#image: docker.io/library/veyron:.*#image: registry.example.com/veyron:0.8.0#' \
     -e 's#imagePullPolicy: Never#imagePullPolicy: IfNotPresent#' deploy/k8s.yaml | kubectl apply -f -
 ```
 
@@ -279,7 +280,7 @@ the workflow and pushes to a registry you choose:
 
 # or, anywhere with Docker (GUESTKIT_REF is pinned in .github/workflows/ci.yml)
 git clone https://github.com/zyvorai/zyvor-guestkit guestkit && git -C guestkit fetch origin <GUESTKIT_REF> && git -C guestkit checkout <GUESTKIT_REF>
-docker build -t registry.example.com/veyron:0.7.0 . && docker push registry.example.com/veyron:0.7.0
+docker build -t registry.example.com/veyron:0.8.0 . && docker push registry.example.com/veyron:0.8.0
 ```
 
 (The second route was read from the Dockerfile and the workflow, not run for this page.)
@@ -300,7 +301,7 @@ ClusterRole for dashboards.
       echoes a client-supplied `Host`.
 - [ ] Turn on SSO ([sso.md](sso.md)) and set `VEYRON_OIDC_AUDIENCE`.
 - [ ] Behind a reverse proxy, remember that the login limiter and rate limiter see the proxy's address.
-- [ ] Pin `image.tag` (for example `0.7.0`) instead of the moving default `latest`, and (only if you mirror the image to a private registry) give the cluster pull credentials ([Container image](#container-image)).
+- [ ] Pin `image.tag` (for example `0.8.0`) instead of the moving default `latest`, and (only if you mirror the image to a private registry) give the cluster pull credentials ([Container image](#container-image)).
 - [ ] Keep RDP behind a VPN or gateway. Public RDP NodePorts are refused unless
       `VEYRON_ALLOW_PUBLIC_RDP=1`.
 - [ ] Wire Prometheus and Alertmanager ([integrations.md](integrations.md)).

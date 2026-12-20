@@ -35,7 +35,7 @@ and the AI assistant were **not** part of that run.
 **1. Download and verify.** Nothing here needs a login.
 
 ```bash
-V=v0.7.0; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
+V=v0.8.0; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/veyron-$A
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS
 grep " veyron-$A\$" SHA256SUMS | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)   # expect "veyron-$A: OK"
@@ -122,13 +122,13 @@ The chart is in the repository (`charts/veyron`); it is not published as a packa
 chart's default `latest` moves. Put the credentials in a values file instead of `--set` flags:
 
 ```bash
-git clone https://github.com/zyvorai/veyron.git && cd veyron && git checkout v0.7.0
+git clone https://github.com/zyvorai/veyron.git && cd veyron && git checkout v0.8.0
 umask 077
 {
   printf 'auth:\n  apiKey: "%s"\n  adminPassword: "%s"\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 16)"
 } > veyron-secrets.yaml
 helm upgrade --install veyron ./charts/veyron -n veyron-system --create-namespace \
-  --set image.tag=0.7.0 -f veyron-secrets.yaml
+  --set image.tag=0.8.0 -f veyron-secrets.yaml
 ```
 
 Helm stores the values you pass in its release record in the cluster, so treat `veyron-secrets.yaml` and that record as

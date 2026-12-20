@@ -6,7 +6,7 @@ fullnameOverride: "veyron-api"
 image:
   repository: ghcr.io/zyvorai/veyron
   # NOTE: ghcr.io/zyvorai/veyron is a PUBLIC package (anonymous pull, no imagePullSecrets needed). Use imagePullSecrets (below) only for a
-  # private mirror set via image.repository. "latest" moves with each release; pin image.tag (e.g. "0.7.0") for reproducible installs.
+  # private mirror set via image.repository. "latest" moves with each release; pin image.tag (e.g. "0.8.0") for reproducible installs.
   # 0.4.0 was never published as an image; tags 0.3.x are pre-Kairon.
   tag: "latest"
   pullPolicy: IfNotPresent

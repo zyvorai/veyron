@@ -143,7 +143,7 @@ An operator that asks first: it reads your cluster with your permissions, invest
 
 ## Quickstart
 
-Release binaries for `v0.7.0` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.7.0). The container image `ghcr.io/zyvorai/veyron` is public (no login to pull). **The release binary is the tested path**; the in-cluster install from the public image was run once (see [docs/install.md](docs/install.md#which-path-should-i-pick)) but not the VM and Kairon relay flow; [docs/install.md](docs/install.md#which-path-should-i-pick) says which of the three paths to pick, and [docs/upgrade.md](docs/upgrade.md) covers upgrading.
+Release binaries for `v0.8.0` are on the [releases page](https://github.com/zyvorai/veyron/releases/tag/v0.8.0). The container image `ghcr.io/zyvorai/veyron` is public (no login to pull). **The release binary is the tested path**; the in-cluster install from the public image was run once (see [docs/install.md](docs/install.md#which-path-should-i-pick)) but not the VM and Kairon relay flow; [docs/install.md](docs/install.md#which-path-should-i-pick) says which of the three paths to pick, and [docs/upgrade.md](docs/upgrade.md) covers upgrading.
 
 **One bare server:** the [installer](docs/install.md) sets up k3s, FluxVM, Kairon and Veyron. It pulls the public image; pass `--build-from-source` only if you cannot reach ghcr.io (about 45-60 minutes):
 
@@ -175,7 +175,7 @@ It installs the C toolchain, `pkg-config`, OpenSSL headers, `rsync`, SSH, Rust, 
 Download and check a release binary (also `linux-arm64`, `darwin-amd64`, `darwin-arm64`; signature checks: [docs/deploy.md](docs/deploy.md#release-binaries)):
 
 ```bash
-V=v0.7.0; A=linux-amd64
+V=v0.8.0; A=linux-amd64
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/veyron-$A
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS
 grep " veyron-$A\$" SHA256SUMS | sha256sum -c -        # macOS: shasum -a 256 -c -
