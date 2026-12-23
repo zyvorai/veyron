@@ -53,6 +53,7 @@ import {
   ruleImpact,
   suggestionBlocker,
   suggestionRows,
+  suggestError,
 } from './networkAccess.js';
 import { statText } from './loadingState.js';
 import './network-access.css';
@@ -568,8 +569,7 @@ function SuggestPanel({ ns, name, policy, platformRules, running, admin, busy, o
       setServerNote(s?.valid === false ? s.problem || 'The node would not accept the merged policy.' : '');
       setState({ phase: r.length ? 'ready' : 'empty' });
     } catch (e) {
-      const unreachable = e?.status === 409 ? 'The VM is not running, so there is no traffic to learn from.' : `Could not reach the node relay: ${errText(e)}`;
-      setState({ phase: 'error', text: unreachable });
+      setState({ phase: 'error', text: suggestError(e, errText(e)) });
     }
   };
 
