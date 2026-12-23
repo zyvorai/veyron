@@ -122,6 +122,9 @@ function DialogView({ dialog, manager }) {
           {showCancel && (
             <button type="button" ref={cancelRef} className="btn sm" onClick={() => manager.cancel(id)}>{spec.cancelLabel || 'Cancel'}</button>
           )}
+          {spec.altLabel && (
+            <button type="button" className="btn sm" onClick={() => manager.choose(id, 'alt')}>{spec.altLabel}</button>
+          )}
           <button type="button" ref={okRef} className={`btn sm ${spec.danger ? 'danger' : 'primary'}`} onClick={submit}>{spec.confirmLabel}</button>
         </div>
       </div>
