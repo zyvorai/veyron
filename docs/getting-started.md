@@ -76,7 +76,7 @@ The remote script syncs the source to a node, builds the images there and applie
 ```
 
 Or use the Helm chart in [`charts/veyron`](../charts/veyron) (see [deploy.md](deploy.md#2-helm)). The
-`ghcr.io/zyvorai/veyron` image is public, so the cluster needs no pull credentials; pin `--set image.tag=0.7.0`. A pod in
+`ghcr.io/zyvorai/veyron` image is public, so the cluster needs no pull credentials; pin `--set image.tag=0.8.0`. A pod in
 `ImagePullBackOff` means the node cannot reach ghcr.io or the tag does not exist. The [release binary](install.md#path-1-release-binary) runs the API and console outside the
 cluster and needs no image.
 

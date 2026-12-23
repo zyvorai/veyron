@@ -10,15 +10,15 @@
 # helm upgrade --install veyron-api oci://ghcr.io/zyvorai/charts/veyron -n veyron-system --create-namespace -f values-aks.yaml
 
 image:
-  tag: "0.7.1"
+  tag: "0.8.0"          # pin; "latest" moves
+  variant: cloud        # pulls 0.8.0-cloud: the plain image plus aws-iam-authenticator, gke-gcloud-auth-plugin and kubelogin
+                        # (exec-plugin kubeconfigs). Delete this line for the plain image.
 
-# Releases up to 0.7.1 publish a linux/amd64 image only: keep the selector while image.tag is 0.7.1. Releases after it are
-# multi-arch (amd64 + arm64); then delete this selector to allow arm64 node pools.
-nodeSelector:
-  kubernetes.io/arch: amd64
+# No kubernetes.io/arch selector: 0.8.0 images are multi-arch (linux/amd64 and linux/arm64), so arm64 node pools work. Only
+# releases up to 0.7.1 are amd64 only; with one of those tags add nodeSelector kubernetes.io/arch: amd64 again.
 
-# Cluster DNS: nothing to set. The API reads the cluster DNS address from the pod's /etc/resolv.conf (needs a release after 0.7.1;
-# on 0.7.1 it uses the k3s address and you must set api.clusterDns to `kubectl -n kube-system get svc kube-dns -o jsonpath={.spec.clusterIP}`).
+# Cluster DNS: nothing to set. The API reads the cluster DNS address from the pod's /etc/resolv.conf (0.8.0 and later; 0.7.1 and
+# older use the k3s address, so with one of those tags set api.clusterDns to `kubectl -n kube-system get svc kube-dns -o jsonpath={.spec.clusterIP}`).
 
 # Azure Workload Identity (optional, only if Veyron itself needs to call an Azure API; the console does not today).
 # The pod also needs the label azure.workload.identity/use: "true" (podLabels).
