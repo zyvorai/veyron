@@ -25,6 +25,7 @@ import { diskChoice } from './diskChoice.js';
 import { CopyCommand } from './CopyCommand.jsx';
 import { hostRoom, sizeFit } from './capacity.js';
 import { loginChoice } from './loginChoice.js';
+import { CloudConfig } from './CloudConfig.jsx';
 import { PasswordHelp } from './PasswordHelp.jsx';
 import { LogsPanel } from './LogsPanel.jsx';
 
@@ -721,6 +722,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, dupl
   const [typedKey, setSshKey] = useState('');
   const [pickedKeys, setPickedKeys] = useState([]);
   const sshKey = mergeKeys(typedKey, pickedKeys);
+  const [cloud, setCloud] = useState({ text: '', error: '' });
   // A key pair made in this browser: the private half is shown here and nowhere else, so Create waits until it is saved.
   const [made, setMade] = useState(null);
   const [madeSaved, setMadeSaved] = useState(false);
@@ -806,7 +808,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, dupl
     (!isImport || (/^https?:\/\//.test(url.trim()) && /^(sha256:)?[0-9a-fA-F]{64}$/.test(sha256.trim()))) &&
     (!isUpload || !!file) &&
     (!isVm ||
-      (!!template && (boot !== 'catalog' || !!catalogImage) && (boot !== 'iso' || !!iso) && !keyError && acked && madeOk && fit.level !== 'never' && !disk.error));
+      (!!template && (boot !== 'catalog' || !!catalogImage) && (boot !== 'iso' || !!iso) && !keyError && !(login.method === 'key' && cloud.error) && acked && madeOk && fit.level !== 'never' && !disk.error));
   const pickFile = (f) => {
     setFile(f);
     if (!f) return;
@@ -859,7 +861,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, dupl
         sha256,
         format,
         cidr,
-        ...(isVm ? { ...(chosenType ? { instanceType } : { cpus: preset.cpus, memory: preset.memory }), boot, catalogImage, iso, diskSize: disk.diskSize, sshKey: login.method === 'key' ? sshKey : '' } : {}),
+        ...(isVm ? { ...(chosenType ? { instanceType } : { cpus: preset.cpus, memory: preset.memory }), boot, catalogImage, iso, diskSize: disk.diskSize, sshKey: login.method === 'key' ? sshKey : '', cloudConfig: login.method === 'key' ? cloud.text : '' } : {}),
         ...(isImage ? { mode: isUpload ? 'upload' : 'import', file, imgKind, os: imgOs, onProgress: setProgress } : {}),
       });
     } finally {
@@ -870,6 +872,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, dupl
     name: finalName, template, size: boot === 'iso' ? installSize : size, boot, catalogImage, iso, diskSize: disk.diskSize,
     ...(chosenType ? { instanceType } : { cpus: preset.cpus, memory: preset.memory }),
     sshKey: login.method === 'key' ? sshKey : '',
+    cloudConfig: login.method === 'key' ? cloud.text : '',
   };
   const imageTitle = isUpload ? 'Add an image or ISO' : 'Import a migrated VM';
 
@@ -1160,6 +1163,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, dupl
               <p id="create-key-hint" className={`ops-hint${keyError ? ' create-key-err' : ''}`} role={keyError ? 'alert' : undefined}>
                 {keyError || login.hint}
               </p>
+              {login.method === 'key' && <CloudConfig keysText={sshKey} onChange={setCloud} />}
               {login.ack && (
                 <label className="create-ack">
                   <input type="checkbox" checked={ackFor === ackKey} onChange={(e) => setAckFor(e.target.checked ? ackKey : '')} />

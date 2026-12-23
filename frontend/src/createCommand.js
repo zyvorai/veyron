@@ -1,6 +1,6 @@
 // What the create form would do, as text: the POST body, a `veyron create` command and a curl call.
 // Pure functions of the form values, so the App, the copy buttons and the tests share one definition.
-import { accessCloudInit } from './access.js';
+import { mergeCloudConfig } from './cloudConfig.js';
 import { sizeFields } from './instanceTypes.js';
 
 /** Quote one shell word with single quotes; plain words (letters, digits, `_@%+=:,./-`) stay bare. */
@@ -11,14 +11,14 @@ export function shellQuote(s) {
 }
 
 /** Body for POST /api/v1/vms from the create form's values. */
-export function buildCreateBody({ name, template, size, instanceType, cpus, memory, boot, catalogImage, iso, diskSize, sshKey }) {
+export function buildCreateBody({ name, template, size, instanceType, cpus, memory, boot, catalogImage, iso, diskSize, sshKey, cloudConfig }) {
   const body = { name, template: template || undefined, namespace: 'default', start: true };
   Object.assign(body, sizeFields({ instanceType, cpus, memory }));
   if (size && size !== '10 Gi' && size !== '10Gi') body.disk_size = String(size).replace(/\s+/g, '');
   if (diskSize) body.disk_size = diskSize;
   if (boot === 'catalog' && catalogImage) body.image = { name: catalogImage };
   if (boot === 'iso' && iso) body.iso = iso;
-  const ci = accessCloudInit(sshKey);
+  const ci = mergeCloudConfig(cloudConfig, sshKey);
   if (ci) body.cloud_init = ci;
   return body;
 }
@@ -43,7 +43,7 @@ export function createCliCommand(values, instanceSize) {
   if (body.disk_size) parts.push('--disk-size', shellQuote(body.disk_size));
   if (body.image) notes.push(`The catalog image "${body.image.name}" has no CLI flag; create from the console or the API.`);
   if (body.iso) notes.push(`The install ISO "${body.iso}" has no CLI flag; create from the console or the API.`);
-  if (body.cloud_init) notes.push('The SSH key is not included: put it in a cloud-init file and add --cloud-init FILE.');
+  if (body.cloud_init) notes.push('The cloud-init (SSH key, first-boot config) is not included: put it in a cloud-init file and add --cloud-init FILE.');
   const command = parts.join(' ');
   return notes.length ? `${notes.map((n) => `# ${n}`).join('\n')}\n${command}` : command;
 }

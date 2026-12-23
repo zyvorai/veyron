@@ -705,3 +705,13 @@
 .vt.dense thead th, .vt.dense td { padding-left: 10px; padding-right: 10px; }
 .vt.dense td { max-width: 200px; }
 .vt.dense .meter { width: 56px; margin-right: 4px; }
+.cc { margin: 8px 0; }
+.cc-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 8px; }
+@media (max-width: 900px) { .cc-body { grid-template-columns: minmax(0, 1fr); } }
+.cc-fields, .cc-out { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.cc-row { display: grid; gap: 4px; font-size: 13px; color: var(--text-primary); }
+.cc-row input:not([type="checkbox"]), .cc-row textarea, .cc-sub textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; font: 12.5px/1.45 var(--font-mono); color: var(--text-primary); background: var(--fill-tertiary); border: 1px solid var(--hairline-1); border-radius: var(--radius-md); }
+.cc-sub { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--hairline-1); border-radius: var(--radius-md); }
+.cc-sub input:not([type="checkbox"]), .cc-sub textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; font: 12.5px/1.45 var(--font-mono); color: var(--text-primary); background: var(--fill-tertiary); border: 1px solid var(--hairline-1); border-radius: var(--radius-md); }
+.cc-mode { max-width: 96px; }
+.cc-text { min-height: 280px; }
