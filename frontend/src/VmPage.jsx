@@ -4,6 +4,8 @@ import { Status } from './status.jsx';
 import { ActionBar, ITabs, Vitals, VmTab, useVmLive, vmTabNames, StartingNote } from './Inspector.jsx';
 import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
 import { controlFlag } from './attention.js';
+import { ConnectPanel } from './ConnectPanel.jsx';
+import { canMutate } from './roles.js';
 import './vm-page.css';
 
 function Missing({ title, detail, onRetry }) {
@@ -54,6 +56,7 @@ export function VmPage({ route, res, row, role, loaded, loadError, onRetry, onTa
       <StartingNote row={row} />
       <ErrorHelp message={opError} ns={row.ns} name={row.name} onChanged={onChanged} />
       <Vitals row={row} live={live} />
+      {tab === 'Info' && <ConnectPanel ns={row.ns} name={row.name} status={row.status} onOpenConsole={canMutate(role) ? () => onAct('console') : undefined} />}
       <ITabs names={names} tab={tab} onPick={onTab} />
       <div className="vm-body" role="tabpanel">
         <VmTab tab={tab} res={res} row={row} role={role} live={live} onOpsDone={onOpsDone} />

@@ -432,13 +432,14 @@ class NodeItem:
     status: str
     unschedulable: bool
     vm_count: int
+    address: Optional[str] = None
     cpu_percent: Optional[float] = None
     memory_percent: Optional[float] = None
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "NodeItem":
-        known = ('age', 'cpu_allocatable', 'cpu_capacity', 'cpu_percent', 'kernel_version', 'kubelet_version', 'memory_allocatable', 'memory_capacity', 'memory_percent', 'name', 'os_image', 'roles', 'status', 'unschedulable', 'vm_count')
+        known = ('address', 'age', 'cpu_allocatable', 'cpu_capacity', 'cpu_percent', 'kernel_version', 'kubelet_version', 'memory_allocatable', 'memory_capacity', 'memory_percent', 'name', 'os_image', 'roles', 'status', 'unschedulable', 'vm_count')
         kwargs = {k: data.get(k) for k in known if k in data}
         kwargs.setdefault('age', "")
         kwargs.setdefault('cpu_allocatable', "")
@@ -458,6 +459,8 @@ class NodeItem:
 
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
+        if self.address is not None:
+            out['address'] = self.address
         if self.age is not None:
             out['age'] = self.age
         if self.cpu_allocatable is not None:

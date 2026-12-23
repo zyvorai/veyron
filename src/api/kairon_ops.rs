@@ -1577,15 +1577,9 @@ pub fn pick_ssh_host_port(used: &std::collections::BTreeSet<u16>) -> Option<u16>
     (SSH_FORWARD_BASE_PORT..=u16::MAX).find(|p| !used.contains(p))
 }
 
-/// First login user named in a cloud-config `users:` list, if any.
+/// Login user a cloud-config names (`user:` or the first `users:` entry), if any.
 pub fn cloud_init_user(user_data: &str) -> Option<String> {
-    let doc: serde_json::Value = serde_yml::from_str(user_data.trim()).ok()?;
-    doc.get("users")?
-        .as_array()?
-        .iter()
-        .filter_map(|u| u.get("name").and_then(|n| n.as_str()))
-        .find(|n| *n != "default")
-        .map(String::from)
+    crate::templates::cloud_init_login_user(user_data)
 }
 
 pub fn expose_target(m: &Machine, guest_port: u16) -> Result<ExposeTarget> {

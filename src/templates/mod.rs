@@ -646,6 +646,28 @@ pub(crate) fn default_cloud_init() -> String {
     linux_guestkit_cloud_init("veyron", &generate_random_password(), true)
 }
 
+/// The login user a cloud-config names: top-level `user:` (a name, or a map with `name`), else the first
+/// `users:` entry that is not `default`. `None` when it names none (the image's own default user then
+/// applies, which Veyron cannot know).
+pub fn cloud_init_login_user(user_data: &str) -> Option<String> {
+    let doc: serde_json::Value = serde_yml::from_str(user_data.trim()).ok()?;
+    let named = |v: &serde_json::Value| match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Object(_) => v.get("name").and_then(|n| n.as_str()).map(String::from),
+        _ => None,
+    };
+    doc.get("user")
+        .and_then(named)
+        .or_else(|| {
+            doc.get("users")?
+                .as_array()?
+                .iter()
+                .filter_map(named)
+                .find(|n| n != "default")
+        })
+        .filter(|u| !u.is_empty() && u != "default")
+}
+
 fn default_ubuntu_cloud_init() -> String {
     linux_guestkit_cloud_init("ubuntu", &generate_random_password(), true)
 }
@@ -711,6 +733,40 @@ pub fn merge_cloud_init(base: &str, custom: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn login_user_reads_user_or_users() {
+        assert_eq!(
+            cloud_init_login_user("#cloud-config\nuser: ubuntu\n"),
+            Some("ubuntu".into())
+        );
+        assert_eq!(
+            cloud_init_login_user("#cloud-config\nuser:\n  name: ops\n"),
+            Some("ops".into())
+        );
+        assert_eq!(
+            cloud_init_login_user("#cloud-config\nusers:\n  - default\n  - name: dev\n"),
+            Some("dev".into())
+        );
+        assert_eq!(
+            cloud_init_login_user("#cloud-config\npackages: [curl]\n"),
+            None
+        );
+        assert_eq!(cloud_init_login_user("not: [valid"), None);
+    }
+
+    #[test]
+    fn builtin_templates_report_their_login_user() {
+        let user = |n: &str| {
+            let t = TEMPLATES.get(n).unwrap();
+            t.cloud_init
+                .as_ref()
+                .and_then(|ci| cloud_init_login_user(&ci.user_data))
+        };
+        assert_eq!(user("ubuntu-24.04").as_deref(), Some("ubuntu"));
+        assert_eq!(user("debian-12").as_deref(), Some("veyron"));
+        assert_eq!(user("windows-2022"), None);
+    }
+
     #[test]
     fn guestkit_release_urls_name_the_pinned_tag_and_the_real_repo() {
         // The previous default pointed at a tag and repo path that were never published.
