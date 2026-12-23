@@ -110,6 +110,7 @@ type NadRecord struct {
 
 // NodeItem NodeItem
 type NodeItem struct {
+	Address           string  `json:"address,omitempty"`
 	Age               string  `json:"age,omitempty"`
 	CPUAllocatable    string  `json:"cpu_allocatable,omitempty"`
 	CPUCapacity       string  `json:"cpu_capacity,omitempty"`

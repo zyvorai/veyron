@@ -400,6 +400,7 @@ export function mapNode(raw, i) {
     cores: raw.cpu_capacity || raw.cores || '—',
     memTotal: raw.memory_capacity || raw.mem_total || '—',
     cordoned: unschedulable,
+    address: raw.address || null,
   };
 }
 
@@ -577,6 +578,7 @@ export function mapTemplate(raw, i) {
     cpu: raw.cpu ?? raw.cpus ?? '—',
     ram: parseMemGi(raw.memory || raw.ram),
     disk: parseDiskGb(raw.disk || raw.storage),
+    loginUser: raw.login_user || '',
     uses: raw.uses ?? '—',
     ci: raw.cloud_init ? 'yes' : raw.cloud_init === false ? 'no' : '—',
     ...(raw.custom ? { custom: true } : {}),

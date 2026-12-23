@@ -553,6 +553,11 @@
       },
       "NodeItem": {
         "properties": {
+          "address": {
+            "description": "The node's `InternalIP` from `status.addresses`; absent when the node reports none.",
+            "nullable": true,
+            "type": "string"
+          },
           "age": {
             "type": "string"
           },

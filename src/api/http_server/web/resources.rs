@@ -90,8 +90,14 @@ pub(super) async fn list_templates_handler(State(state): State<SharedState>) -> 
         .filter_map(|name| {
             TEMPLATES.get(name).map(|t| {
                 let disk = t.default_disk_size_label();
+                // The user the template's cloud-config creates; null when it names none (e.g. Windows).
+                let login_user = t
+                    .cloud_init
+                    .as_ref()
+                    .and_then(|ci| crate::templates::cloud_init_login_user(&ci.user_data));
                 serde_json::json!({
                     "name": name,
+                    "login_user": login_user,
                     "cpu": t.cpu.cores,
                     "memory": t.memory.size,
                     "disk": disk,
@@ -800,6 +806,12 @@ pub(super) async fn list_nodes_handler(State(state): State<SharedState>) -> impl
                         cpu_percent,
                         memory_percent,
                         vm_count,
+                        address: node
+                            .status
+                            .as_ref()
+                            .and_then(|s| s.addresses.as_ref())
+                            .and_then(|a| a.iter().find(|a| a.type_ == "InternalIP"))
+                            .map(|a| a.address.clone()),
                         name,
                         status,
                         roles,
@@ -1456,6 +1468,9 @@ pub(crate) struct NodeItem {
     memory_percent: Option<f64>,
     /// VirtualMachineInstances scheduled on this node.
     vm_count: u32,
+    /// The node's `InternalIP` from `status.addresses`; absent when the node reports none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    address: Option<String>,
 }
 
 /// Per-node (CPU nanocores, memory bytes) from `metrics.k8s.io/v1beta1` NodeMetrics.

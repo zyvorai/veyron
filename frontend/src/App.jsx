@@ -21,6 +21,7 @@ import { useResources } from './useResources.js';
 import { createBody, scheduleAction } from './snapshotSchedules.js';
 import { Table } from './Table.jsx';
 import { Inspector, ACT } from './Inspector.jsx';
+import { ConnectDialog } from './ConnectDialog.jsx';
 import { Mission, ConsoleHub, SettingsPage, ConsoleSheet, NewSheet, Login, SIZE_PRESETS } from './pages.jsx';
 const chapter = (name) => lazy(() => import('./chapters.jsx').then((m) => ({ default: m[name] })));
 const EnterprisePage = lazy(() => import('./EnterprisePage.jsx'));
@@ -317,6 +318,7 @@ export default function App() {
   const [focus, setFocus] = useState(null);
   const [menu, setMenu] = useState(null);
   const [sheet, setSheet] = useState(null);
+  const [justCreated, setJustCreated] = useState(null);
   const [sheetMode, setSheetMode] = useState('console');
   const [showInsp, setShowInsp] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -1130,6 +1132,7 @@ export default function App() {
         await load();
         const hint = sshForwardHint(created);
         showToast(hint ? `Created ${name} · ${hint}` : `Created ${name}`);
+        setJustCreated({ name, namespace: 'default', started: (created?.data ?? created)?.started !== false, result: created, template });
       } else if (kind === 'PersistentVolumeClaim') {
         await api.createPvc({
           name,
@@ -1694,6 +1697,15 @@ export default function App() {
         </>
       )}
 
+      {justCreated && (
+        <ConnectDialog
+          created={justCreated}
+          templates={data.templates.rows}
+          template={justCreated.template}
+          onOpenConsole={canMutate(role) ? () => { openConsole({ id: `${justCreated.namespace}/${justCreated.name}`, name: justCreated.name }); setJustCreated(null); } : undefined}
+          onClose={() => setJustCreated(null)}
+        />
+      )}
       {sheet === 'console' && sheetTarget && (
         <ConsoleSheet vm={sheetTarget} mode={sheetMode} onClose={() => setSheet(null)} />
       )}

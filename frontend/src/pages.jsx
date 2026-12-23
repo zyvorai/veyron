@@ -20,6 +20,7 @@ import { ProblemList } from './ProblemList.jsx';
 import { parseSshKeys as parseKeys, preferredTemplate, sshKeyError } from './access.js';
 import { SavedKeys } from './SavedKeys.jsx';
 import { mergeKeys } from './savedKeys.js';
+import { templateLoginUser } from './connect.js';
 import { canGenerateSshKey, generateSshKeyPair, keyFileName, sshConfigBlock } from './sshKeygen.js';
 import { diskChoice } from './diskChoice.js';
 import { CopyCommand } from './CopyCommand.jsx';
@@ -1149,10 +1150,10 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, dupl
                     <button type="button" className="btn sm secondary" onClick={download}>Download {keyFile}</button>
                     <button type="button" className="btn sm secondary" onClick={() => copy(made.publicKey)}>Copy public key</button>
                   </div>
-                  <p className="ops-hint">Add this to <code>~/.ssh/config</code>. The address, port and user are shown once the machine is running.</p>
-                  <pre className="create-keyconf">{sshConfigBlock({ machine: machineName, file: keyFile })}</pre>
+                  <p className="ops-hint">Add this to <code>~/.ssh/config</code>. The address and port are shown once the machine is created.</p>
+                  <pre className="create-keyconf">{sshConfigBlock({ machine: machineName, file: keyFile, user: templateLoginUser(templates, template) })}</pre>
                   <div className="create-keygen">
-                    <button type="button" className="btn sm secondary" onClick={() => copy(sshConfigBlock({ machine: machineName, file: keyFile }))}>Copy SSH config</button>
+                    <button type="button" className="btn sm secondary" onClick={() => copy(sshConfigBlock({ machine: machineName, file: keyFile, user: templateLoginUser(templates, template) }))}>Copy SSH config</button>
                   </div>
                   <label className="create-ack">
                     <input type="checkbox" checked={madeSaved} onChange={(e) => setMadeSaved(e.target.checked)} />
