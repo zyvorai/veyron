@@ -676,6 +676,9 @@
 .create-key:focus { outline: none; border-color: var(--apple-blue); box-shadow: var(--focus-ring); }
 .create-key[aria-invalid="true"] { border-color: var(--warning-border); }
 .create-key-err { color: var(--warning-text); }
+.create-keygen { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.create-keypair { display: grid; gap: 6px; margin-top: 8px; padding: 12px; border: 1px solid var(--hairline-1); border-radius: var(--radius-md); background: var(--fill-quaternary, var(--fill-tertiary)); }
+.create-keyconf { margin: 0; padding: 10px 12px; font: 12.5px/1.45 var(--font-mono); color: var(--text-primary); background: var(--fill-tertiary); border: 1px solid var(--hairline-1); border-radius: var(--radius-md); overflow-x: auto; user-select: all; }
 .create-ack { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text-primary); }
 .create-ack input { margin-top: 2px; }
 .vy .size-opt:disabled { opacity: 0.45; cursor: not-allowed; }

@@ -17,7 +17,8 @@ import { api, loginErrorMessage } from './api.js';
 import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
 import { HOT_PCT, hotHosts, overviewProblems } from './overview.js';
 import { ProblemList } from './ProblemList.jsx';
-import { preferredTemplate, sshKeyError } from './access.js';
+import { parseSshKeys as parseKeys, preferredTemplate, sshKeyError } from './access.js';
+import { canGenerateSshKey, generateSshKeyPair, keyFileName, sshConfigBlock } from './sshKeygen.js';
 import { diskChoice } from './diskChoice.js';
 import { hostRoom, sizeFit } from './capacity.js';
 import { loginChoice } from './loginChoice.js';
@@ -712,6 +713,14 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const [installSize, setInstallSize] = useState('60Gi');
   const [diskGb, setDiskGb] = useState('');
   const [sshKey, setSshKey] = useState('');
+  // A key pair made in this browser: the private half is shown here and nowhere else, so Create waits until it is saved.
+  const [made, setMade] = useState(null);
+  const [madeSaved, setMadeSaved] = useState(false);
+  const [keygen, setKeygen] = useState('idle');
+  const [canKeygen, setCanKeygen] = useState(true);
+  useEffect(() => {
+    canGenerateSshKey().then(setCanKeygen);
+  }, []);
   // What the "no one can log in" box was ticked for; another image or boot source asks again.
   const [ackFor, setAckFor] = useState('');
   // Host room for the size warnings; stays empty when the user may not list hosts.
@@ -765,6 +774,9 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const keyError = login.method === 'key' ? sshKeyError(sshKey) : '';
   const ackKey = `${template}|${boot}|${catalogImage}`;
   const acked = !login.ack || ackFor === ackKey;
+  // The generated public key is still in the box; if it was edited away the private key is moot.
+  const madeInUse = Boolean(made) && login.method === 'key' && sshKey.includes(made.publicKey);
+  const madeOk = !madeInUse || madeSaved;
   const picked = chosenType || preset;
   const fit = sizeFit(room, picked.cpus, picked.memory);
   const [suffix] = useState(() => Math.random().toString(36).slice(2, 6));
@@ -786,7 +798,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
     (!isImport || (/^https?:\/\//.test(url.trim()) && /^(sha256:)?[0-9a-fA-F]{64}$/.test(sha256.trim()))) &&
     (!isUpload || !!file) &&
     (!isVm ||
-      (!!template && (boot !== 'catalog' || !!catalogImage) && (boot !== 'iso' || !!iso) && !keyError && acked && fit.level !== 'never' && !disk.error));
+      (!!template && (boot !== 'catalog' || !!catalogImage) && (boot !== 'iso' || !!iso) && !keyError && acked && madeOk && fit.level !== 'never' && !disk.error));
   const pickFile = (f) => {
     setFile(f);
     if (!f) return;
@@ -803,6 +815,30 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
     r.scrollTop = 0;
     r.querySelector('.create-main')?.scrollTo?.(0, 0);
   }, []);
+  const machineName = finalName || suggested;
+  const keyFile = keyFileName(machineName);
+  const generate = async () => {
+    setKeygen('busy');
+    try {
+      const pair = await generateSshKeyPair(`veyron-${machineName}`);
+      setMade(pair);
+      setMadeSaved(false);
+      setSshKey((cur) => [...parseKeys(cur), pair.publicKey].join('\n'));
+      setAckFor('');
+      setKeygen('idle');
+    } catch {
+      setKeygen('failed');
+    }
+  };
+  const copy = (value) => navigator.clipboard?.writeText(value).catch(() => {});
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([made.privateKey], { type: 'application/x-pem-file' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = keyFile;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   const submit = async () => {
     if (isUpload) setProgress(0);
     try {
@@ -1054,6 +1090,45 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                   aria-invalid={Boolean(keyError)}
                   aria-describedby="create-key-hint"
                 />
+              )}
+              {login.method === 'key' && (
+                <div className="create-keygen">
+                  <button type="button" className="btn sm secondary" onClick={generate} disabled={!canKeygen || keygen === 'busy'}>
+                    {keygen === 'busy' ? 'Generating…' : made ? 'Generate another key pair' : 'Generate a key pair for me'}
+                  </button>
+                  <span className="ops-hint">or paste your own public key above. Several keys can go on separate lines.</span>
+                  {!canKeygen && (
+                    <p className="ops-hint create-key-err" role="alert">
+                      This browser cannot generate SSH keys. Make one with <code>ssh-keygen -t ed25519</code> and paste the .pub file.
+                    </p>
+                  )}
+                  {keygen === 'failed' && (
+                    <p className="ops-hint create-key-err" role="alert">The key could not be generated. Paste a public key instead.</p>
+                  )}
+                </div>
+              )}
+              {madeInUse && (
+                <div className="create-keypair" aria-label="Generated SSH key">
+                  <p className="ops-hint">
+                    <strong>Private key.</strong> Veyron never sees it and cannot show it again. Save it as <code>~/.ssh/{keyFile}</code> and run{' '}
+                    <code>chmod 600 ~/.ssh/{keyFile}</code>.
+                  </p>
+                  <textarea className="create-key" rows={7} readOnly value={made.privateKey} onFocus={(e) => e.target.select()} aria-label="SSH private key" />
+                  <div className="create-keygen">
+                    <button type="button" className="btn sm secondary" onClick={() => copy(made.privateKey)}>Copy private key</button>
+                    <button type="button" className="btn sm secondary" onClick={download}>Download {keyFile}</button>
+                    <button type="button" className="btn sm secondary" onClick={() => copy(made.publicKey)}>Copy public key</button>
+                  </div>
+                  <p className="ops-hint">Add this to <code>~/.ssh/config</code>. The address, port and user are shown once the machine is running.</p>
+                  <pre className="create-keyconf">{sshConfigBlock({ machine: machineName, file: keyFile })}</pre>
+                  <div className="create-keygen">
+                    <button type="button" className="btn sm secondary" onClick={() => copy(sshConfigBlock({ machine: machineName, file: keyFile }))}>Copy SSH config</button>
+                  </div>
+                  <label className="create-ack">
+                    <input type="checkbox" checked={madeSaved} onChange={(e) => setMadeSaved(e.target.checked)} />
+                    <span>I have saved the private key. It cannot be shown again.</span>
+                  </label>
+                </div>
               )}
               <p id="create-key-hint" className={`ops-hint${keyError ? ' create-key-err' : ''}`} role={keyError ? 'alert' : undefined}>
                 {keyError || login.hint}
