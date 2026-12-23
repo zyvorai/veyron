@@ -318,3 +318,16 @@ export function ruleImpact(row) {
     ifUnticked: `${seen} Left out, those connections stay refused.`,
   };
 }
+
+/**
+ * The sentence shown when the node cannot give egress suggestions. A VM that started before the egress hook existed has
+ * no policy maps on its node, and the node says so in its own words (an eBPF map that is not pinned).
+ * @param {{status?: number}|null} e the error from the suggest call
+ * @param {string} detail the error text
+ */
+export function suggestError(e, detail) {
+  if (e?.status === 409) return 'The VM is not running, so there is no traffic to learn from.';
+  if (/ebpf map is not pinned|not pinned at/i.test(detail || ''))
+    return 'This VM started before network access was enforced on its node, so there is no traffic record to learn from. Restart the VM, then try again.';
+  return `Could not reach the node relay: ${detail}`;
+}
