@@ -4,7 +4,7 @@ import { PageHero } from './PageHero.jsx';
 import { askConfirm, askForm, notice } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
-import { APPS_NOTE, catalogBody, catalogFields, customBody, customFields, serviceText, openUrl, accessNote, updateBlock, clampTail } from './apps.js';
+import { APPS_NOTE, plainText, catalogBody, catalogFields, customBody, customFields, serviceText, openUrl, accessNote, updateBlock, clampTail } from './apps.js';
 import { AppSecretsSheet } from './AppSecretsSheet.jsx';
 import './maintenance.css';
 
@@ -55,7 +55,7 @@ export function AppsPage({ role, onToast }) {
       setSheet(app);
       return;
     }
-    const f = await askForm({ title: `Deploy ${app.name}`, message: `${app.description} Image ${app.image}.`, confirmLabel: 'Deploy', fields: catalogFields(app) });
+    const f = await askForm({ title: `Deploy ${app.name}`, message: `${plainText(app.description)} Image ${app.image}.`, confirmLabel: 'Deploy', fields: catalogFields(app) });
     if (f) await send(catalogBody(app, f));
   };
 
@@ -156,7 +156,7 @@ export function AppsPage({ role, onToast }) {
               {catalog.map((a) => (
                 <tr key={a.id}>
                   <td>{a.name}</td>
-                  <td>{a.description}</td>
+                  <td>{plainText(a.description)}</td>
                   <td className="mono">{a.image}</td>
                   <td>{a.port}</td>
                   <td>{canWrite && <button type="button" className="btn sm" onClick={() => deployCatalog(a)}>Deploy…</button>}</td>

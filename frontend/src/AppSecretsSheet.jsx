@@ -1,3 +1,4 @@
+import { plainText } from './apps.js';
 import { useState } from 'react';
 import { DEFAULT_SECRET_LENGTH, SECRET_LENGTHS, SECRET_SHOWN_ONCE, generateSecret, secretEnv, secretsGate } from './secretGen.js';
 import { validateForm } from './dialogCore.js';
@@ -66,7 +67,7 @@ export function AppSecretsSheet({ app, fields, credentials, onDeploy, onClose })
       <div className="dlg" role="dialog" aria-modal="true" aria-label={`Deploy ${app.name}`} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
         <div className="dlg-body">
           <h2 className="dlg-title">Deploy {app.name}</h2>
-          <p className="dlg-msg">{app.description} Image {app.image}.</p>
+          <p className="dlg-msg">{plainText(app.description)} Image {app.image}.</p>
           {fields.map((f) => (
             <label key={f.name} className="dlg-field">
               <span>{f.label}</span>
