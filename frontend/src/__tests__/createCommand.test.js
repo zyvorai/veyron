@@ -17,6 +17,14 @@ describe('shellQuote', () => {
 });
 
 describe('buildCreateBody', () => {
+  it('carries a first-boot cloud-config with the SSH key, the same body the create sends', () => {
+    const body = buildCreateBody({ ...base, sshKey: KEY, cloudConfig: '#cloud-config\nhostname: web\n' });
+    expect(body.cloud_init).toContain('hostname: web');
+    expect(body.cloud_init).toContain(KEY);
+    expect(body.cloud_init.match(new RegExp(KEY.split(' ')[1], 'g'))).toHaveLength(1);
+    expect(createCurlCommand({ ...base, sshKey: KEY, cloudConfig: '#cloud-config\nhostname: web\n' })).toContain('hostname: web');
+  });
+
   it('matches what the form sent before', () => {
     expect(buildCreateBody(base)).toEqual({ name: 'web-1', template: 'ubuntu-24.04', namespace: 'default', start: true, cpus: 4, memory: '8Gi' });
   });
@@ -42,7 +50,7 @@ describe('createCliCommand', () => {
   it('notes what has no flag', () => {
     const t = createCliCommand({ ...base, boot: 'iso', iso: 'win.iso', size: '60Gi', sshKey: KEY });
     expect(t).toMatch(/^# The install ISO "win.iso"/);
-    expect(t).toContain('# The SSH key is not included');
+    expect(t).toContain('# The cloud-init (SSH key, first-boot config) is not included');
     expect(t).not.toContain('AAAA');
     expect(t.split('\n').pop()).toBe('veyron create web-1 --template ubuntu-24.04 --cpus 4 --memory 8Gi --disk-size 60Gi');
   });

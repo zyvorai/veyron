@@ -1117,13 +1117,13 @@ export default function App() {
 
   const create = async ({
     name, template, cls, size, url, sha256, format, cidr, cpus, memory, instanceType,
-    boot, catalogImage, iso, diskSize, sshKey, mode, file, imgKind, os, onProgress,
+    boot, catalogImage, iso, diskSize, sshKey, cloudConfig, mode, file, imgKind, os, onProgress,
   }) => {
     try {
       const kind = (res || data.vms).kind;
       if (kind === 'VirtualMachine') {
         const body = buildCreateBody({
-          name, template, size, instanceType, cpus, memory, boot, catalogImage, iso, diskSize, sshKey,
+          name, template, size, instanceType, cpus, memory, boot, catalogImage, iso, diskSize, sshKey, cloudConfig,
         });
         const created = await api.createVm(body);
         setSheet(null);
