@@ -25,6 +25,20 @@ describe('create-machine sheet', () => {
   });
 });
 
+describe('create-machine sheet: login key', () => {
+  it('offers to generate a key pair and still takes your own public key', () => {
+    const html = sheet();
+    expect(html).toContain('Generate a key pair for me');
+    expect(html).toContain('Paste an SSH public key');
+    expect(html).toContain('or paste your own public key');
+  });
+
+  it('shows no private key until one is generated', () => {
+    expect(sheet()).not.toContain('Generated SSH key');
+    expect(sheet()).not.toContain('Copy private key');
+  });
+});
+
 describe('inspector with a power request in flight', () => {
   const html = (row) => renderToStaticMarkup(createElement(Inspector, { res: { ...RES_META.vms, rows: [row] }, row, onAct() {} }));
   const row = { id: 'default/web', name: 'web', ns: 'default', status: 'Running', cpu: 2, ram: 4 };

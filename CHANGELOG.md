@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (console: SSH key when creating a machine)
+
+- The create-machine form can generate an SSH key pair in the browser (WebCrypto Ed25519). The public key goes into the machine's cloud-init as before; the
+  private key, a ready `~/.ssh/config` block and copy/download buttons stay on the page, and Create waits until the user confirms the private key is
+  saved. Veyron never receives the private key. Pasting your own public key still works, and both can be used together. A browser without Ed25519 shows
+  why the button is off and keeps the paste box. Tested against `ssh-keygen`; not yet checked on the deployed console in a browser.
+
 ### Added (template catalog and custom template images)
 
 - Built-in templates: `fedora-45` (the `fedora` alias now points at it) and `opensuse-tumbleweed`. `fedora-44` stays; every other release in the
