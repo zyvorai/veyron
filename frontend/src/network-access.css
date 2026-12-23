@@ -375,3 +375,13 @@ button.na-stat:hover { transform: translateY(-3px); box-shadow: 0 16px 30px -18p
   }
   .na-done .ring, .na-done .tick { stroke-dashoffset: 0; }
 }
+
+.na-suggest { display: grid; gap: 10px; margin-top: 12px; }
+.na-warn { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: var(--radius-md); background: var(--fill-tertiary); margin: 0; }
+.na-table { width: 100%; border-collapse: collapse; font-size: 0.85em; }
+.na-table th, .na-table td { text-align: left; padding: 6px 8px; vertical-align: top; }
+.na-table input[type='text'] { width: 100%; min-width: 120px; }
+.na-table tr.wide { outline: 1px solid var(--danger, #d33); }
+.na-wide { color: var(--danger, #d33); }
+.na-diff ul { margin: 4px 0 0; padding-left: 18px; }
+.na-diff li.add { color: var(--success, #2a8); }
