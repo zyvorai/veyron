@@ -1139,6 +1139,11 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                   <span>{login.ack}</span>
                 </label>
               )}
+              {login.ack && login.method === 'key' && canKeygen && (
+                <button type="button" className="btn sm secondary" onClick={generate} disabled={keygen === 'busy'}>
+                  {keygen === 'busy' ? 'Generating…' : 'Generate a key pair instead'}
+                </button>
+              )}
             </div>
             <aside className="create-summary">
               <OsBadge name={template} size={64} />

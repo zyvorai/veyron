@@ -77,3 +77,12 @@ describe('self-healing result', () => {
     expect(text).toContain('a/x: boom');
   });
 });
+
+describe('delete safety net', () => {
+  it('says what is lost and points at stopping instead', () => {
+    const m = deletePlan('vms', [{ name: 'web', ns: 'default' }]).message;
+    expect(m).toMatch(/local disks/);
+    expect(m).toMatch(/snapshots/);
+    expect(m).toMatch(/Stop it instead/);
+  });
+});

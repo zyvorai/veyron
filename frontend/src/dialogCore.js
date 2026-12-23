@@ -114,6 +114,12 @@ export function createDialogManager() {
     return res;
   };
 
+  /** Resolves a confirm with its third choice (`altLabel`); other kinds ignore it. */
+  const choose = (id, value) => {
+    const d = queue.find((x) => x.id === id);
+    return d && d.kind === 'confirm' && d.spec.altLabel ? settle(id, value) : false;
+  };
+
   /** Cancels every pending question and form, queued ones too. Notices stay: they report what already happened. */
   const cancelQuestions = () => queue.filter((d) => d.kind !== 'notice').forEach((d) => cancel(d.id));
 
@@ -127,8 +133,9 @@ export function createDialogManager() {
     },
     cancel,
     submit,
-    askConfirm: ({ title = 'Are you sure?', message = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false } = {}) =>
-      open('confirm', { title, message, confirmLabel, cancelLabel, danger }),
+    choose,
+    askConfirm: ({ title = 'Are you sure?', message = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false, altLabel = '' } = {}) =>
+      open('confirm', { title, message, confirmLabel, cancelLabel, danger, altLabel }),
     askText: ({ title = '', message = '', defaultValue = '', placeholder = '', validate, confirmLabel = 'OK', type = 'text', required = true } = {}) =>
       open('text', {
         title,

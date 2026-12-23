@@ -16,6 +16,21 @@ export async function confirmDestroy({ title, message, confirmLabel = 'Delete' }
   return true;
 }
 
+/**
+ * Wraps `ask` so the delete question also offers "Stop it instead". Choosing it answers "no" (nothing is
+ * deleted) and sets `state.chosen`, for the caller to run the existing stop action.
+ */
+export function offerStop(ask, state, altLabel = 'Stop it instead') {
+  return async (spec) => {
+    const answer = await ask({ ...spec, altLabel });
+    if (answer === 'alt') {
+      state.chosen = true;
+      return false;
+    }
+    return answer;
+  };
+}
+
 const MAX_NAMES = 10;
 
 /** Title and message for deleting `targets`; several at once are always counted and listed. */
@@ -129,7 +144,7 @@ export function deletePlan(page, targets, { onNote } = {}) {
       const one = targets.length === 1;
       return {
         ...deletePrompt('machine', targets, {
-          note: `The machine${one ? '' : 's'}, ${one ? 'its' : 'their'} local disks and checkpoints are removed. Volume claims ${one ? 'it uses' : 'they use'} are kept. This cannot be undone.`,
+          note: `The machine${one ? '' : 's'} and ${one ? 'its' : 'their'} local disks (everything written to ${one ? 'it' : 'them'}) are removed, together with ${one ? 'its' : 'their'} checkpoints and snapshots. Volume claims ${one ? 'it uses' : 'they use'} are kept. This cannot be undone. To keep the data, choose Stop it instead.`,
         }),
         run: (d) => deleteMachines(d, targets),
       };

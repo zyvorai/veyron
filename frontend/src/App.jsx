@@ -8,7 +8,7 @@ import {
 import {
   api, getToken, clearSession, getAuthUser, UNAUTHORIZED_EVENT, unwrap, mapNode,
 } from './api.js';
-import { confirmDestroy, deletePrompt, deletePlan, bulkFailures, backupRestorePlan, hostPrompt, powerPrompt } from './destructive.js';
+import { confirmDestroy, deletePrompt, deletePlan, bulkFailures, backupRestorePlan, hostPrompt, powerPrompt, offerStop } from './destructive.js';
 import {
   POWER_POLL_MS, POWER_VERBS, beginOps, ackOps, dropOps, reconcileOps, timeoutMessage, decorateRows,
   failureMessage, serverBusy, mayOvertake,
@@ -806,7 +806,12 @@ export default function App() {
           showToast(plan?.error || `delete on ${page}: no API for this action`, true);
           return;
         }
-        if (!(await confirmDestroy(plan, plan.run))) return;
+        const stopInstead = { chosen: false };
+        const ask = page === 'vms' ? offerStop(askConfirm, stopInstead) : askConfirm;
+        if (!(await confirmDestroy(plan, plan.run, { ask }))) {
+          if (stopInstead.chosen) await runPower('stop', targets);
+          return;
+        }
         if (page === 'vms') {
           setDeleting((m) => {
             const n = new Map(m);
