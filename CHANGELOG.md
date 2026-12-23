@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (console: pins and recents in the ⌘K palette)
+
+- Star a page, machine or action in the palette (the star at the end of a row, or ⌘D / Ctrl+D on the highlighted row). Pins show first when the palette is empty, then the last eight things you opened, then the starter list. Per browser (localStorage), so nothing is sent to the server. Pins to a machine that no longer exists drop out of the list and return if it does. At 12 pins a new pin is refused with a message, so an old pin is never dropped silently. Search-only rows (ask, cluster search) are neither pinned nor recorded. Tested with vitest only; not run in a browser.
+
 ### Added (pluggable cloud price table)
 
 - `src/finops/prices/{aws,gcp,azure}.json` are embedded and looked up by cloud, region and instance type (detection from the fleet view). `GET /api/v1/costs/pricing`

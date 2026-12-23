@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, CornerDownLeft, Plus, Sun, Moon, Monitor, Terminal, ArrowRight, Sparkles, Filter } from 'lucide-react';
+import { Search, CornerDownLeft, Plus, Sun, Moon, Monitor, Terminal, ArrowRight, Sparkles, Filter, Star } from 'lucide-react';
 import { api } from './api.js';
 import { nextTheme } from './theme.js';
 import { applyFilter, looksLikeQuestion, newRemoteHits } from './aisearch.js';
@@ -7,16 +7,7 @@ import { NAV, RES_META, CHAPTER_ICONS, pageLabel, pageBlurb } from './resources.
 import { Status } from './status.jsx';
 import { useFocusTrap } from './a11y.js';
 import { PAGE_KEYWORDS, rankItems } from './searchRank.js';
-
-const RECENT_KEY = 'veyron_palette_recent';
-
-function loadRecent() {
-  try {
-    return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
-  } catch {
-    return [];
-  }
-}
+import { idleList, isPinnable, loadPins, loadRecent, pushRecent, togglePin } from './paletteStore.js';
 
 /** ⌘K palette: jump to pages, resources and actions. */
 export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, onCreate, onConsole, onAsk }) {
@@ -24,6 +15,8 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
   const [found, setFound] = useState(null);
   const [remote, setRemote] = useState([]);
   const [idx, setIdx] = useState(0);
+  const [pins, setPins] = useState(() => loadPins());
+  const [notice, setNotice] = useState('');
   const inputRef = useRef(null);
   const listRef = useRef(null);
   const dialogRef = useRef(null);
@@ -35,6 +28,8 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
       setFound(null);
       setRemote([]);
       setIdx(0);
+      setPins(loadPins());
+      setNotice('');
       setTimeout(() => inputRef.current?.focus(), 10);
     }
   }, [open]);
@@ -129,11 +124,7 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
       return [...askItems, head, ...rows];
     }
     if (!q.trim()) {
-      const recent = loadRecent();
-      const byKey = new Map(items.map((it) => [it.key, it]));
-      const rec = recent.map((k) => byKey.get(k)).filter(Boolean).map((it) => ({ ...it, group: 'Recent' }));
-      const base = items.filter((it) => it.group === 'Actions' || it.group === 'Pages').slice(0, 14);
-      return [...rec, ...base.filter((b) => !recent.includes(b.key))];
+      return idleList(items, { pins, recent: loadRecent() });
     }
     const ranked = rankItems(items, q);
     const order = [...new Set(ranked.map((it) => it.group))];
@@ -150,7 +141,7 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
     if (cluster.length) grouped.push(...cluster);
     return ranked.length && !looksLikeQuestion(q) ? [...grouped, ...askItems] : [...askItems, ...grouped];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, q, found, data, onAsk, remote]);
+  }, [items, q, found, data, onAsk, remote, pins]);
 
   useEffect(() => {
     setIdx(0);
@@ -205,18 +196,23 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
       return;
     }
     if (!it.run) return;
-    const rec = [it.key, ...loadRecent().filter((k) => k !== it.key)].slice(0, 5);
-    try {
-      localStorage.setItem(RECENT_KEY, JSON.stringify(rec));
-    } catch {
-      /* storage unavailable */
-    }
+    pushRecent(it.key);
     onClose();
     it.run?.();
   };
 
+  const pin = (it) => {
+    if (!it || !isPinnable(it.key)) return;
+    const r = togglePin(it.key);
+    setPins(r.pins);
+    setNotice(r.full ? 'Pin limit reached: unpin something first.' : '');
+  };
+
   const onKey = (e) => {
-    if (e.key === 'ArrowDown') {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      pin(results[idx]);
+    } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       setIdx((i) => Math.min(results.length - 1, i + 1));
     } else if (e.key === 'ArrowUp') {
@@ -252,8 +248,10 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
             const head = it.group !== lastGroup ? it.group : null;
             lastGroup = it.group;
             const I = it.I || ArrowRight;
+            const pinnable = isPinnable(it.key);
+            const pinned = pins.includes(it.key);
             return (
-              <div key={`${it.key}-${i}`}>
+              <div key={`${it.key}-${i}`} className="cmdk-row">
                 {head && <div className="cmdk-group">{head}</div>}
                 <button
                   type="button"
@@ -273,10 +271,26 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
                   {it.status && <Status s={it.status} />}
                   {i === idx && <CornerDownLeft size={14} className="cmdk-enter" />}
                 </button>
+                {pinnable && (
+                  <button
+                    type="button"
+                    className={`cmdk-pin${pinned ? ' on' : ''}`}
+                    aria-label={`${pinned ? 'Unpin' : 'Pin'} ${it.label}`}
+                    aria-pressed={pinned}
+                    onClick={() => pin(it)}
+                  >
+                    <Star size={14} strokeWidth={1.9} fill={pinned ? 'currentColor' : 'none'} />
+                  </button>
+                )}
               </div>
             );
           })}
         </div>
+        {notice && (
+          <div className="cmdk-notice" role="status">
+            {notice}
+          </div>
+        )}
         <div className="cmdk-foot">
           <span>
             <kbd>↑</kbd>
@@ -284,6 +298,9 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
           </span>
           <span>
             <kbd>↵</kbd> to open
+          </span>
+          <span>
+            <kbd>⌘D</kbd> to pin
           </span>
           <span>
             <kbd>⌘K</kbd> anywhere
