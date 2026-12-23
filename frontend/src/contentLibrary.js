@@ -14,9 +14,9 @@ export function templateFields() {
     { name: 'cpus', label: 'vCPUs (1-256)', defaultValue: '2', validate: (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 256 ? null : 'A whole number from 1 to 256') },
     { name: 'memory', label: 'Memory (4Gi, 512Mi)', defaultValue: '4Gi', validate: (v) => (SIZE.test(String(v).trim()) ? null : 'Like 4Gi') },
     { name: 'disk_size', label: 'Disk size (40Gi, 500G)', defaultValue: '40Gi', validate: (v) => (SIZE.test(String(v).trim()) ? null : 'Like 40Gi') },
-    { name: 'image', label: 'Boot image (optional): registry/repo:tag, e.g. quay.io/containerdisks/fedora:45', validate: (v) => (IMAGE_REF.test(String(v || '').trim()) ? null : 'Like quay.io/containerdisks/fedora:45 (a registry host, a repository and a :tag or @sha256: digest; no https://)') },
-    { name: 'os_type', label: 'OS type (optional, e.g. linux, windows)' },
-    { name: 'tags', label: 'Tags (comma separated)' },
+    { name: 'image', label: 'Boot image (optional): registry/repo:tag, e.g. quay.io/containerdisks/fedora:45', validate: (v) => (IMAGE_REF.test(String(v || '').trim()) ? null : 'Like quay.io/containerdisks/fedora:45 (a registry host, a repository and a :tag or @sha256: digest; no https://)'), required: false },
+    { name: 'os_type', label: 'OS type (optional, e.g. linux, windows)', required: false },
+    { name: 'tags', label: 'Tags (comma separated)', required: false },
   ];
 }
 

@@ -92,6 +92,8 @@ describe('custom templates and apply rollback', () => {
 
   it('accepts an optional boot image that is a registry reference, never a URL or path', () => {
     const image = templateFields().find((x) => x.name === 'image');
+    // the dialog treats a field as required unless it says otherwise: the optional ones must say so
+    for (const n of ['image', 'os_type', 'tags']) expect(templateFields().find((x) => x.name === n).required, n).toBe(false);
     for (const ok of ['', 'quay.io/containerdisks/fedora:45', 'registry.example.com:5000/os/arch:2026.12', 'ghcr.io/acme/alpine@sha256:' + 'a'.repeat(64)]) expect(image.validate(ok), ok).toBeNull();
     for (const bad of ['https://example.com/a.qcow2', '/var/lib/a.img', 'fedora:45', 'quay.io/containerdisks/fedora', 'quay.io/a b:1']) expect(image.validate(bad), bad).not.toBeNull();
     const body = templateBody({ name: 'arch', description: 'd', cpus: '2', memory: '4Gi', disk_size: '40Gi', image: ' quay.io/x/arch:1 ' });
