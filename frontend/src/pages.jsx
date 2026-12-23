@@ -22,6 +22,7 @@ import { SavedKeys } from './SavedKeys.jsx';
 import { mergeKeys } from './savedKeys.js';
 import { canGenerateSshKey, generateSshKeyPair, keyFileName, sshConfigBlock } from './sshKeygen.js';
 import { diskChoice } from './diskChoice.js';
+import { CopyCommand } from './CopyCommand.jsx';
 import { hostRoom, sizeFit } from './capacity.js';
 import { loginChoice } from './loginChoice.js';
 import { PasswordHelp } from './PasswordHelp.jsx';
@@ -664,11 +665,12 @@ export function ConsoleSheet({ vm, mode = 'console', onClose }) {
   );
 }
 
-const SIZES = [
+export const SIZE_PRESETS = [
   { id: 'S', label: 'Small', cpus: 2, memory: '4Gi', note: '2 vCPU · 4 GiB' },
   { id: 'M', label: 'Medium', cpus: 4, memory: '8Gi', note: '4 vCPU · 8 GiB' },
   { id: 'L', label: 'Large', cpus: 8, memory: '16Gi', note: '8 vCPU · 16 GiB' },
 ];
+const SIZES = SIZE_PRESETS;
 const FAMILY_ALIASES = /^(ubuntu|debian|fedora|centos|almalinux|rocky|opensuse|windows)$/;
 
 function FitTag({ level }) {
@@ -691,13 +693,14 @@ export function NameProblem({ error, fix, onFix }) {
   );
 }
 
-export function NewSheet({ res, templates, storageClasses, initialTemplate, onClose, onCreate, user }) {
+export function NewSheet({ res, templates, storageClasses, initialTemplate, duplicate, onClose, onCreate, user }) {
   const isVm = res.kind === 'VirtualMachine';
   const osTemplates = (templates || []).filter((t) => !FAMILY_ALIASES.test(t.name));
   const pickable = osTemplates.length ? osTemplates : templates || [];
-  const [name, setName] = useState('');
+  const dup = duplicate?.draft;
+  const [name, setName] = useState(dup?.name || '');
   const [template, setTemplate] = useState(initialTemplate || preferredTemplate(pickable));
-  const [sizeId, setSizeId] = useState('M');
+  const [sizeId, setSizeId] = useState(dup?.sizeId || 'M');
   // Kairon instance types (null until loaded or when the backend has none); '' = the S/M/L presets.
   const [types, setTypes] = useState(null);
   const [instanceType, setInstanceType] = useState('');
@@ -713,7 +716,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const [catalogImage, setCatalogImage] = useState('');
   const [iso, setIso] = useState('');
   const [installSize, setInstallSize] = useState('60Gi');
-  const [diskGb, setDiskGb] = useState('');
+  const [diskGb, setDiskGb] = useState(dup?.diskGb || '');
   // The key box holds typed, pasted and generated keys; ticked saved keys are added on top of it.
   const [typedKey, setSshKey] = useState('');
   const [pickedKeys, setPickedKeys] = useState([]);
@@ -862,6 +865,11 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
     } finally {
       setProgress(null);
     }
+  };
+  const formValues = {
+    name: finalName, template, size: boot === 'iso' ? installSize : size, boot, catalogImage, iso, diskSize: disk.diskSize,
+    ...(chosenType ? { instanceType } : { cpus: preset.cpus, memory: preset.memory }),
+    sshKey: login.method === 'key' ? sshKey : '',
   };
   const imageTitle = isUpload ? 'Add an image or ISO' : 'Import a migrated VM';
 
@@ -1190,6 +1198,8 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 <dd>Immediately</dd>
               </dl>
               <SnapshotCreateNotice />
+              {duplicate?.note && <p className="ops-hint" role="status">{duplicate.note}</p>}
+              <CopyCommand values={formValues} instanceSize={chosenType} />
               <button className="btn primary create-go" disabled={!canCreate} onClick={submit}>
                 Create machine
               </button>
