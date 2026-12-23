@@ -1,7 +1,8 @@
 import { forkDisabledReason } from './forkGate.js';
-import { accessCloudInit, sshForwardHint } from './access.js';
+import { sshForwardHint } from './access.js';
+import { buildCreateBody } from './createCommand.js';
+import { duplicateDraft, duplicateNote } from './duplicateMachine.js';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
-import { sizeFields } from './instanceTypes.js';
 import {
   Trash2, X, Info, RefreshCw, Download, Activity, Sparkles, ChevronRight,
 } from 'lucide-react';
@@ -20,7 +21,7 @@ import { useResources } from './useResources.js';
 import { createBody, scheduleAction } from './snapshotSchedules.js';
 import { Table } from './Table.jsx';
 import { Inspector, ACT } from './Inspector.jsx';
-import { Mission, ConsoleHub, SettingsPage, ConsoleSheet, NewSheet, Login } from './pages.jsx';
+import { Mission, ConsoleHub, SettingsPage, ConsoleSheet, NewSheet, Login, SIZE_PRESETS } from './pages.jsx';
 const chapter = (name) => lazy(() => import('./chapters.jsx').then((m) => ({ default: m[name] })));
 const EnterprisePage = lazy(() => import('./EnterprisePage.jsx'));
 const MonitoringPage = chapter('MonitoringPage');
@@ -320,6 +321,8 @@ export default function App() {
   const [showInsp, setShowInsp] = useState(false);
   const [palette, setPalette] = useState(false);
   const [initialTemplate, setInitialTemplate] = useState(null);
+  // Create-form draft made from an existing machine (Duplicate), or null.
+  const [duplicate, setDuplicate] = useState(null);
   const [showBell, setShowBell] = useState(false);
   const [toast, setToast] = useState(null);
   // The last server message about a machine that we know how to explain, shown on the machine itself.
@@ -521,6 +524,7 @@ export default function App() {
 
   const openCreate = useCallback((tpl) => {
     setInitialTemplate(typeof tpl === 'string' ? tpl : null);
+    setDuplicate(null);
     setSheet('new');
   }, []);
 
@@ -780,6 +784,17 @@ export default function App() {
     const targets = (res?.rows || []).filter((r) => ids.has(r.id));
     if (!targets.length) {
       showToast('Select an item first', true);
+      return;
+    }
+    if (a === 'duplicate') {
+      if (targets.length !== 1) {
+        showToast('Pick one machine to duplicate', true);
+        return;
+      }
+      const draft = duplicateDraft(targets[0], data.templates.rows, SIZE_PRESETS);
+      setInitialTemplate(draft.template || null);
+      setDuplicate({ draft, note: duplicateNote(targets[0].name, draft) });
+      setSheet('new');
       return;
     }
 
@@ -1107,21 +1122,9 @@ export default function App() {
     try {
       const kind = (res || data.vms).kind;
       if (kind === 'VirtualMachine') {
-        const body = {
-          name,
-          template: template || undefined,
-          namespace: 'default',
-          start: true,
-        };
-        Object.assign(body, sizeFields({ instanceType, cpus, memory }));
-        if (size && size !== '10 Gi' && size !== '10Gi') {
-          body.disk_size = String(size).replace(/\s+/g, '');
-        }
-        if (diskSize) body.disk_size = diskSize;
-        if (boot === 'catalog' && catalogImage) body.image = { name: catalogImage };
-        if (boot === 'iso' && iso) body.iso = iso;
-        const ci = accessCloudInit(sshKey);
-        if (ci) body.cloud_init = ci;
+        const body = buildCreateBody({
+          name, template, size, instanceType, cpus, memory, boot, catalogImage, iso, diskSize, sshKey,
+        });
         const created = await api.createVm(body);
         setSheet(null);
         await load();
@@ -1700,6 +1703,7 @@ export default function App() {
           templates={data.templates.rows}
           storageClasses={data.pvcs.extra?.rows || []}
           initialTemplate={initialTemplate}
+          duplicate={duplicate}
           onClose={() => setSheet(null)}
           onCreate={create}
           user={user}
