@@ -35,17 +35,30 @@ pub struct CustomTemplate {
     pub disk_size: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// A container disk to boot from (`quay.io/containerdisks/fedora:45`). Without one the VM gets a blank disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 impl CustomTemplate {
-    /// The VM configuration a VM made from this template starts from: blank disk, pod network.
+    /// The VM configuration a VM made from this template starts from: its boot image (or a blank root disk), a
+    /// data disk of `disk_size` when there is an image, and the pod network.
     pub fn to_config(&self) -> VMConfig {
-        let mut c = VMConfigBuilder::new(&self.name)
-            .add_blank_disk("rootdisk", &self.disk_size, 1)
+        let builder = VMConfigBuilder::new(&self.name);
+        let builder = match self.image.as_deref() {
+            Some(image) => builder
+                .add_container_disk("rootdisk", image, 1)
+                .add_blank_disk("datadisk", &self.disk_size, 2),
+            None => builder.add_blank_disk("rootdisk", &self.disk_size, 1),
+        };
+        let mut builder = builder
             .add_pod_network("default")
             .cpu(self.cpus, 1, 1)
-            .memory(&self.memory)
-            .build();
+            .memory(&self.memory);
+        if self.image.is_some() && self.os_type.as_deref() != Some("windows") {
+            builder = builder.cloud_init(crate::templates::default_cloud_init());
+        }
+        let mut c = builder.build();
         c.labels
             .insert(LABEL_CUSTOM_TEMPLATE.to_string(), self.name.clone());
         if self.os_type.as_deref() == Some("windows") {
@@ -146,7 +159,7 @@ mod tests {
     fn validation_is_as_strict_as_bundle_import() {
         assert!(parse_template(tpl("web-small")).is_ok());
         let mut extra = tpl("web-small");
-        extra["image"] = json!("quay.io/x");
+        extra["flavor"] = json!("quay.io/x");
         assert!(parse_template(extra).unwrap_err().contains("unknown field"));
         let mut bad = tpl("web-small");
         bad["cpus"] = json!(0);
@@ -184,6 +197,49 @@ mod tests {
         let ev = b.events.lock().unwrap().join("\n");
         assert!(ev.contains("template.create success"), "{ev}");
         assert!(ev.contains("template.delete success"), "{ev}");
+    }
+
+    #[test]
+    fn a_template_can_name_a_boot_image_and_only_a_registry_reference() {
+        let mut t = tpl("arch");
+        t["image"] = json!("quay.io/containerdisks/fedora:45");
+        let parsed = parse_template(t).unwrap();
+        let c = resolve("arch", std::slice::from_ref(&parsed)).unwrap();
+        assert_eq!(c.disks.len(), 2, "boot image + data disk");
+        assert_eq!(c.disks[0].name, "rootdisk");
+        assert!(c.cloud_init.is_some());
+        // a digest-pinned reference and a registry with a port are fine
+        for ok in [
+            "registry.example.com:5000/os/arch:2026.12",
+            "ghcr.io/acme/alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        ] {
+            let mut t = tpl("x");
+            t["image"] = json!(ok);
+            assert!(parse_template(t).is_ok(), "{ok}");
+        }
+        // schemes, local paths, a missing tag, spaces and a short digest are refused
+        for bad in [
+            "https://example.com/arch.qcow2",
+            "/var/lib/images/arch.img",
+            "quay.io/containerdisks/fedora",
+            "fedora:45",
+            "quay.io/a b:1",
+            "quay.io/a/b@sha256:abc",
+            "",
+        ] {
+            let mut t = tpl("x");
+            t["image"] = json!(bad);
+            let e = parse_template(t).unwrap_err();
+            assert!(e.contains("image must be"), "{bad}: {e}");
+        }
+        // without an image it is still the blank sized VM
+        assert_eq!(
+            resolve("web", &[parse_template(tpl("web")).unwrap()])
+                .unwrap()
+                .disks
+                .len(),
+            1
+        );
     }
 
     #[test]

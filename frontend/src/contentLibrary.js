@@ -1,9 +1,11 @@
 export const CL_NOTE = 'Tested with fakes, not verified on a live cluster. Imported bundles and git files are stored as drafts; nothing is applied automatically.';
 export const GIT_NOTE = 'Read-only pull over https of templates/ and blueprints/, pinned to a commit and stored as unsigned drafts. Needs git in the API image; without it sync answers "not implemented".';
 
-export const TEMPLATE_NOTE = 'A custom template is a size preset with no boot image: a machine made from it gets these vCPUs, this memory and one blank disk. Built-in template names cannot be used. Tested with fakes, not verified on a live cluster.';
+export const TEMPLATE_NOTE = 'A custom template is a size preset. Give it a boot image (a container disk such as quay.io/containerdisks/fedora:45) and a machine made from it boots that distribution; leave the image empty and the machine gets one blank disk to install onto. Built-in template names cannot be used. Tested with fakes, not verified on a live cluster.';
 
 const SIZE = /^\d+(Mi|Gi|Ti|M|G|T)$/;
+// Empty is fine; otherwise a registry host first and a tag or sha256 digest, no scheme (the API checks the same rules).
+const IMAGE_REF = /^$|^(?!.*:\/\/)(?=[^/]+\/)[A-Za-z0-9._-]*(\.|:|localhost)[A-Za-z0-9._:-]*\/[A-Za-z0-9._\/-]+(:[A-Za-z0-9._-]+|@sha256:[0-9a-fA-F]{64})$/;
 
 export function templateFields() {
   return [
@@ -12,6 +14,7 @@ export function templateFields() {
     { name: 'cpus', label: 'vCPUs (1-256)', defaultValue: '2', validate: (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 256 ? null : 'A whole number from 1 to 256') },
     { name: 'memory', label: 'Memory (4Gi, 512Mi)', defaultValue: '4Gi', validate: (v) => (SIZE.test(String(v).trim()) ? null : 'Like 4Gi') },
     { name: 'disk_size', label: 'Disk size (40Gi, 500G)', defaultValue: '40Gi', validate: (v) => (SIZE.test(String(v).trim()) ? null : 'Like 40Gi') },
+    { name: 'image', label: 'Boot image (optional): registry/repo:tag, e.g. quay.io/containerdisks/fedora:45', validate: (v) => (IMAGE_REF.test(String(v || '').trim()) ? null : 'Like quay.io/containerdisks/fedora:45 (a registry host, a repository and a :tag or @sha256: digest; no https://)') },
     { name: 'os_type', label: 'OS type (optional, e.g. linux, windows)' },
     { name: 'tags', label: 'Tags (comma separated)' },
   ];
@@ -25,6 +28,7 @@ export function templateBody(f) {
     memory: String(f.memory).trim(),
     disk_size: String(f.disk_size).trim(),
   };
+  if (String(f.image || '').trim()) body.image = String(f.image).trim();
   if (String(f.os_type || '').trim()) body.os_type = String(f.os_type).trim();
   const tags = String(f.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
   if (tags.length) body.tags = tags;

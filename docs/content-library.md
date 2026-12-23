@@ -79,11 +79,15 @@ backups or other objects made after the apply.
 
 Built-in templates live in the binary and carry a boot image. The cluster can add **custom templates** (ConfigMap `veyron-templates`, up
 to 200): `POST /custom-templates` with a template file's fields (`name`, `description`, `cpus`, `memory`, `disk_size`, optional `os_type`,
-`tags`). The checks are those of a bundle import: unknown fields refused, the same limits. A name that is a built-in template (aliases
+`tags`, `image`). The checks are those of a bundle import: unknown fields refused, the same limits. A name that is a built-in template (aliases
 included) is refused, and lookups try the built-ins first, so a built-in can never be shadowed.
 
-A custom template has **no boot image**: a machine made from it gets the stated vCPUs and memory and one blank disk, like a machine made
-with no template, so install media or an image has to be attached afterwards. `os_type: windows` adds the `os=windows` label. Machines
+A custom template without `image` has **no boot image**: a machine made from it gets the stated vCPUs and memory and one blank disk, like a
+machine made with no template, so install media or an image has to be attached afterwards. Give it an `image` (a container disk such as
+`quay.io/containerdisks/fedora:45`, or a digest-pinned `registry/repo@sha256:<64 hex>`) and the machine boots that image with a data disk of
+`disk_size` and the default cloud-init: this is how to add a distribution the built-in catalog does not ship (Arch, Alpine, Oracle Linux,
+your own golden image). The reference must be a registry host, a repository and a tag or digest; a URL or a path is refused. `os_type: windows` adds the `os=windows` label.
+Machines
 made from one carry the label `veyron.io/custom-template=<name>`.
 
 Where they show up: `POST /vms {template}` (a built-in name first, then a custom one), blueprint plans, validation and apply

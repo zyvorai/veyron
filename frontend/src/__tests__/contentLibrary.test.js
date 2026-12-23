@@ -90,6 +90,15 @@ describe('custom templates and apply rollback', () => {
     expect(f.find((x) => x.name === 'disk_size').validate('40Gi')).toBeNull();
   });
 
+  it('accepts an optional boot image that is a registry reference, never a URL or path', () => {
+    const image = templateFields().find((x) => x.name === 'image');
+    for (const ok of ['', 'quay.io/containerdisks/fedora:45', 'registry.example.com:5000/os/arch:2026.12', 'ghcr.io/acme/alpine@sha256:' + 'a'.repeat(64)]) expect(image.validate(ok), ok).toBeNull();
+    for (const bad of ['https://example.com/a.qcow2', '/var/lib/a.img', 'fedora:45', 'quay.io/containerdisks/fedora', 'quay.io/a b:1']) expect(image.validate(bad), bad).not.toBeNull();
+    const body = templateBody({ name: 'arch', description: 'd', cpus: '2', memory: '4Gi', disk_size: '40Gi', image: ' quay.io/x/arch:1 ' });
+    expect(body.image).toBe('quay.io/x/arch:1');
+    expect(templateBody({ name: 'a', description: 'd', cpus: '2', memory: '4Gi', disk_size: '40Gi', image: '' })).not.toHaveProperty('image');
+  });
+
   it('offers a rollback only on a failed real apply, and sends hash and phrase together', () => {
     const failed = { dryRun: false, applyId: 'apl-1', rollback: { offered: true }, outcome: { created: ['x-a'], failed: [{ vm: 'x-b', reason: 'boom' }] } };
     expect(rollbackOffer(failed).id).toBe('apl-1');

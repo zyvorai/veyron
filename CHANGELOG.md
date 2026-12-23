@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (template catalog and custom template images)
+
+- Built-in templates: `fedora-45` (the `fedora` alias now points at it) and `opensuse-tumbleweed`. `fedora-44` stays; every other release in the
+  catalog is still in vendor support, and the retired-release test now also covers `fedora-43` and `fedora-42`.
+- A custom template can name a boot `image` (`registry/repo:tag` or `@sha256:` digest, no URL or path). A machine made from it boots that container
+  disk with a data disk and the default cloud-init, so a user can add a distribution the catalog does not ship. The console's Content Library form
+  has the field, the API and the bundle/git import validate it the same way, and without an image nothing changes.
+
 ### Fixed (containers)
 
 - `POST /containers` without `cpus` or `memory` left `spec.resources` empty, so Kairon logged `cpu quantity is empty` every 10 seconds for the Machine

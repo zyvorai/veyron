@@ -9,7 +9,7 @@
 //!
 //! Validation is the bundle import's: no unknown fields. A built-in template's name cannot be used. VM
 //! creation (`POST /vms {template}`), blueprint plans and `GET /templates` see them, marked `custom`.
-//! A custom template has no boot image: a VM from it gets the size and one blank disk.
+//! A custom template with an `image` (a container disk reference) boots it; without one a VM from it gets the size and one blank disk.
 //! Tested with fakes, not verified on a live cluster.
 
 use crate::api::auth_context::AuthContext;
@@ -27,7 +27,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-pub const CUSTOM_NOTE: &str = "Custom template: a size preset with no boot image. A VM made from it gets these vCPUs and this memory and one blank disk; attach installation media or an image afterwards.";
+pub const CUSTOM_NOTE: &str = "Custom template: a size preset. With an image, a VM made from it boots that container disk; without one it gets these vCPUs, this memory and one blank disk, and you attach installation media or an image afterwards.";
 
 pub fn router(state: SharedState) -> Router {
     Router::new()
@@ -71,6 +71,7 @@ pub fn row(t: &CustomTemplate) -> Value {
         "memory": t.memory, "default_memory": t.memory,
         "disk": t.disk_size, "default_disk_size": t.disk_size,
         "tags": t.tags,
+        "image": t.image,
         "custom": true,
         "note": CUSTOM_NOTE,
     })

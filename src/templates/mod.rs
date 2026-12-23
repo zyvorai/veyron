@@ -124,6 +124,12 @@ const LINUX_TEMPLATES: &[LinuxTemplate] = &[
         "quay.io/containerdisks/debian:12",
     ),
     LinuxTemplate::container(
+        "fedora-45",
+        "fedora",
+        "45",
+        "quay.io/containerdisks/fedora:45",
+    ),
+    LinuxTemplate::container(
         "fedora-44",
         "fedora",
         "44",
@@ -163,12 +169,19 @@ const LINUX_TEMPLATES: &[LinuxTemplate] = &[
         "leap16",
         "quay.io/containerdisks/opensuse-leap:16.0",
     ),
+    // Rolling release: the image is rebuilt, so its tag does not name a version.
+    LinuxTemplate::container(
+        "opensuse-tumbleweed",
+        "opensuse",
+        "tumbleweed",
+        "quay.io/containerdisks/opensuse-tumbleweed:1.0.0",
+    ),
 ];
 
 const LINUX_ALIASES: &[(&str, &str)] = &[
     ("ubuntu", "ubuntu-26.04"),
     ("debian", "debian-13"),
-    ("fedora", "fedora-44"),
+    ("fedora", "fedora-45"),
     ("centos", "centos-stream-10"),
     ("almalinux", "almalinux-10"),
     ("rocky", "rocky-10"),
@@ -629,7 +642,7 @@ runcmd:
     )
 }
 
-fn default_cloud_init() -> String {
+pub(crate) fn default_cloud_init() -> String {
     linux_guestkit_cloud_init("veyron", &generate_random_password(), true)
 }
 
@@ -810,7 +823,9 @@ mod tests {
         for name in [
             "ubuntu-26.04",
             "debian-13",
+            "fedora-45",
             "fedora-44",
+            "opensuse-tumbleweed",
             "centos-stream-10",
             "almalinux-10",
             "rocky-10",
@@ -824,6 +839,8 @@ mod tests {
             "ubuntu-20.04",
             "centos-stream-8",
             "debian-11",
+            "fedora-43",
+            "fedora-42",
             "almalinux-8",
             "rocky-8",
             "windows-10",
@@ -844,6 +861,7 @@ mod tests {
         let version = |n: &str| manager.get(n).unwrap().labels.get("os.version").cloned();
         assert_eq!(version("ubuntu"), Some("26.04".into()));
         assert_eq!(version("debian"), Some("13".into()));
+        assert_eq!(version("fedora"), Some("45".into()));
         assert_eq!(version("windows"), Some("2025".into()));
     }
 
