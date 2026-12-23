@@ -18,6 +18,8 @@ import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
 import { HOT_PCT, hotHosts, overviewProblems } from './overview.js';
 import { ProblemList } from './ProblemList.jsx';
 import { parseSshKeys as parseKeys, preferredTemplate, sshKeyError } from './access.js';
+import { SavedKeys } from './SavedKeys.jsx';
+import { mergeKeys } from './savedKeys.js';
 import { canGenerateSshKey, generateSshKeyPair, keyFileName, sshConfigBlock } from './sshKeygen.js';
 import { diskChoice } from './diskChoice.js';
 import { hostRoom, sizeFit } from './capacity.js';
@@ -712,7 +714,10 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
   const [iso, setIso] = useState('');
   const [installSize, setInstallSize] = useState('60Gi');
   const [diskGb, setDiskGb] = useState('');
-  const [sshKey, setSshKey] = useState('');
+  // The key box holds typed, pasted and generated keys; ticked saved keys are added on top of it.
+  const [typedKey, setSshKey] = useState('');
+  const [pickedKeys, setPickedKeys] = useState([]);
+  const sshKey = mergeKeys(typedKey, pickedKeys);
   // A key pair made in this browser: the private half is shown here and nowhere else, so Create waits until it is saved.
   const [made, setMade] = useState(null);
   const [madeSaved, setMadeSaved] = useState(false);
@@ -1079,7 +1084,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                 <textarea
                   className="create-key"
                   rows={3}
-                  value={sshKey}
+                  value={typedKey}
                   onChange={(e) => {
                     setSshKey(e.target.value);
                     setAckFor('');
@@ -1106,6 +1111,20 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, onCl
                     <p className="ops-hint create-key-err" role="alert">The key could not be generated. Paste a public key instead.</p>
                   )}
                 </div>
+              )}
+              {login.method === 'key' && (
+                <SavedKeys
+                  typed={typedKey}
+                  picked={pickedKeys}
+                  setPicked={(v) => {
+                    setPickedKeys(v);
+                    setAckFor('');
+                  }}
+                  onAdd={(k) => {
+                    setSshKey((cur) => mergeKeys(cur, [k]));
+                    setAckFor('');
+                  }}
+                />
               )}
               {madeInUse && (
                 <div className="create-keypair" aria-label="Generated SSH key">
