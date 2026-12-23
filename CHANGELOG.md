@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (containers on Linux)
+
+- `POST /containers` takes `runtime` (`container`, `vm`, `auto`), `trust` and `host_network`, passed to the Machine's `spec.sandbox.oci`. With
+  `runtime: container` the container runs natively on a Linux node (selector `kubernetes.io/os=linux` instead of `darwin`); the request is checked
+  like Kairon's admission does (trust `dev` or `trusted` required; no ports, health check, restart cap, allow-list or HTTP proxy ports). Without
+  `runtime` nothing changes. Needs a Kairon release with the new Machine fields.
+
 ### Added (app catalog)
 
 - Deploy a popular container, or any image, as a Kubernetes Deployment from the console (**Apps**), the API (`GET /apps/catalog`, `GET/POST /apps`,
