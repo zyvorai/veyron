@@ -12,6 +12,13 @@ All notable changes to this project are documented here. The format follows
   alphabet). The value is visible and copyable, marked as shown once (the API never returns secrets), sent as `secret_env`, and Deploy waits until it
   is copied or ticked saved. Never stored, logged or sent to agents. Unit and markup tests only; not run in a browser. See `docs/apps.md`.
 
+### Added (console: suggest egress rules from observed traffic)
+
+- Network access view: "Suggest from observed traffic" shows the node's suggested rules as a reviewable table (tick, edit note, what each allows and
+  what stays refused, diff against the current policy). Wide rules (wider than /16) start unticked and are flagged; loopback and already-present
+  rules are dropped; a one-time warning says a compromised VM's behaviour would be copied. Applies only on the Admin's click and confirmation, which
+  names any switch to allow-list. No Rust change. Tested with vitest only; not run against a real VM or node. See `docs/kairon-ops.md`.
+
 ### Added (apps: open, update, logs)
 
 - Apps list shows each app's URL (NodePort + Ready node address, LoadBalancer address, or Ingress host) with an Open link, or says why there is

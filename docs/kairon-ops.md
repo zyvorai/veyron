@@ -96,6 +96,16 @@ traffic to the node IP is not rewritten; guests use the NodePort.
 | `GET /egress/overview[?live=true]`, `POST /egress/apply` (Admin) | Fleet counts by mode; apply a preset/rules to a `selector` (`namespaces`, `names`, `labels`, or `all`). **Dry run by default**, at most 500 VMs. |
 | `GET/PUT /nodes/:name/egress-defaults[?apply_running=true]` (Admin) | The node default for VMs without a policy of their own. |
 
+**Suggest from observed traffic (console).** The VM's network view has a "Suggest from observed traffic" button. It calls
+`POST …/egress/suggest` and `GET …/egress/observed` (read-only) and shows the proposed rules as a table: a checkbox and an editable note per
+rule, what each rule allows and what stays refused if unticked, and the diff against the current policy (mode change, rules kept, rules added,
+platform rules added so the guest agent stays reachable). Loopback rules and rules the policy already has are dropped. Rules wider than /16
+(for example `0.0.0.0/0`) are flagged and start unticked. Nothing is applied until the administrator clicks Apply and confirms; applying is the
+existing `PUT …/egress` with `mode: allowlist`, and the confirmation says when that switches the mode. No traffic, a stopped VM or an unreachable
+relay is reported as such, never as an empty suggestion. Caveat: a suggestion copies what the VM did, so a compromised VM's behaviour is baked in;
+review each row. Port merging and the 4-port folded-prefix limit stay in the node and `kairon/egress.rs` validation (the `PUT` rejects a policy
+that breaks them); the console does not re-implement them.
+
 `POST /vms` takes `network_access: {preset, mode, rules}`. Without it, a **Linux** VM on **user-mode**
 networking gets the default preset (`platform-packages`, so the agent connects out of the box):
 namespace annotation `veyron.io/default-egress-preset`, else `VEYRON_VM_DEFAULT_EGRESS_PRESET`

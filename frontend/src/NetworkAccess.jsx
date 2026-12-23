@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { api } from './api.js';
 import { confirmDestroy } from './destructive.js';
+import { askConfirm } from './dialogCore.js';
 import { networkViewModel, NA_FILTER_KEY } from './vmTabs.js';
 import { PageHero } from './PageHero.jsx';
 import {
@@ -46,6 +47,12 @@ import {
   tileKey,
   toggleRule,
   flowCaption,
+  chosenRules,
+  initialPicks,
+  planSuggestion,
+  ruleImpact,
+  suggestionBlocker,
+  suggestionRows,
 } from './networkAccess.js';
 import { statText } from './loadingState.js';
 import './network-access.css';
@@ -536,6 +543,119 @@ function LearnWizard({ ns, name, platformRules, onDone, setErr, current }) {
   );
 }
 
+
+/* ——— suggest rules from observed traffic ————————————————————————————— */
+
+/**
+ * Reads the node's suggestion (read-only), lets the user review it row by row and applies ONLY on the
+ * explicit Apply click, after a confirmation that names the mode and rule changes.
+ */
+function SuggestPanel({ ns, name, policy, platformRules, running, admin, busy, onApply }) {
+  const [state, setState] = useState({ phase: 'idle' }); // idle | loading | ready | empty | error
+  const [rows, setRows] = useState([]);
+  const [picks, setPicks] = useState({});
+  const [notes, setNotes] = useState({});
+  const [serverNote, setServerNote] = useState('');
+
+  const load = async () => {
+    setState({ phase: 'loading' });
+    try {
+      const [s, o] = await Promise.all([api.vmEgressSuggest(ns, name), api.vmEgressObserved(ns, name).catch(() => null)]);
+      const r = suggestionRows(s?.rules, policy.rules, platformRules, o?.flows);
+      setRows(r);
+      setPicks(initialPicks(r));
+      setNotes({});
+      setServerNote(s?.valid === false ? s.problem || 'The node would not accept the merged policy.' : '');
+      setState({ phase: r.length ? 'ready' : 'empty' });
+    } catch (e) {
+      const unreachable = e?.status === 409 ? 'The VM is not running, so there is no traffic to learn from.' : `Could not reach the node relay: ${errText(e)}`;
+      setState({ phase: 'error', text: unreachable });
+    }
+  };
+
+  const chosen = chosenRules(rows, picks, notes);
+  const plan = planSuggestion(policy, platformRules, chosen);
+  const blocker = suggestionBlocker(plan);
+  const wideTicked = rows.filter((r) => r.wide && picks[r.key]).length;
+
+  const apply = async () => {
+    const lines = [
+      plan.modeChange ? `The mode changes from ${plan.modeChange.from} to allow-list: anything not listed is refused.` : 'The mode stays allow-list.',
+      `${plan.added.length} rule${plan.added.length === 1 ? '' : 's'} added${plan.platformAdded.length ? `, ${plan.platformAdded.length} platform rule(s) added so the agent stays reachable` : ''}.`,
+      wideTicked ? `${wideTicked} wide rule(s) (wider than /16) are included.` : '',
+    ].filter(Boolean);
+    const ok = await askConfirm({ title: `Apply the suggested rules to ${name}?`, message: lines.join(' '), confirmLabel: 'Apply rules', danger: false });
+    if (ok !== true) return;
+    await onApply(putBody({ mode: plan.mode, rules: plan.rules }), `Applied ${plan.added.length} suggested rule(s).`);
+    setState({ phase: 'idle' });
+  };
+
+  return (
+    <section className="na-suggest" aria-label="Suggest rules from observed traffic">
+      <button type="button" className="na-btn" disabled={!running || state.phase === 'loading'} onClick={load}>
+        <Radar size={14} /> {state.phase === 'loading' ? 'Reading observed traffic…' : 'Suggest from observed traffic'}
+      </button>
+      {!running && <small className="na-hint"> The VM is not running, so there is nothing to observe.</small>}
+      {state.phase === 'error' && <p className="na-err" role="alert">{state.text}</p>}
+      {state.phase === 'empty' && (
+        <p className="na-hint" role="status">
+          No new traffic to suggest. Either nothing was observed (turn on Learning and run the workload first), or everything it reached is already allowed.
+        </p>
+      )}
+      {state.phase === 'ready' && (
+        <div className="na-suggest-body">
+          <p className="na-warn" role="note">
+            <ShieldAlert size={14} aria-hidden="true" /> A suggestion copies what the VM <b>did</b>. If this VM is already compromised or misbehaving, its bad connections would be allowed too. Review every row.
+          </p>
+          <table className="na-table">
+            <thead>
+              <tr><th>Allow</th><th>Rule</th><th>Note</th><th>What it means</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const imp = ruleImpact(r);
+                return (
+                  <tr key={r.key} className={r.wide ? 'wide' : ''}>
+                    <td>
+                      <input type="checkbox" aria-label={`Allow ${ruleLabel(r.rule)}`} checked={!!picks[r.key]} onChange={() => setPicks((p) => ({ ...p, [r.key]: !p[r.key] }))} />
+                    </td>
+                    <td className="mono">
+                      {ruleLabel(r.rule)}
+                      {r.wide && <b className="na-wide"> WIDE: wider than /16, tick on purpose</b>}
+                    </td>
+                    <td>
+                      <input type="text" aria-label={`Note for ${ruleLabel(r.rule)}`} value={notes[r.key] ?? r.note} maxLength={120} onChange={(e) => setNotes((n) => ({ ...n, [r.key]: e.target.value }))} />
+                    </td>
+                    <td><small>{imp.allows}<br />{imp.ifUnticked}</small></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="na-diff" aria-label="Change against the current policy">
+            <b>Change if applied</b>
+            <ul>
+              <li>{plan.modeChange ? `Mode: ${plan.modeChange.from} becomes allow-list` : 'Mode stays allow-list'}</li>
+              <li>{plan.kept} current rule{plan.kept === 1 ? '' : 's'} kept</li>
+              {plan.platformAdded.map((r) => <li key={ruleKey(r)} className="add">+ {ruleLabel(r)} (platform)</li>)}
+              {plan.added.map((r) => <li key={ruleKey(r)} className="add">+ {ruleLabel(r)}{r.note ? ` · ${r.note}` : ''}</li>)}
+            </ul>
+          </div>
+          {serverNote && <p className="na-err sm">{serverNote}</p>}
+          {blocker && <p className="na-hint">{blocker}</p>}
+          <div className="na-row">
+            <button type="button" className="na-btn" onClick={() => setState({ phase: 'idle' })}>Discard</button>
+            <button type="button" className="na-btn primary" disabled={!admin || !!busy || !!blocker} onClick={apply}>
+              <Lock size={15} /> Apply {chosen.length} rule{chosen.length === 1 ? '' : 's'}
+            </button>
+          </div>
+          {!admin && <p className="na-hint">Only an administrator can apply rules.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /* ——— one VM's panel ———————————————————————————————————————————————— */
 
 export function NetworkAccessPanel({ ns, name, running = true, template = '', compact = false, onChanged }) {
@@ -786,6 +906,7 @@ export function NetworkAccessPanel({ ns, name, running = true, template = '', co
           <button type="button" className="na-link" disabled={off} onClick={reset}>Use the node default</button>
         )}
       </div>
+      <SuggestPanel ns={ns} name={name} policy={policy} platformRules={platform?.rules || []} running={running && data.running !== false} admin={admin} busy={busy} onApply={(body, ok) => save('suggest', body, ok)} />
       {showWizard && <LearnWizard ns={ns} name={name} platformRules={platform?.rules || []} current={policy} setErr={setErr} onDone={load} />}
     </div>
   );

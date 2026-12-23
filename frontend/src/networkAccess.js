@@ -195,3 +195,126 @@ export function diagramNodes(policy, flows, cap = 6) {
   if (policy?.mode === 'open' && !nodes.length) nodes.push({ kind: 'allowed', label: 'anywhere', sub: 'no restrictions' });
   return nodes.slice(0, cap);
 }
+
+/* ——— suggest rules from observed traffic ——————————————————————————————— */
+
+/** Rules shorter than this prefix (wider than a /16) are flagged and need an explicit tick. */
+export const WIDE_PREFIX = 16;
+
+/** Prefix length of `a.b.c.d/n` (a bare address is a /32); NaN when it is not an IPv4 CIDR. */
+export function cidrPrefix(cidr) {
+  const m = String(cidr || '').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
+  if (!m) return NaN;
+  const n = m[5] === undefined ? 32 : Number(m[5]);
+  return n >= 0 && n <= 32 && m.slice(1, 5).every((o) => Number(o) <= 255) ? n : NaN;
+}
+
+/** Wider than a /16 (including 0.0.0.0/0). An unparseable CIDR counts as wide: never silently pass it. */
+export function isWideRule(rule) {
+  const n = cidrPrefix(rule?.cidr);
+  return !Number.isFinite(n) || n < WIDE_PREFIX;
+}
+
+const isLoopback = (rule) => /^127\./.test(String(rule?.cidr || ''));
+
+/**
+ * Turn the node's suggested rules into reviewable rows. Loopback rules and rules the policy already
+ * has (or the platform rules, which a lock-down always adds) are left out. `wide` rows start unticked
+ * and need an explicit tick; the rest start ticked. `seen` is what was observed for the destination.
+ */
+export function suggestionRows(suggested, currentRules, platformRules, flows) {
+  const have = new Set([...(currentRules || []), ...(platformRules || [])].map(ruleKey));
+  const seenFlows = Array.isArray(flows) ? flows : [];
+  const out = [];
+  const used = new Set();
+  for (const r of suggested || []) {
+    const key = ruleKey(r);
+    if (!r?.cidr || isLoopback(r) || have.has(key) || used.has(key)) continue;
+    used.add(key);
+    const hits = seenFlows.filter((f) => inCidr(f.dst, r.cidr) && (!r.port || f.port === r.port));
+    const packets = hits.reduce((n, f) => n + (f.packets || 0), 0);
+    out.push({
+      key,
+      rule: { cidr: r.cidr, proto: r.proto || 'any', ...(r.port ? { port: r.port } : {}) },
+      note: r.note || (hits.length ? `seen: ${hits.slice(0, 3).map(flowLabel).join(', ')}` : 'suggested from observed traffic'),
+      wide: isWideRule(r),
+      packets,
+      flows: hits.length,
+    });
+  }
+  return out;
+}
+
+function ipNum(ip) {
+  const p = String(ip || '').split('.').map(Number);
+  if (p.length !== 4 || p.some((o) => !(o >= 0 && o <= 255))) return NaN;
+  return ((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]) >>> 0;
+}
+
+/** Is the IPv4 address inside the CIDR? */
+export function inCidr(ip, cidr) {
+  const n = cidrPrefix(cidr);
+  const a = ipNum(ip);
+  const b = ipNum(String(cidr).split('/')[0]);
+  if (!Number.isFinite(n) || Number.isNaN(a) || Number.isNaN(b)) return false;
+  if (n === 0) return true;
+  const mask = (0xffffffff << (32 - n)) >>> 0;
+  return ((a & mask) >>> 0) === ((b & mask) >>> 0);
+}
+
+/** Initial tick state: everything except wide rules. */
+export function initialPicks(rows) {
+  return Object.fromEntries(rows.map((r) => [r.key, !r.wide]));
+}
+
+/** The rows the user ticked, with their (possibly edited) note applied. */
+export function chosenRules(rows, picks, notes) {
+  return rows
+    .filter((r) => picks[r.key])
+    .map((r) => ({ ...r.rule, note: ((notes || {})[r.key] ?? r.note ?? '').trim() }));
+}
+
+/**
+ * What applying would do to the policy: the final mode and rules (current rules, then the platform
+ * rules a lock-down needs, then the ticked suggestions), and the diff against the current policy.
+ * `modeChange` is set when the mode is not already an allow-list: the UI must say so.
+ */
+export function planSuggestion(policy, platformRules, chosen) {
+  const current = policy?.rules || [];
+  const rules = [...current];
+  const added = [];
+  const platformAdded = [];
+  for (const r of platformRules || []) {
+    if (!rules.some((x) => ruleKey(x) === ruleKey(r))) {
+      rules.push(r);
+      platformAdded.push(r);
+    }
+  }
+  for (const r of chosen) {
+    if (!rules.some((x) => ruleKey(x) === ruleKey(r))) {
+      rules.push(r);
+      added.push(r);
+    }
+  }
+  const from = policy?.mode || 'inherit';
+  return { mode: 'allowlist', rules, added, platformAdded, kept: current.length, modeChange: from === 'allowlist' ? null : { from, to: 'allowlist' } };
+}
+
+/** Why applying is pointless (nothing would change), or ''. Wide rules need no extra gate: they start unticked, so ticking is the explicit act. */
+export function suggestionBlocker(plan) {
+  if (!plan.added.length && !plan.platformAdded.length && !plan.modeChange) return 'Nothing is ticked, so there is nothing to apply.';
+  return '';
+}
+
+/** What a rule allows and what would stop working without it, in plain words. */
+export function ruleImpact(row) {
+  const r = row.rule;
+  const where = r.port ? `${r.proto && r.proto !== 'any' ? r.proto : 'tcp'} port ${r.port}` : 'every port';
+  const n = cidrPrefix(r.cidr);
+  const size = Number.isFinite(n) && n < 32 ? ` (${(2 ** (32 - n)).toLocaleString('en-US')} addresses)` : '';
+  const seen = row.flows ? `The VM tried to reach this ${row.flows} time${row.flows === 1 ? '' : 's'} (${row.packets} packets).` : 'No matching flow was seen.';
+  return {
+    allows: `Lets the VM reach ${r.cidr}${size} on ${where}.`,
+    ifUnticked: `${seen} Left out, those connections stay refused.`,
+  };
+}
