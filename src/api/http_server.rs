@@ -1249,7 +1249,7 @@ pub mod web {
         headers.insert("x-xss-protection", "0".parse().unwrap());
         // A handler may send a stricter policy of its own (the public status page does).
         if !headers.contains_key("content-security-policy") {
-            headers.insert("content-security-policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' ws: wss:".parse().unwrap());
+            headers.insert("content-security-policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://api.github.com ws: wss:".parse().unwrap());
         }
         headers.insert("referrer-policy", "no-referrer".parse().unwrap());
         // HSTS: instruct browsers to only use HTTPS for 1 year
