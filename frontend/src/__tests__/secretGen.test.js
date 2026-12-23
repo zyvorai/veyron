@@ -69,7 +69,7 @@ describe('deploy sheet markup', () => {
     expect(html).not.toContain('Shown once');
     expect(html).not.toContain('I saved this');
   });
-  it('never touches storage, logs or the URL, and the deploy_app tool has no secret_env', () => {
+  it('source never touches storage, logs or the URL', () => {
     for (const f of ['../secretGen.js', '../AppSecretsSheet.jsx']) {
       const src = readFileSync(new URL(f, import.meta.url), 'utf8');
       expect(src).not.toMatch(/localStorage|sessionStorage|console\.|location|history\./);
