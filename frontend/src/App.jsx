@@ -81,6 +81,7 @@ import { BackupSchedules } from './BackupSchedules.jsx';
 import { Channels } from './Channels.jsx';
 import { Leases } from './Leases.jsx';
 import { ContentLibraryPage } from './ContentLibrary.jsx';
+import { AppsPage } from './Apps.jsx';
 import { MachineHealth } from './MachineHealth.jsx';
 import { FailoverPage, ProtectionReportPage } from './FleetReports.jsx';
 import { TimelinePage } from './Timeline.jsx';
@@ -1371,6 +1372,8 @@ export default function App() {
           <ChangeApprovalsPage role={role} me={user?.username} onToast={showToast} />
         ) : page === 'mwindows' ? (
           <MaintenanceWindowsPage role={role} onToast={showToast} />
+        ) : page === 'apps' ? (
+          <AppsPage role={role} onToast={showToast} />
         ) : page === 'contentlibrary' ? (
           <ContentLibraryPage role={role} onToast={showToast} />
         ) : page === 'compliancefw' ? (

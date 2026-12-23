@@ -279,6 +279,9 @@ Has UI: GET `/clusters`.
 | POST `/clusters/:name/activate` | safe to add, not built | multi-cluster switch; changes what every page shows |
 | GET `/clusters/:name/sync` | safe to add, not built | multi-cluster switch; changes what every page shows |
 
+### apps
+Has UI (Compute > Apps): GET `/apps/catalog`, GET `/apps`, POST `/apps` (write), DELETE `/apps/:ns/:name` (write). Agents: tools `list_app_catalog`, `list_apps`, `deploy_app`, `remove_app` (change tools draft proposals).
+
 ### content-library
 Has UI (Compute > Content library): GET `/content-library`, GET/POST `/content-library/keys` (admin), DELETE `/content-library/keys/:id` (admin), POST `/content-library/verify` (write), POST `/content-library/import` (admin), GET `/content-library/drafts[/:id]`, DELETE `/content-library/drafts/:id` (admin), POST `/content-library/drafts/:id/promote` (admin), GET/POST `/cluster-blueprints`, GET/PUT/DELETE `/cluster-blueprints/:name`, POST `/cluster-blueprints/:name/apply` (dry run by default), POST `/cluster-blueprints/:name/validate` (read-only), GET `/cluster-blueprints/:name/applies`, POST `/cluster-blueprints/:name/apply/:id/rollback` (admin, dry run by default, plan hash and typed phrase; Roll back button on a failed apply), GET/POST `/custom-templates` (POST admin), GET/DELETE `/custom-templates/:name` (DELETE admin; Templates tab), POST `/content-library/export` (admin, unsigned bundle), GET/POST `/cluster-profiles`, GET/PUT/DELETE `/cluster-profiles/:name`, GET/POST `/git-template-sources` (admin), DELETE `/git-template-sources/:name` (admin), POST `/git-template-sources/:name/sync` (admin). Verification level: unit tests against an in-memory store and a fake git fetcher, role matrix test; not run against a live cluster. See [Content library](content-library.md).
 

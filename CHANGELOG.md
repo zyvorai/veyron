@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Added (app catalog)
+
+- Deploy a popular container, or any image, as a Kubernetes Deployment from the console (**Apps**), the API (`GET /apps/catalog`, `GET/POST /apps`,
+  `DELETE /apps/:ns/:name`) or an agent (`list_app_catalog`, `list_apps`, `deploy_app`, `remove_app`; the change tools draft proposals). Catalog:
+  nginx, whoami, Redis, Memcached, PostgreSQL, MariaDB, MongoDB, RabbitMQ, Grafana. Generated passwords go into a Secret and are never returned.
+  Pods run as the image's non-root user with every capability dropped; a custom image needs an explicit tag or digest. The API ClusterRole gains
+  `create`/`patch`/`delete` on deployments. See `docs/apps.md`.
+
 ### Fixed (identity sign-in found in the 2026-12-19 end-to-end test with Haven)
 
 - `VEYRON_OIDC_CLIENT_SECRET` is trimmed on every read (the sign-in flow already did; the bearer-token code exchange in `src/api/oidc.rs` did not), so a

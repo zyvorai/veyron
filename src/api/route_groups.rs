@@ -146,6 +146,7 @@ pub const UNSCOPED: &[(&str, &str)] = &[
     ("crds", FLEET),
     ("custom-resources", FLEET),
     ("containers", FLEET),
+    ("apps", FLEET),
     ("gpus", FLEET),
     ("workloads", FLEET),
     ("upgrade-check", FLEET),

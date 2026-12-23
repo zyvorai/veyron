@@ -203,6 +203,16 @@ pub fn builtin_tools() -> Vec<ToolSpec> {
             obj(json!({}), &[]),
         ),
         read(
+            "list_app_catalog",
+            "The app catalog: popular containers (nginx, redis, postgres, mariadb, mongodb, rabbitmq, grafana, ...) that deploy_app can run on Kubernetes, with their image, port and storage, and the fields a custom image takes.",
+            obj(json!({}), &[]),
+        ),
+        read(
+            "list_apps",
+            "Apps deployed from the catalog or as custom images: image, replicas ready, service type and port, and the Secret that holds their generated passwords.",
+            ns_obj(),
+        ),
+        read(
             "list_templates",
             "OS templates you can create VMs from.",
             obj(json!({}), &[]),
@@ -487,6 +497,46 @@ pub fn builtin_tools() -> Vec<ToolSpec> {
         vm_obj(),
     ));
     t.push(change(
+        "deploy_app",
+        "Deploy a container as a Kubernetes Deployment with a Service. Give `app` (a catalog id from list_app_catalog, e.g. postgres) or, for any other image, `name` and `image` with an explicit tag. Passwords for catalog apps are generated into a Secret and never shown here; secrets cannot be passed to this tool. Pods run without root where the image allows it, with no host access.",
+        ApiRole::Write,
+        obj(
+            json!({
+                "app": {"type": "string", "description": "Catalog id, e.g. postgres, redis, nginx"},
+                "name": {"type": "string", "description": "Deployment name (default: the app id)"},
+                "namespace": {"type": "string", "description": "Must exist; not a system namespace (default: default)"},
+                "image": {"type": "string", "description": "registry/repo:tag or @sha256: digest; required for a custom app"},
+                "port": {"type": "integer"},
+                "replicas": {"type": "integer", "description": "1-20; an app with storage runs 1"},
+                "env": {"type": "object", "description": "Plain environment variables"},
+                "storage": {"type": "string", "description": "Persistent volume size such as 5Gi"},
+                "mount_path": {"type": "string", "description": "Where the volume is mounted (needed for custom apps with storage)"},
+                "command": {"type": "array", "items": {"type": "string"}},
+                "args": {"type": "array", "items": {"type": "string"}},
+                "expose": {"type": "string", "description": "cluster (default), nodeport or none"},
+                "cpu": {"type": "string", "description": "e.g. 500m"},
+                "memory": {"type": "string", "description": "e.g. 1Gi"},
+                "run_as_user": {"type": "integer", "description": "Non-root uid"},
+                "reason": {"type": "string"}
+            }),
+            &[],
+        ),
+    ));
+    t.push(change(
+        "remove_app",
+        "Remove a deployed app (its Deployment, Service and Secret). Its data volume is kept unless delete_data is true.",
+        ApiRole::Write,
+        obj(
+            json!({
+                "namespace": {"type": "string"},
+                "name": {"type": "string"},
+                "delete_data": {"type": "boolean", "description": "Also delete the data volume. Cannot be undone."},
+                "reason": {"type": "string"}
+            }),
+            &["name"],
+        ),
+    ));
+    t.push(change(
         "create_vm",
         "Create a VM. `spec` is a POST /api/v1/vms body: name, namespace, template, cpus, memory, optional gpu, cloud_init.",
         ApiRole::Write,
@@ -728,6 +778,8 @@ fn read_path(name: &str, args: &Value) -> Result<Option<String>, String> {
         "list_snapshots" => Some(format!("/api/v1/snapshots?namespace={}", ns_or_all(args)?)),
         "list_snapshot_schedules" => Some("/api/v1/snapshot-schedules?namespace=all".into()),
         "list_templates" => Some("/api/v1/templates".into()),
+        "list_app_catalog" => Some("/api/v1/apps/catalog".into()),
+        "list_apps" => Some(format!("/api/v1/apps?namespace={}", ns_or_all(args)?)),
         "list_gpus" => Some("/api/v1/gpus".into()),
         "audit_trail" => Some("/api/v1/audit/trail".into()),
         "list_storage_classes" => Some("/api/v1/storage/classes".into()),
@@ -1439,6 +1491,138 @@ pub async fn draft_change(ctx: &ToolCtx, name: &str, args: &Value) -> anyhow::Re
                 &w,
             ));
         }
+        "deploy_app" => {
+            // Only the fields an agent may set: secrets and dry_run are not among them.
+            const ALLOWED: &[&str] = &[
+                "app",
+                "name",
+                "namespace",
+                "image",
+                "port",
+                "replicas",
+                "env",
+                "storage",
+                "mount_path",
+                "command",
+                "args",
+                "expose",
+                "cpu",
+                "memory",
+                "run_as_user",
+            ];
+            if args.get("secret_env").is_some() {
+                anyhow::bail!(
+                    "secret_env cannot be passed through an agent: the proposal would store the value. Catalog apps get a generated password; for a custom secret use the console or the API directly"
+                );
+            }
+            let body: serde_json::Map<String, Value> = args
+                .as_object()
+                .map(|o| {
+                    o.iter()
+                        .filter(|(k, _)| ALLOWED.contains(&k.as_str()))
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let body = Value::Object(body);
+            let req: crate::apps::DeployRequest = serde_json::from_value(body.clone())
+                .map_err(|e| anyhow::anyhow!("invalid app request: {e}"))?;
+            // The checks the API makes, now, so a bad request never becomes a proposal.
+            let plan = crate::apps::plan(&req, &mut || "placeholder".into()).map_err(err)?;
+            let target = format!("{}/{}", plan.namespace, plan.name);
+            p.title = format!("Deploy {} as {target}", plan.app);
+            p.blast_radius.namespaces = vec![plan.namespace.clone()];
+            p.blast_radius.reversible = true;
+            let mut line = |field: &str, after: String| {
+                p.diff.push(DiffLine {
+                    target: target.clone(),
+                    field: field.into(),
+                    before: "—".into(),
+                    after,
+                });
+            };
+            line("image", plan.image.clone());
+            line("replicas", plan.replicas.to_string());
+            line(
+                "service",
+                match (&plan.expose, plan.port) {
+                    (crate::apps::Expose::None, _) | (_, None) => "none".into(),
+                    (crate::apps::Expose::NodePort, Some(port)) => format!("NodePort → {port}"),
+                    (crate::apps::Expose::Cluster, Some(port)) => format!("ClusterIP :{port}"),
+                },
+            );
+            if let Some((size, path)) = &plan.storage {
+                line("storage", format!("{size} at {path}"));
+            }
+            if !plan.secrets.is_empty() {
+                line(
+                    "credentials",
+                    format!(
+                        "generated into Secret {} ({})",
+                        plan.secret_name(),
+                        plan.secrets.keys().cloned().collect::<Vec<_>>().join(", ")
+                    ),
+                );
+            }
+            if plan.expose == crate::apps::Expose::NodePort {
+                p.blast_radius
+                    .notes
+                    .push("NodePort publishes the app on every node's address.".into());
+            }
+            p.steps.push(step(
+                "POST",
+                "/api/v1/apps".into(),
+                Some(body),
+                format!("Deploy {target}"),
+                &w,
+            ));
+            p.rollback.push(step(
+                "DELETE",
+                format!(
+                    "/api/v1/apps/{}/{}?delete_data=true",
+                    plan.namespace, plan.name
+                ),
+                None,
+                format!("Remove {target} and its new volume"),
+                &w,
+            ));
+        }
+        "remove_app" => {
+            let ns = safe_name(arg(args, "namespace").unwrap_or("default")).map_err(err)?;
+            let name =
+                safe_name(arg(args, "name").ok_or_else(|| anyhow::anyhow!("name is required"))?)
+                    .map_err(err)?;
+            let delete_data = args
+                .get("delete_data")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let target = format!("{ns}/{name}");
+            p.title = format!("Remove app {target}");
+            p.blast_radius.namespaces = vec![ns.clone()];
+            p.blast_radius.downtime = true;
+            p.blast_radius.reversible = !delete_data;
+            p.diff.push(DiffLine {
+                target: target.clone(),
+                field: "app".into(),
+                before: "deployed".into(),
+                after: if delete_data {
+                    "removed with its data".into()
+                } else {
+                    "removed, data kept".into()
+                },
+            });
+            if delete_data {
+                p.blast_radius
+                    .notes
+                    .push("The data volume is deleted. This cannot be undone.".into());
+            }
+            let path = format!(
+                "/api/v1/apps/{ns}/{name}{}",
+                if delete_data { "?delete_data=true" } else { "" }
+            );
+            p.steps
+                .push(step("DELETE", path, None, format!("Remove {target}"), &w));
+        }
         "create_vm" => {
             let spec = args
                 .get("spec")
@@ -1677,6 +1861,17 @@ mod tests {
             .unwrap();
         assert!(logs.ends_with("search=oom%20killer%26x%3D1"));
         assert!(read_path("vm_doctor", &json!({})).unwrap().is_none());
+        assert_eq!(
+            read_path("list_app_catalog", &json!({})).unwrap().unwrap(),
+            "/api/v1/apps/catalog"
+        );
+        assert_eq!(
+            read_path("list_apps", &json!({"namespace": "shop"}))
+                .unwrap()
+                .unwrap(),
+            "/api/v1/apps?namespace=shop"
+        );
+        assert!(read_path("list_apps", &json!({"namespace": "a/../b"})).is_err());
     }
 
     #[test]
@@ -1723,6 +1918,10 @@ mod tests {
             ("egress_overview", ToolKind::Read),
             ("set_vm_egress", ToolKind::Change),
             ("quiesced_snapshot_vm", ToolKind::Change),
+            ("list_app_catalog", ToolKind::Read),
+            ("list_apps", ToolKind::Read),
+            ("deploy_app", ToolKind::Change),
+            ("remove_app", ToolKind::Change),
         ] {
             assert!(
                 tools.iter().any(|t| t.name == name && t.kind == kind),

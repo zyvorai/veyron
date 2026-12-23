@@ -5,6 +5,8 @@
 pub mod agent_sessions;
 pub mod alerts;
 #[cfg(feature = "web")]
+pub mod apps;
+#[cfg(feature = "web")]
 pub mod atlas;
 pub mod audit;
 pub mod auth;
@@ -333,6 +335,7 @@ pub fn all_routes(
         .merge(snapshot_policy::router(state.clone()))
         .merge(snapshot_capabilities::router(state.clone()))
         .merge(containers::router(state.clone()))
+        .merge(apps::router(state.clone()))
         .merge(vm_media::router(state.clone()))
         .merge(vm_fork::router(state.clone()))
         .merge(agent_sessions::router(state.clone()))

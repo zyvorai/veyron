@@ -935,6 +935,7 @@ export const NAV = [
       ['batchmigration', 'Batch migration', 'Move many machines: dry run, confirm, abort. Not verified on hardware.'],
       ['discovery', 'VM discovery', 'Find VMs on vCenter or Proxmox, plan and import them. Fake-tested, not verified on a real hypervisor.'],
       ['maintenance', 'Maintenance', 'Evacuate a node, then rebalance.'],
+      ['apps', 'Apps', 'Deploy popular containers or any image as Kubernetes Deployments; agents can do the same through the API and MCP.'],
       ['contentlibrary', 'Content library', 'Signed template bundles and git templates imported as drafts, cluster blueprints and profiles.'],
       ['leases', 'Machine leases', 'Machines that stop (or delete) themselves when their time runs out.'],
       ['failover', 'Failover check', 'If a node failed, could every running machine restart elsewhere?'],
@@ -1065,13 +1066,14 @@ export const INSIGHT_PAGES = [
 /** Veyron AI pages, served by aipages.jsx. */
 export const AI_PAGES = ['ai', 'proposals', 'investigations', 'sandboxes', 'models'];
 
-export const CHAPTER_PAGES = new Set(['contentlibrary', 'compliancefw', 'sla', 'statuspage', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'remediation', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
+export const CHAPTER_PAGES = new Set(['apps', 'contentlibrary', 'compliancefw', 'sla', 'statuspage', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'remediation', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES]);
 
 /** Story pages that render full-bleed, without the local toolbar. */
 export const FULL_BLEED_PAGES = new Set([
   'mission', 'console', 'monitoring', 'topology', 'dr', 'netra', 'paqtra', 'netaccess', 'gryvia', 'maintenance', 'failover', 'timeline', 'fencing', 'remediation', 'protectionreport', 'drplans', 'patchcenter', 'changes', 'mwindows', 'enterprise', ...INSIGHT_PAGES, ...AI_PAGES,
   'compliancefw',
   'contentlibrary',
+  'apps',
   'sla', 'statuspage',
 ]);
 
@@ -1100,6 +1102,7 @@ export const CHAPTER_ICONS = {
   slo: Target,
   compliance: ClipboardCheck,
   compliancefw: ClipboardCheck,
+  apps: Package,
   contentlibrary: ClipboardCheck,
   hunting: Crosshair,
   users: Users,

@@ -96,6 +96,7 @@ pub mod kairon;
 // Features ported from v9s
 pub mod advanced_filter;
 pub mod ai_troubleshoot;
+pub mod apps;
 pub mod audit_trail;
 pub mod autoscaler;
 pub mod cluster_health;
