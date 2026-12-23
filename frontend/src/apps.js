@@ -4,7 +4,7 @@ const NAME = /^[a-z0-9]([a-z0-9-]{0,50}[a-z0-9])?$/;
 const SIZE = /^\d+(Mi|Gi|Ti|M|G|T)$/;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // A registry reference with an explicit tag or @sha256: digest. No URL, no spaces (the API checks the same rules).
-export const IMAGE_REF = /^(?!.*:\/\/)(?!.*\/\/)[A-Za-z0-9._\/-]+(:[A-Za-z0-9._-]+|:[0-9]+\/[A-Za-z0-9._\/-]+:[A-Za-z0-9._-]+)$|^[A-Za-z0-9._\/:-]+@sha256:[0-9a-fA-F]{64}$/;
+export const IMAGE_REF = /^(?!.*:\/\/)(?!.*\/\/)[A-Za-z0-9._/-]+(:[A-Za-z0-9._-]+|:[0-9]+\/[A-Za-z0-9._/-]+:[A-Za-z0-9._-]+)$|^[A-Za-z0-9._/:-]+@sha256:[0-9a-fA-F]{64}$/;
 
 export const EXPOSE_OPTIONS = [
   { value: 'cluster', label: 'Inside the cluster only (ClusterIP)' },
