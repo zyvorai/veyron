@@ -118,7 +118,12 @@ export const LOADERS = {
     // release) is missing from a cluster's catalog. It still shows, from the built-in list.
     if (raw === catalog) {
       const listed = new Set(rows.map((r) => r.name));
-      rows.push(...(builtin || []).filter((t) => !t.custom && !listed.has(t.name)).map((t, i) => mapTemplate(t, rows.length + i)));
+      const added = (builtin || []).filter((t) => !t.custom && !listed.has(t.name)).map((t, i) => mapTemplate(t, rows.length + i));
+      if (added.length) {
+        // Keep the list in name order (how the catalog and the built-ins come), with custom templates last.
+        const ordered = [...rows.filter((r) => !r.custom), ...added].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        rows.splice(0, rows.length, ...ordered, ...rows.filter((r) => r.custom));
+      }
     }
     return { rows, extra: await extraP };
   },

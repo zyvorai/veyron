@@ -26,6 +26,9 @@ describe('templates list', () => {
     const { rows } = await LOADERS.templates();
     const names = rows.map((r) => r.name);
     expect(names).toContain('fedora-45');
+    // Name order like the rest of the list, custom templates last.
+    expect(names.indexOf('fedora-45')).toBe(names.indexOf('fedora-44') + 1);
+    expect(names.indexOf('small')).toBe(names.length - 1);
     expect(names.filter((n) => n === 'fedora-44')).toHaveLength(1);
     expect(names).toContain('small');
   });
