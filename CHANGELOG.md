@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (pluggable cloud price table)
+
+- `src/finops/prices/{aws,gcp,azure}.json` are embedded and looked up by cloud, region and instance type (detection from the fleet view). `GET /api/v1/costs/pricing`
+  gains `node_prices`, each row `list price` (with vendor URL, retrieval date and kind) or `placeholder` (the `VEYRON_PRICE_*` rates apply). Only Azure `eastus` has
+  four verified entries (Azure Retail Prices API, 2026-12-20); AWS and GCP ship empty rather than guessed. Chargeback and findings still use the unit rates. Stacked on the fleet view change.
+
 ### Added (apps: generate a password in the console)
 
 - The deploy form for a catalog app with a password has a Generate button (browser CSPRNG, rejection sampling, 16/24/32 characters, shell/URL/env-safe

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "cloud": "aws",
+  "currency": "USD",
+  "kind": "list-price, on-demand, Linux, not live, may be stale",
+  "source": "none: no vendor page could be read on 2026-12-20",
+  "source_url": "",
+  "retrieved": "2026-12-20",
+  "note": "Empty on purpose. AWS EC2 prices were only visible on third-party aggregators, which are not used. Add entries with their vendor URL when verified.",
+  "region_groups": {}
+}

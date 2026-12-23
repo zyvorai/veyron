@@ -165,10 +165,21 @@ fn report(l: &Loaded, p: &Pricing, by: &GroupBy) -> ChargebackReport {
     )
 }
 
-async fn get_pricing() -> Result<Json<Value>, ApiErr> {
+async fn get_pricing(State(state): State<SharedState>) -> Result<Json<Value>, ApiErr> {
     let p = pricing()?;
+    // Per node type: a shipped list price where one is verified, else the placeholder rates above.
+    let client = state.read().await.kube_client.client();
+    let node_prices = match kube::Api::<k8s_openapi::api::core::v1::Node>::all(client)
+        .list(&kube::api::ListParams::default().limit(500))
+        .await
+    {
+        Ok(l) => json!(crate::finops::price_table::price_nodes(&l.items)),
+        Err(e) => json!({"error": format!("could not list nodes: {e}")}),
+    };
     Ok(Json(json!({
         "pricing": p,
+        "node_prices": node_prices,
+        "node_price_note": "`list price` rows come from the tables shipped in src/finops/prices (vendor URL and retrieval date per row: list price, on-demand, Linux, not live, may be stale). `placeholder` rows have no shipped price for that cloud, region and instance type; the unit rates above apply. Chargeback and findings still use the unit rates.",
         "hours_per_month": crate::finops::pricing::HOURS_PER_MONTH,
         "note": "Unit prices come from VEYRON_PRICE_CPU_HOUR, VEYRON_PRICE_MEMORY_GIB_HOUR, VEYRON_PRICE_STORAGE_GIB_MONTH and VEYRON_PRICE_CURRENCY. All costs are estimates from these prices, not billing.",
     })))

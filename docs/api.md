@@ -186,7 +186,7 @@ Every figure is an estimate: the configured unit prices times what machines are 
 
 | Route | |
 |---|---|
-| `GET /costs/pricing` | Unit prices in use. Set `VEYRON_PRICE_CPU_HOUR` (default 0.048), `VEYRON_PRICE_MEMORY_GIB_HOUR` (0.006), `VEYRON_PRICE_STORAGE_GIB_MONTH` (0.073) and `VEYRON_PRICE_CURRENCY` (USD). A value that is set but not a non-negative number is an error (`500 PRICING_CONFIG_INVALID`), never a silent default. |
+| `GET /costs/pricing` | Unit prices in use. Set `VEYRON_PRICE_CPU_HOUR` (default 0.048), `VEYRON_PRICE_MEMORY_GIB_HOUR` (0.006), `VEYRON_PRICE_STORAGE_GIB_MONTH` (0.073) and `VEYRON_PRICE_CURRENCY` (USD). A value that is set but not a non-negative number is an error (`500 PRICING_CONFIG_INVALID`), never a silent default. The response also has `node_prices`: one row per cloud, region and instance type among the nodes, `price_source` `list price` (from the tables shipped in the binary, with `source_url`, `retrieved` and `kind`) or `placeholder` (no shipped price; the unit rates apply). |
 | `GET /costs/chargeback?group_by=namespace\|tenant\|label:KEY` | Monthly run-rate: Running machines at configured size, plus Bound volume capacity. Tenants come from `/tenants` (their `namespaces`); machines without the label, and volumes no machine uses, are `(unattributed)`. Network is not charged: nothing measures it. |
 | `GET /costs/rightsizing?window_hours=168` | Idle and oversized machines from measured utilisation. `503 UTILISATION_UNAVAILABLE` with `missing` when there is no source. |
 | `GET /costs/waste?window_hours=168` | Orphaned volumes (the `/storage/orphans` scan, priced) plus idle machines. Orphans need no utilisation; if there is none, `utilisation.available` is `false` with the reason and idle machines are not listed. |

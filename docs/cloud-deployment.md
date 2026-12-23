@@ -295,8 +295,13 @@ What that means across clouds, and what is missing:
 - ~~**No cloud inventory.**~~ Cloud, region, zone and instance types are now read from node labels and `providerID`
   (`unknown` when a cluster does not set them). Not verified on a real EKS, GKE or AKS cluster. The Clusters page's
   region column still reads `unknown` until a later change reuses the detection.
-- **Prices are placeholders.** FinOps and chargeback use unit prices from `VEYRON_PRICE_*` environment variables, not cloud
-  price APIs.
+- **Prices are mostly placeholders.** FinOps and chargeback still use the unit rates from `VEYRON_PRICE_*`. New: shipped
+  list-price tables (`src/finops/prices/{aws,gcp,azure}.json`, embedded; list price, on-demand, Linux, not live, may be
+  stale) are looked up by detected cloud, region and instance type, and `GET /api/v1/costs/pricing` reports `node_prices` as
+  `list price` or `placeholder` per row. **Only Azure has entries (four SKUs, `eastus`, from the Azure Retail Prices API,
+  retrieved 2026-12-20). The AWS and GCP files are empty**: their prices were visible only on third-party aggregators, which
+  were not used. Still open: more regions and SKUs, AWS and GCP entries from vendor sources, refreshing the data, and
+  feeding the node prices into chargeback (the per-vCPU and per-GiB unit rates are unchanged). Not shown in the console yet.
 - For two sites under one control plane (one cluster stretched over WireGuard) see [multi-site.md](multi-site.md).
 
 ## Cloud kubeconfigs: exec plugins or static credentials

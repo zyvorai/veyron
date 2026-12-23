@@ -11,6 +11,7 @@
 
 pub mod budgets;
 pub mod chargeback;
+pub mod price_table;
 pub mod pricing;
 pub mod rightsizing;
 pub mod utilisation;
