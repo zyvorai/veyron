@@ -56,3 +56,16 @@ describe('templates list', () => {
     expect(mapCatalogTemplate({ name: 'x', family: 'linux' }, 0, {}).loginUser).toBe('');
   });
 });
+
+import { suggestError } from '../networkAccess.js';
+describe('suggestError', () => {
+  it('explains an unpinned eBPF map as a VM that predates enforcement', () => {
+    const msg = suggestError({ status: 502 }, 'kairon-node relay returned 502: eBPF map is not pinned at /sys/fs/bpf/x');
+    expect(msg).toMatch(/Restart the VM/);
+    expect(msg).not.toMatch(/eBPF/);
+  });
+  it('keeps the other messages', () => {
+    expect(suggestError({ status: 409 }, 'x')).toMatch(/not running/);
+    expect(suggestError({ status: 502 }, 'boom')).toBe('Could not reach the node relay: boom');
+  });
+});
