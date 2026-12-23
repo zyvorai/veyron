@@ -5,6 +5,7 @@ import { askConfirm, askForm, notice } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
 import { APPS_NOTE, catalogBody, catalogFields, customBody, customFields, serviceText, openUrl, accessNote, updateBlock, clampTail } from './apps.js';
+import { AppSecretsSheet } from './AppSecretsSheet.jsx';
 import './maintenance.css';
 
 /** Apps: popular containers and any image, deployed as Kubernetes Deployments. */
@@ -14,6 +15,7 @@ export function AppsPage({ role, onToast }) {
   const [items, setItems] = useState([]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
+  const [sheet, setSheet] = useState(null);
 
   const load = useCallback(async () => {
     setBusy('load');
@@ -49,8 +51,19 @@ export function AppsPage({ role, onToast }) {
   };
 
   const deployCatalog = async (app) => {
+    if (app.credentials?.length) {
+      setSheet(app);
+      return;
+    }
     const f = await askForm({ title: `Deploy ${app.name}`, message: `${app.description} Image ${app.image}.`, confirmLabel: 'Deploy', fields: catalogFields(app) });
     if (f) await send(catalogBody(app, f));
+  };
+
+  const sheetDeploy = async (app, f, secret_env) => {
+    setSheet(null);
+    const body = catalogBody(app, f);
+    if (Object.keys(secret_env).length) body.secret_env = secret_env;
+    await send(body);
   };
 
   const deployCustom = async () => {
@@ -96,6 +109,7 @@ export function AppsPage({ role, onToast }) {
   return (
     <div className="chapter-page mt-page">
       <PageHero kicker="Compute" title="Apps" lede={APPS_NOTE} onRefresh={load} busy={busy !== ''} />
+      {sheet && <AppSecretsSheet app={sheet} fields={catalogFields(sheet)} credentials={sheet.credentials} onClose={() => setSheet(null)} onDeploy={(f, se) => sheetDeploy(sheet, f, se)} />}
       {err && <div className="ops-err page-err">{err}</div>}
       <div className="mt-inner">
         <section className="mt-card">

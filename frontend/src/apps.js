@@ -1,4 +1,4 @@
-export const APPS_NOTE = 'Deploy a popular container, or any image, as a Kubernetes Deployment with a Service. Pods run without root where the image allows it and have no host access. Generated passwords go into a Secret and are never shown here. Not verified on a live cluster.';
+export const APPS_NOTE = 'Deploy a popular container, or any image, as a Kubernetes Deployment with a Service. Pods run without root where the image allows it and have no host access. Passwords go into a Secret and are never returned by the API; a password you generate in the form is shown once, before you deploy. Not verified on a live cluster.';
 
 const NAME = /^[a-z0-9]([a-z0-9-]{0,50}[a-z0-9])?$/;
 const SIZE = /^\d+(Mi|Gi|Ti|M|G|T)$/;

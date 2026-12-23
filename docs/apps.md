@@ -78,6 +78,18 @@ storage uses the `Recreate` strategy, so it is briefly down. The route only touc
 all three ClusterRoles. The size is capped (1000 lines, 256 KiB, `truncated` flag). Nothing is added or redacted: what the container
 prints is what you see, which is why the route needs Write.
 
+## Generating a password in the console
+
+Every secret in the catalog is a free-form password (`REDIS_PASSWORD`, `POSTGRES_PASSWORD`, `MARIADB_ROOT_PASSWORD`, `MONGO_INITDB_ROOT_PASSWORD`,
+`RABBITMQ_DEFAULT_PASS`, `GF_SECURITY_ADMIN_PASSWORD`); none is a token or a key with a required format. Without any action the API generates
+the password into the Secret and never returns it. In the deploy form (`frontend/src/AppSecretsSheet.jsx`) a **Generate** button next to each
+password makes one in the browser instead (`crypto.getRandomValues`, rejection sampling, 16/24/32 characters, default 24, from letters and digits
+without look-alikes plus `-` and `_`; `frontend/src/secretGen.js`). It is sent as `secret_env`, which replaces the generated one. The value is
+shown (Hide/Show), copyable, and flagged **shown once**: the API never returns secret values, so the console cannot show it later. Deploy stays
+disabled until each generated value has been copied or ticked "I saved this", like the SSH key on the create-machine form. The value lives only in
+the open form's state: not in storage, URLs, logs, toasts or the audit trail (which records name, namespace, app and image). The custom-image form
+has no secret field, so there is nothing to generate there. Not checked in a browser.
+
 ## Agents
 
 | Tool | Kind | |

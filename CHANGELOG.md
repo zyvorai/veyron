@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (apps: generate a password in the console)
+
+- The deploy form for a catalog app with a password has a Generate button (browser CSPRNG, rejection sampling, 16/24/32 characters, shell/URL/env-safe
+  alphabet). The value is visible and copyable, marked as shown once (the API never returns secrets), sent as `secret_env`, and Deploy waits until it
+  is copied or ticked saved. Never stored, logged or sent to agents. Unit and markup tests only; not run in a browser. See `docs/apps.md`.
+
 ### Added (apps: open, update, logs)
 
 - Apps list shows each app's URL (NodePort + Ready node address, LoadBalancer address, or Ingress host) with an Open link, or says why there is
