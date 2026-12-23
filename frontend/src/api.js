@@ -1916,6 +1916,8 @@ export function mapCatalogTemplate(raw, i, sizing) {
     cpu: size ? (size.cpu ?? size.default_cpus ?? '—') : '—',
     ram: size ? parseMemGi(size.memory || size.default_memory) : '—',
     disk: size ? parseDiskGb(size.disk || size.default_disk_size) : '—',
+    // The catalog CRD does not carry the login user; the built-in row of the same name does.
+    loginUser: size?.login_user || '',
     uses: '—',
     ci: '—',
     catalog: true,

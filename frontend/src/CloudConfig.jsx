@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { parseSshKeys, sshKeyError } from './access.js';
 import { PRESETS, applyPreset, buildCloudConfig, emptyFields, fieldProblems, newFile, newUser, validateCloudConfig } from './cloudConfig.js';
 
@@ -9,17 +9,12 @@ import { PRESETS, applyPreset, buildCloudConfig, emptyFields, fieldProblems, new
 export function CloudConfig({ keysText, onChange }) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState(emptyFields);
-  const [text, setText] = useState('');
+  // null: the text follows the fields. Once the text is typed into, it is the user's and the fields no longer overwrite it.
+  const [edited, setEdited] = useState(null);
   const keys = useMemo(() => (sshKeyError(keysText) ? [] : parseSshKeys(keysText)), [keysText]);
   const problems = fieldProblems(f);
   const built = problems.length ? null : buildCloudConfig(f, keys);
-  // Follow the fields while the text is still what they generated; once the text is edited by hand, leave it alone.
-  const last = useRef('');
-  useEffect(() => {
-    if (built === null) return;
-    setText((t) => (t === last.current ? built : t));
-    last.current = built;
-  }, [built]);
+  const text = edited !== null ? edited : built ?? '';
 
   const check = validateCloudConfig(text);
   const error = check.error;
@@ -32,7 +27,7 @@ export function CloudConfig({ keysText, onChange }) {
   const setRow = (key, i, patch) => set({ [key]: f[key].map((r, j) => (j === i ? { ...r, ...patch } : r)) });
   const dropRow = (key, i) => set({ [key]: f[key].filter((_, j) => j !== i) });
   const copy = () => navigator.clipboard?.writeText(text).catch(() => {});
-  const reset = () => setText(built ?? '');
+  const reset = () => setEdited(null);
   const used = text.trim() && !validateCloudConfig(text).error && text.trim() !== '#cloud-config';
 
   return (
@@ -106,7 +101,7 @@ export function CloudConfig({ keysText, onChange }) {
               className="create-key cc-text"
               rows={16}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => setEdited(e.target.value)}
               placeholder={'#cloud-config\n# Fill in the fields, or paste your own.'}
               spellCheck={false}
               aria-label="cloud-config"

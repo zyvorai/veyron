@@ -66,7 +66,7 @@ const mapProfile = (p, i) => ({
 });
 
 /** key -> async () => ({ rows, extra? }) */
-const LOADERS = {
+export const LOADERS = {
   vms: async () => ({ rows: ((await api.listVms('all')) || []).map(mapVm) }),
   hosts: async () => {
     const [nodes, vms] = await Promise.all([api.listNodes(), api.listVms().catch(() => [])]);
@@ -114,6 +114,12 @@ const LOADERS = {
     );
     // The cluster's custom templates always show, marked custom, even when the CRD catalog is listed.
     if (raw === catalog) rows.push(...(builtin || []).filter((t) => t.custom).map((t, i) => mapTemplate(t, rows.length + i)));
+    // The catalog files are regenerated at release time, so a built-in template added since then (a new distribution
+    // release) is missing from a cluster's catalog. It still shows, from the built-in list.
+    if (raw === catalog) {
+      const listed = new Set(rows.map((r) => r.name));
+      rows.push(...(builtin || []).filter((t) => !t.custom && !listed.has(t.name)).map((t, i) => mapTemplate(t, rows.length + i)));
+    }
     return { rows, extra: await extraP };
   },
   // MachineMigrations across all namespaces.
