@@ -470,6 +470,40 @@ pub fn parse_profile(v: Value) -> Result<crate::profiles::Profile, String> {
     Ok(p)
 }
 
+/// A container disk reference: `registry/repo/path:tag` or `...@sha256:<64 hex>`. No scheme, no spaces, and a registry
+/// host first, so a template cannot name a local path or URL.
+pub fn image_ref_ok(s: &str) -> bool {
+    if s.len() > 255 || s.contains("://") {
+        return false;
+    }
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._/:@-".contains(c))
+    {
+        return false;
+    }
+    let (path, digest_ok) = match s.split_once("@sha256:") {
+        Some((p, d)) => (p, d.len() == 64 && d.chars().all(|c| c.is_ascii_hexdigit())),
+        None => (s, true),
+    };
+    if !digest_ok {
+        return false;
+    }
+    let Some((host, repo)) = path.split_once('/') else {
+        return false;
+    };
+    let has_tag_or_digest = s.contains("@sha256:")
+        || repo.rsplit('/').next().is_some_and(|last| {
+            last.split_once(':')
+                .is_some_and(|(n, t)| !n.is_empty() && !t.is_empty())
+        });
+    !host.is_empty()
+        && (host.contains('.') || host.contains(':') || host == "localhost")
+        && !repo.is_empty()
+        && has_tag_or_digest
+        && !s.starts_with(['/', '-', '.'])
+}
+
 /// Validate one file's text for its kind. Unknown fields are refused. Returns the parsed content;
 /// its `name` must equal the file name.
 pub fn validate_content(kind: Kind, stem: &str, text: &str) -> Result<Value, String> {
@@ -500,9 +534,17 @@ pub fn validate_content(kind: Kind, stem: &str, text: &str) -> Result<Value, Str
                     "memory",
                     "disk_size",
                     "tags",
+                    "image",
                 ],
                 stem,
             )?;
+            if let Some(i) = obj.get("image")
+                && !i.as_str().is_some_and(image_ref_ok)
+            {
+                return Err(format!(
+                    "{stem}: image must be a container disk reference such as quay.io/containerdisks/fedora:45 (registry/repository with a :tag or @sha256: digest, no scheme)"
+                ));
+            }
             if obj
                 .get("description")
                 .and_then(Value::as_str)
