@@ -5,7 +5,7 @@ export const TEMPLATE_NOTE = 'A custom template is a size preset. Give it a boot
 
 const SIZE = /^\d+(Mi|Gi|Ti|M|G|T)$/;
 // Empty is fine; otherwise a registry host first and a tag or sha256 digest, no scheme (the API checks the same rules).
-const IMAGE_REF = /^$|^(?!.*:\/\/)(?=[^/]+\/)[A-Za-z0-9._-]*(\.|:|localhost)[A-Za-z0-9._:-]*\/[A-Za-z0-9._\/-]+(:[A-Za-z0-9._-]+|@sha256:[0-9a-fA-F]{64})$/;
+const IMAGE_REF = /^$|^(?!.*:\/\/)(?=[^/]+\/)[A-Za-z0-9._-]*(\.|:|localhost)[A-Za-z0-9._:-]*\/[A-Za-z0-9._/-]+(:[A-Za-z0-9._-]+|@sha256:[0-9a-fA-F]{64})$/;
 
 export function templateFields() {
   return [
