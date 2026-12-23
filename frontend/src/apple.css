@@ -747,3 +747,13 @@
 .connect-ready { margin: 0; }
 .connect-late { color: var(--warning-text); }
 .connect-block { min-width: 0; overflow-x: auto; }
+
+/* Palette pins */
+.cmdk-row { position: relative; }
+.cmdk-row .cmdk-item { padding-right: 40px; }
+.cmdk-pin { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; color: var(--text-tertiary); opacity: 0; }
+.cmdk-row:hover .cmdk-pin, .cmdk-pin:focus-visible, .cmdk-pin.on { opacity: 1; }
+.cmdk-pin.on { color: var(--apple-orange, #ff9f0a); }
+.cmdk-row:has(.cmdk-item[aria-selected="true"]) .cmdk-pin { opacity: 1; color: #fff; }
+.cmdk-row:has(.cmdk-item[aria-selected="true"]) .cmdk-pin.on { color: #ffd60a; }
+.cmdk-notice { padding: 8px 18px; font-size: 12.5px; color: var(--text-secondary); border-top: 1px solid var(--hairline-1); }
