@@ -37,6 +37,7 @@ import { groupSeries, sizeLabel, sizeNote, summaryName } from './instanceTypes.j
 import { Reveal, useSeries, PulseFigure, OsBadge, osInfo, EmptyArt } from './story.jsx';
 import { askConfirm, notice } from './Dialogs.jsx';
 import { machineNameError, suggestMachineName } from './machineName.js';
+import { NameReroll, useSuggestedName } from './NameReroll.jsx';
 import { useCanMutate } from './roles.js';
 
 function listJoin(items) {
@@ -790,8 +791,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, dupl
   const madeOk = !madeInUse || madeSaved;
   const picked = chosenType || preset;
   const fit = sizeFit(room, picked.cpus, picked.memory);
-  const [suffix] = useState(() => Math.random().toString(36).slice(2, 6));
-  const suggested = `${o.family}-${suffix}`;
+  const [suggested, rerollName] = useSuggestedName(o.family, (res.rows || []).map((r) => r.name));
   const finalName = name || (isVm ? suggested : '');
   const nameError = isVm ? machineNameError(name) : '';
   const nameLine = summaryName({ name: isVm ? name : finalName, suggested: isVm ? suggested : '', error: nameError });
@@ -1087,6 +1087,7 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, dupl
                 spellCheck={false}
                 autoCapitalize="none"
               />
+              <NameReroll onClick={rerollName} disabled={Boolean(name)} />
               <NameProblem error={nameError} fix={nameFix} onFix={() => setName(nameFix)} />
 
               <h3 className="create-step">
