@@ -84,3 +84,28 @@ export function serviceText(svc) {
   if (svc.type === 'NodePort') return `NodePort ${svc.node_port ?? '…'} → ${svc.port}`;
   return `ClusterIP :${svc.port}`;
 }
+
+/** The first URL worth a one-click open, or null. Only real data from the API: nothing is guessed. */
+export function openUrl(app) {
+  const urls = app?.access?.urls || [];
+  const best = urls.find((u) => u.scope === 'external') || urls[0];
+  return best ? best.url : null;
+}
+
+/** Why an app has no link (the API's own note), or '' when it has one and nothing needs saying. */
+export function accessNote(app) {
+  if (openUrl(app)) return app.access?.note || '';
+  return app?.access?.note || 'No externally reachable address.';
+}
+
+/** An image fixed by digest cannot be updated by pulling its tag again. */
+export function updateBlock(app) {
+  return app?.image_pinned ? 'Pinned by digest: there is no newer image to pull. Redeploy with a tag or a new digest.' : '';
+}
+
+/** Tail line count for the log view, kept in the API's 1..1000 range. */
+export function clampTail(n) {
+  const v = Math.trunc(Number(n));
+  if (!Number.isFinite(v)) return 200;
+  return Math.min(1000, Math.max(1, v));
+}

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api.js';
 import { PageHero } from './PageHero.jsx';
-import { askForm } from './dialogCore.js';
+import { askConfirm, askForm, notice } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
-import { APPS_NOTE, catalogBody, catalogFields, customBody, customFields, serviceText } from './apps.js';
+import { APPS_NOTE, catalogBody, catalogFields, customBody, customFields, serviceText, openUrl, accessNote, updateBlock, clampTail } from './apps.js';
 import './maintenance.css';
 
 /** Apps: popular containers and any image, deployed as Kubernetes Deployments. */
@@ -58,6 +58,29 @@ export function AppsPage({ role, onToast }) {
     if (f) await send(customBody(f));
   };
 
+  const update = async (a) => {
+    if ((await askConfirm({ title: `Update ${a.namespace}/${a.name}?`, message: `Pulls ${a.image} again and restarts the pods. An app with storage is down for a moment.`, confirmLabel: 'Update' })) !== true) return;
+    setBusy('update');
+    try {
+      const r = await api.updateApp(a.namespace, a.name);
+      onToast?.(r.note || `Updating ${a.name}.`);
+      await load();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const showLogs = async (a) => {
+    try {
+      const r = await api.appLogs(a.namespace, a.name, clampTail(200));
+      await notice({ title: `Logs: ${r.pod}`, message: (r.logs || '(no output)') + (r.truncated ? '\n[truncated]' : ''), confirmLabel: 'Close' });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const remove = async (a) => {
     try {
       const done = await confirmDestroy(
@@ -81,7 +104,7 @@ export function AppsPage({ role, onToast }) {
             <p className="mt-hint">Nothing deployed yet. Pick an app below.</p>
           ) : (
             <table className="mt-table">
-              <thead><tr><th>Name</th><th>Namespace</th><th>App</th><th>Image</th><th>Ready</th><th>Service</th><th /></tr></thead>
+              <thead><tr><th>Name</th><th>Namespace</th><th>App</th><th>Image</th><th>Ready</th><th>Service</th><th>Open</th><th /></tr></thead>
               <tbody>
                 {items.map((a) => (
                   <tr key={`${a.namespace}/${a.name}`}>
@@ -91,7 +114,19 @@ export function AppsPage({ role, onToast }) {
                     <td className="mono">{a.image}</td>
                     <td>{a.ready}/{a.replicas}</td>
                     <td className="mono">{serviceText(a.service)}</td>
-                    <td>{canWrite && <button type="button" className="btn sm secondary" onClick={() => remove(a)}>Remove</button>}</td>
+                    <td>
+                      {openUrl(a) ? <a className="btn sm" href={openUrl(a)} target="_blank" rel="noopener noreferrer">Open</a> : null}
+                      {accessNote(a) && <div className="mt-hint">{accessNote(a)}</div>}
+                    </td>
+                    <td>
+                      {canWrite && (
+                        <>
+                          <button type="button" className="btn sm secondary" disabled={!!updateBlock(a)} title={updateBlock(a) || 'Pull the image tag again and restart'} onClick={() => update(a)}>Update</button>
+                          <button type="button" className="btn sm secondary" onClick={() => showLogs(a)}>Logs</button>
+                          <button type="button" className="btn sm secondary" onClick={() => remove(a)}>Remove</button>
+                        </>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -33,6 +33,8 @@ MongoDB, RabbitMQ and Grafana. Each runs as the non-root user its image document
 | `GET /api/v1/apps?namespace=` | ReadOnly | deployed apps: image, ready replicas, service (with the node port), credentials Secret |
 | `POST /api/v1/apps` | Write | deploy. `dry_run: true` returns the objects with secret values hidden and creates nothing |
 | `DELETE /api/v1/apps/:ns/:name[?delete_data=true]` | Write | remove. The volume is kept unless `delete_data` is true |
+| `POST /api/v1/apps/:ns/:name/update` | Write | pull the app's image tag again and restart its pods (202). Refused with 422 for an image pinned by digest |
+| `GET /api/v1/apps/:ns/:name/logs[?tail=&pod=&previous=]` | Write | last lines of a pod's log (`tail` 1-1000, default 200; at most 256 KiB). Write, not ReadOnly, because logs can hold secrets |
 
 ```bash
 # a catalog app
@@ -55,6 +57,27 @@ works. Every pod gets `allowPrivilegeEscalation: false`, the runtime default sec
 
 A deploy that fails part way deletes what it created. Deploy and remove are audit events (`app.deploy`, `app.remove`).
 
+## Opening, updating and logs
+
+**URL.** `GET /api/v1/apps` gives each app an `access` object: `urls[]` (`url`, `kind` nodeport/loadbalancer/ingress, `scope` external/internal)
+and a `note`. URLs come only from the Service (NodePort with a Ready node's ExternalIP, else its InternalIP; LoadBalancer status address),
+and Ingresses in the same namespace that route to the Service. A ClusterIP-only app, a NodePort with no Ready node address or a LoadBalancer
+with no address yet has no URL, and `note` says why; the console then shows the note instead of a link. A link built only on a node's
+internal address is labelled as such because a browser outside the cluster network may not reach it. The scheme is https for port 443/8443
+or a port named `https*`, and for an Ingress host with TLS; otherwise http.
+
+**Update.** Strategic-merge patches the Deployment: a `kubectl.kubernetes.io/restartedAt` pod annotation (the rollout restart) and
+`imagePullPolicy: Always` on the app container, because the catalog's `IfNotPresent` would reuse the node's cached image and a restart alone
+would change nothing. The image reference is not changed, so the tag is honoured: a moving tag (`latest`) picks up the new build, a fixed
+tag only gets a fresh pull of the same image. An image pinned by `@sha256:` is refused (422), since nothing newer can exist. An app with
+storage uses the `Recreate` strategy, so it is briefly down. The route only touches Deployments labelled as app-catalog apps. Audited as
+`app.update`. Needs only the existing `deployments` `patch` rule (verified in `deploy/k8s.yaml`, the Helm ClusterRole and
+`deploy-k8s-remote.sh`; no RBAC change).
+
+**Logs.** Reads the app container's log from the newest pod (or `pod=`, which must be a pod of this app). `pods/log` `get` is already in
+all three ClusterRoles. The size is capped (1000 lines, 256 KiB, `truncated` flag). Nothing is added or redacted: what the container
+prints is what you see, which is why the route needs Write.
+
 ## Agents
 
 | Tool | Kind | |
@@ -62,7 +85,10 @@ A deploy that fails part way deletes what it created. Deploy and remove are audi
 | `list_app_catalog` | read | the catalog |
 | `list_apps` | read | deployed apps |
 | `deploy_app` | change | drafts a proposal; a human approves it in the console (AI → Proposals) or with `POST /api/v1/ai/proposals/:id/approve` |
+| `update_app` | change | the same, for the update above (the proposal says the app restarts and the tag may move to a newer build) |
 | `remove_app` | change | the same, for removal |
+
+There is no agent tool for logs: they can hold secrets and would be sent to the model provider.
 
 `deploy_app` validates the request when it drafts, so a bad request never becomes a proposal. It does not take `secret_env`: a proposal stores
 its request, so a secret would be stored with it. Catalog apps get a generated password; for a custom secret use the console or the API.
@@ -73,5 +99,5 @@ The proposal's rollback removes the app and the volume it just created.
 - Tested with fakes (planning, manifests, typed objects, agent tool drafts); not verified on a live cluster.
 - The API's ClusterRole gained `create`, `patch` and `delete` on `deployments` (`deploy/k8s.yaml`, the Helm chart, `deploy-k8s-remote.sh`); redeploy
   the manifests for the routes to work.
-- No update route yet: remove and deploy again (with the same name and the kept volume, data survives).
+- Update, URL derivation and logs are tested with fakes only (patch body, URL rules, size caps, role gates); a real rollout restart, image pull and log retrieval have not been run on a cluster.
 - Image pull secrets and private registries are not set up here.

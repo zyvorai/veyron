@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catalogBody, catalogFields, customBody, customFields, parseEnv, serviceText } from '../apps.js';
+import { catalogBody, catalogFields, customBody, customFields, parseEnv, serviceText, openUrl, accessNote, updateBlock, clampTail } from '../apps.js';
 
 const pg = { id: 'postgres', storage: { default_size: '10Gi', mount_path: '/var/lib/postgresql' } };
 
@@ -39,5 +39,25 @@ describe('app catalog forms', () => {
     expect(serviceText(null)).toBe('none');
     expect(serviceText({ type: 'ClusterIP', port: 5432 })).toBe('ClusterIP :5432');
     expect(serviceText({ type: 'NodePort', port: 8080, node_port: 31000 })).toBe('NodePort 31000 → 8080');
+  });
+
+  it('opens only a real URL, preferring an external one, and explains when there is none', () => {
+    const both = { access: { urls: [{ url: 'http://10.0.0.2:31000', scope: 'internal' }, { url: 'http://203.0.113.5:31000', scope: 'external' }], note: null } };
+    expect(openUrl(both)).toBe('http://203.0.113.5:31000');
+    expect(accessNote(both)).toBe('');
+    const none = { access: { urls: [], note: 'ClusterIP only: reachable inside the cluster, not from outside.' } };
+    expect(openUrl(none)).toBeNull();
+    expect(accessNote(none)).toContain('ClusterIP only');
+    expect(openUrl({})).toBeNull();
+    expect(accessNote({})).toBe('No externally reachable address.');
+  });
+
+  it('blocks update for a digest-pinned image and clamps the log tail', () => {
+    expect(updateBlock({ image_pinned: true })).toContain('Pinned by digest');
+    expect(updateBlock({ image_pinned: false })).toBe('');
+    expect(clampTail(0)).toBe(1);
+    expect(clampTail(99999)).toBe(1000);
+    expect(clampTail('x')).toBe(200);
+    expect(clampTail(50)).toBe(50);
   });
 });

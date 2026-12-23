@@ -523,6 +523,19 @@ pub fn builtin_tools() -> Vec<ToolSpec> {
         ),
     ));
     t.push(change(
+        "update_app",
+        "Update a deployed app to the latest image of its tag: pulls the tag again and restarts its pods (an app with storage is briefly down). Refused for an image pinned by digest.",
+        ApiRole::Write,
+        obj(
+            json!({
+                "namespace": {"type": "string"},
+                "name": {"type": "string"},
+                "reason": {"type": "string"}
+            }),
+            &["name"],
+        ),
+    ));
+    t.push(change(
         "remove_app",
         "Remove a deployed app (its Deployment, Service and Secret). Its data volume is kept unless delete_data is true.",
         ApiRole::Write,
@@ -1587,6 +1600,33 @@ pub async fn draft_change(ctx: &ToolCtx, name: &str, args: &Value) -> anyhow::Re
                 &w,
             ));
         }
+        "update_app" => {
+            let ns = safe_name(arg(args, "namespace").unwrap_or("default")).map_err(err)?;
+            let name =
+                safe_name(arg(args, "name").ok_or_else(|| anyhow::anyhow!("name is required"))?)
+                    .map_err(err)?;
+            let target = format!("{ns}/{name}");
+            p.title = format!("Update app {target} to its latest image");
+            p.blast_radius.namespaces = vec![ns.clone()];
+            p.blast_radius.downtime = true;
+            p.blast_radius.reversible = false;
+            p.diff.push(DiffLine {
+                target: target.clone(),
+                field: "image".into(),
+                before: "running image".into(),
+                after: "latest image of the same tag, pods restarted".into(),
+            });
+            p.blast_radius.notes.push(
+                "The tag is pulled again, so the app may move to a newer build. It cannot be rolled back from here.".into(),
+            );
+            p.steps.push(step(
+                "POST",
+                format!("/api/v1/apps/{ns}/{name}/update"),
+                Some(json!({})),
+                format!("Pull the latest image of {target} and restart it"),
+                &w,
+            ));
+        }
         "remove_app" => {
             let ns = safe_name(arg(args, "namespace").unwrap_or("default")).map_err(err)?;
             let name =
@@ -1921,6 +1961,7 @@ mod tests {
             ("list_app_catalog", ToolKind::Read),
             ("list_apps", ToolKind::Read),
             ("deploy_app", ToolKind::Change),
+            ("update_app", ToolKind::Change),
             ("remove_app", ToolKind::Change),
         ] {
             assert!(
