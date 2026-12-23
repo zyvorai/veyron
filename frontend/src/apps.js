@@ -1,0 +1,86 @@
+export const APPS_NOTE = 'Deploy a popular container, or any image, as a Kubernetes Deployment with a Service. Pods run without root where the image allows it and have no host access. Generated passwords go into a Secret and are never shown here. Not verified on a live cluster.';
+
+const NAME = /^[a-z0-9]([a-z0-9-]{0,50}[a-z0-9])?$/;
+const SIZE = /^\d+(Mi|Gi|Ti|M|G|T)$/;
+const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// A registry reference with an explicit tag or @sha256: digest. No URL, no spaces (the API checks the same rules).
+export const IMAGE_REF = /^(?!.*:\/\/)(?!.*\/\/)[A-Za-z0-9._/-]+(:[A-Za-z0-9._-]+|:[0-9]+\/[A-Za-z0-9._/-]+:[A-Za-z0-9._-]+)$|^[A-Za-z0-9._/:-]+@sha256:[0-9a-fA-F]{64}$/;
+
+export const EXPOSE_OPTIONS = [
+  { value: 'cluster', label: 'Inside the cluster only (ClusterIP)' },
+  { value: 'nodeport', label: 'Also on every node (NodePort)' },
+  { value: 'none', label: 'No Service' },
+];
+
+/** `KEY=value, KEY2=value2` or one per line → { KEY: 'value' }, or an error string. */
+export function parseEnv(text) {
+  const out = {};
+  const parts = String(text || '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+  for (const p of parts) {
+    const i = p.indexOf('=');
+    if (i < 1) return { error: `"${p}" must look like KEY=value` };
+    const k = p.slice(0, i).trim();
+    if (!ENV_KEY.test(k)) return { error: `"${k}" is not a valid variable name` };
+    out[k] = p.slice(i + 1);
+  }
+  return { env: out };
+}
+
+const nameField = (defaultValue) => ({
+  name: 'name',
+  label: 'Name (lowercase letters, digits, -)',
+  defaultValue,
+  validate: (v) => (NAME.test(String(v).trim()) ? null : 'Use up to 52 lowercase letters, digits and -'),
+});
+const nsField = { name: 'namespace', label: 'Namespace (must exist)', defaultValue: 'default', validate: (v) => (/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(String(v).trim()) ? null : 'A Kubernetes namespace name') };
+const exposeField = { name: 'expose', label: 'Reach it from', options: EXPOSE_OPTIONS, defaultValue: 'cluster' };
+
+/** The form for a catalog app: name, namespace, how to reach it, and (if it keeps data) how much. */
+export function catalogFields(app) {
+  const f = [nameField(app.id), nsField, exposeField];
+  if (app.storage) f.push({ name: 'storage', label: `Storage (default ${app.storage.default_size}, mounted at ${app.storage.mount_path})`, defaultValue: app.storage.default_size, validate: (v) => (SIZE.test(String(v).trim()) ? null : 'Like 10Gi') });
+  return f;
+}
+
+export function catalogBody(app, f) {
+  const body = { app: app.id, name: String(f.name).trim(), namespace: String(f.namespace).trim(), expose: f.expose || 'cluster' };
+  if (app.storage && String(f.storage || '').trim() && String(f.storage).trim() !== app.storage.default_size) body.storage = String(f.storage).trim();
+  return body;
+}
+
+/** The form for any other image. */
+export function customFields() {
+  return [
+    nameField(''),
+    nsField,
+    { name: 'image', label: 'Image with a tag, e.g. ghcr.io/acme/web:1.4 (no URL)', validate: (v) => (IMAGE_REF.test(String(v).trim()) ? null : 'Like nginx:1.30 or ghcr.io/acme/web@sha256:… (a tag or digest is required)') },
+    { name: 'port', label: 'Port the app listens on (blank for no Service)', required: false, validate: (v) => (!String(v).trim() || (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 65535) ? null : 'A port from 1 to 65535') },
+    { name: 'replicas', label: 'Replicas (1-20)', defaultValue: '1', validate: (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 20 ? null : 'A whole number from 1 to 20') },
+    { name: 'env', label: 'Environment (KEY=value, comma or line separated)', required: false, validate: (v) => parseEnv(v).error || null },
+    { name: 'storage', label: 'Storage (optional, e.g. 5Gi; one replica)', required: false, validate: (v) => (!String(v).trim() || SIZE.test(String(v).trim()) ? null : 'Like 5Gi') },
+    { name: 'mount_path', label: 'Mount path for the storage (e.g. /data)', required: false, validate: (v) => (!String(v).trim() || /^\/[^\s:]+$/.test(String(v).trim()) ? null : 'An absolute path') },
+    exposeField,
+  ];
+}
+
+export function customBody(f) {
+  const body = { name: String(f.name).trim(), namespace: String(f.namespace).trim(), image: String(f.image).trim(), expose: f.expose || 'cluster' };
+  if (String(f.port || '').trim()) body.port = Number(f.port);
+  else body.expose = 'none';
+  const replicas = Number(f.replicas || 1);
+  if (replicas !== 1) body.replicas = replicas;
+  const env = parseEnv(f.env).env;
+  if (env && Object.keys(env).length) body.env = env;
+  if (String(f.storage || '').trim()) {
+    body.storage = String(f.storage).trim();
+    if (String(f.mount_path || '').trim()) body.mount_path = String(f.mount_path).trim();
+  }
+  return body;
+}
+
+/** One line for a deployed app's service column. */
+export function serviceText(svc) {
+  if (!svc) return 'none';
+  if (svc.type === 'NodePort') return `NodePort ${svc.node_port ?? '…'} → ${svc.port}`;
+  return `ClusterIP :${svc.port}`;
+}

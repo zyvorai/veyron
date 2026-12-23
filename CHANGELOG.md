@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (app catalog)
+
+- Deploy a popular container, or any image, as a Kubernetes Deployment from the console (**Apps**), the API (`GET /apps/catalog`, `GET/POST /apps`,
+  `DELETE /apps/:ns/:name`) or an agent (`list_app_catalog`, `list_apps`, `deploy_app`, `remove_app`; the change tools draft proposals). Catalog:
+  nginx, whoami, Redis, Memcached, PostgreSQL, MariaDB, MongoDB, RabbitMQ, Grafana. Generated passwords go into a Secret and are never returned.
+  Pods run as the image's non-root user with every capability dropped; a custom image needs an explicit tag or digest. The API ClusterRole gains
+  `create`/`patch`/`delete` on deployments. See `docs/apps.md`.
+
 ## [0.8.0] - 2026-12-20
 
 Cloud deployment: a multi-arch image (amd64, arm64) and a -cloud variant, chart kubeconfig, CA bundle and cluster DNS values, per-cluster kairon-node relay settings, the Fleet page, trusted proxies for the client IP, and the chart SSO redirect fix.

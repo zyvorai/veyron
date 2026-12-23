@@ -1078,6 +1078,11 @@ export const api = {
   blueprintApply: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply`, { method: 'POST', body: JSON.stringify(body) }),
   /** The cluster's custom templates only (built-ins are in `templates`); each row has custom: true. */
   customTemplates: async () => unwrap(await request('/api/v1/custom-templates')),
+  /** The app catalog (popular containers) and the fields a custom image takes. */
+  appCatalog: async () => unwrap(await request('/api/v1/apps/catalog')),
+  /** Apps deployed from the catalog or as custom images. */
+  apps: async () => unwrap(await request('/api/v1/apps?namespace=all')),
+  deployApp: (body) => request('/api/v1/apps', { method: 'POST', body: JSON.stringify(body) }),
   createCustomTemplate: (body) => request('/api/v1/custom-templates', { method: 'POST', body: JSON.stringify(body) }),
   /** The recorded applies of a blueprint (last 20), newest first. */
   blueprintApplies: async (name) => unwrap(await request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/applies`)),
@@ -2135,6 +2140,7 @@ export const destructiveApi = {
   deleteClusterBlueprint: (name) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   /** Creates machines: the body must carry the plan hash and the typed blueprint name. */
   applyBlueprint: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply`, { method: 'POST', body: JSON.stringify(body), timeout: 300000 }),
+  deleteApp: (ns, name, deleteData = false) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}${deleteData ? '?delete_data=true' : ''}`, { method: 'DELETE' }),
   deleteCustomTemplate: (name) => request(`/api/v1/custom-templates/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   /** Deletes the machines of a failed apply: the body carries the rollback plan's hash and the typed phrase. */
   rollbackBlueprintApply: (name, id, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply/${encodeURIComponent(id)}/rollback`, { method: 'POST', body: JSON.stringify({ ...body, dry_run: false }), timeout: 300000 }),

@@ -392,6 +392,10 @@ rules:
   - apiGroups: ['apps']
     resources: ['deployments', 'statefulsets', 'daemonsets']
     verbs: ['get', 'list', 'watch']
+  # App catalog (src/apps): Deployments Veyron created for a deployed app
+  - apiGroups: ['apps']
+    resources: ['deployments']
+    verbs: ['create', 'patch', 'delete']
   - apiGroups: ['autoscaling']
     resources: ['horizontalpodautoscalers']
     verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
