@@ -132,6 +132,15 @@ pub struct OciSpec {
     pub allow_hosts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// `container` (FluxVM's native Linux container runtime, shares the node's kernel) | `vm` | `auto`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    /// `dev` | `trusted` | `untrusted` | `agent`; `container` needs `dev` or `trusted`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<String>,
+    /// `container` only: use the node's network instead of loopback only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_network: Option<bool>,
     #[serde(flatten)]
     pub extra: Extra,
 }

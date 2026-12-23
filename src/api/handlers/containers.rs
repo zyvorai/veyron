@@ -1,14 +1,17 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! OCI container Machines (`spec.sandbox.oci`): run an image in its own
-//! lightweight VM on a FluxVM node and read back the process state
-//! (`status.container`). Kairon backend only.
+//! OCI container Machines (`spec.sandbox.oci`): run an image on a FluxVM node and
+//! read back the process state (`status.container`). Kairon backend only.
 //!
-//! FluxVM's container track runs on macOS hosts only and has no exec/files
-//! yet, so this is a job/service API, not an agent-sandbox backend: new
-//! containers are pinned to `kubernetes.io/os=darwin` unless the caller
-//! sets `node_selector`.
+//! Two runtimes, chosen by `runtime`. On a macOS node the image runs in its own
+//! lightweight VM (the default: no `runtime`). On a Linux node it runs as a native
+//! FluxVM container (`runtime: container`, which shares the node's kernel and so needs
+//! `trust` of `dev` or `trusted`; no published ports, health checks or egress
+//! allow-list yet, and `host_network` to reach a server). FluxVM has no exec/files for
+//! containers yet, so this is a job/service API, not an agent-sandbox backend: new
+//! containers are pinned to `kubernetes.io/os=darwin`, or `linux` with
+//! `runtime: container`, unless the caller sets `node_selector`.
 
 // The Err side is a ready-to-send HTTP response, returned straight to the client.
 #![allow(clippy::result_large_err)]
@@ -113,6 +116,16 @@ pub struct CreateContainer {
     pub memory: Option<String>,
     #[serde(default)]
     pub node_selector: BTreeMap<String, String>,
+    /// `container` runs natively on a Linux node; `vm` or `auto` leave the macOS default. Needs a Kairon with
+    /// `spec.sandbox.oci.runtime` (an older one rejects the Machine).
+    #[serde(default)]
+    pub runtime: Option<String>,
+    /// `dev` | `trusted` | `untrusted` | `agent`. `runtime: container` needs `dev` or `trusted`.
+    #[serde(default)]
+    pub trust: Option<String>,
+    /// `runtime: container` only: listen on the node's own network (native containers have no published ports).
+    #[serde(default)]
+    pub host_network: Option<bool>,
 }
 
 fn valid_name(s: &str) -> bool {
@@ -182,6 +195,54 @@ pub fn validate(r: &CreateContainer) -> Result<(), String> {
     if r.cpus == Some(0) {
         return Err("cpus must be at least 1".into());
     }
+    validate_runtime(r)
+}
+
+/// Kairon's `validateOCIRuntime`, so a caller gets a 422 here instead of an admission error from the cluster.
+fn validate_runtime(r: &CreateContainer) -> Result<(), String> {
+    let runtime = r.runtime.as_deref();
+    if let Some(p) = runtime
+        && !matches!(p, "auto" | "container" | "vm")
+    {
+        return Err("runtime must be auto, container or vm".into());
+    }
+    let trust = r.trust.as_deref();
+    if let Some(t) = trust
+        && !matches!(t, "dev" | "trusted" | "untrusted" | "agent")
+    {
+        return Err("trust must be dev, trusted, untrusted or agent".into());
+    }
+    let host_network = r.host_network == Some(true);
+    if host_network && runtime != Some("container") {
+        return Err("host_network needs runtime container".into());
+    }
+    if runtime != Some("container") {
+        return Ok(());
+    }
+    let Some(trust) = trust else {
+        return Err("trust is required with runtime container: a container shares the node's kernel, so say dev or trusted (untrusted and agent workloads are refused unless the node's operator allows it)".into());
+    };
+    if host_network && !matches!(trust, "dev" | "trusted") {
+        return Err("host_network is for trust dev or trusted only".into());
+    }
+    if host_network && (r.offline == Some(true) || !r.allow_hosts.is_empty()) {
+        return Err("host_network cannot be combined with offline or allow_hosts".into());
+    }
+    if !r.ports.is_empty() {
+        return Err("ports is not supported with runtime container: native containers have no published ports (use host_network to listen on the node's address)".into());
+    }
+    if r.health_check.is_some() {
+        return Err("health_check is not supported with runtime container yet: use restart on-failure or always".into());
+    }
+    if r.max_restarts.is_some() {
+        return Err("max_restarts is not supported with runtime container: use restart on-failure or always".into());
+    }
+    if !r.allow_hosts.is_empty() {
+        return Err("allow_hosts is not supported with runtime container: a native container has no network (offline) or the node's network".into());
+    }
+    if !r.http_proxy_ports.is_empty() {
+        return Err("http_proxy_ports is not supported with runtime container: the proxy needs a guest network".into());
+    }
     Ok(())
 }
 
@@ -221,6 +282,9 @@ pub fn machine_object(r: &CreateContainer, name: &str, ns: &str) -> Result<Value
         offline: r.offline,
         allow_hosts: r.allow_hosts.clone(),
         profile: r.profile.clone(),
+        runtime: r.runtime.clone(),
+        trust: r.trust.clone(),
+        host_network: r.host_network.filter(|h| *h),
         extra: Default::default(),
     };
     let sandbox = SandboxSpec {
@@ -241,9 +305,15 @@ pub fn machine_object(r: &CreateContainer, name: &str, ns: &str) -> Result<Value
         spec["resources"] = Value::Object(resources);
     }
     let mut selector = r.node_selector.clone();
+    // A native container only runs on Linux, the macOS VM track only on a Mac: pin to the one the request is for.
+    let os = if r.runtime.as_deref() == Some("container") {
+        "linux"
+    } else {
+        "darwin"
+    };
     selector
         .entry("kubernetes.io/os".into())
-        .or_insert_with(|| "darwin".into());
+        .or_insert_with(|| os.into());
     spec["placement"] = json!({ "nodeSelector": selector });
     Ok(json!({
         "apiVersion": "kairon.zyvor.dev/v1beta1",
@@ -456,6 +526,123 @@ mod tests {
         assert!(validate(&req(json!({"image": "a", "ports": ["8080:80"]}))).is_ok());
         assert!(validate(&req(json!({"image": "a", "health_check": {"command": []}}))).is_err());
         assert!(validate(&req(json!({"image": "a", "name": "Bad_Name"}))).is_err());
+    }
+
+    #[test]
+    fn a_native_container_runs_on_linux_and_sends_runtime_trust_and_host_network() {
+        let r = req(
+            json!({"image": "nginxinc/nginx-unprivileged:1.30-alpine", "runtime": "container",
+            "trust": "trusted", "host_network": true, "restart": "always"}),
+        );
+        validate(&r).unwrap();
+        let obj = machine_object(&r, "web", "default").unwrap();
+        assert_eq!(
+            obj["spec"]["placement"]["nodeSelector"]["kubernetes.io/os"],
+            "linux"
+        );
+        let oci = &obj["spec"]["sandbox"]["oci"];
+        assert_eq!(oci["runtime"], "container");
+        assert_eq!(oci["trust"], "trusted");
+        assert_eq!(oci["hostNetwork"], true);
+        // a caller's own selector still wins
+        let r = req(json!({"image": "a", "runtime": "container", "trust": "dev",
+            "node_selector": {"kubernetes.io/os": "linux", "disk": "ssd"}}));
+        let obj = machine_object(&r, "c", "default").unwrap();
+        assert_eq!(obj["spec"]["placement"]["nodeSelector"]["disk"], "ssd");
+        // the result round-trips through the typed Machine
+        let m: Machine = serde_json::from_value(obj).unwrap();
+        assert_eq!(
+            m.spec.sandbox.unwrap().oci.unwrap().runtime.as_deref(),
+            Some("container")
+        );
+    }
+
+    #[test]
+    fn a_request_without_runtime_is_the_macos_request_it_was() {
+        let r = req(
+            json!({"image": "alpine:3.22", "ports": ["8080:80"], "health_check": {"command": ["true"]}}),
+        );
+        validate(&r).unwrap();
+        let obj = machine_object(&r, "c", "default").unwrap();
+        assert_eq!(
+            obj["spec"]["placement"]["nodeSelector"]["kubernetes.io/os"],
+            "darwin"
+        );
+        let oci = obj["spec"]["sandbox"]["oci"].as_object().unwrap();
+        for k in ["runtime", "trust", "hostNetwork"] {
+            assert!(!oci.contains_key(k), "{k} must be omitted when unset");
+        }
+        // vm and auto keep the macOS default too
+        for rt in ["vm", "auto"] {
+            let r = req(json!({"image": "a", "runtime": rt}));
+            validate(&r).unwrap();
+            assert_eq!(
+                machine_object(&r, "c", "default").unwrap()["spec"]["placement"]["nodeSelector"]["kubernetes.io/os"],
+                "darwin"
+            );
+        }
+    }
+
+    #[test]
+    fn native_container_validation_mirrors_kairon() {
+        let ok = |v: Value| validate(&req(v));
+        let c = |extra: Value| {
+            let mut v = json!({"image": "a", "runtime": "container", "trust": "dev"});
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            v
+        };
+        ok(c(json!({}))).unwrap();
+        ok(c(json!({"trust": "trusted", "host_network": true, "restart": "always", "offline": false}))).unwrap();
+        ok(c(json!({"offline": true}))).unwrap();
+        for (v, want) in [
+            (
+                json!({"image": "a", "runtime": "docker"}),
+                "runtime must be",
+            ),
+            (json!({"image": "a", "trust": "yolo"}), "trust must be"),
+            (
+                json!({"image": "a", "runtime": "container"}),
+                "trust is required",
+            ),
+            (
+                json!({"image": "a", "host_network": true}),
+                "needs runtime container",
+            ),
+            (
+                c(json!({"trust": "untrusted", "host_network": true})),
+                "dev or trusted only",
+            ),
+            (
+                c(json!({"trust": "agent", "host_network": true})),
+                "dev or trusted only",
+            ),
+            (
+                c(json!({"host_network": true, "offline": true})),
+                "cannot be combined",
+            ),
+            (c(json!({"ports": ["8080:80"]})), "no published ports"),
+            (
+                c(json!({"health_check": {"command": ["true"]}})),
+                "health_check is not supported",
+            ),
+            (
+                c(json!({"max_restarts": 3})),
+                "max_restarts is not supported",
+            ),
+            (
+                c(json!({"allow_hosts": ["x.com"]})),
+                "allow_hosts is not supported",
+            ),
+            (
+                c(json!({"http_proxy_ports": [8080]})),
+                "http_proxy_ports is not supported",
+            ),
+        ] {
+            let e = ok(v.clone()).unwrap_err();
+            assert!(e.contains(want), "{v}: {e}");
+        }
     }
 
     #[test]
