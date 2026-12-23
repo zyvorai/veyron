@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (containers)
+
+- `POST /containers` without `cpus` or `memory` left `spec.resources` empty, so Kairon logged `cpu quantity is empty` every 10 seconds for the Machine
+  (found on the demo host with a native Linux container). A request now gets 1 CPU and 512Mi unless it names them, the same as `kaironctl container run`.
+
 ### Added (containers on Linux)
 
 - `POST /containers` takes `runtime` (`container`, `vm`, `auto`), `trust` and `host_network`, passed to the Machine's `spec.sandbox.oci`. With

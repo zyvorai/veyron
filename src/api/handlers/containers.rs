@@ -128,6 +128,10 @@ pub struct CreateContainer {
     pub host_network: Option<bool>,
 }
 
+/// What a container gets when the request names no cpu or memory (the same as `kaironctl container run`).
+const DEFAULT_CPU: &str = "1";
+const DEFAULT_MEMORY: &str = "512Mi";
+
 fn valid_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 63
@@ -294,16 +298,13 @@ pub fn machine_object(r: &CreateContainer, name: &str, ns: &str) -> Result<Value
         extra: Default::default(),
     };
     let mut spec = json!({ "sandbox": sandbox });
-    let mut resources = serde_json::Map::new();
-    if let Some(c) = r.cpus {
-        resources.insert("cpu".into(), json!(c.to_string()));
-    }
-    if let Some(m) = &r.memory {
-        resources.insert("memory".into(), json!(m));
-    }
-    if !resources.is_empty() {
-        spec["resources"] = Value::Object(resources);
-    }
+    // Kairon rejects an empty cpu or memory (its hotplug loop logs "cpu quantity is empty" every
+    // 10s), so a request that names neither gets what `kaironctl container run` defaults to.
+    let resources = json!({
+        "cpu": r.cpus.map_or_else(|| DEFAULT_CPU.to_string(), |c| c.to_string()),
+        "memory": r.memory.clone().unwrap_or_else(|| DEFAULT_MEMORY.to_string()),
+    });
+    spec["resources"] = resources;
     let mut selector = r.node_selector.clone();
     // A native container only runs on Linux, the macOS VM track only on a Mac: pin to the one the request is for.
     let os = if r.runtime.as_deref() == Some("container") {
@@ -492,6 +493,50 @@ mod tests {
             m.spec.sandbox.unwrap().oci.unwrap().command,
             vec!["sh", "-c", "exit 3"]
         );
+    }
+
+    #[test]
+    fn a_request_without_cpu_or_memory_gets_the_defaults_kairon_needs() {
+        let obj = machine_object(&req(json!({"image": "alpine:3.22"})), "c", "default").unwrap();
+        assert_eq!(obj["spec"]["resources"]["cpu"], "1");
+        assert_eq!(obj["spec"]["resources"]["memory"], "512Mi");
+        // naming one keeps the other at its default; naming both is taken as given
+        let obj =
+            machine_object(&req(json!({"image": "a", "memory": "2Gi"})), "c", "default").unwrap();
+        assert_eq!(
+            (
+                obj["spec"]["resources"]["cpu"].as_str(),
+                obj["spec"]["resources"]["memory"].as_str()
+            ),
+            (Some("1"), Some("2Gi"))
+        );
+        let obj = machine_object(&req(json!({"image": "a", "cpus": 4})), "c", "default").unwrap();
+        assert_eq!(
+            (
+                obj["spec"]["resources"]["cpu"].as_str(),
+                obj["spec"]["resources"]["memory"].as_str()
+            ),
+            (Some("4"), Some("512Mi"))
+        );
+        let obj = machine_object(
+            &req(json!({"image": "a", "cpus": 2, "memory": "1Gi"})),
+            "c",
+            "default",
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                obj["spec"]["resources"]["cpu"].as_str(),
+                obj["spec"]["resources"]["memory"].as_str()
+            ),
+            (Some("2"), Some("1Gi"))
+        );
+        // and the Machine still round-trips through the typed struct
+        let m: Machine = serde_json::from_value(
+            machine_object(&req(json!({"image": "a"})), "c", "default").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(m.spec.resources.cpu, "1");
     }
 
     #[test]
