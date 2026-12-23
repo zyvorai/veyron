@@ -70,6 +70,12 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
     if path.ends_with("/gitops/export") {
         return ApiRole::Write;
     }
+    // An app's container logs can hold whatever the app prints (tokens, passwords): Write, not ReadOnly.
+    if (path.starts_with("/api/v1/apps/") || path.starts_with("/api/v1/veyron/apps/"))
+        && path.ends_with("/logs")
+    {
+        return ApiRole::Write;
+    }
     if path.contains("/vms/") {
         if path.ends_with("/manifest") || path.ends_with("/yaml") {
             return ApiRole::Write;
@@ -474,6 +480,23 @@ pub fn query_token_allowed(path: &str, is_ws_upgrade: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_logs_and_update_need_write() {
+        let role = |m: Method, p: &str| min_role_for_route(&m, p);
+        for p in [
+            "/api/v1/apps/shop/db/logs",
+            "/api/v1/veyron/apps/shop/db/logs",
+        ] {
+            assert_eq!(role(Method::GET, p), ApiRole::Write, "{p}");
+        }
+        assert_eq!(
+            role(Method::POST, "/api/v1/apps/shop/db/update"),
+            ApiRole::Write
+        );
+        assert_eq!(role(Method::GET, "/api/v1/apps"), ApiRole::ReadOnly);
+        assert_eq!(role(Method::GET, "/api/v1/apps/catalog"), ApiRole::ReadOnly);
+    }
 
     #[test]
     fn discovery_routes_are_all_admin() {

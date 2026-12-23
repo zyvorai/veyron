@@ -8,6 +8,8 @@
 //! * `GET /apps[?namespace=]` (ReadOnly): the apps Veyron deployed.
 //! * `POST /apps` (Write): deploy. `dry_run: true` returns the objects, secret values hidden, and creates nothing.
 //! * `DELETE /apps/:ns/:name[?delete_data=true]` (Write): remove an app. Its volume is kept unless asked.
+//! * `POST /apps/:ns/:name/update` (Write): pull the app's image tag again and restart its pods. A digest-pinned image is refused.
+//! * `GET /apps/:ns/:name/logs[?tail=&pod=&previous=]` (Write, logs can hold secrets): the last lines of a pod's log, capped.
 //!
 //! The console, the CLI and the agent tools (`list_app_catalog`, `list_apps`, `deploy_app`, `remove_app`) all use these
 //! routes, so every check is made once. Tested with fakes for the planning and manifests; not verified on a live cluster.
@@ -20,11 +22,12 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{delete, get},
+    routing::{delete, get, post},
 };
 use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{Namespace, PersistentVolumeClaim, Secret, Service};
-use kube::api::{Api, DeleteParams, ListParams, PostParams};
+use k8s_openapi::api::core::v1::{Namespace, Node, PersistentVolumeClaim, Pod, Secret, Service};
+use k8s_openapi::api::networking::v1::Ingress;
+use kube::api::{Api, DeleteParams, ListParams, LogParams, Patch, PatchParams, PostParams};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -34,6 +37,8 @@ pub fn router(state: SharedState) -> Router {
         .route("/apps/catalog", get(catalog))
         .route("/apps", get(list).post(deploy))
         .route("/apps/:ns/:name", delete(remove))
+        .route("/apps/:ns/:name/update", post(update))
+        .route("/apps/:ns/:name/logs", get(logs))
         .with_state(state)
 }
 
@@ -72,6 +77,16 @@ fn app_selector() -> ListParams {
 
 /// One deployed app, from its Deployment and (when it has one) its Service.
 pub fn summarize(d: &Deployment, svc: Option<&Service>) -> Value {
+    summarize_with(d, svc, &[], &[])
+}
+
+/// Like [`summarize`], with the cluster's Ingresses and node addresses so the app's reachable URL can be derived.
+pub fn summarize_with(
+    d: &Deployment,
+    svc: Option<&Service>,
+    ingresses: &[Ingress],
+    nodes: &[NodeAddr],
+) -> Value {
     let meta = &d.metadata;
     let labels = meta.labels.clone().unwrap_or_default();
     let st = d.status.as_ref();
@@ -98,9 +113,407 @@ pub fn summarize(d: &Deployment, svc: Option<&Service>) -> Value {
         "ready": st.and_then(|s| s.ready_replicas).unwrap_or(0),
         "available": st.and_then(|s| s.available_replicas).unwrap_or(0),
         "service": service,
+        "access": access(svc, ingresses, nodes),
+        "image_pinned": image.as_deref().is_some_and(is_digest_pinned),
         "credentials_secret": format!("{name}-credentials"),
         "created": meta.creation_timestamp.as_ref().map(|t| t.0.to_rfc3339()),
     })
+}
+
+/// A node and the address to reach it by. `external` is false when only an internal address is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeAddr {
+    pub address: String,
+    pub external: bool,
+}
+
+/// The addresses of the Ready nodes: the external IP when the node has one, else the internal IP.
+pub fn node_addrs(nodes: &[Node]) -> Vec<NodeAddr> {
+    nodes
+        .iter()
+        .filter(|n| {
+            n.status
+                .as_ref()
+                .and_then(|s| s.conditions.as_ref())
+                .is_some_and(|c| c.iter().any(|c| c.type_ == "Ready" && c.status == "True"))
+        })
+        .filter_map(|n| {
+            let addrs = n.status.as_ref()?.addresses.as_ref()?;
+            let find = |t: &str| {
+                addrs
+                    .iter()
+                    .find(|a| a.type_ == t && !a.address.is_empty())
+                    .map(|a| a.address.clone())
+            };
+            find("ExternalIP")
+                .map(|address| NodeAddr {
+                    address,
+                    external: true,
+                })
+                .or_else(|| {
+                    find("InternalIP").map(|address| NodeAddr {
+                        address,
+                        external: false,
+                    })
+                })
+        })
+        .collect()
+}
+
+fn host_for_url(h: &str) -> String {
+    if h.contains(':') && !h.starts_with('[') {
+        format!("[{h}]")
+    } else {
+        h.to_string()
+    }
+}
+
+/// Where an app can be opened from outside the cluster, derived only from its Service (NodePort, LoadBalancer
+/// status), the Ingresses that route to it and the node addresses. Nothing is guessed: an app with only a
+/// ClusterIP gets no URL and a note saying why.
+pub fn access(svc: Option<&Service>, ingresses: &[Ingress], nodes: &[NodeAddr]) -> Value {
+    let Some(svc) = svc else {
+        return json!({"urls": [], "note": "This app has no Service, so nothing can reach it over the network."});
+    };
+    let svc_name = svc.metadata.name.clone().unwrap_or_default();
+    let spec = svc.spec.as_ref();
+    let ty = spec.and_then(|s| s.type_.clone()).unwrap_or_default();
+    let port = spec.and_then(|s| s.ports.as_ref()).and_then(|p| p.first());
+    let https_port = port.is_some_and(|p| {
+        p.port == 443 || p.port == 8443 || p.name.as_deref().is_some_and(|n| n.starts_with("https"))
+    });
+    let scheme = if https_port { "https" } else { "http" };
+    let mut urls: Vec<Value> = Vec::new();
+
+    if ty == "NodePort" || ty == "LoadBalancer" {
+        if let Some(np) = port.and_then(|p| p.node_port) {
+            for n in nodes {
+                urls.push(json!({
+                    "url": format!("{scheme}://{}:{np}", host_for_url(&n.address)),
+                    "kind": "nodeport",
+                    "scope": if n.external { "external" } else { "internal" },
+                }));
+            }
+        }
+    }
+    if ty == "LoadBalancer" {
+        let lb = svc
+            .status
+            .as_ref()
+            .and_then(|s| s.load_balancer.as_ref())
+            .and_then(|l| l.ingress.as_ref());
+        for i in lb.into_iter().flatten() {
+            if let (Some(h), Some(p)) = (i.ip.as_ref().or(i.hostname.as_ref()), port) {
+                urls.push(json!({
+                    "url": format!("{scheme}://{}:{}", host_for_url(h), p.port),
+                    "kind": "loadbalancer", "scope": "external",
+                }));
+            }
+        }
+    }
+    let svc_ns = svc.metadata.namespace.as_deref();
+    for ing in ingresses
+        .iter()
+        .filter(|i| i.metadata.namespace.as_deref() == svc_ns)
+    {
+        let Some(sp) = ing.spec.as_ref() else {
+            continue;
+        };
+        let tls_hosts: Vec<&String> = sp
+            .tls
+            .iter()
+            .flatten()
+            .flat_map(|t| t.hosts.iter().flatten())
+            .collect();
+        let tls_any = sp.tls.iter().flatten().any(|t| t.hosts.is_none());
+        for rule in sp.rules.iter().flatten() {
+            let Some(host) = rule.host.as_ref().filter(|h| !h.is_empty()) else {
+                continue;
+            };
+            let paths = rule.http.iter().flat_map(|h| h.paths.iter());
+            for p in paths {
+                let to_us = p
+                    .backend
+                    .service
+                    .as_ref()
+                    .is_some_and(|b| b.name == svc_name);
+                if !to_us {
+                    continue;
+                }
+                let path = p.path.as_deref().filter(|x| {
+                    x.starts_with('/')
+                        && x.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "/-_.~".contains(c))
+                });
+                let scheme = if tls_any || tls_hosts.contains(&host) {
+                    "https"
+                } else {
+                    "http"
+                };
+                urls.push(json!({
+                    "url": format!("{scheme}://{host}{}", path.unwrap_or("/")),
+                    "kind": "ingress", "scope": "external",
+                }));
+            }
+        }
+    }
+    urls.dedup();
+    let note = if urls.is_empty() {
+        Some(match ty.as_str() {
+            "NodePort" => {
+                "The Service is a NodePort but no Ready node address is known, so there is no URL to open."
+            }
+            "LoadBalancer" => "The LoadBalancer has no address yet.",
+            _ => {
+                "ClusterIP only: reachable inside the cluster, not from outside. Redeploy with expose: nodeport or add an Ingress."
+            }
+        })
+    } else if urls.iter().all(|u| u["scope"] == "internal") {
+        Some(
+            "Only node internal addresses are known; the link works from the cluster network, not necessarily from your browser.",
+        )
+    } else {
+        None
+    };
+    json!({"urls": urls, "note": note})
+}
+
+/// True for an image fixed by digest (`repo@sha256:...`): a restart can never fetch anything newer.
+pub fn is_digest_pinned(image: &str) -> bool {
+    image.contains("@sha256:")
+}
+
+/// Strategic merge patch that restarts the pods and makes them pull the tag again. The containers list merges by
+/// name, so only `imagePullPolicy` of this container changes. The catalog's default `IfNotPresent` would reuse a
+/// cached image and a restart alone would change nothing.
+pub fn update_patch(container: &str, restarted_at: &str) -> Value {
+    json!({"spec": {"template": {
+        "metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": restarted_at}},
+        "spec": {"containers": [{"name": container, "imagePullPolicy": "Always"}]},
+    }}})
+}
+
+pub const LOG_DEFAULT_TAIL: i64 = 200;
+pub const LOG_MAX_TAIL: i64 = 1000;
+pub const LOG_MAX_BYTES: i64 = 256 * 1024;
+
+pub fn clamp_tail(t: Option<i64>) -> i64 {
+    t.unwrap_or(LOG_DEFAULT_TAIL).clamp(1, LOG_MAX_TAIL)
+}
+
+fn is_managed(d: &Deployment) -> bool {
+    let labels = d.metadata.labels.clone().unwrap_or_default();
+    labels.get(LABEL_KIND).map(String::as_str) == Some(KIND_APP)
+        && labels.get(apps::LABEL_MANAGED_BY).map(String::as_str) == Some("veyron")
+}
+
+async fn managed_deployment(
+    c: &kube::Client,
+    ns: &str,
+    name: &str,
+) -> Result<Deployment, Response> {
+    if !apps::valid_dns_label(ns) || !apps::valid_dns_label(name) {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid namespace or name",
+        ));
+    }
+    match Api::<Deployment>::namespaced(c.clone(), ns)
+        .get_opt(name)
+        .await
+    {
+        Ok(Some(d)) if is_managed(&d) => Ok(d),
+        Ok(Some(_)) => Err(err(
+            StatusCode::CONFLICT,
+            format!(
+                "{ns}/{name} was not deployed by the Veyron app catalog; it is not managed here"
+            ),
+        )),
+        Ok(None) => Err(err(StatusCode::NOT_FOUND, format!("no app {ns}/{name}"))),
+        Err(e) => Err(kube_err(e)),
+    }
+}
+
+fn first_container(d: &Deployment) -> Option<(String, String)> {
+    let c = d
+        .spec
+        .as_ref()?
+        .template
+        .spec
+        .as_ref()?
+        .containers
+        .first()?;
+    Some((c.name.clone(), c.image.clone().unwrap_or_default()))
+}
+
+async fn update(
+    State(state): State<SharedState>,
+    auth: Option<Extension<AuthContext>>,
+    Path((ns, name)): Path<(String, String)>,
+) -> Response {
+    let actor = who(&auth);
+    let c = state.read().await.kube_client.client();
+    let d = match managed_deployment(&c, &ns, &name).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let Some((container, image)) = first_container(&d) else {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the Deployment has no container",
+        );
+    };
+    if is_digest_pinned(&image) {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "{ns}/{name} runs {image}, pinned by digest, so there is no newer image to pull. Redeploy it with a tag or a new digest."
+            ),
+        );
+    }
+    let patch = update_patch(&container, &chrono::Utc::now().to_rfc3339());
+    if let Err(e) = Api::<Deployment>::namespaced(c, &ns)
+        .patch(&name, &PatchParams::default(), &Patch::Strategic(&patch))
+        .await
+    {
+        audit(
+            &state,
+            &actor,
+            "app.update",
+            "failure",
+            format!("{ns}/{name}: {e}"),
+        )
+        .await;
+        return kube_err(e);
+    }
+    audit(
+        &state,
+        &actor,
+        "app.update",
+        "success",
+        format!("{ns}/{name} image={image}"),
+    )
+    .await;
+    let recreate = d
+        .spec
+        .as_ref()
+        .and_then(|s| s.strategy.as_ref())
+        .and_then(|s| s.type_.as_deref())
+        == Some("Recreate");
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "name": name, "namespace": ns, "image": image,
+            "restarting": true,
+            "note": if recreate {
+                format!("Restarting {name} and pulling {image} again. It has storage, so the old pod stops first and the app is down for a moment.")
+            } else {
+                format!("Rolling {name} onto a fresh pull of {image}.")
+            },
+            "next": format!("GET /api/v1/apps?namespace={ns} shows when it is ready"),
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct LogQuery {
+    tail: Option<i64>,
+    pod: Option<String>,
+    #[serde(default)]
+    previous: bool,
+}
+
+async fn logs(
+    State(state): State<SharedState>,
+    Path((ns, name)): Path<(String, String)>,
+    Query(q): Query<LogQuery>,
+) -> Response {
+    let c = state.read().await.kube_client.client();
+    let d = match managed_deployment(&c, &ns, &name).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let Some((container, _)) = first_container(&d) else {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the Deployment has no container",
+        );
+    };
+    let selector = d
+        .spec
+        .as_ref()
+        .and_then(|s| s.selector.match_labels.as_ref())
+        .map(|m| {
+            m.iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_default();
+    if selector.is_empty() {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the Deployment has no selector",
+        );
+    }
+    let pods_api: Api<Pod> = Api::namespaced(c, &ns);
+    let pods = match pods_api
+        .list(&ListParams::default().labels(&selector))
+        .await
+    {
+        Ok(p) => p.items,
+        Err(e) => return kube_err(e),
+    };
+    let names = pod_names_newest_first(&pods);
+    let pod = match q.pod.as_deref() {
+        // Only a pod of this app: the name must come from the selector's own list.
+        Some(p) if names.iter().any(|n| n == p) => p.to_string(),
+        Some(p) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                format!("{p} is not a pod of {ns}/{name}"),
+            );
+        }
+        None => match names.first() {
+            Some(p) => p.clone(),
+            None => {
+                return err(
+                    StatusCode::NOT_FOUND,
+                    format!("{ns}/{name} has no pods right now"),
+                );
+            }
+        },
+    };
+    let tail = clamp_tail(q.tail);
+    let lp = LogParams {
+        container: Some(container.clone()),
+        tail_lines: Some(tail),
+        limit_bytes: Some(LOG_MAX_BYTES),
+        previous: q.previous,
+        ..Default::default()
+    };
+    match pods_api.logs(&pod, &lp).await {
+        Ok(text) => Json(json!({
+            "pod": pod, "container": container, "tail": tail, "previous": q.previous,
+            "truncated": text.len() as i64 >= LOG_MAX_BYTES,
+            "pods": names, "logs": text,
+        }))
+        .into_response(),
+        Err(e) => kube_err(e),
+    }
+}
+
+fn pod_names_newest_first(pods: &[Pod]) -> Vec<String> {
+    let mut v: Vec<(&Pod, String)> = pods
+        .iter()
+        .filter_map(|p| p.metadata.name.clone().map(|n| (p, n)))
+        .collect();
+    v.sort_by(|a, b| {
+        let t = |p: &Pod| p.metadata.creation_timestamp.as_ref().map(|t| t.0);
+        t(b.0).cmp(&t(a.0)).then_with(|| a.1.cmp(&b.1))
+    });
+    v.into_iter().map(|(_, n)| n).collect()
 }
 
 async fn list(State(state): State<SharedState>, Query(q): Query<NsQuery>) -> Response {
@@ -113,6 +526,27 @@ async fn list(State(state): State<SharedState>, Query(q): Query<NsQuery>) -> Res
     let (d, s) = match tokio::try_join!(deps.list(&lp), svcs.list(&lp)) {
         Ok(v) => v,
         Err(e) => return kube_err(e),
+    };
+    // Best effort: without nodes or ingresses an app just shows no URL, with a note.
+    let nodes = match Api::<Node>::all(state.read().await.kube_client.client())
+        .list(&ListParams::default())
+        .await
+    {
+        Ok(n) => node_addrs(&n.items),
+        Err(e) => {
+            log::warn!("apps: listing nodes for app URLs failed: {e}");
+            Vec::new()
+        }
+    };
+    let ingresses = match Api::<Ingress>::all(state.read().await.kube_client.client())
+        .list(&ListParams::default())
+        .await
+    {
+        Ok(i) => i.items,
+        Err(e) => {
+            log::warn!("apps: listing ingresses for app URLs failed: {e}");
+            Vec::new()
+        }
     };
     let by_key: BTreeMap<(String, String), &Service> = s
         .items
@@ -135,7 +569,7 @@ async fn list(State(state): State<SharedState>, Query(q): Query<NsQuery>) -> Res
                 x.metadata.namespace.clone().unwrap_or_default(),
                 x.metadata.name.clone().unwrap_or_default(),
             );
-            summarize(x, by_key.get(&key).copied())
+            summarize_with(x, by_key.get(&key).copied(), &ingresses, &nodes)
         })
         .collect();
     Json(json!({ "items": items })).into_response()
@@ -464,5 +898,168 @@ mod tests {
                     typed(v).unwrap_or_else(|e| panic!("{} pvc: {e}", a.id));
             }
         }
+    }
+
+    fn svc(v: Value) -> Service {
+        serde_json::from_value(v).unwrap()
+    }
+    fn nodes() -> Vec<NodeAddr> {
+        let n: Vec<Node> = serde_json::from_value(json!([
+            {"metadata":{"name":"a"},"status":{"conditions":[{"type":"Ready","status":"True"}],
+              "addresses":[{"type":"InternalIP","address":"10.0.0.1"},{"type":"ExternalIP","address":"203.0.113.5"}]}},
+            {"metadata":{"name":"b"},"status":{"conditions":[{"type":"Ready","status":"True"}],
+              "addresses":[{"type":"InternalIP","address":"10.0.0.2"}]}},
+            {"metadata":{"name":"c"},"status":{"conditions":[{"type":"Ready","status":"False"}],
+              "addresses":[{"type":"InternalIP","address":"10.0.0.3"}]}},
+            {"metadata":{"name":"d"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}
+        ]))
+        .unwrap();
+        node_addrs(&n)
+    }
+
+    #[test]
+    fn only_ready_nodes_with_an_address_are_used_and_external_wins() {
+        let n = nodes();
+        assert_eq!(n.len(), 2);
+        assert_eq!(n[0].address, "203.0.113.5");
+        assert!(n[0].external);
+        assert_eq!(n[1].address, "10.0.0.2");
+        assert!(!n[1].external);
+    }
+
+    #[test]
+    fn a_nodeport_service_gets_a_url_per_node_and_a_clusterip_gets_none() {
+        let np = svc(json!({"metadata":{"name":"web","namespace":"s"},
+            "spec":{"type":"NodePort","ports":[{"port":80,"nodePort":31000}]}}));
+        let a = access(Some(&np), &[], &nodes());
+        assert_eq!(a["urls"][0]["url"], "http://203.0.113.5:31000");
+        assert_eq!(a["urls"][0]["scope"], "external");
+        assert_eq!(a["urls"][1]["scope"], "internal");
+        let tls = svc(json!({"metadata":{"name":"web"},
+            "spec":{"type":"NodePort","ports":[{"port":8443,"nodePort":31001}]}}));
+        assert_eq!(
+            access(Some(&tls), &[], &nodes())["urls"][0]["url"],
+            "https://203.0.113.5:31001"
+        );
+        let cip = svc(
+            json!({"metadata":{"name":"db"},"spec":{"type":"ClusterIP","ports":[{"port":5432}]}}),
+        );
+        let a = access(Some(&cip), &[], &nodes());
+        assert_eq!(a["urls"].as_array().unwrap().len(), 0);
+        assert!(a["note"].as_str().unwrap().contains("ClusterIP only"));
+        // NodePort with no known node: no dead link, a reason instead.
+        let a = access(Some(&np), &[], &[]);
+        assert!(a["urls"].as_array().unwrap().is_empty());
+        assert!(a["note"].as_str().unwrap().contains("no Ready node"));
+        assert!(
+            access(None, &[], &nodes())["note"]
+                .as_str()
+                .unwrap()
+                .contains("no Service")
+        );
+    }
+
+    #[test]
+    fn internal_only_nodes_are_flagged_and_ingress_and_loadbalancer_are_derived() {
+        let np = svc(json!({"metadata":{"name":"web","namespace":"s"},
+            "spec":{"type":"NodePort","ports":[{"port":80,"nodePort":31000}]}}));
+        let internal = vec![NodeAddr {
+            address: "10.0.0.2".into(),
+            external: false,
+        }];
+        assert!(
+            access(Some(&np), &[], &internal)["note"]
+                .as_str()
+                .unwrap()
+                .contains("internal")
+        );
+
+        let ing: Ingress = serde_json::from_value(json!({
+            "metadata":{"name":"i","namespace":"s"},
+            "spec":{"tls":[{"hosts":["app.example.com"]}],"rules":[
+              {"host":"app.example.com","http":{"paths":[{"path":"/","pathType":"Prefix","backend":{"service":{"name":"web","port":{"number":80}}}}]}},
+              {"host":"other.example.com","http":{"paths":[{"path":"/","pathType":"Prefix","backend":{"service":{"name":"other","port":{"number":80}}}}]}}]}
+        })).unwrap();
+        let cip = svc(
+            json!({"metadata":{"name":"web","namespace":"s"},"spec":{"type":"ClusterIP","ports":[{"port":80}]}}),
+        );
+        let a = access(Some(&cip), std::slice::from_ref(&ing), &[]);
+        assert_eq!(a["urls"].as_array().unwrap().len(), 1);
+        assert_eq!(a["urls"][0]["url"], "https://app.example.com/");
+        // An Ingress in another namespace is not this app's.
+        let other = svc(
+            json!({"metadata":{"name":"web","namespace":"t"},"spec":{"type":"ClusterIP","ports":[{"port":80}]}}),
+        );
+        assert!(
+            access(Some(&other), &[ing], &[])["urls"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+
+        let lb = svc(json!({"metadata":{"name":"web","namespace":"s"},
+            "spec":{"type":"LoadBalancer","ports":[{"port":80,"nodePort":31002}]},
+            "status":{"loadBalancer":{"ingress":[{"ip":"198.51.100.9"}]}}}));
+        let a = access(Some(&lb), &[], &[]);
+        assert_eq!(a["urls"][0]["url"], "http://198.51.100.9:80");
+        let pending = svc(
+            json!({"metadata":{"name":"web"},"spec":{"type":"LoadBalancer","ports":[{"port":80}]}}),
+        );
+        assert!(
+            access(Some(&pending), &[], &[])["note"]
+                .as_str()
+                .unwrap()
+                .contains("no address")
+        );
+    }
+
+    #[test]
+    fn update_pulls_again_and_restarts_but_a_digest_cannot_update() {
+        assert!(is_digest_pinned(&format!(
+            "redis@sha256:{}",
+            "a".repeat(64)
+        )));
+        assert!(!is_digest_pinned("redis:7"));
+        let p = update_patch("app", "2026-12-23T00:00:00Z");
+        assert_eq!(
+            p["spec"]["template"]["metadata"]["annotations"]["kubectl.kubernetes.io/restartedAt"],
+            "2026-12-23T00:00:00Z"
+        );
+        let c = &p["spec"]["template"]["spec"]["containers"][0];
+        assert_eq!(c["name"], "app");
+        assert_eq!(c["imagePullPolicy"], "Always");
+        // Only those two keys: nothing else of the container is touched.
+        assert_eq!(c.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_summary_carries_access_and_the_pinned_flag() {
+        let m = apps::manifests(
+            &apps::plan(
+                &serde_json::from_value(json!({"app": "nginx", "expose": "nodeport"})).unwrap(),
+                &mut || "x".into(),
+            )
+            .unwrap(),
+        );
+        let d: Deployment = serde_json::from_value(m.deployment).unwrap();
+        assert!(is_managed(&d));
+        let v = summarize(&d, None);
+        assert_eq!(v["image_pinned"], false);
+        assert!(v["access"]["note"].is_string());
+        assert_eq!(first_container(&d).unwrap().0, "app");
+    }
+
+    #[test]
+    fn log_size_is_capped_and_pods_are_listed_newest_first() {
+        assert_eq!(clamp_tail(None), 200);
+        assert_eq!(clamp_tail(Some(0)), 1);
+        assert_eq!(clamp_tail(Some(-5)), 1);
+        assert_eq!(clamp_tail(Some(1_000_000)), 1000);
+        let pods: Vec<Pod> = serde_json::from_value(json!([
+            {"metadata":{"name":"old","creationTimestamp":"2026-01-01T00:00:00Z"}},
+            {"metadata":{"name":"new","creationTimestamp":"2026-02-01T00:00:00Z"}}
+        ]))
+        .unwrap();
+        assert_eq!(pod_names_newest_first(&pods), vec!["new", "old"]);
     }
 }

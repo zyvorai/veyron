@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (apps: open, update, logs)
+
+- Apps list shows each app's URL (NodePort + Ready node address, LoadBalancer address, or Ingress host) with an Open link, or says why there is
+  none. `POST /apps/:ns/:name/update` (Write) pulls the image tag again and restarts the pods (refused for a digest-pinned image); agent tool
+  `update_app` drafts a proposal. `GET /apps/:ns/:name/logs` (Write) returns the last lines of a pod's log, capped. No RBAC change. Tested with
+  fakes only. See `docs/apps.md`.
+
 ### Added (console: SSH key when creating a machine)
 
 - The create-machine form can generate an SSH key pair in the browser (WebCrypto Ed25519). The public key goes into the machine's cloud-init as before; the

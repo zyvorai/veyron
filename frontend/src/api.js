@@ -2140,6 +2140,10 @@ export const destructiveApi = {
   deleteClusterBlueprint: (name) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   /** Creates machines: the body must carry the plan hash and the typed blueprint name. */
   applyBlueprint: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply`, { method: 'POST', body: JSON.stringify(body), timeout: 300000 }),
+  /** Pull the app's image tag again and restart its pods (Write). */
+  updateApp: (ns, name) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/update`, { method: 'POST' }),
+  /** Last lines of an app pod's log (Write; capped by the API). */
+  appLogs: async (ns, name, tail = 200, pod = '') => unwrap(await request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/logs?tail=${tail}${pod ? `&pod=${encodeURIComponent(pod)}` : ''}`)),
   deleteApp: (ns, name, deleteData = false) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}${deleteData ? '?delete_data=true' : ''}`, { method: 'DELETE' }),
   deleteCustomTemplate: (name) => request(`/api/v1/custom-templates/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   /** Deletes the machines of a failed apply: the body carries the rollback plan's hash and the typed phrase. */
