@@ -317,6 +317,14 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         return ApiRole::ReadOnly;
     }
 
+    // The what-if planner only simulates placement from node and machine data (a POST because
+    // the request has a body); it changes nothing, so it is as open as the failover headroom GET.
+    if *method == Method::POST
+        && (path == "/api/v1/capacity/what-if" || path == "/api/v1/veyron/capacity/what-if")
+    {
+        return ApiRole::ReadOnly;
+    }
+
     ApiRole::Write
 }
 
@@ -660,6 +668,9 @@ mod tests {
             assert_eq!(role(Method::GET, "/patch-center/status"), ApiRole::ReadOnly);
             assert_eq!(role(Method::GET, "/upgrade-check"), ApiRole::ReadOnly);
             assert_eq!(role(Method::POST, "/patch-center/plan"), ApiRole::Write);
+            // The what-if planner only simulates: ReadOnly, though it is a POST.
+            assert_eq!(role(Method::POST, "/capacity/what-if"), ApiRole::ReadOnly);
+            assert_eq!(role(Method::POST, "/capacity/what-iff"), ApiRole::Write);
             assert_eq!(
                 role(Method::POST, "/patch-center/machines/prod/web/plan"),
                 ApiRole::Write

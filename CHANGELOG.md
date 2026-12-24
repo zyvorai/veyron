@@ -55,6 +55,15 @@ All notable changes to this project are documented here. The format follows
   configured (otherwise "No list price"; no price is ever guessed). The create sheet shows this as a debounced advisory panel and never disables Create.
   Reuses the guided restore's node-room facts. Not evaluated: GPU, device claims, affinity, taints, labels, architecture, Kairon `MachineQuota`, custom
   instance types. Tested with unit tests on fixtures only (Rust core, role table, vitest); not run on a cluster or in a browser. See `docs/create-preflight.md`.
+### Added (what-if capacity planner)
+
+- `POST /api/v1/capacity/what-if` (ReadOnly: it only simulates) answers "can I add 20 machines of this template?" and "can I drain node X?".
+  Body: `additions` (template or cpu/memory_gib/disk_gib, `count`), `drain`, `cordon`. It reuses the failover check's biggest-memory-first
+  placement (`node_loss`/`assess`), with no second placer, and returns whether it fits, the blocking reason per unplaced machine, N+1 before and
+  after, free capacity before and after, and a monthly cost delta. There is no embedded price table: cost is stated only from configured
+  `VEYRON_PRICE_*` rates, otherwise `no_list_price`. The response lists the blind spots (affinity/anti-affinity/topology spread, device claims,
+  NUMA, storage capacity). Failover check page has a "What if?" form. Not wired into the Patch Center. Tested with unit tests on fixtures and
+  vitest only; not run on a cluster or against a live API. See `docs/failover-protection.md`.
 
 ### Added (apps: generate a password in the console)
 

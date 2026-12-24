@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ShieldCheck, Server } from 'lucide-react';
 import { api } from './api.js';
 import { PageHero } from './PageHero.jsx';
 import {
-  FAILOVER_NOTE, ageLabel, downloadText, fleetHeadline, nodeLine, protectionCsv, protectionHeadline, ratingInfo, verdictInfo,
+  FAILOVER_NOTE, ageLabel, blockedRows, buildWhatIfBody, costLine, nPlusOneLine, whatIfHeadline, downloadText, fleetHeadline, nodeLine, protectionCsv, protectionHeadline, ratingInfo, verdictInfo,
 } from './fleetReports.js';
 import './maintenance.css';
 
@@ -23,12 +23,112 @@ function useReport(load) {
   return [state, run];
 }
 
+const EMPTY_FORM = { source: 'template', template: '', cpu: '', memoryGib: '', diskGib: '', count: '1', nodeAction: 'none', node: '' };
+
+/** Read-only what-if: add machines and/or drain or cordon a node, then see if it fits and if N+1 holds. */
+function WhatIfCard({ nodes }) {
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [state, setState] = useState({ data: null, err: '', busy: false });
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const run = async (e) => {
+    e.preventDefault();
+    const { body, error } = buildWhatIfBody(form);
+    if (error) {
+      setState({ data: null, err: error, busy: false });
+      return;
+    }
+    setState({ data: null, err: '', busy: true });
+    try {
+      setState({ data: await api.capacityWhatIf(body), err: '', busy: false });
+    } catch (ex) {
+      setState({ data: null, err: ex.message || String(ex), busy: false });
+    }
+  };
+  const { data, err, busy } = state;
+  const head = whatIfHeadline(data);
+  const blocked = blockedRows(data);
+  return (
+    <section className="mt-card">
+      <h3>What if?</h3>
+      <p className="mt-hint">
+        Can these machines be added, or can a node be drained or cordoned? Uses the same placement check as above; changes nothing.
+      </p>
+      <form onSubmit={run}>
+        <p>
+          <label>Add{' '}
+            <select value={form.source} onChange={set('source')}>
+              <option value="none">no machines</option>
+              <option value="template">machines from a template</option>
+              <option value="custom">machines of a size</option>
+            </select>
+          </label>{' '}
+          {form.source === 'template' && (
+            <input aria-label="Template" placeholder="template, e.g. ubuntu-24.04" value={form.template} onChange={set('template')} />
+          )}
+          {form.source === 'custom' && (
+            <>
+              <input aria-label="vCPUs" type="number" min="1" placeholder="vCPUs" value={form.cpu} onChange={set('cpu')} />{' '}
+              <input aria-label="Memory GiB" type="number" min="0" step="any" placeholder="memory GiB" value={form.memoryGib} onChange={set('memoryGib')} />{' '}
+              <input aria-label="Disk GiB" type="number" min="0" step="any" placeholder="disk GiB (optional)" value={form.diskGib} onChange={set('diskGib')} />
+            </>
+          )}
+          {form.source !== 'none' && (
+            <> <input aria-label="Count" type="number" min="0" max="500" placeholder="count" value={form.count} onChange={set('count')} /></>
+          )}
+        </p>
+        <p>
+          <label>Node{' '}
+            <select value={form.nodeAction} onChange={set('nodeAction')}>
+              <option value="none">leave as is</option>
+              <option value="drain">drain (move its machines)</option>
+              <option value="cordon">cordon (no new machines)</option>
+            </select>
+          </label>{' '}
+          {form.nodeAction !== 'none' && (
+            <select aria-label="Node name" value={form.node} onChange={set('node')}>
+              <option value="">choose a node</option>
+              {nodes.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          )}
+        </p>
+        <button type="submit" className="btn sm" disabled={busy}>{busy ? 'Working...' : 'Run what-if'}</button>
+      </form>
+      {err && <div className="ops-err page-err" role="alert">{err}</div>}
+      {data && (
+        <>
+          <p><span className={`badge-pill ${head.tone}`}>{data.fits ? 'Fits' : 'Does not fit'}</span> {head.text}</p>
+          <p className="mt-hint">{nPlusOneLine(data)}</p>
+          <p className="mt-hint">
+            Free CPU and memory: {data.free_before.cpu_cores} cores, {data.free_before.memory_gib} GiB now; {data.free_after.cpu_cores} cores, {data.free_after.memory_gib} GiB after.
+          </p>
+          <p className="mt-hint">{costLine(data.cost)} {data.cost.note}</p>
+          {blocked.length > 0 && (
+            <table className="mt-table">
+              <thead><tr><th>Machine</th><th>Blocked by</th><th>Detail</th></tr></thead>
+              <tbody>
+                {blocked.map((b) => <tr key={b.key}><td className="mono">{b.what}</td><td>{b.reason}</td><td>{b.detail}</td></tr>)}
+              </tbody>
+            </table>
+          )}
+          {data.notes.map((t) => <p key={t} className="mt-hint">{t}</p>)}
+          <p className="mt-hint">{data.verification} {data.basis}</p>
+          <p className="mt-hint">Not evaluated:</p>
+          <ul className="mt-hint">{data.blind_spots.map((t) => <li key={t}>{t}</li>)}</ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Lose-a-node what-if: can every running machine restart elsewhere? Read-only. */
 export function FailoverPage() {
   const [node, setNode] = useState('');
   const load = useCallback(() => api.failoverHeadroom(node), [node]);
   const [{ data, err, busy }, reload] = useReport(load);
   const head = fleetHeadline(data);
+  // The what-if form always offers every node, even while the report is narrowed to one.
+  const allNodes = useRef([]);
+  if (data && !node) allNodes.current = data.nodes.map((n) => n.node);
   return (
     <div className="chapter-page mt-page">
       <PageHero
@@ -59,6 +159,7 @@ export function FailoverPage() {
             </label>
           </section>
         )}
+        {data && <WhatIfCard nodes={allNodes.current} />}
         {data?.nodes.map((n) => (
           <section className="mt-card" key={n.node}>
             <h3>
