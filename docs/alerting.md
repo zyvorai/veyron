@@ -15,6 +15,8 @@ Veyron sends the alerts it shows to the places you choose: email (SMTP), Slack, 
 
 The alerts that fire come from what `GET /alerts` already shows: Kubernetes Warning events about live objects, minus the ones that recovered or were resolved by someone.
 
+One alert is computed by Veyron itself, not read from an event: **`EgressPolicyStale`** (warning, on a Machine). It fires when a VM's network access has been left in Learn mode (`audit`) longer than `VEYRON_EGRESS_LEARN_MAX_DAYS` (default 7) or in Open mode longer than `VEYRON_EGRESS_OPEN_MAX_DAYS` (default 14); `0` turns that check off. Allow-list and loopback policies are never reported, however old. Veyron stamps the annotation `veyron.io/egress-changed-at` whenever it writes a VM's policy; a Machine without it (policy set before this check existed, or written by something else) is dated from its creation time and the message says "at least" N days. The alert's time is when the VM became overdue, so it is announced once, and it resolves when the policy changes or someone resolves it. Tested on fixtures only; not run on a cluster.
+
 ## Routing
 
 A channel receives an alert when it is enabled, the alert is at or above the channel's `min_severity` (`info`, `warning`, `critical`) and the channel lists the event (`alert.triggered`, `alert.resolved`, `alert.*` or `*`; default: both). A channel does not replay alerts that fired before it was created. Webhooks made with `webhook-create` that subscribe to `alert.triggered`, `alert.resolved`, `alert.*` or `*` get the same events.

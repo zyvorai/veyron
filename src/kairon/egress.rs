@@ -945,6 +945,102 @@ pub fn parse_duration(s: &str) -> Result<u64, String> {
     Ok(secs)
 }
 
+// ---- forgotten policies -----------------------------------------------------------------
+
+/// Set by Veyron on a Machine each time it writes the egress policy: an RFC 3339 time.
+pub const ANN_CHANGED_AT: &str = "veyron.io/egress-changed-at";
+/// Learn mode (audit) is for a short observation, then a lock-down. Longer than this is forgotten.
+pub const DEFAULT_LEARN_MAX_DAYS: u64 = 7;
+/// Open mode is meant as a timed grant or a stopgap.
+pub const DEFAULT_OPEN_MAX_DAYS: u64 = 14;
+
+/// How long Learn and Open may last before they are reported, in days: `VEYRON_EGRESS_LEARN_MAX_DAYS`
+/// and `VEYRON_EGRESS_OPEN_MAX_DAYS`. `0` turns that check off.
+pub fn stale_limits(env: &dyn Fn(&str) -> Option<String>) -> (u64, u64) {
+    let read = |k: &str, d: u64| env(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d);
+    (
+        read("VEYRON_EGRESS_LEARN_MAX_DAYS", DEFAULT_LEARN_MAX_DAYS),
+        read("VEYRON_EGRESS_OPEN_MAX_DAYS", DEFAULT_OPEN_MAX_DAYS),
+    )
+}
+
+/// A VM that has been in Learn or Open mode longer than allowed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaleEgress {
+    pub mode: EgressMode,
+    /// When the policy last changed, or the Machine was created when Veyron never recorded a change.
+    pub since: chrono::DateTime<chrono::Utc>,
+    /// True when `since` is the creation time: the policy is at least that old, possibly older.
+    pub from_creation: bool,
+    pub limit_days: u64,
+    /// `since` plus the limit. Stable until the policy changes, so an alert keyed on it is not
+    /// announced again on every poll.
+    pub stale_at: chrono::DateTime<chrono::Utc>,
+    pub age_days: i64,
+}
+
+/// Whether a Machine's policy has outlived what its mode allows. Only Learn (`audit`) and Open
+/// are judged: an allow-list or loopback policy is the safe state however old it is. Unknown
+/// when neither a recorded change nor a creation time is available: never a guess.
+pub fn stale_egress(
+    mode: EgressMode,
+    changed_at: Option<&str>,
+    created: Option<chrono::DateTime<chrono::Utc>>,
+    now: chrono::DateTime<chrono::Utc>,
+    limits: (u64, u64),
+) -> Option<StaleEgress> {
+    let limit_days = match mode {
+        EgressMode::Audit => limits.0,
+        EgressMode::Open => limits.1,
+        _ => return None,
+    };
+    if limit_days == 0 {
+        return None;
+    }
+    let recorded = changed_at
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&chrono::Utc));
+    let (since, from_creation) = match (recorded, created) {
+        (Some(t), _) => (t, false),
+        (None, Some(c)) => (c, true),
+        (None, None) => return None,
+    };
+    let stale_at = since + chrono::Duration::days(limit_days as i64);
+    (now >= stale_at).then(|| StaleEgress {
+        mode,
+        since,
+        from_creation,
+        limit_days,
+        stale_at,
+        age_days: (now - since).num_days(),
+    })
+}
+
+/// The alert text for a stale policy.
+pub fn stale_message(vm: &str, s: &StaleEgress) -> String {
+    let what = match s.mode {
+        EgressMode::Audit => "has been in Learn mode",
+        _ => "has had open outbound access",
+    };
+    let since = if s.from_creation {
+        format!("at least {} days (since it was created)", s.age_days)
+    } else {
+        format!("{} days", s.age_days)
+    };
+    let fix = match s.mode {
+        EgressMode::Audit => {
+            "Learn mode allows everything while it records. Review what it saw and apply an allow-list, or turn it off."
+        }
+        _ => {
+            "Anything the guest runs can reach any address. Switch to an allow-list, or open it for a limited time instead."
+        }
+    };
+    format!(
+        "{vm} {what} for {since}; the limit is {} days. {fix}",
+        s.limit_days
+    )
+}
+
 // ---- diagnostics -----------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize)]
@@ -1082,6 +1178,128 @@ pub fn merge_suggestions(policy: &EgressPolicy, suggested: &[EgressRule]) -> Egr
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn learn_and_open_go_stale_after_their_limit_and_nothing_else_does() {
+        use chrono::{TimeZone, Utc};
+        let now = Utc.with_ymd_and_hms(2026, 12, 24, 12, 0, 0).unwrap();
+        let ago = |d: i64| (now - chrono::Duration::days(d)).to_rfc3339();
+        let lim = (7, 14);
+        // Learn: 6 days is fine, exactly 7 is stale.
+        assert!(stale_egress(EgressMode::Audit, Some(&ago(6)), None, now, lim).is_none());
+        let s = stale_egress(EgressMode::Audit, Some(&ago(7)), None, now, lim).unwrap();
+        assert_eq!((s.age_days, s.limit_days, s.from_creation), (7, 7, false));
+        // Open has its own, longer limit.
+        assert!(stale_egress(EgressMode::Open, Some(&ago(13)), None, now, lim).is_none());
+        assert!(stale_egress(EgressMode::Open, Some(&ago(14)), None, now, lim).is_some());
+        // The safe modes are never reported, however old.
+        for m in [EgressMode::Loopback, EgressMode::Allowlist] {
+            assert!(stale_egress(m, Some(&ago(900)), None, now, lim).is_none());
+        }
+    }
+
+    #[test]
+    fn age_falls_back_to_creation_and_says_so_and_is_unknown_without_either() {
+        use chrono::{TimeZone, Utc};
+        let now = Utc.with_ymd_and_hms(2026, 12, 24, 12, 0, 0).unwrap();
+        let created = now - chrono::Duration::days(30);
+        let s = stale_egress(EgressMode::Open, None, Some(created), now, (7, 14)).unwrap();
+        assert!(s.from_creation);
+        assert!(stale_message("web", &s).contains("at least 30 days (since it was created)"));
+        // A recorded change wins over the creation time.
+        let recent = (now - chrono::Duration::days(1)).to_rfc3339();
+        assert!(
+            stale_egress(EgressMode::Open, Some(&recent), Some(created), now, (7, 14)).is_none()
+        );
+        // Junk timestamp: fall back to creation, not a crash and not a guess.
+        assert!(
+            stale_egress(
+                EgressMode::Open,
+                Some("yesterday"),
+                Some(created),
+                now,
+                (7, 14)
+            )
+            .is_some()
+        );
+        assert!(stale_egress(EgressMode::Open, Some("yesterday"), None, now, (7, 14)).is_none());
+        assert!(stale_egress(EgressMode::Open, None, None, now, (7, 14)).is_none());
+    }
+
+    #[test]
+    fn stale_at_is_stable_and_a_zero_limit_turns_the_check_off() {
+        use chrono::{TimeZone, Utc};
+        let t0 = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let a = stale_egress(
+            EgressMode::Audit,
+            Some(&t0.to_rfc3339()),
+            None,
+            t0 + chrono::Duration::days(8),
+            (7, 14),
+        )
+        .unwrap();
+        let b = stale_egress(
+            EgressMode::Audit,
+            Some(&t0.to_rfc3339()),
+            None,
+            t0 + chrono::Duration::days(20),
+            (7, 14),
+        )
+        .unwrap();
+        assert_eq!(a.stale_at, b.stale_at);
+        assert_eq!(a.stale_at, t0 + chrono::Duration::days(7));
+        assert!(
+            stale_egress(
+                EgressMode::Audit,
+                Some(&t0.to_rfc3339()),
+                None,
+                t0 + chrono::Duration::days(99),
+                (0, 14)
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn limits_read_from_the_environment_with_defaults() {
+        let none = |_: &str| None;
+        assert_eq!(
+            stale_limits(&none),
+            (DEFAULT_LEARN_MAX_DAYS, DEFAULT_OPEN_MAX_DAYS)
+        );
+        let env = |k: &str| match k {
+            "VEYRON_EGRESS_LEARN_MAX_DAYS" => Some(" 3 ".to_string()),
+            "VEYRON_EGRESS_OPEN_MAX_DAYS" => Some("soon".to_string()),
+            _ => None,
+        };
+        assert_eq!(stale_limits(&env), (3, DEFAULT_OPEN_MAX_DAYS));
+    }
+
+    #[test]
+    fn stale_message_names_the_vm_the_mode_and_the_numbers() {
+        use chrono::{TimeZone, Utc};
+        let now = Utc.with_ymd_and_hms(2026, 12, 24, 0, 0, 0).unwrap();
+        let t = (now - chrono::Duration::days(10)).to_rfc3339();
+        let m = stale_message(
+            "web-1",
+            &stale_egress(EgressMode::Audit, Some(&t), None, now, (7, 14)).unwrap(),
+        );
+        assert!(
+            m.contains("web-1")
+                && m.contains("Learn mode")
+                && m.contains("10 days")
+                && m.contains("limit is 7 days"),
+            "{m}"
+        );
+        let m = stale_message(
+            "db-1",
+            &stale_egress(EgressMode::Open, Some(&t), None, now, (1, 3)).unwrap(),
+        );
+        assert!(
+            m.contains("open outbound access") && m.contains("limit is 3 days"),
+            "{m}"
+        );
+    }
+
     use super::*;
 
     fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {

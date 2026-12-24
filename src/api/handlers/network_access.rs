@@ -147,8 +147,13 @@ fn desired_of(m: &Machine) -> Option<EgressPolicy> {
 /// Merge patch for `spec.network.egress`, pinned to the `resourceVersion` it was computed from
 /// so a concurrent edit fails with 409 instead of being overwritten. `None` clears the field.
 fn egress_patch(resource_version: Option<&str>, policy: Option<&EgressPolicy>) -> Value {
+    // Stamped on every write, so a policy left in Learn or Open mode can be told apart from a new one.
+    let changed = chrono::Utc::now().to_rfc3339();
     json!({
-        "metadata": {"resourceVersion": resource_version},
+        "metadata": {
+            "resourceVersion": resource_version,
+            "annotations": {crate::kairon::egress::ANN_CHANGED_AT: changed},
+        },
         "spec": {"network": {"egress": policy}},
     })
 }
@@ -1109,6 +1114,13 @@ mod tests {
         );
         let clear = egress_patch(Some("7"), None);
         assert!(clear["spec"]["network"]["egress"].is_null());
+        // Every write records when the policy changed, as a parseable time.
+        for patch in [&v, &clear] {
+            let at = patch["metadata"]["annotations"]["veyron.io/egress-changed-at"]
+                .as_str()
+                .unwrap();
+            assert!(chrono::DateTime::parse_from_rfc3339(at).is_ok(), "{at}");
+        }
     }
 
     #[test]

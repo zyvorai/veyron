@@ -186,6 +186,52 @@ pub fn needs_power_cycle(reason: &str, subject: &Subject) -> bool {
         }
 }
 
+/// One alert per Machine whose egress policy has stayed in Learn or Open mode past its limit. The
+/// time it fired is when it became overdue, so the alert is stable and is announced once.
+#[cfg(feature = "web")]
+pub fn stale_egress_alerts(
+    machines: &[crate::kairon::Machine],
+    scope: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    limits: (u64, u64),
+) -> Vec<AlertResponse> {
+    use crate::kairon::egress::{ANN_CHANGED_AT, stale_egress, stale_message};
+    machines
+        .iter()
+        .filter_map(|m| {
+            let ns = m.metadata.namespace.clone().unwrap_or_default();
+            let name = m.metadata.name.clone()?;
+            if scope != "all" && ns != scope {
+                return None;
+            }
+            let policy = m.spec.network.as_ref()?.egress.as_ref()?;
+            let changed = m
+                .metadata
+                .annotations
+                .as_ref()
+                .and_then(|a| a.get(ANN_CHANGED_AT))
+                .map(String::as_str);
+            let created = m.metadata.creation_timestamp.as_ref().map(|t| t.0);
+            let stale = stale_egress(policy.mode, changed, created, now, limits)?;
+            let mode = format!("{:?}", stale.mode).to_lowercase();
+            Some(AlertResponse {
+                id: format!("egress-stale/{ns}/{name}/{mode}"),
+                name: "EgressPolicyStale".to_string(),
+                severity: "warning".to_string(),
+                status: "firing".to_string(),
+                message: stale_message(&name, &stale),
+                source: "veyron".to_string(),
+                fired_at: stale.stale_at.to_rfc3339(),
+                resolved_at: None,
+                object_kind: "Machine".to_string(),
+                object_name: name,
+                namespace: ns,
+                needs_power_cycle: false,
+            })
+        })
+        .collect()
+}
+
 #[cfg(feature = "web")]
 async fn list_subjects<K>(client: kube::Client, kind: &str, out: &mut Subjects)
 where
@@ -352,6 +398,22 @@ pub async fn collect_alerts(
             }
         })
         .collect();
+    // Policies left in Learn or Open mode. A failed read adds nothing rather than failing the page.
+    let limits = crate::kairon::egress::stale_limits(&|k| std::env::var(k).ok());
+    if limits.0 > 0 || limits.1 > 0 {
+        match kube::api::Api::<crate::kairon::Machine>::all(kube_client.client())
+            .list(&kube::api::ListParams::default())
+            .await
+        {
+            Ok(list) => results.extend(stale_egress_alerts(
+                &list.items,
+                &scope,
+                chrono::Utc::now(),
+                limits,
+            )),
+            Err(e) => log::debug!("alerts: could not list Machines for stale egress: {e}"),
+        }
+    }
     results.retain(|a| !still_resolved(resolved.get(&a.id), &a.fired_at));
 
     results
@@ -504,6 +566,137 @@ async fn resolve_alert(
 #[cfg(test)]
 mod resolve_tests {
     use super::*;
+
+    fn machine(
+        ns: &str,
+        name: &str,
+        mode: Option<crate::kairon::egress::EgressMode>,
+        changed: Option<&str>,
+        created: &str,
+    ) -> crate::kairon::Machine {
+        let mut m = crate::kairon::Machine::new(name, crate::kairon::MachineSpec::default());
+        m.metadata.namespace = Some(ns.to_string());
+        m.metadata.creation_timestamp = Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+            chrono::DateTime::parse_from_rfc3339(created)
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+        ));
+        if let Some(c) = changed {
+            m.metadata.annotations = Some(
+                [(
+                    crate::kairon::egress::ANN_CHANGED_AT.to_string(),
+                    c.to_string(),
+                )]
+                .into(),
+            );
+        }
+        if let Some(mode) = mode {
+            m.spec.network.get_or_insert_with(Default::default).egress =
+                Some(crate::kairon::egress::EgressPolicy {
+                    mode,
+                    rules: vec![],
+                });
+        }
+        m
+    }
+
+    #[test]
+    fn forgotten_learn_and_open_policies_become_stable_warnings() {
+        use crate::kairon::egress::EgressMode::*;
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-24T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let old = "2026-12-01T00:00:00Z";
+        let ms = vec![
+            machine("a", "learning", Some(Audit), Some(old), old),
+            machine("a", "wide-open", Some(Open), Some(old), old),
+            machine("a", "locked", Some(Allowlist), Some(old), old),
+            machine(
+                "a",
+                "fresh-learn",
+                Some(Audit),
+                Some("2026-12-23T00:00:00Z"),
+                old,
+            ),
+            machine("a", "no-policy", None, None, old),
+            machine("b", "other-ns", Some(Open), Some(old), old),
+        ];
+        let al = stale_egress_alerts(&ms, "all", now, (7, 14));
+        let ids: Vec<&str> = al.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "egress-stale/a/learning/audit",
+                "egress-stale/a/wide-open/open",
+                "egress-stale/b/other-ns/open"
+            ]
+        );
+        let a = &al[0];
+        assert_eq!(
+            (
+                a.severity.as_str(),
+                a.status.as_str(),
+                a.object_kind.as_str()
+            ),
+            ("warning", "firing", "Machine")
+        );
+        assert_eq!(
+            a.fired_at, "2026-12-08T00:00:00+00:00",
+            "fires when it became overdue, not now"
+        );
+        assert!(
+            a.message.contains("learning") && a.message.contains("Learn mode"),
+            "{}",
+            a.message
+        );
+        // The same input later gives the same id and fired_at, so the notifier does not repeat it.
+        let later = stale_egress_alerts(&ms, "all", now + chrono::Duration::days(5), (7, 14));
+        assert_eq!(
+            (&later[0].id, &later[0].fired_at),
+            (&al[0].id, &al[0].fired_at)
+        );
+    }
+
+    #[test]
+    fn stale_egress_alerts_respect_the_scope_and_the_off_switch() {
+        use crate::kairon::egress::EgressMode::*;
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-24T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let old = "2026-12-01T00:00:00Z";
+        let ms = vec![
+            machine("a", "x", Some(Open), Some(old), old),
+            machine("b", "y", Some(Open), Some(old), old),
+        ];
+        let in_a = stale_egress_alerts(&ms, "a", now, (7, 14));
+        assert_eq!(in_a.len(), 1);
+        assert_eq!(in_a[0].namespace, "a");
+        assert!(stale_egress_alerts(&ms, "all", now, (0, 0)).is_empty());
+        // Learn off, Open on.
+        assert_eq!(stale_egress_alerts(&ms, "all", now, (0, 14)).len(), 2);
+    }
+
+    #[test]
+    fn a_machine_never_stamped_is_dated_from_its_creation_and_says_so() {
+        use crate::kairon::egress::EgressMode::*;
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-24T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let ms = vec![machine(
+            "a",
+            "legacy",
+            Some(Open),
+            None,
+            "2026-11-01T00:00:00Z",
+        )];
+        let al = stale_egress_alerts(&ms, "all", now, (7, 14));
+        assert_eq!(al.len(), 1);
+        assert!(
+            al[0].message.contains("since it was created"),
+            "{}",
+            al[0].message
+        );
+    }
 
     #[test]
     fn resolved_until_it_fires_again() {
