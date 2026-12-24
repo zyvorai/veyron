@@ -141,6 +141,7 @@ const CHECK_LABEL = {
   backup: 'Backup within RPO',
   offnode: 'Backup off the node',
   schedule: 'Backup schedule',
+  schedule_rpo: 'Schedule often enough for RPO',
   restore_test: 'Restore tested',
   rto: 'Measured time within RTO',
   members: 'Machines in plan',

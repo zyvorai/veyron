@@ -15,7 +15,7 @@ A DR plan names a set of Machines, how much data you accept losing (RPO), how lo
 | Notification when readiness turns failing | built | unit tests of the transitions; delivery reuses the alert channels; **not run on a cluster** |
 | Automatic failover or failback | **not built** | by design |
 | Velero backups as a backup source | **not built** | not read; `backupSource` only accepts `machine-backup` |
-| Comparing a schedule's interval with the RPO | **not built** | the schedule check says a healthy schedule covers the machine, not how often it runs |
+| Comparing a schedule's interval with the RPO | built | unit tests on fixtures; **not run on a cluster**. It compares the schedule's interval, not how long a run takes (Kairon does not report that), so the real worst case can be longer |
 
 The old `src/dr/` module (in-memory plans, replication, HA and failover types that nothing called and that stored nothing) was deleted. The new code does not reuse it.
 
@@ -47,6 +47,7 @@ veyron --namespace veyron-system dr-plan-create web --machine-namespace prod --m
 | `backup` | the newest successful backup is younger than the RPO (the reason gives its age) |
 | `offnode` | the newest backup is not stored on one node only (Kairon reports `Node <n>` for a local copy; object storage and Atlas pass; an unreported location is unknown) |
 | `schedule` | an unsuspended backup schedule covers the machine, reports no problems, and is the named one when the plan names one |
+| `schedule_rpo` | that schedule backs up at least as often as the RPO allows. A backup every N minutes can lose N minutes of data, so N must not be more than the RPO (the reason gives both numbers and what to set). With several active schedules the most frequent counts. `unknown`, never a guess, when schedules could not be read, no active schedule covers the machine, or the schedule reports no interval |
 | `restore_test` | a restore test of this machine passed within `restoreTestDays` (none recorded is a fail) |
 | `rto` | the measured time of the last passed test is within the RTO (no measurement is unknown) |
 
@@ -75,7 +76,7 @@ The measured number is one real measurement on this cluster. It leaves out creat
 
 ## Notifications
 
-A worker (default every 300 s, `VEYRON_DR_WATCH_INTERVAL_SECS`, `0` turns it off) works out each plan's readiness and sends one notification to the notification channels when a plan turns failing, and a resolved one when it recovers or the plan is deleted. `unknown` changes nothing. What was announced is kept in the ConfigMap `veyron-dr-notify-state`. It runs only on the replica holding the snapshot-scheduler Lease; with `VEYRON_SCHEDULER_LEASE_DISABLED=1` it assumes a single veyron-api replica, as the alert notifier does.
+A worker (default every 300 s, `VEYRON_DR_WATCH_INTERVAL_SECS`, `0` turns it off) works out each plan's readiness and sends one notification to the notification channels when a plan turns failing, and a resolved one when it recovers or the plan is deleted. `unknown` changes nothing. A plan whose backup schedule runs less often than its RPO (the `schedule_rpo` check) turns failing when Veyron is upgraded to a version that has this check, so it sends that notification once even though nothing about the cluster changed. What was announced is kept in the ConfigMap `veyron-dr-notify-state`. It runs only on the replica holding the snapshot-scheduler Lease; with `VEYRON_SCHEDULER_LEASE_DISABLED=1` it assumes a single veyron-api replica, as the alert notifier does.
 
 ## RBAC
 

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (DR plans: backup schedule interval against the RPO)
+
+- New readiness check `schedule_rpo` per machine: the covering schedule must back up at least as often as the plan's RPO. A backup every N minutes can lose N minutes of data, so a nightly schedule against a 4 h RPO now fails, with both numbers in the reason and what to set. With several active schedules the most frequent counts. `unknown` (never a guess) when schedules cannot be read, no active schedule covers the machine, or the schedule reports no interval. Compares the configured interval only; how long a run takes is not reported by Kairon, so the real worst case can be longer. **Upgrade effect:** a plan that was `ready` with a schedule less frequent than its RPO now fails and sends the usual "turned failing" notification once. Unit tests on fixtures only; not run on a cluster. See `docs/dr-plans.md`.
+
 ### Added (console: machine verbs in the ⌘K palette)
 
 - Type a verb and a machine name in the palette: "restart web-01", "stop db", "snapshot web-01", also "reboot", "shutdown", "boot", "suspend" and "resume". Only verbs the machine can take right now are offered (Start for a stopped one, never Restart; none while it is busy or being deleted; only Stop while a restart is in flight) and only ones the signed-in role may use. Choosing one opens the Machines page with that machine selected and runs the same action as its button, so the confirmation for Stop and Restart, the busy checks and the snapshot rules are unchanged; the palette never calls the API itself. Verbs appear only while searching, are not pinnable and are not kept in Recent, so a destructive one is never a single key away. Tested with vitest only; not run in a browser.

@@ -15,7 +15,7 @@
 //!
 //! Nothing is invented. A source that could not be read makes its checks `unknown`, never `pass`.
 //! The only backup source is Kairon `MachineBackup` (Velero backups are not read). The schedule check
-//! says a schedule covers the machine; it does not compare the schedule's interval with the RPO.
+//! says a schedule covers the machine; `schedule_rpo` compares the schedule's interval with the RPO.
 //! **Failover and failback are plan-only: Veyron writes the checklist, a person does every step.**
 
 use chrono::{DateTime, Utc};
@@ -37,7 +37,7 @@ const MAX_TEXT: usize = 300;
 const MAX_MINUTES: u64 = 525_600;
 
 pub const NOTICE: &str = "Veyron does not run failover or failback. This runbook is a checklist generated from the plan; a person does every step.";
-pub const BASIS: &str = "Kairon MachineBackups, the backup schedules and the recorded restore tests decide the checks. Velero backups are not read. A schedule is checked for presence and health, not compared with the RPO. Restore-test results are real measurements from tests Veyron ran; nothing is estimated.";
+pub const BASIS: &str = "Kairon MachineBackups, the backup schedules and the recorded restore tests decide the checks. Velero backups are not read. A schedule is checked for presence and health, and its interval is compared with the RPO (the time a backup run takes is not reported, so the real worst case can be longer). Restore-test results are real measurements from tests Veyron ran; nothing is estimated.";
 
 fn yes() -> bool {
     true
@@ -313,6 +313,9 @@ pub struct ScheduleIn {
     pub machines: Vec<String>,
     pub suspended: bool,
     pub problems: Vec<String>,
+    /// How often the schedule takes an incremental backup, in seconds. `None` when it reports no
+    /// interval Veyron can read.
+    pub every_secs: Option<u64>,
 }
 
 /// One machine's result in a recorded restore test.
@@ -446,6 +449,76 @@ fn tests_of<'a>(all: &'a [TestIn], machine: &str) -> (Option<&'a TestIn>, Option
     )
 }
 
+/// Compares how often the covering schedule backs the machine up with the plan's RPO. A backup every
+/// N minutes means up to N minutes of data can be lost, and a run takes time on top of that which
+/// Kairon does not report, so the interval is a lower bound on the real worst case. With several
+/// active schedules the most frequent one counts. Unknown (never a guess) when there is nothing
+/// to compare: unreadable schedules, no active schedule (the `schedule` check already fails that),
+/// or a schedule with no interval.
+fn schedule_rpo(plan: &DrPlan, machine: &str, schedules: &Option<Vec<ScheduleIn>>) -> Check {
+    const ID: &str = "schedule_rpo";
+    let Some(all) = schedules else {
+        return check(ID, "unknown", "Backup schedules could not be read: unknown");
+    };
+    let active: Vec<&ScheduleIn> = all
+        .iter()
+        .filter(|s| s.machines.iter().any(|x| x == machine))
+        .filter(|s| plan.backup_schedule.as_ref().is_none_or(|w| &s.name == w))
+        .filter(|s| !s.suspended)
+        .collect();
+    if active.is_empty() {
+        return check(
+            ID,
+            "unknown",
+            "No active backup schedule covers this machine, so there is no interval to compare with the RPO",
+        );
+    }
+    let Some((sched, every)) = active
+        .iter()
+        .filter_map(|s| s.every_secs.map(|e| (*s, e)))
+        .min_by_key(|(_, e)| *e)
+    else {
+        return check(
+            ID,
+            "unknown",
+            format!(
+                "Schedule '{}' does not report how often it runs, so it cannot be compared with the RPO",
+                active[0].name
+            ),
+        );
+    };
+    let every_text = human_interval(every);
+    let rpo_text = human_minutes(plan.rpo_minutes as i64);
+    if every <= plan.rpo_minutes.saturating_mul(60) {
+        check(
+            ID,
+            "pass",
+            format!(
+                "Schedule '{}' backs up every {every_text}; the RPO is {rpo_text}",
+                sched.name
+            ),
+        )
+    } else {
+        check(
+            ID,
+            "fail",
+            format!(
+                "Schedule '{}' backs up every {every_text}, so up to {every_text} of data can be lost; the plan accepts {rpo_text}. Run it at least every {rpo_text}",
+                sched.name
+            ),
+        )
+    }
+}
+
+/// `90` -> "90 s", `21600` -> "6 h". Schedules are at least 5 minutes, but a CRD edited by hand might not be.
+fn human_interval(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs} s")
+    } else {
+        human_minutes((secs / 60) as i64)
+    }
+}
+
 pub fn assess(
     plan: &DrPlan,
     members: &[Member],
@@ -571,6 +644,9 @@ pub fn assess(
                 }
             }
         });
+
+        // A schedule that runs less often than the RPO allows cannot meet it, however healthy it is.
+        checks.push(schedule_rpo(plan, name, &src.schedules));
 
         // A restore that was actually tried.
         let (last, last_ok) = match &src.tests {
@@ -1215,6 +1291,9 @@ mod http {
                                         .and_then(|b| b.as_bool())
                                         .unwrap_or(false),
                                     problems: strings("problems"),
+                                    every_secs: s.get("every").and_then(|e| e.as_str()).and_then(
+                                        crate::api::kairon_backup_schedules::duration_secs,
+                                    ),
                                 })
                             })
                             .collect()
@@ -1376,6 +1455,7 @@ mod tests {
             machines: machines.iter().map(|s| s.to_string()).collect(),
             suspended,
             problems: vec![],
+            every_secs: Some(3600),
         }
     }
 
@@ -1559,6 +1639,89 @@ mod tests {
         let c = run(&p, vec![sched(&["web-1"], false)]);
         assert_eq!(c.status, "fail");
         assert!(c.reason.contains("'weekly'"));
+    }
+
+    #[test]
+    fn a_schedule_must_run_at_least_as_often_as_the_rpo_allows() {
+        let p = plan(); // RPO is read from plan()
+        let rpo = p.rpo_minutes * 60;
+        let run = |s: Vec<ScheduleIn>| {
+            let src = Sources {
+                schedules: Some(s),
+                ..Default::default()
+            };
+            let r = assess(&p, &[member("web-1")], &[], &src, now());
+            check_of(&r.machines[0], "schedule_rpo").clone()
+        };
+        let every = |secs: u64| {
+            let mut s = sched(&["web-1"], false);
+            s.every_secs = Some(secs);
+            s
+        };
+        // Exactly at the RPO passes; one second over fails, and the reason has both numbers.
+        assert_eq!(run(vec![every(rpo)]).status, "pass");
+        let c = run(vec![every(rpo + 1)]);
+        assert_eq!(c.status, "fail");
+        assert!(
+            c.reason.contains("nightly") && c.reason.contains("can be lost"),
+            "{}",
+            c.reason
+        );
+        // Far more often is fine.
+        assert_eq!(run(vec![every(300)]).status, "pass");
+        // The most frequent active schedule counts.
+        assert_eq!(run(vec![every(rpo * 4), every(rpo)]).status, "pass");
+        // A suspended schedule does not count, even if it is the frequent one.
+        let mut quick = every(300);
+        quick.suspended = true;
+        assert_eq!(run(vec![quick, every(rpo * 4)]).status, "fail");
+    }
+
+    #[test]
+    fn the_interval_check_says_unknown_rather_than_guess() {
+        let p = plan();
+        let run = |schedules: Option<Vec<ScheduleIn>>| {
+            let src = Sources {
+                schedules,
+                ..Default::default()
+            };
+            let r = assess(&p, &[member("web-1")], &[], &src, now());
+            check_of(&r.machines[0], "schedule_rpo").clone()
+        };
+        assert_eq!(run(None).status, "unknown");
+        assert_eq!(run(Some(vec![])).status, "unknown");
+        assert_eq!(run(Some(vec![sched(&["other"], false)])).status, "unknown");
+        assert_eq!(run(Some(vec![sched(&["web-1"], true)])).status, "unknown");
+        let mut no_interval = sched(&["web-1"], false);
+        no_interval.every_secs = None;
+        let c = run(Some(vec![no_interval]));
+        assert_eq!(c.status, "unknown");
+        assert!(c.reason.contains("does not report"));
+    }
+
+    #[test]
+    fn a_named_schedule_is_the_one_compared() {
+        let mut p = plan();
+        p.backup_schedule = Some("nightly".into());
+        let mut weekly = sched(&["web-1"], false);
+        weekly.name = "weekly".into();
+        weekly.every_secs = Some(7 * 86_400);
+        let src = Sources {
+            schedules: Some(vec![weekly, sched(&["web-1"], false)]),
+            ..Default::default()
+        };
+        let r = assess(&p, &[member("web-1")], &[], &src, now());
+        let c = check_of(&r.machines[0], "schedule_rpo");
+        assert!(c.reason.contains("'nightly'"), "{}", c.reason);
+    }
+
+    #[test]
+    fn intervals_read_plainly() {
+        assert_eq!(human_interval(45), "45 s");
+        assert_eq!(human_interval(300), "5 min");
+        assert_eq!(human_interval(21_600), "6 h");
+        assert_eq!(human_interval(86_400), "24 h");
+        assert_eq!(human_interval(3 * 86_400), "3 d");
     }
 
     #[test]
