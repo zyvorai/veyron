@@ -7,7 +7,7 @@ import {
   mapGpu, mapAlert, mapSoc, mapAtlasVol, mapAtlasSnap, mapMigration, mapMachineSet,
   mapCatalogTemplate, mapMachineImage, mapStoredImage, mapCapture,
   mapRecommendation, mapClusterEvent, newestFirst, mapIncident, mapAudit, mapFinding,
-  mapOperator, mapHelmRelease, mapQuota, mapCustomResource, mapWorkload,
+  mapOperator, mapHelmRelease, mapQuota, mapCustomResource, mapWorkload, mapContainer,
   mapOrphan, mapSchedule, mapNetworkPolicy, mapIngress,
 } from './api.js';
 import { emptyData, RES_META } from './resources.js';
@@ -32,7 +32,7 @@ export const CORE_KEYS = ['vms', 'hosts', 'pvcs', 'alerts', 'templates'];
  */
 const LAZY_KEYS = new Set([
   'pods', 'recommendations', 'events', 'incidents', 'findings', 'audit',
-  'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'balancer', 'autoscaler', 'leases', 'mhealth',
+  'operators', 'helm', 'quotas', 'crds', 'workloads', 'containers', 'orphans', 'schedules', 'netpols', 'channels', 'balancer', 'autoscaler', 'leases', 'mhealth',
   'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'mgroups',
   'operators', 'helm', 'quotas', 'crds', 'workloads', 'orphans', 'schedules', 'netpols', 'channels', 'batchmigration', 'discovery',
   'restore',
@@ -221,6 +221,7 @@ export const LOADERS = {
     ]);
     return { rows: rows.map(mapCustomResource), extra };
   },
+  containers: async () => ({ rows: ((await api.listContainers())?.items || []).map(mapContainer) }),
   workloads: async () => ({ rows: (await api.listWorkloads()).map(mapWorkload) }),
   orphans: async () => ({ rows: (await api.storageOrphans()).map(mapOrphan) }),
   schedules: async () => ({ rows: (await api.listSnapshotSchedules()).map(mapSchedule) }),

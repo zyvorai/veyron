@@ -82,3 +82,31 @@ describe('the calls the console makes exist on api', () => {
     }
   });
 });
+
+import { containerStep, visibleContainerActs } from './workloadActions.js';
+import { mapContainer } from './api.js';
+
+describe('containers', () => {
+  const c = (status) => ({ ns: 'default', name: 'web', status });
+  it('shows Stop while running and Start otherwise', () => {
+    const acts = ['stop', 'start', 'restart', 'delete'];
+    expect(visibleContainerActs(acts, c('Running'))).toEqual(['stop', 'restart', 'delete']);
+    expect(visibleContainerActs(acts, c('Stopped'))).toEqual(['start', 'restart', 'delete']);
+    expect(visibleContainerActs(acts, c('Exited'))).toEqual(['start', 'restart', 'delete']);
+  });
+  it('asks before stop and restart, not before start, and calls the container route', async () => {
+    expect(containerStep('stop', c('Running')).confirm.danger).toBe(true);
+    expect(containerStep('restart', c('Running')).confirm).toBeTruthy();
+    const s = containerStep('start', c('Stopped'));
+    expect(s.confirm).toBeUndefined();
+    const api = { containerPower: vi.fn().mockResolvedValue({}) };
+    await s.run(api);
+    expect(api.containerPower).toHaveBeenCalledWith('default', 'web', 'start');
+  });
+  it('maps an API item, naming a clean exit and a failed one', () => {
+    expect(mapContainer({ name: 'a', namespace: 'x', phase: 'Running', image: 'alpine', restarts: 2 }, 0).status).toBe('Running');
+    expect(mapContainer({ name: 'a', exited: true, exit_code: 0, phase: 'Succeeded' }, 0).status).toBe('Exited');
+    expect(mapContainer({ name: 'a', exited: true, exit_code: 3 }, 0).status).toBe('Failed');
+    expect(mapContainer({ name: 'a', init_error: 'no image' }, 0).note).toBe('no image');
+  });
+});
