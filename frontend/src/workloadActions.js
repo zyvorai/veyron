@@ -1,0 +1,79 @@
+// Everyday lifecycle actions for pods and workloads, planned in one place so the page, the
+// menu and the tests agree on what each one asks and what it calls.
+
+const label = (row) => `${row.ns}/${row.name}`;
+const isDaemon = (row) => /daemon/i.test(row?.type || '');
+const count = (row) => (Number.isFinite(Number(row?.replicas)) ? Number(row.replicas) : null);
+
+/** The actions that make sense for this row right now; the API refuses the rest with a reason. */
+export function visibleWorkloadActs(acts, row) {
+  const n = count(row);
+  return (acts || []).filter((a) => {
+    if (isDaemon(row) && ['stop', 'start', 'scaleup', 'scaledown'].includes(a)) return false;
+    if (a === 'stop' && n === 0) return false;
+    if (a === 'start' && n !== null && n > 0) return false;
+    if (a === 'scaledown' && n === 0) return false;
+    return true;
+  });
+}
+
+/** What `act` does to a workload row: an optional confirmation, the call, and the closing message. */
+export function workloadStep(act, row) {
+  if (!row) return { error: 'Select a workload first' };
+  const n = count(row);
+  const call = (verb, body) => (api) => api.workloadAction(row.ns, row.type, row.name, verb, body);
+  switch (act) {
+    case 'restart':
+      return {
+        confirm: { title: `Restart ${label(row)}?`, message: 'Its pods are replaced one at a time, so it keeps serving while it restarts.', confirmLabel: 'Restart' },
+        run: call('restart'),
+        done: () => `${row.name}: rolling restart started`,
+      };
+    case 'stop':
+      if (isDaemon(row)) return { error: 'A DaemonSet cannot be stopped by scaling' };
+      if (n === 0) return { error: `${row.name} is already stopped` };
+      return {
+        confirm: { title: `Stop ${label(row)}?`, message: `Scales it to 0, so it stops serving. Start brings back ${n ?? 'the same number of'} pod${n === 1 ? '' : 's'}.`, confirmLabel: 'Stop', danger: true },
+        run: call('stop'),
+        done: () => `${row.name} stopped`,
+      };
+    case 'start':
+      if (isDaemon(row)) return { error: 'A DaemonSet is always running' };
+      if (n !== null && n > 0) return { error: `${row.name} is already running` };
+      return { run: call('start'), done: (r) => `${row.name} started with ${r?.replicas ?? 1} pod${r?.replicas === 1 || r?.replicas == null ? '' : 's'}` };
+    case 'scaleup':
+      if (isDaemon(row)) return { error: 'A DaemonSet runs one pod per node and has no replica count' };
+      return { run: call('scale', { replicas: (n ?? 0) + 1 }), done: (r) => `${row.name}: ${r?.replicas ?? (n ?? 0) + 1} replicas requested` };
+    case 'scaledown':
+      if (isDaemon(row)) return { error: 'A DaemonSet runs one pod per node and has no replica count' };
+      if (!n) return { error: `${row.name} is already at 0` };
+      return {
+        confirm: n === 1 ? { title: `Scale ${label(row)} to 0?`, message: 'It stops serving until you scale it up or Start it.', confirmLabel: 'Scale down', danger: true } : null,
+        run: call('scale', { replicas: n - 1 }),
+        done: () => `${row.name}: ${n - 1} replica${n - 1 === 1 ? '' : 's'} requested`,
+      };
+    default:
+      return null;
+  }
+}
+
+/** What `act` does to a pod row. A restart deletes the pod; its controller makes the replacement. */
+export function podStep(act, row) {
+  if (!row) return { error: 'Select a pod first' };
+  if (act !== 'restart') return null;
+  return {
+    confirm: { title: `Restart ${label(row)}?`, message: 'The pod is deleted and its controller starts a replacement. A pod with no controller is refused, so it cannot be lost this way.', confirmLabel: 'Restart', danger: true },
+    run: (api) => api.restartPod(row.ns, row.name),
+    done: () => `${row.name}: restarting`,
+  };
+}
+
+/** Prompt fields for "set the replica count" from a form (the Apps page). */
+export function replicaField(current) {
+  return {
+    name: 'replicas',
+    label: 'Replicas (0 to 100)',
+    defaultValue: String(current ?? 1),
+    validate: (v) => (Number.isInteger(Number(v)) && String(v).trim() !== '' && Number(v) >= 0 && Number(v) <= 100 ? null : 'A whole number from 0 to 100'),
+  };
+}

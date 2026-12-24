@@ -1,12 +1,50 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api.js';
 import { PageHero } from './PageHero.jsx';
-import { askConfirm, askForm, notice } from './dialogCore.js';
+import { askConfirm, askForm } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
 import { APPS_NOTE, plainText, catalogBody, catalogFields, customBody, customFields, serviceText, openUrl, accessNote, updateBlock, clampTail, driftBadge } from './apps.js';
+import { workloadStep, replicaField } from './workloadActions.js';
 import { AppSecretsSheet } from './AppSecretsSheet.jsx';
 import './maintenance.css';
+
+/** The newest lines of an app's log, refreshed every few seconds while it is open. Opened by itself after a deploy. */
+function AppLogsPanel({ app, onClose }) {
+  const [text, setText] = useState('');
+  const [pod, setPod] = useState('');
+  const [note, setNote] = useState('Waiting for the pod to start…');
+  const [follow, setFollow] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    const pull = async () => {
+      try {
+        const r = await api.appLogs(app.namespace, app.name, clampTail(200));
+        if (!alive) return;
+        setPod(r.pod || '');
+        setText(r.logs || '');
+        setNote(r.logs ? '' : 'The pod is running but has printed nothing yet.');
+      } catch (e) {
+        if (alive) setNote(/no pod|not found|no running/i.test(e.message || '') ? 'Waiting for the pod to start…' : e.message || String(e));
+      }
+    };
+    pull();
+    if (!follow) return () => { alive = false; };
+    const t = setInterval(pull, 3000);
+    return () => { alive = false; clearInterval(t); };
+  }, [app.namespace, app.name, follow]);
+  return (
+    <section className="mt-card" aria-label={`Logs for ${app.name}`}>
+      <h3>Logs: {app.namespace}/{app.name}{pod ? ` (${pod})` : ''}</h3>
+      <div className="mt-actions">
+        <label><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow (every 3 s)</label>
+        <button type="button" className="btn sm secondary" onClick={onClose}>Close</button>
+      </div>
+      {note && <p className="mt-hint">{note}</p>}
+      {text && <pre className="mono" style={{ maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{text}</pre>}
+    </section>
+  );
+}
 
 /** Apps: popular containers and any image, deployed as Kubernetes Deployments. */
 export function AppsPage({ role, onToast }) {
@@ -16,6 +54,7 @@ export function AppsPage({ role, onToast }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
   const [sheet, setSheet] = useState(null);
+  const [logApp, setLogApp] = useState(null);
 
   const load = useCallback(async () => {
     setBusy('load');
@@ -42,6 +81,7 @@ export function AppsPage({ role, onToast }) {
       const r = await api.deployApp(body);
       const creds = r.credentials ? ` Its password is in Secret ${r.credentials.secret}.` : '';
       onToast?.(`Deployed ${r.namespace}/${r.name}.${creds}`);
+      setLogApp({ namespace: r.namespace, name: r.name });
       await load();
     } catch (e) {
       fail(e);
@@ -85,12 +125,29 @@ export function AppsPage({ role, onToast }) {
     }
   };
 
-  const showLogs = async (a) => {
+  const showLogs = (a) => setLogApp({ namespace: a.namespace, name: a.name });
+
+  // Restart, Stop, Start and Scale go through the workload routes; the app is a Deployment.
+  const lifecycle = async (a, act) => {
+    const row = { ns: a.namespace, name: a.name, type: 'Deployment', replicas: a.replicas };
+    let step = workloadStep(act, row);
+    if (act === 'scale') {
+      const f = await askForm({ title: `Scale ${a.namespace}/${a.name}`, message: `Now ${a.replicas} replica${a.replicas === 1 ? '' : 's'}. An app with storage keeps one.`, confirmLabel: 'Scale', fields: [replicaField(a.replicas)] });
+      if (!f) return;
+      const n = Number(f.replicas);
+      step = { run: (x) => x.workloadAction(a.namespace, 'Deployment', a.name, 'scale', { replicas: n }), done: () => `${a.name}: ${n} replica${n === 1 ? '' : 's'} requested` };
+    }
+    if (!step || step.error) return fail(new Error(step?.error || 'Not available'));
+    if (step.confirm && (await askConfirm(step.confirm)) !== true) return;
+    setBusy('act');
     try {
-      const r = await api.appLogs(a.namespace, a.name, clampTail(200));
-      await notice({ title: `Logs: ${r.pod}`, message: (r.logs || '(no output)') + (r.truncated ? '\n[truncated]' : ''), confirmLabel: 'Close' });
+      const r = await step.run(api);
+      onToast?.(step.done(r));
+      await load();
     } catch (e) {
       fail(e);
+    } finally {
+      setBusy('');
     }
   };
 
@@ -111,6 +168,7 @@ export function AppsPage({ role, onToast }) {
       <PageHero kicker="Compute" title="Apps" lede={APPS_NOTE} onRefresh={load} busy={busy !== ''} />
       {sheet && <AppSecretsSheet app={sheet} fields={catalogFields(sheet)} credentials={sheet.credentials} onClose={() => setSheet(null)} onDeploy={(f, se) => sheetDeploy(sheet, f, se)} />}
       {err && <div className="ops-err page-err">{err}</div>}
+      {logApp && <AppLogsPanel app={logApp} onClose={() => setLogApp(null)} />}
       <div className="mt-inner">
         <section className="mt-card">
           <h3>Deployed apps</h3>
@@ -138,6 +196,13 @@ export function AppsPage({ role, onToast }) {
                         <>
                           <button type="button" className="btn sm secondary" disabled={!!updateBlock(a)} title={updateBlock(a) || 'Pull the image tag again and restart'} onClick={() => update(a)}>Update</button>
                           <button type="button" className="btn sm secondary" onClick={() => showLogs(a)}>Logs</button>
+                          <button type="button" className="btn sm secondary" title="Rolling restart" onClick={() => lifecycle(a, 'restart')}>Restart</button>
+                          {a.replicas > 0 ? (
+                            <button type="button" className="btn sm secondary" title="Scale to 0; Start brings the pods back" onClick={() => lifecycle(a, 'stop')}>Stop</button>
+                          ) : (
+                            <button type="button" className="btn sm secondary" onClick={() => lifecycle(a, 'start')}>Start</button>
+                          )}
+                          <button type="button" className="btn sm secondary" onClick={() => lifecycle(a, 'scale')}>Scale</button>
                           <button type="button" className="btn sm secondary" onClick={() => remove(a)}>Remove</button>
                         </>
                       )}

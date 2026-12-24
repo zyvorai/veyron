@@ -75,6 +75,7 @@ import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBan
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { UNFINISHED, savingBlock, savingKeys, usePendingSaves } from './inFlight.js';
+import { workloadStep, podStep, visibleWorkloadActs } from './workloadActions.js';
 import { attentionItems, controlBlock, controlFlag, cycleFirst, lostVm, machineTiles, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
@@ -1052,6 +1053,18 @@ export default function App() {
           showToast(`${t.name}: ${next} replica${next === 1 ? '' : 's'} requested`);
           reported = true;
         }
+      } else if (page === 'workloads' || page === 'pods') {
+        for (const t of targets) {
+          const step = (page === 'pods' ? podStep : workloadStep)(a, t);
+          if (!step || step.error) {
+            showToast(step?.error || `Unsupported ${page} action: ${a}`, true);
+            return;
+          }
+          if (step.confirm && (await askConfirm(step.confirm)) !== true) return;
+          const r = await step.run(api);
+          showToast(step.done(r));
+          reported = true;
+        }
       } else if (page === 'alerts') {
         for (const t of targets) {
           if (a === 'resolve') await api.resolveAlert(t.id);
@@ -1774,7 +1787,7 @@ export default function App() {
 
       {menu && res && (
         <div className="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
-          {(res.acts || [])
+          {(res.kind === 'Workload' ? visibleWorkloadActs(res.acts || [], focusRow) : res.acts || [])
             .filter((a) => a !== 'delete' && canAct(role, a, res))
             .map((a) => {
               const [l, I] = ACT[a] || [a, Activity];

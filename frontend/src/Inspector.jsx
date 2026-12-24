@@ -27,6 +27,7 @@ import { confirmDestroy } from './destructive.js';
 import { askConfirm } from './Dialogs.jsx';
 import { controlBlock, cycleFirst, lostControl } from './attention.js';
 import { savingBlock } from './inFlight.js';
+import { visibleWorkloadActs } from './workloadActions.js';
 import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
 import { ForksList } from './ApiOnlyPanels.jsx';
 
@@ -107,6 +108,7 @@ function resolveActs(res, row) {
     return ia - ib;
   };
   acts.sort(byPrefer);
+  if (res.kind === 'Workload') acts = visibleWorkloadActs(acts, row);
   if (res.kind === 'VirtualMachine') {
     const va = vmActions(row.baseStatus || row.status, { deleting: row.deleting });
     return acts.filter((a) => !POWER_ACTIONS.includes(a) || va[a]?.visible);
