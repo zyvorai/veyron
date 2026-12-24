@@ -1,5 +1,5 @@
 import { SetupSteps } from './SetupSteps.jsx';
-import { ApiKeysPanel } from './ApiOnlyPanels.jsx';
+import { AccessReviewPanel, ApiKeysPanel } from './ApiOnlyPanels.jsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Search, Trash2, Play, KeyRound, Download, RefreshCw, Plus } from 'lucide-react';
 import {
@@ -987,6 +987,7 @@ export function UsersPage({ user, showToast }) {
         )}
       </Band>
       <div className="page-pad"><ApiKeysPanel /></div>
+      <div className="page-pad"><AccessReviewPanel /></div>
       <Band kicker="Kubernetes" title="Roles">
         <DataTable
           cols={[

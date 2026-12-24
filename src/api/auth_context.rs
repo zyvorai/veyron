@@ -41,6 +41,9 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         || path.starts_with("/api/v1/veyron/auth/users")
         || path.starts_with("/api/v1/auth/api-keys")
         || path.starts_with("/api/v1/veyron/auth/api-keys")
+        // The access review lists every key and local admin with their weaknesses.
+        || path.starts_with("/api/v1/auth/access-review")
+        || path.starts_with("/api/v1/veyron/auth/access-review")
         // Sessions, the SCIM token and the SCIM directory (and the SCIM API itself): identity administration.
         || is_identity_admin_path(path)
         // MFA policy and resetting another user's second factor (self-service /auth/mfa/* stays ReadOnly).
@@ -1508,6 +1511,21 @@ mod tests {
             (Method::POST, "/api/v1/veyron/auth/api-keys"),
         ] {
             assert_eq!(min_role_for_route(&m, path), ApiRole::Admin, "{m} {path}");
+        }
+    }
+
+    #[test]
+    fn the_access_review_is_admin_only_even_to_read_and_in_csv() {
+        for path in [
+            "/api/v1/auth/access-review",
+            "/api/v1/auth/access-review?format=csv",
+            "/api/v1/veyron/auth/access-review",
+        ] {
+            assert_eq!(
+                min_role_for_route(&Method::GET, path),
+                ApiRole::Admin,
+                "{path}"
+            );
         }
     }
 

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (credential and access review)
+
+- `GET /api/v1/auth/access-review` (Admin only, even to read; `?format=csv` for evidence) joins the persistent API keys with the local users and their second-factor state and flags: an admin key with no namespace or route-group limit (`full_admin`), a key that never expires (`no_expiry`), a key older than `VEYRON_ACCESS_REVIEW_MAX_KEY_DAYS` (default 180, `0` off; `long_lived`), an admin with no confirmed second factor (`admin_no_mfa`) and unfinished enrolment. The flagged rows show under Settings, below the API keys. Read-only. It cannot list unused keys (Veyron does not record when a key was last used) or SCIM/SSO-only users, and says so. Unit tests and the role table only; not run on a cluster. See `docs/identity.md`.
+
 ### Added (alerts: network access left in Learn or Open mode)
 
 - New alert `EgressPolicyStale` (warning, on a Machine) when a VM has been in Learn mode longer than `VEYRON_EGRESS_LEARN_MAX_DAYS` (default 7) or in Open mode longer than `VEYRON_EGRESS_OPEN_MAX_DAYS` (default 14); `0` turns a limit off. It shows on the Alerts page and the notification worker delivers it to the channels like any alert; it fires once (its time is when the VM became overdue) and resolves when the policy changes. Allow-list and loopback policies are never reported. Every egress write by Veyron now sets the annotation `veyron.io/egress-changed-at`; a Machine without it is dated from its creation time and the message says "at least" N days, so VMs already in Open mode for a long time alert right after this is deployed. Unit tests on fixtures only; not run on a cluster. See `docs/alerting.md`.
