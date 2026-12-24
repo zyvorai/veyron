@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (daily digest)
+
+- A once-a-day summary to the notification channels (alerts firing, nodes ready, machines running, unhealthy pods; unreadable parts are named, not reported as healthy). Off unless `VEYRON_DIGEST_ENABLED=1`; `VEYRON_DIGEST_HOUR_UTC` sets the hour (default 6); the last day sent is kept so a restart does not repeat it. `GET /api/v1/notification-channels/digest` previews and `POST .../digest/send` sends now (Admin); the Notification channels page has both buttons. A snapshot of now, not a 24 h history. Unit tests; see the pull request for what was tried on a cluster. See `docs/alerting.md`.
+
 ### Added (Containers page)
 
 - Compute > Containers lists the native containers Kairon runs (`/api/v1/containers`) with status, image, node, restarts and exit code, and offers Stop, Start, Restart and Delete (confirmed). Uses the container power routes added with the workload actions. No log view: Veyron has no log source for these containers. Unit tests only; see the pull request for what was tried on a cluster.

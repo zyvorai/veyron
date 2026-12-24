@@ -1706,6 +1706,7 @@ pub mod web {
                 (s.kube_client.clone(), s.namespace.clone())
             };
             crate::notifications::worker::spawn(kube.clone(), ns.clone());
+            crate::notifications::digest::spawn(kube.clone(), ns.clone());
             crate::api::handlers::balancer::spawn(kube.clone(), ns.clone());
             crate::api::handlers::dr_watch::spawn(kube.clone(), ns.clone());
             crate::autoscaler::worker::spawn(kube.clone(), ns.clone());

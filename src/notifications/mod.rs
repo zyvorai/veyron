@@ -6,6 +6,7 @@
 pub mod channel_store;
 pub mod channels;
 pub mod delivery;
+pub mod digest;
 pub mod worker;
 
 use chrono::{DateTime, Utc};

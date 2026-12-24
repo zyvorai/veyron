@@ -124,3 +124,18 @@ export function testSummary(r) {
     ? `${r.channel}: delivered in ${r.latency_ms} ms (${r.detail})`
     : `${r.channel}: delivery failed. ${r.detail}`;
 }
+
+/** The digest as plain text for a dialog: subject, a blank line, then one line per fact. */
+export function digestText(r) {
+  const d = r?.digest;
+  if (!d) return '';
+  return `${d.subject}\n\n${(d.lines || []).join('\n')}`;
+}
+
+/** What a send did, in one sentence. A digest goes only to channels that accept `info`. */
+export function digestSent(r) {
+  const n = r?.sent_to ?? 0;
+  return n === 0
+    ? 'The digest went to no channel. Add or enable one, and check it accepts info.'
+    : `Digest sent to ${n} channel${n === 1 ? '' : 's'}. A channel set to warning and above will have skipped it if all is quiet.`;
+}

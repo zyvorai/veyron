@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api.js';
-import { askForm } from './dialogCore.js';
+import { askForm, notice } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
-import { CHANNEL_NOTE, basicsFields, channelBody, kindFields, mapChannel, testSummary } from './channels.js';
+import { CHANNEL_NOTE, basicsFields, channelBody, digestSent, digestText, kindFields, mapChannel, testSummary } from './channels.js';
 
 /** Notification channels, above the table on the Notification channels page. Admin only. */
 export function Channels({ role, onToast, onChanged }) {
@@ -50,6 +50,24 @@ export function Channels({ role, onToast, onChanged }) {
       const r = await api.testChannel(c.name);
       onToast?.(testSummary(r), !r.success);
       await refresh();
+    } catch (e) {
+      onToast?.(e.message || String(e), true);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const digest = async (send) => {
+    setBusy('digest');
+    try {
+      if (send) {
+        const r = await api.digestSend();
+        onToast?.(digestSent(r), (r?.sent_to ?? 0) === 0);
+        await refresh();
+      } else {
+        const r = await api.digestPreview();
+        await notice({ title: 'Daily digest, as of now', message: `${digestText(r)}\n\n${r.scheduled ? 'Sent once a day.' : 'Not scheduled: set VEYRON_DIGEST_ENABLED=1 to send it every day.'}`, confirmLabel: 'Close' });
+      }
     } catch (e) {
       onToast?.(e.message || String(e), true);
     } finally {
@@ -118,6 +136,12 @@ export function Channels({ role, onToast, onChanged }) {
         <div className="snap-banner-acts">
           <button type="button" className="btn sm secondary" onClick={create}>
             New channel
+          </button>{' '}
+          <button type="button" className="btn sm secondary" disabled={busy === 'digest'} onClick={() => digest(false)}>
+            Preview daily digest
+          </button>{' '}
+          <button type="button" className="btn sm secondary" disabled={busy === 'digest' || !rows?.length} onClick={() => digest(true)}>
+            Send digest now
           </button>
         </div>
       </div>
