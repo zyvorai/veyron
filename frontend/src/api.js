@@ -1089,6 +1089,22 @@ export const api = {
   /** Apps deployed from the catalog or as custom images. */
   apps: async () => unwrap(await request('/api/v1/apps?namespace=all')),
   deployApp: (body) => request('/api/v1/apps', { method: 'POST', body: JSON.stringify(body) }),
+  /** Pull the app's image tag again and restart its pods (Write). */
+  updateApp: (ns, name) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/update`, { method: 'POST' }),
+  /** Last lines of an app pod's log (Write; capped by the API). */
+  appLogs: async (ns, name, tail = 200, pod = '') => unwrap(await request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/logs?tail=${tail}${pod ? `&pod=${encodeURIComponent(pod)}` : ''}`)),
+  /** Rolling restart, scale, stop or start of a Deployment, StatefulSet or DaemonSet (Write). */
+  workloadAction: (ns, kind, name, verb, body) =>
+    request(`/api/v1/workloads/${encodeURIComponent(ns)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}/${verb}`, {
+      method: 'POST',
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }).then(unwrap),
+  /** Delete a pod its controller owns, so it is replaced (Write). */
+  restartPod: (ns, name) =>
+    request(`/api/v1/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/restart`, { method: 'POST' }).then(unwrap),
+  /** Power for a Kairon container Machine: stop, start or restart (Write). */
+  containerPower: (ns, name, verb) =>
+    request(`/api/v1/containers/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/${verb}`, { method: 'POST' }).then(unwrap),
   createCustomTemplate: (body) => request('/api/v1/custom-templates', { method: 'POST', body: JSON.stringify(body) }),
   /** The recorded applies of a blueprint (last 20), newest first. */
   blueprintApplies: async (name) => unwrap(await request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/applies`)),
@@ -2047,18 +2063,6 @@ export const destructiveApi = {
       method: 'POST',
       body: JSON.stringify({ confirm: true }),
     }),
-  /** Rolling restart, scale, stop or start of a Deployment, StatefulSet or DaemonSet (Write). */
-  workloadAction: (ns, kind, name, verb, body) =>
-    request(`/api/v1/workloads/${encodeURIComponent(ns)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}/${verb}`, {
-      method: 'POST',
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    }).then(unwrap),
-  /** Delete a pod its controller owns, so it is replaced (Write). */
-  restartPod: (ns, name) =>
-    request(`/api/v1/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/restart`, { method: 'POST' }).then(unwrap),
-  /** Power for a Kairon container Machine: stop, start or restart (Write). */
-  containerPower: (ns, name, verb) =>
-    request(`/api/v1/containers/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/${verb}`, { method: 'POST' }).then(unwrap),
   deletePod: (ns, name) =>
     request(`/api/v1/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteMachineImage: (name) => request(`/api/v1/machine-images/${encodeURIComponent(name)}`, { method: 'DELETE' }),
@@ -2161,10 +2165,6 @@ export const destructiveApi = {
   deleteClusterBlueprint: (name) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   /** Creates machines: the body must carry the plan hash and the typed blueprint name. */
   applyBlueprint: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply`, { method: 'POST', body: JSON.stringify(body), timeout: 300000 }),
-  /** Pull the app's image tag again and restart its pods (Write). */
-  updateApp: (ns, name) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/update`, { method: 'POST' }),
-  /** Last lines of an app pod's log (Write; capped by the API). */
-  appLogs: async (ns, name, tail = 200, pod = '') => unwrap(await request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/logs?tail=${tail}${pod ? `&pod=${encodeURIComponent(pod)}` : ''}`)),
   deleteApp: (ns, name, deleteData = false) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}${deleteData ? '?delete_data=true' : ''}`, { method: 'DELETE' }),
   deleteCustomTemplate: (name) => request(`/api/v1/custom-templates/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   /** Deletes the machines of a failed apply: the body carries the rollback plan's hash and the typed phrase. */

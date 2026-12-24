@@ -73,3 +73,12 @@ describe('replicaField', () => {
     for (const bad of ['', '-1', '101', '1.5', 'x']) expect(f.validate(bad)).toBeTruthy();
   });
 });
+
+describe('the calls the console makes exist on api', () => {
+  it('has every method these actions and the Apps page use', async () => {
+    const { api } = await import('./api.js');
+    for (const m of ['workloadAction', 'restartPod', 'containerPower', 'appLogs', 'updateApp', 'deployApp']) {
+      expect(typeof api[m], m).toBe('function');
+    }
+  });
+});
