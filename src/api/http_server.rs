@@ -1797,6 +1797,21 @@ pub mod web {
                         log::warn!("power schedule tick: {}", e);
                     }
                 }
+                // Keep annotated machines inside their off-hours window (off unless VEYRON_OFFHOURS_ENABLED=1).
+                {
+                    let (kube_for_offhours, api_ns) = {
+                        let s = schedule_state.read().await;
+                        (s.kube_client.clone(), s.namespace.clone())
+                    };
+                    if let Err(e) = crate::api::handlers::machine_offhours::offhours_tick(
+                        kube_for_offhours,
+                        api_ns,
+                    )
+                    .await
+                    {
+                        log::warn!("off-hours tick: {}", e);
+                    }
+                }
                 // Stop (or, if allowed, delete) machines whose lease has ended.
                 {
                     let (kube_for_lease, api_ns) = {

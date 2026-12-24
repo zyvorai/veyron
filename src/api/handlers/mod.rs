@@ -91,6 +91,7 @@ pub mod machine_groups;
 pub mod machine_health;
 pub mod machine_images;
 pub mod machine_leases;
+pub mod machine_offhours;
 pub mod machine_sets;
 pub mod machine_yaml;
 #[cfg(feature = "web")]
@@ -259,6 +260,7 @@ pub fn all_routes(
         .merge(remediation::router(state.clone()))
         .merge(protection_report::router(state.clone()))
         .merge(machine_leases::router(state.clone()))
+        .merge(machine_offhours::router(state.clone()))
         .merge(machine_health::router(state.clone()))
         .merge(self_healing::router(state.clone()))
         .merge(power_schedules::router(state.clone()))
