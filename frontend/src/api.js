@@ -956,6 +956,7 @@ export const api = {
   cloneAtlasSnapshot: (id, body = {}) =>
     request(`/api/v1/atlas/snapshots/${encodeURIComponent(id)}/clone`, { method: 'POST', body: JSON.stringify(body) }),
   listApiKeys: () => request('/api/v1/auth/api-keys').then(asArray),
+  accessReview: () => request('/api/v1/auth/access-review'),
   createApiKey: async (body) => unwrap(await request('/api/v1/auth/api-keys', { method: 'POST', body: JSON.stringify(body) })),
   testNotifications: async () => unwrap(await request('/api/v1/notifications/test', { method: 'POST', body: JSON.stringify({}) })),
   createBackupCredentials: (body) =>

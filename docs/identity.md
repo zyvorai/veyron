@@ -186,6 +186,22 @@ and `DELETE`. Content type `application/scim+json`.
 `phoneNumbers`, `addresses`, `roles`, ...) are accepted and dropped. The directory holds at most 2000 users and 500 groups (one ConfigMap).
 Changes by the provider on one replica show on others within seconds, not instantly.
 
+## Access review
+
+`GET /api/v1/auth/access-review` (Admin only, even to read) answers "who and what can act here, and what needs a look". The console shows the flagged rows under Settings, below the API keys; `?format=csv` returns every row as a CSV for evidence (names that start with `=`, `+`, `-` or `@` are prefixed with `'` so a spreadsheet does not run them).
+
+| Flag | On | Meaning |
+|---|---|---|
+| `full_admin` | active key | role `admin`, no namespace limit (empty or `*`) and no route-group limit |
+| `no_expiry` | active key | the key never expires |
+| `long_lived` | active key | created at least `VEYRON_ACCESS_REVIEW_MAX_KEY_DAYS` ago (default 180; `0` turns it off) |
+| `admin_no_mfa` | local user | role `admin` with no confirmed second factor |
+| `mfa_enrolment_unfinished` | local user | a seed was issued but the first code was never confirmed |
+
+Expired and revoked keys are listed with their status and never flagged. Rows are sorted worst first.
+
+What it does not know, and says in the response's `basis`: **when a key was last used** (Veyron does not record it, and the audit log keeps only the newest events, so "unused" cannot be judged), and users that exist only through SCIM or single sign-on (their second factor is the identity provider's). It reads; it never revokes or changes anything. Tested on fixtures and the role table only; not run on a cluster.
+
 ## RBAC
 
 No new Kubernetes permissions: ConfigMaps (`veyron-sessions`, `veyron-scim`) and the Secret `veyron-scim-token` use the verbs Veyron already

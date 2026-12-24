@@ -3,6 +3,7 @@
 
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { groupsError, keyRequest, keySummary } from './apiKeyForm.js';
+import { reviewItems, reviewNote } from './accessReview.js';
 import { api, unwrap } from './api.js';
 import { confirmDestroy, deletePrompt } from './destructive.js';
 import { askForm, askText, notice } from './Dialogs.jsx';
@@ -260,6 +261,31 @@ export function ApiKeysPanel() {
         }))}
       />
     </>
+  );
+}
+
+// ---------------------------------------------------------------- Access review
+
+const loadReview = () => api.accessReview();
+
+/** What needs a look among the API keys and local admins. Read-only; Admin only. */
+export function AccessReviewPanel() {
+  const admin = normRole(useContext(RoleContext)) === 'admin';
+  const [note, setNote] = useState('');
+  const load = useCallback(async () => {
+    const r = await loadReview();
+    setNote(reviewNote(r));
+    return r;
+  }, []);
+  if (!admin) return null;
+  return (
+    <ManagedList
+      title="Access review"
+      note={note || 'Reading the keys and users…'}
+      load={load}
+      empty="Nothing needs a look."
+      items={reviewItems}
+    />
   );
 }
 

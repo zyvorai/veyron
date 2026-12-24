@@ -1,6 +1,7 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
+pub mod access_review;
 #[cfg(feature = "web")]
 pub mod agent_sessions;
 pub mod alerts;
@@ -263,6 +264,7 @@ pub fn all_routes(
         .merge(power_schedules::router(state.clone()))
         .merge(machine_groups::router(state.clone()))
         .merge(dr_plans::router(state.clone()))
+        .merge(access_review::router(state.clone()))
         .merge(maintenance_windows::router(state.clone()))
         .merge(change_requests::router(state.clone()))
         .merge(machine_compare::router(state.clone()))
