@@ -3,7 +3,7 @@ import { startingNote } from './startingNote.js';
 import { useEffect, useRef, useState, useContext } from 'react';
 import {
   Play, Square, Pause, ArrowLeftRight, Terminal, Camera, Trash2, RefreshCw,
-  Activity, Copy, HardDrive, Ban, CheckCircle, Network, Monitor, Zap, Unlink, Sparkles, Disc, ChevronRight, Plus, Minus} from 'lucide-react';
+  Activity, Copy, HardDrive, Ban, CheckCircle, Network, Monitor, Zap, Unlink, Sparkles, Disc, ChevronRight, Plus, Minus, Undo2} from 'lucide-react';
 import { Status, Spark } from './status.jsx';
 import { api, relTime } from './api.js';
 import { canAct, canMutate, normRole, VmRowsContext, SavingContext } from './roles.js';
@@ -70,6 +70,7 @@ export const ACT = {
   resolve: ['Resolve', CheckCircle],
   ack: ['Acknowledge', CheckCircle],
   reclaim: ['Reclaim…', Unlink],
+  undo: ['Undo last change', Undo2],
   scaleup: ['Scale +1', Plus],
   scaledown: ['Scale −1', Minus],
 };

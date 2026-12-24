@@ -26,6 +26,9 @@ pub struct WorkloadResponse {
     pub cpu_request: String,
     pub memory_request: String,
     pub status: String,
+    /// What Undo would reverse ("scale 3 to 1 by alice"), when a scale, stop or start is recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -174,6 +177,7 @@ fn deployment_to_workload(d: &k8s_openapi::api::apps::v1::Deployment) -> Workloa
         } else {
             "Progressing".to_string()
         },
+        undo: super::workload_actions::undo_summary(&d.metadata),
     }
 }
 
@@ -202,6 +206,7 @@ fn statefulset_to_workload(s: &k8s_openapi::api::apps::v1::StatefulSet) -> Workl
         } else {
             "Progressing".to_string()
         },
+        undo: super::workload_actions::undo_summary(&s.metadata),
     }
 }
 
@@ -230,6 +235,7 @@ fn daemonset_to_workload(d: &k8s_openapi::api::apps::v1::DaemonSet) -> WorkloadR
         } else {
             "Progressing".to_string()
         },
+        undo: super::workload_actions::undo_summary(&d.metadata),
     }
 }
 

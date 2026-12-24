@@ -1754,6 +1754,7 @@ export function mapWorkload(raw, i) {
     ns: raw.namespace || '—',
     ready: raw.replicas != null ? `${raw.ready_replicas ?? 0}/${raw.replicas}` : '—',
     replicas: raw.replicas ?? null,
+    undo: raw.undo || '',
     cpu: present(raw.cpu_request),
     memory: present(raw.memory_request),
   };

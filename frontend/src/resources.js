@@ -809,8 +809,9 @@ export const RES_META = {
       ['Ready', 'ready'],
       ['CPU request', 'cpu'],
       ['Memory request', 'memory'],
+      ['Last change', 'undo'],
     ],
-    acts: ['restart', 'stop', 'start', 'scaleup', 'scaledown'],
+    acts: ['restart', 'stop', 'start', 'scaleup', 'scaledown', 'undo'],
   },
   containers: {
     l: 'Containers',

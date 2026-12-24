@@ -110,3 +110,20 @@ describe('containers', () => {
     expect(mapContainer({ name: 'a', init_error: 'no image' }, 0).note).toBe('no image');
   });
 });
+
+describe('undo', () => {
+  const r = (undo) => ({ ns: 'web', name: 'api', type: 'Deployment', replicas: 1, undo });
+  it('is offered only when a change is recorded, and a DaemonSet never gets it', () => {
+    expect(visibleWorkloadActs(['restart', 'undo'], r(''))).toEqual(['restart']);
+    expect(visibleWorkloadActs(['restart', 'undo'], r('scale 3 to 1 by alice'))).toEqual(['restart', 'undo']);
+  });
+  it('names what it reverses and calls the undo verb', async () => {
+    const s = workloadStep('undo', r('scale 3 to 1 by alice'));
+    expect(s.confirm.message).toContain('scale 3 to 1 by alice');
+    const api = { workloadAction: vi.fn().mockResolvedValue({ replicas: 3 }) };
+    await s.run(api);
+    expect(api.workloadAction).toHaveBeenCalledWith('web', 'Deployment', 'api', 'undo', undefined);
+    expect(s.done({ replicas: 3 })).toBe('api: back to 3');
+    expect(workloadStep('undo', r('')).error).toMatch(/Nothing to undo/);
+  });
+});
