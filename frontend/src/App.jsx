@@ -75,7 +75,7 @@ import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBan
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { UNFINISHED, savingBlock, savingKeys, usePendingSaves } from './inFlight.js';
-import { workloadStep, podStep } from './workloadActions.js';
+import { workloadStep, podStep, visibleWorkloadActs } from './workloadActions.js';
 import { attentionItems, controlBlock, controlFlag, cycleFirst, lostVm, machineTiles, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
@@ -1787,7 +1787,7 @@ export default function App() {
 
       {menu && res && (
         <div className="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
-          {(res.acts || [])
+          {(res.kind === 'Workload' ? visibleWorkloadActs(res.acts || [], focusRow) : res.acts || [])
             .filter((a) => a !== 'delete' && canAct(role, a, res))
             .map((a) => {
               const [l, I] = ACT[a] || [a, Activity];
