@@ -75,6 +75,7 @@ import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBan
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { UNFINISHED, savingBlock, savingKeys, usePendingSaves } from './inFlight.js';
+import { workloadStep, podStep } from './workloadActions.js';
 import { attentionItems, controlBlock, controlFlag, cycleFirst, lostVm, machineTiles, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
@@ -1050,6 +1051,18 @@ export default function App() {
           if (a === 'scaledown' && t.replicas > 0 && !(await askConfirm({ title: `Scale ${t.name} down to ${next}?`, message: 'The set deletes one of its machines to match, and that machine’s disk goes with it.', confirmLabel: 'Scale down', danger: true }))) return;
           await api.scaleMachineSet(t.ns, t.name, next);
           showToast(`${t.name}: ${next} replica${next === 1 ? '' : 's'} requested`);
+          reported = true;
+        }
+      } else if (page === 'workloads' || page === 'pods') {
+        for (const t of targets) {
+          const step = (page === 'pods' ? podStep : workloadStep)(a, t);
+          if (!step || step.error) {
+            showToast(step?.error || `Unsupported ${page} action: ${a}`, true);
+            return;
+          }
+          if (step.confirm && (await askConfirm(step.confirm)) !== true) return;
+          const r = await step.run(api);
+          showToast(step.done(r));
           reported = true;
         }
       } else if (page === 'alerts') {

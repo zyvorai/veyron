@@ -179,6 +179,7 @@ pub mod webauthn;
 pub mod webhooks;
 pub mod window_guard;
 pub mod windows;
+pub mod workload_actions;
 pub mod workloads;
 
 /// Veyron CRD management handlers (veyron.io/v1alpha1).
@@ -249,6 +250,7 @@ pub fn all_routes(
         .merge(state_api::router(state.clone()))
         .merge(network_policies::router(state.clone()))
         .merge(workloads::router(state.clone()))
+        .merge(workload_actions::router(state.clone()))
         .merge(ingress::router(state.clone()))
         .merge(hpa::router(state.clone()))
         .merge(backups::router(state.clone()))

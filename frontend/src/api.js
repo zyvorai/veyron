@@ -1713,6 +1713,7 @@ export function mapWorkload(raw, i) {
     type: raw.workload_type || '—',
     ns: raw.namespace || '—',
     ready: raw.replicas != null ? `${raw.ready_replicas ?? 0}/${raw.replicas}` : '—',
+    replicas: raw.replicas ?? null,
     cpu: present(raw.cpu_request),
     memory: present(raw.memory_request),
   };
@@ -2046,6 +2047,18 @@ export const destructiveApi = {
       method: 'POST',
       body: JSON.stringify({ confirm: true }),
     }),
+  /** Rolling restart, scale, stop or start of a Deployment, StatefulSet or DaemonSet (Write). */
+  workloadAction: (ns, kind, name, verb, body) =>
+    request(`/api/v1/workloads/${encodeURIComponent(ns)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}/${verb}`, {
+      method: 'POST',
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }).then(unwrap),
+  /** Delete a pod its controller owns, so it is replaced (Write). */
+  restartPod: (ns, name) =>
+    request(`/api/v1/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/restart`, { method: 'POST' }).then(unwrap),
+  /** Power for a Kairon container Machine: stop, start or restart (Write). */
+  containerPower: (ns, name, verb) =>
+    request(`/api/v1/containers/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/${verb}`, { method: 'POST' }).then(unwrap),
   deletePod: (ns, name) =>
     request(`/api/v1/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteMachineImage: (name) => request(`/api/v1/machine-images/${encodeURIComponent(name)}`, { method: 'DELETE' }),

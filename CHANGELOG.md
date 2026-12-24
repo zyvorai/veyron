@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (restart, stop, start and scale from the console)
+
+- Workloads page: Restart (rolling), Stop (scale to 0, remembering the count), Start and Scale ±1 for Deployments and StatefulSets; DaemonSets get Restart only. Pods page: Restart (deletes a pod its controller owns, so it is replaced; a pod with no controller, a static pod or a Job pod is refused). Apps page: Restart, Stop/Start and Scale buttons, and a live log panel (refreshes every 3 s) that opens by itself after a deploy. API: `POST /api/v1/workloads/:ns/:kind/:name/{restart,scale,stop,start}`, `POST /api/v1/pods/:ns/:name/restart`, and `POST /api/v1/containers/:ns/:name/{stop,start,restart}` for Kairon container Machines (API only, no console page yet; no container log route). All Write role, all audited; `kube-*`, `veyron-system` and `kairon-system` are refused. Docker, Podman and systemd-nspawn runtimes are not part of this: Kairon accepts `auto`, `container` and `vm` only. Unit tests and the role table; see the pull request for what was tried on a cluster.
+
 ### Added (credential and access review)
 
 - `GET /api/v1/auth/access-review` (Admin only, even to read; `?format=csv` for evidence) joins the persistent API keys with the local users and their second-factor state and flags: an admin key with no namespace or route-group limit (`full_admin`), a key that never expires (`no_expiry`), a key older than `VEYRON_ACCESS_REVIEW_MAX_KEY_DAYS` (default 180, `0` off; `long_lived`), an admin with no confirmed second factor (`admin_no_mfa`) and unfinished enrolment. The flagged rows show under Settings, below the API keys. Read-only. It cannot list unused keys (Veyron does not record when a key was last used) or SCIM/SSO-only users, and says so. Unit tests and the role table only; not run on a cluster. See `docs/identity.md`.

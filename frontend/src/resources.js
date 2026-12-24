@@ -134,7 +134,7 @@ export const RES_META = {
       ['Image', 'image'],
       ['Restarts', 'restarts'],
     ],
-    acts: ['logs', 'delete'],
+    acts: ['logs', 'restart', 'delete'],
   },
   templates: {
     l: 'Template Foundry',
@@ -810,7 +810,7 @@ export const RES_META = {
       ['CPU request', 'cpu'],
       ['Memory request', 'memory'],
     ],
-    acts: [],
+    acts: ['restart', 'stop', 'start', 'scaleup', 'scaledown'],
   },
   orphans: {
     l: 'Orphan volumes',
