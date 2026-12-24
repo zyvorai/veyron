@@ -497,6 +497,15 @@ mod tests {
             role(Method::POST, "/api/v1/apps/shop/db/update"),
             ApiRole::Write
         );
+        // Drift names fields only, never values, so a read-only key may see it.
+        assert_eq!(
+            role(Method::GET, "/api/v1/apps/shop/db/drift"),
+            ApiRole::ReadOnly
+        );
+        assert_eq!(
+            role(Method::GET, "/api/v1/veyron/apps/shop/db/drift"),
+            ApiRole::ReadOnly
+        );
         assert_eq!(role(Method::GET, "/api/v1/apps"), ApiRole::ReadOnly);
         assert_eq!(role(Method::GET, "/api/v1/apps/catalog"), ApiRole::ReadOnly);
     }

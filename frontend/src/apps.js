@@ -112,3 +112,18 @@ export function clampTail(n) {
   if (!Number.isFinite(v)) return 200;
   return Math.min(1000, Math.max(1, v));
 }
+
+/** The drift badge of an app: label, tone and a tooltip. `unknown` never claims drift. Values are never shown. */
+export function driftBadge(app) {
+  const d = app?.drift;
+  if (!d || d.status === 'unknown' || !['in-sync', 'drifted'].includes(d.status)) {
+    return { label: 'unknown', tone: 'muted', title: d?.note || 'Deployed before drift detection, so nothing is known about edits.' };
+  }
+  if (d.status === 'in-sync') return { label: 'in sync', tone: 'ok', title: 'Matches what Veyron applied (image, env, ports, resources, replicas, security).' };
+  const fields = (d.differences || []).map((x) => `${x.field} (${x.change})`);
+  return {
+    label: 'drifted',
+    tone: 'warn',
+    title: fields.length ? `Edited since Veyron applied it: ${fields.join(', ')}. Values are not shown.` : d.note || 'Edited since Veyron applied it.',
+  };
+}

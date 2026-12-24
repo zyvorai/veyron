@@ -39,6 +39,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/apps/:ns/:name", delete(remove))
         .route("/apps/:ns/:name/update", post(update))
         .route("/apps/:ns/:name/logs", get(logs))
+        .route("/apps/:ns/:name/drift", get(drift))
         .with_state(state)
 }
 
@@ -116,6 +117,7 @@ pub fn summarize_with(
         "access": access(svc, ingresses, nodes),
         "image_pinned": image.as_deref().is_some_and(is_digest_pinned),
         "credentials_secret": format!("{name}-credentials"),
+        "drift": apps::drift::check(&serde_json::to_value(d).unwrap_or(Value::Null)).to_json(),
         "created": meta.creation_timestamp.as_ref().map(|t| t.0.to_rfc3339()),
     })
 }
@@ -414,6 +416,23 @@ async fn update(
         })),
     )
         .into_response()
+}
+
+/// Whether the app's Deployment still matches what Veyron applied. Read-only: it never changes anything.
+async fn drift(
+    State(state): State<SharedState>,
+    Path((ns, name)): Path<(String, String)>,
+) -> Response {
+    let c = state.read().await.kube_client.client();
+    let d = match managed_deployment(&c, &ns, &name).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let report = apps::drift::check(&serde_json::to_value(&d).unwrap_or(Value::Null));
+    let mut body = report.to_json();
+    body["name"] = json!(name);
+    body["namespace"] = json!(ns);
+    Json(body).into_response()
 }
 
 #[derive(Deserialize)]

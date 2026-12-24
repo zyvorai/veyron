@@ -78,6 +78,24 @@ storage uses the `Recreate` strategy, so it is briefly down. The route only touc
 all three ClusterRoles. The size is capped (1000 lines, 256 KiB, `truncated` flag). Nothing is added or redacted: what the container
 prints is what you see, which is why the route needs Write.
 
+## Drift from the applied config
+
+When Veyron creates an app it stamps the Deployment with `veyron.io/applied-hash` (`v1:` + SHA-256 over the fields Veyron owns) and
+`veyron.io/applied-fields` (a short hash per field, so a later check can name WHICH field moved). `GET /api/v1/apps` gives each app a
+`drift` object and `GET /api/v1/apps/:ns/:name/drift` (ReadOnly) returns the same for one app: `status` is `in-sync`, `drifted` (with
+`differences[]` of `field` and `change` = changed/added/removed) or `unknown`. The console shows it as the Config badge.
+
+- **Owned fields** (first container): replicas, image, command, args, each env entry by name (a secret env is compared by its Secret reference),
+  ports, resource requests and limits (compared as numbers, so `0.5` equals `500m`), container and pod security context.
+- **Not compared**: status, resourceVersion, generation, creationTimestamp, managedFields, pod-template-hash, `restartedAt`, the rollout revision,
+  `imagePullPolicy` (the Update action sets it), strategy, labels, volumes, probes, and anything the API server defaults. The Update action
+  therefore does not cause drift.
+- **Values are never reported or stored**: a difference is a field name (`env.LOG_LEVEL`), not what it was or is. The stored per-field hashes
+  of env values are 12 hex characters of SHA-256; secret values are never in the Deployment (only a Secret reference).
+- **`unknown`** means no usable stored hash (deployed before this existed, or a hash from another version): nothing is claimed.
+- **Read-only.** It never fixes anything. There is no Re-apply action: the deploy route refuses an existing name, and an update path that
+  rewrites the spec would be a new, riskier feature. To reset an app, remove it and deploy it again (that stamps it afresh).
+
 ## Generating a password in the console
 
 Every secret in the catalog is a free-form password (`REDIS_PASSWORD`, `POSTGRES_PASSWORD`, `MARIADB_ROOT_PASSWORD`, `MONGO_INITDB_ROOT_PASSWORD`,
@@ -108,6 +126,10 @@ The proposal's rollback removes the app and the volume it just created.
 
 ## Limits
 
+- Drift: an app deployed before this is `unknown` until it is deployed again. Only Veyron-owned fields are compared; a change to anything else
+  (labels, probes, a sidecar, volumes) is not seen. An app scaled by an HPA reports `replicas` as drift (the HPA is not looked up; v1 does not
+  need extra RBAC). Tested on fixtures only (unit tests, including a typed Deployment round trip); not run on a cluster, so server-side
+  defaulting that a fixture does not model could in principle show false drift.
 - Tested with fakes (planning, manifests, typed objects, agent tool drafts); not verified on a live cluster.
 - The API's ClusterRole gained `create`, `patch` and `delete` on `deployments` (`deploy/k8s.yaml`, the Helm chart, `deploy-k8s-remote.sh`); redeploy
   the manifests for the routes to work.

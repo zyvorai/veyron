@@ -4,7 +4,7 @@ import { PageHero } from './PageHero.jsx';
 import { askConfirm, askForm, notice } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
-import { APPS_NOTE, plainText, catalogBody, catalogFields, customBody, customFields, serviceText, openUrl, accessNote, updateBlock, clampTail } from './apps.js';
+import { APPS_NOTE, plainText, catalogBody, catalogFields, customBody, customFields, serviceText, openUrl, accessNote, updateBlock, clampTail, driftBadge } from './apps.js';
 import { AppSecretsSheet } from './AppSecretsSheet.jsx';
 import './maintenance.css';
 
@@ -118,7 +118,7 @@ export function AppsPage({ role, onToast }) {
             <p className="mt-hint">Nothing deployed yet. Pick an app below.</p>
           ) : (
             <table className="mt-table">
-              <thead><tr><th>Name</th><th>Namespace</th><th>App</th><th>Image</th><th>Ready</th><th>Service</th><th>Open</th><th /></tr></thead>
+              <thead><tr><th>Name</th><th>Namespace</th><th>App</th><th>Image</th><th>Ready</th><th>Config</th><th>Service</th><th>Open</th><th /></tr></thead>
               <tbody>
                 {items.map((a) => (
                   <tr key={`${a.namespace}/${a.name}`}>
@@ -127,6 +127,7 @@ export function AppsPage({ role, onToast }) {
                     <td>{a.app}</td>
                     <td className="mono">{a.image}</td>
                     <td>{a.ready}/{a.replicas}</td>
+                    <td>{(() => { const b = driftBadge(a); return <span className={`badge-pill ${b.tone}`} title={b.title}>{b.label}</span>; })()}</td>
                     <td className="mono">{serviceText(a.service)}</td>
                     <td>
                       {openUrl(a) ? <a className="btn sm" href={openUrl(a)} target="_blank" rel="noopener noreferrer">Open</a> : null}
