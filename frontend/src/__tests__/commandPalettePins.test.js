@@ -85,6 +85,13 @@ describe('command palette pins and recents', () => {
     expect(groups()).not.toContain('Pinned');
   });
 
+  it('keeps the group heading outside the row so the star centres on its own row', async () => {
+    await mount();
+    expect(host.querySelectorAll('.cmdk-group').length).toBeGreaterThan(0);
+    expect(host.querySelector('.cmdk-row .cmdk-group')).toBeNull();
+    for (const row of host.querySelectorAll('.cmdk-row')) expect(row.querySelectorAll('.cmdk-item')).toHaveLength(1);
+  });
+
   it('has no pin button on ask rows', async () => {
     await mount();
     await type('? which vms are stopped');

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Search, CornerDownLeft, Plus, Sun, Moon, Monitor, Terminal, ArrowRight, Sparkles, Filter, Star } from 'lucide-react';
 import { api } from './api.js';
 import { nextTheme } from './theme.js';
@@ -251,38 +251,40 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
             const pinnable = isPinnable(it.key);
             const pinned = pins.includes(it.key);
             return (
-              <div key={`${it.key}-${i}`} className="cmdk-row">
+              <Fragment key={`${it.key}-${i}`}>
                 {head && <div className="cmdk-group">{head}</div>}
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={i === idx}
-                  className="cmdk-item"
-                  onMouseMove={() => setIdx(i)}
-                  onClick={() => choose(it)}
-                >
-                  <span className="cmdk-ico">
-                    <I size={15} strokeWidth={1.9} />
-                  </span>
-                  <span className="cmdk-text">
-                    <b>{it.label}</b>
-                    {it.hint && <small>{it.hint}</small>}
-                  </span>
-                  {it.status && <Status s={it.status} />}
-                  {i === idx && <CornerDownLeft size={14} className="cmdk-enter" />}
-                </button>
-                {pinnable && (
+                <div className="cmdk-row">
                   <button
                     type="button"
-                    className={`cmdk-pin${pinned ? ' on' : ''}`}
-                    aria-label={`${pinned ? 'Unpin' : 'Pin'} ${it.label}`}
-                    aria-pressed={pinned}
-                    onClick={() => pin(it)}
+                    role="option"
+                    aria-selected={i === idx}
+                    className="cmdk-item"
+                    onMouseMove={() => setIdx(i)}
+                    onClick={() => choose(it)}
                   >
-                    <Star size={14} strokeWidth={1.9} fill={pinned ? 'currentColor' : 'none'} />
+                    <span className="cmdk-ico">
+                      <I size={15} strokeWidth={1.9} />
+                    </span>
+                    <span className="cmdk-text">
+                      <b>{it.label}</b>
+                      {it.hint && <small>{it.hint}</small>}
+                    </span>
+                    {it.status && <Status s={it.status} />}
+                    {i === idx && <CornerDownLeft size={14} className="cmdk-enter" />}
                   </button>
-                )}
-              </div>
+                  {pinnable && (
+                    <button
+                      type="button"
+                      className={`cmdk-pin${pinned ? ' on' : ''}`}
+                      aria-label={`${pinned ? 'Unpin' : 'Pin'} ${it.label}`}
+                      aria-pressed={pinned}
+                      onClick={() => pin(it)}
+                    >
+                      <Star size={14} strokeWidth={1.9} fill={pinned ? 'currentColor' : 'none'} />
+                    </button>
+                  )}
+                </div>
+              </Fragment>
             );
           })}
         </div>
