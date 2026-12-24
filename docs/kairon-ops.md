@@ -96,6 +96,8 @@ traffic to the node IP is not rewritten; guests use the NodePort.
 | `GET /egress/overview[?live=true]`, `POST /egress/apply` (Admin) | Fleet counts by mode; apply a preset/rules to a `selector` (`namespaces`, `names`, `labels`, or `all`). **Dry run by default**, at most 500 VMs. |
 | `GET/PUT /nodes/:name/egress-defaults[?apply_running=true]` (Admin) | The node default for VMs without a policy of their own. |
 
+**Forgotten Learn and Open policies.** A VM left in Learn mode or Open mode longer than `VEYRON_EGRESS_LEARN_MAX_DAYS` (default 7) / `VEYRON_EGRESS_OPEN_MAX_DAYS` (default 14) raises the warning alert `EgressPolicyStale`, which shows on the Alerts page and is delivered to the notification channels like any alert (see `docs/alerting.md`). Every policy write by Veyron stamps the annotation `veyron.io/egress-changed-at`; a Machine without it is dated from its creation and reported as "at least" that old.
+
 **Suggest from observed traffic (console).** The VM's network view has a "Suggest from observed traffic" button. It calls
 `POST …/egress/suggest` and `GET …/egress/observed` (read-only) and shows the proposed rules as a table: a checkbox and an editable note per
 rule, what each rule allows and what stays refused if unticked, and the diff against the current policy (mode change, rules kept, rules added,

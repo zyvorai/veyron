@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (alerts: network access left in Learn or Open mode)
+
+- New alert `EgressPolicyStale` (warning, on a Machine) when a VM has been in Learn mode longer than `VEYRON_EGRESS_LEARN_MAX_DAYS` (default 7) or in Open mode longer than `VEYRON_EGRESS_OPEN_MAX_DAYS` (default 14); `0` turns a limit off. It shows on the Alerts page and the notification worker delivers it to the channels like any alert; it fires once (its time is when the VM became overdue) and resolves when the policy changes. Allow-list and loopback policies are never reported. Every egress write by Veyron now sets the annotation `veyron.io/egress-changed-at`; a Machine without it is dated from its creation time and the message says "at least" N days, so VMs already in Open mode for a long time alert right after this is deployed. Unit tests on fixtures only; not run on a cluster. See `docs/alerting.md`.
+
 ### Added (DR plans: backup schedule interval against the RPO)
 
 - New readiness check `schedule_rpo` per machine: the covering schedule must back up at least as often as the plan's RPO. A backup every N minutes can lose N minutes of data, so a nightly schedule against a 4 h RPO now fails, with both numbers in the reason and what to set. With several active schedules the most frequent counts. `unknown` (never a guess) when schedules cannot be read, no active schedule covers the machine, or the schedule reports no interval. Compares the configured interval only; how long a run takes is not reported by Kairon, so the real worst case can be longer. **Upgrade effect:** a plan that was `ready` with a schedule less frequent than its RPO now fails and sends the usual "turned failing" notification once. Unit tests on fixtures only; not run on a cluster. See `docs/dr-plans.md`.
