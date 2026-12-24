@@ -307,6 +307,7 @@ const MUTATING: &[(&str, &str)] = &[
     ("POST", "/api/v1/nodes/:name/maintenance"),
     ("POST", "/api/v1/migrations/batch"),
     ("POST", "/api/v1/restore/preview"),
+    ("POST", "/api/v1/vms/preflight"),
     ("POST", "/api/v1/restore/start"),
     ("POST", "/api/v1/restore/runs/:id/abort"),
     ("POST", "/api/v1/migrations/batch/plan"),

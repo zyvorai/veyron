@@ -186,6 +186,47 @@ pub fn cpu_millis(q: &str) -> u64 {
     }
 }
 
+/// A node's readiness, schedulability and room: allocatable minus the sizes of the Machines assigned to it
+/// that are meant to be on. Shared with the create preflight.
+pub fn node_facts(nd: &Node, machines: &[Machine]) -> NodeFacts {
+    let name = nd.metadata.name.clone().unwrap_or_default();
+    let st = nd.status.as_ref();
+    let alloc = |k: &str| {
+        st.and_then(|s| s.allocatable.as_ref())
+            .and_then(|a| a.get(k))
+            .map(|q| q.0.clone())
+    };
+    let up: Vec<&Machine> = machines
+        .iter()
+        .filter(|m| m.node() == Some(name.as_str()))
+        .filter(|m| m.is_running() || matches!(m.phase(), "Paused" | "Migrating"))
+        .collect();
+    let used_mem: u64 = up.iter().map(|m| mib(m.memory_bytes())).sum();
+    NodeFacts {
+        ready: st
+            .and_then(|s| s.conditions.as_ref())
+            .is_some_and(|c| c.iter().any(|c| c.type_ == "Ready" && c.status == "True")),
+        schedulable: !nd
+            .spec
+            .as_ref()
+            .and_then(|s| s.unschedulable)
+            .unwrap_or(false),
+        maintenance: nd
+            .metadata
+            .annotations
+            .as_ref()
+            .is_some_and(|a| a.contains_key(MAINTENANCE_ANNOTATION)),
+        cpu_total: alloc("cpu").map(|q| parse_cpu(&q)).unwrap_or(0),
+        cpu_used: up.iter().map(|m| m.vcpus()).sum(),
+        mem_free_mib: alloc("memory")
+            .and_then(|q| parse_quantity_bytes(&q))
+            .map(mib)
+            .unwrap_or(0)
+            .saturating_sub(used_mem),
+        name,
+    }
+}
+
 pub fn machine_facts(m: &Machine) -> MachineFacts {
     let net = m.spec.network.as_ref();
     let image = m
@@ -400,45 +441,7 @@ impl KubeEngine {
         nodes
             .items
             .iter()
-            .map(|nd| {
-                let name = nd.metadata.name.clone().unwrap_or_default();
-                let st = nd.status.as_ref();
-                let alloc = |k: &str| {
-                    st.and_then(|s| s.allocatable.as_ref())
-                        .and_then(|a| a.get(k))
-                        .map(|q| q.0.clone())
-                };
-                let up: Vec<&Machine> = machines
-                    .items
-                    .iter()
-                    .filter(|m| m.node() == Some(name.as_str()))
-                    .filter(|m| m.is_running() || matches!(m.phase(), "Paused" | "Migrating"))
-                    .collect();
-                let used_mem: u64 = up.iter().map(|m| mib(m.memory_bytes())).sum();
-                NodeFacts {
-                    ready: st.and_then(|s| s.conditions.as_ref()).is_some_and(|c| {
-                        c.iter().any(|c| c.type_ == "Ready" && c.status == "True")
-                    }),
-                    schedulable: !nd
-                        .spec
-                        .as_ref()
-                        .and_then(|s| s.unschedulable)
-                        .unwrap_or(false),
-                    maintenance: nd
-                        .metadata
-                        .annotations
-                        .as_ref()
-                        .is_some_and(|a| a.contains_key(MAINTENANCE_ANNOTATION)),
-                    cpu_total: alloc("cpu").map(|q| parse_cpu(&q)).unwrap_or(0),
-                    cpu_used: up.iter().map(|m| m.vcpus()).sum(),
-                    mem_free_mib: alloc("memory")
-                        .and_then(|q| parse_quantity_bytes(&q))
-                        .map(mib)
-                        .unwrap_or(0)
-                        .saturating_sub(used_mem),
-                    name,
-                }
-            })
+            .map(|nd| node_facts(nd, &machines.items))
             .collect()
     }
 

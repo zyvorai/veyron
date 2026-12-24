@@ -254,6 +254,7 @@ mod tests {
         assert!(c("POST", "/api/v1/fencing/nodes/w3/plan").is_none());
         assert!(c("POST", "/api/v1/fencing/nodes/w3/unfence").is_none());
         assert!(c("POST", "/api/v1/restore/preview").is_none());
+        assert!(c("POST", "/api/v1/vms/preflight").is_none());
         assert!(c("POST", "/api/v1/migrations/batch/plan").is_none());
         assert!(c("POST", "/api/v1/migrations/batch/abc/abort").is_none());
         assert!(c("GET", "/api/v1/vms/prod/db1").is_none());

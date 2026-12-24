@@ -47,6 +47,14 @@ All notable changes to this project are documented here. The format follows
   `VEYRON_OFFHOURS_ENABLED=1`; `GET /machines/schedules` is a read-only "would do" preview. Power schedules (`/power-schedules`) already cover single
   timed start/stop and are unchanged. Limits: fixed UTC offset only (no daylight saving), no API/console to set the annotation, a Machine started by
   hand outside its window is stopped again. Unit tests on fixtures only; not run on a cluster. See `docs/machine-offhours.md`.
+### Added (create form preflight)
+
+- `POST /api/v1/vms/preflight` (Write, read-only) answers, for the create form's template/size/disk/namespace and an optional node pin: which nodes could host the
+  machine and why each other node cannot (not Ready, cordoned, in maintenance, not enough free CPU or memory, pinned elsewhere), what is left of each
+  ResourceQuota in the namespace (CPU, memory, machine count; exactly at the limit fits), and a monthly cost estimate only when `VEYRON_PRICE_*` rates are
+  configured (otherwise "No list price"; no price is ever guessed). The create sheet shows this as a debounced advisory panel and never disables Create.
+  Reuses the guided restore's node-room facts. Not evaluated: GPU, device claims, affinity, taints, labels, architecture, Kairon `MachineQuota`, custom
+  instance types. Tested with unit tests on fixtures only (Rust core, role table, vitest); not run on a cluster or in a browser. See `docs/create-preflight.md`.
 
 ### Added (apps: generate a password in the console)
 
