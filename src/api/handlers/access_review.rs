@@ -97,6 +97,9 @@ pub fn key_flags(k: &KeySummary, now: DateTime<Utc>, max_days: i64) -> Vec<&'sta
     if k.role == "admin" && unrestricted(&k.scopes) && k.route_groups.is_empty() {
         f.push("full_admin");
     }
+    if crate::api::handlers::break_glass::is_break_glass(&k.name) {
+        f.push("break_glass");
+    }
     if k.expires_at.is_none() {
         f.push("no_expiry");
     }
@@ -367,6 +370,12 @@ mod tests {
     fn a_full_admin_key_with_no_expiry_is_flagged_twice() {
         let f = key_flags(&key("ci", "admin", 10, None), now(), 180);
         assert_eq!(f, vec!["full_admin", "no_expiry"]);
+    }
+
+    #[test]
+    fn an_active_break_glass_key_is_flagged_so_a_reviewer_sees_it() {
+        let k = key("breakglass-alice-20261224t030405", "admin", 0, Some(1));
+        assert_eq!(key_flags(&k, now(), 180), vec!["full_admin", "break_glass"]);
     }
 
     #[test]

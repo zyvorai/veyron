@@ -3,6 +3,7 @@
 
 const FLAG_TEXT = {
   full_admin: 'Admin on every namespace and route group',
+  break_glass: 'Break-glass key in use: confirm the incident is over, then revoke it',
   no_expiry: 'Never expires',
   long_lived: 'Old key: consider rotating it',
   admin_no_mfa: 'Admin without a second factor',

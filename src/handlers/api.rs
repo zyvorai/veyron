@@ -846,6 +846,7 @@ pub async fn handle_api_key_create(
                 scopes,
                 route_groups,
                 expires_in_days,
+                expires_in_minutes: None,
             },
             &actor,
             chrono::Utc::now(),
