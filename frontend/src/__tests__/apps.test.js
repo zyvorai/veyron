@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catalogBody, catalogFields, customBody, customFields, parseEnv, serviceText, openUrl, accessNote, updateBlock, clampTail } from '../apps.js';
+import { catalogBody, catalogFields, customBody, customFields, parseEnv, serviceText, openUrl, accessNote, updateBlock, clampTail, driftBadge } from '../apps.js';
 
 const pg = { id: 'postgres', storage: { default_size: '10Gi', mount_path: '/var/lib/postgresql' } };
 
@@ -59,5 +59,17 @@ describe('app catalog forms', () => {
     expect(clampTail(99999)).toBe(1000);
     expect(clampTail('x')).toBe(200);
     expect(clampTail(50)).toBe(50);
+  });
+
+  it('shows drift as a badge, names fields only and never guesses from a missing report', () => {
+    expect(driftBadge({ drift: { status: 'in-sync', differences: [] } }).label).toBe('in sync');
+    const d = driftBadge({ drift: { status: 'drifted', differences: [{ field: 'env.API_TOKEN', change: 'changed' }, { field: 'image', change: 'changed' }] } });
+    expect(d.label).toBe('drifted');
+    expect(d.title).toContain('env.API_TOKEN (changed), image (changed)');
+    expect(d.title).toContain('Values are not shown');
+    for (const app of [{}, { drift: null }, { drift: { status: 'unknown', note: 'No applied hash' } }, { drift: { status: 'weird' } }]) {
+      expect(driftBadge(app).label).toBe('unknown');
+    }
+    expect(driftBadge({ drift: { status: 'unknown', note: 'No applied hash' } }).title).toBe('No applied hash');
   });
 });

@@ -11,6 +11,8 @@
 //! and a Secret for its passwords. The Secret's values are generated here and never returned; the response names
 //! the Secret and its keys. Nothing here can ask for a privileged pod, host networking or a host path.
 
+pub mod drift;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -694,6 +696,8 @@ pub fn manifests(p: &Plan) -> Manifests {
         // One pod owns the volume, so a rollout stops the old pod before starting the new one.
         deployment["spec"]["strategy"] = json!({"type": "Recreate"});
     }
+    // Record what is being applied, so a later hand edit can be told apart from it (see `drift`).
+    drift::stamp(&mut deployment);
     let service = match (&p.expose, p.port) {
         (Expose::None, _) | (_, None) => None,
         (e, Some(port)) => Some(json!({

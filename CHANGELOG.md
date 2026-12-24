@@ -31,6 +31,14 @@ All notable changes to this project are documented here. The format follows
 - `src/finops/prices/{aws,gcp,azure}.json` are embedded and looked up by cloud, region and instance type (detection from the fleet view). `GET /api/v1/costs/pricing`
   gains `node_prices`, each row `list price` (with vendor URL, retrieval date and kind) or `placeholder` (the `VEYRON_PRICE_*` rates apply). Only Azure `eastus` has
   four verified entries (Azure Retail Prices API, 2026-12-20); AWS and GCP ship empty rather than guessed. Chargeback and findings still use the unit rates. Stacked on the fleet view change.
+### Added (apps: drift from the applied config)
+
+- Apps are stamped with `veyron.io/applied-hash` and `veyron.io/applied-fields` when deployed. `GET /apps` gains a `drift` field per app and
+  `GET /apps/:ns/:name/drift` (ReadOnly) reports `in-sync`, `drifted` (names the owned fields that differ, never values) or `unknown`; the Apps
+  page shows a Config badge. Read-only: it never fixes anything and there is no Re-apply action. Compared: replicas, image, command, args, env,
+  ports, resources, security contexts of the first container. Limits: apps deployed before this are `unknown`; only Veyron-owned fields are
+  compared; an HPA-scaled app shows replica drift. Tested with unit tests on fixtures only (Rust and vitest); not run on a cluster or in a browser.
+  See `docs/apps.md`.
 
 ### Added (apps: generate a password in the console)
 
