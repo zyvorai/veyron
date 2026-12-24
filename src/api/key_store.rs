@@ -28,6 +28,7 @@ pub const TOKEN_PREFIX: &str = "vk_";
 /// Upper bound on records kept in the Secret (it has a 1 MiB limit).
 pub const MAX_KEYS: usize = 200;
 pub const MAX_EXPIRY_DAYS: u32 = 3650;
+pub const MAX_EXPIRY_MINUTES: u32 = 24 * 60;
 /// Revoked or expired records are dropped from the store this long after they stopped working.
 const RETENTION_DAYS: i64 = 90;
 const DOMAIN: &[u8] = b"veyron-api-key-v1";
@@ -190,6 +191,8 @@ pub struct CreateSpec {
     pub scopes: Vec<String>,
     pub route_groups: Vec<String>,
     pub expires_in_days: Option<u32>,
+    /// Short-lived keys (break-glass). Not together with `expires_in_days`.
+    pub expires_in_minutes: Option<u32>,
 }
 
 /// Records as read, plus an opaque version the backend uses to detect concurrent writers.
@@ -459,6 +462,19 @@ impl<B: KeyBackend> KeyStore<B> {
             )));
         }
 
+        if let Some(m) = spec.expires_in_minutes {
+            if spec.expires_in_days.is_some() {
+                return Err(KeyError::Invalid(
+                    "give an expiry in days or in minutes, not both".into(),
+                ));
+            }
+            if m == 0 || m > MAX_EXPIRY_MINUTES {
+                return Err(KeyError::Invalid(format!(
+                    "expiry must be 1-{MAX_EXPIRY_MINUTES} minutes"
+                )));
+            }
+        }
+
         let snap = self.backend.load().await?;
         let mut keys: Vec<StoredKey> = snap
             .keys
@@ -490,9 +506,10 @@ impl<B: KeyBackend> KeyStore<B> {
             pepper_id: pepper.id(),
             created_at: now,
             created_by: actor.to_string(),
-            expires_at: spec
-                .expires_in_days
-                .map(|d| now + Duration::days(i64::from(d))),
+            expires_at: match (spec.expires_in_minutes, spec.expires_in_days) {
+                (Some(m), _) => Some(now + Duration::minutes(i64::from(m))),
+                (None, d) => d.map(|d| now + Duration::days(i64::from(d))),
+            },
             revoked_at: None,
             revoked_by: None,
         };
@@ -604,7 +621,34 @@ mod tests {
             scopes: vec![],
             route_groups: vec![],
             expires_in_days: None,
+            expires_in_minutes: None,
         }
+    }
+
+    #[tokio::test]
+    async fn minute_expiry_is_exact_and_exclusive_with_days() {
+        let b = FakeBackend::default();
+        let s = KeyStore::new(&b, pepper());
+        let t = Utc::now();
+        let mut sp = spec("bg", "admin");
+        sp.expires_in_minutes = Some(45);
+        let (sum, _) = s.create(sp, "alice", t).await.unwrap();
+        assert_eq!(sum.expires_at, Some(t + Duration::minutes(45)));
+        for bad in [Some(0), Some(MAX_EXPIRY_MINUTES + 1)] {
+            let mut sp = spec("bad", "admin");
+            sp.expires_in_minutes = bad;
+            assert!(matches!(
+                s.create(sp, "a", t).await,
+                Err(KeyError::Invalid(_))
+            ));
+        }
+        let mut both = spec("both", "admin");
+        both.expires_in_minutes = Some(5);
+        both.expires_in_days = Some(1);
+        assert!(matches!(
+            s.create(both, "a", t).await,
+            Err(KeyError::Invalid(_))
+        ));
     }
 
     #[tokio::test]

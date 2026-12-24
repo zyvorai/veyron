@@ -476,6 +476,7 @@ async fn create_api_key(
         scopes: req.scopes,
         route_groups: req.route_groups,
         expires_in_days: req.expires_in_days,
+        expires_in_minutes: None,
     };
     match key_store_for(&client, &namespace)
         .await

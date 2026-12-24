@@ -202,6 +202,17 @@ Expired and revoked keys are listed with their status and never flagged. Rows ar
 
 What it does not know, and says in the response's `basis`: **when a key was last used** (Veyron does not record it, and the audit log keeps only the newest events, so "unused" cannot be judged), and users that exist only through SCIM or single sign-on (their second factor is the identity provider's). It reads; it never revokes or changes anything. Tested on fixtures and the role table only; not run on a cluster.
 
+## Break-glass access
+
+`POST /api/v1/auth/break-glass` (Admin only) issues a full-admin API key that expires on its own. Body: `reason` (10-300 characters: what is broken, which ticket) and optional `minutes` (default 60, at most `VEYRON_BREAK_GLASS_MAX_MINUTES`, default 240, never more than 1440). The key is in the response only and is named `breakglass-<who>-<time>`.
+
+- It is audited as a **high**-severity event with the reason (SOC store and SIEM export) and sent as a warning to the configured notification channels.
+- One active break-glass key per person; a second request answers 409 until the first is revoked (`DELETE /api/v1/auth/api-keys/:id`) or expires.
+- `GET /api/v1/auth/break-glass` lists the active ones (never a token).
+- The access review marks an active break-glass key `break_glass`.
+
+It does not raise anyone's role: the caller must already be an Admin. What it replaces is the long-lived admin key kept "just in case". It does not stop an Admin from also creating an ordinary admin key. Unit tests only (validation, naming, one-per-person, expiry arithmetic, role table); not run on a cluster.
+
 ## RBAC
 
 No new Kubernetes permissions: ConfigMaps (`veyron-sessions`, `veyron-scim`) and the Secret `veyron-scim-token` use the verbs Veyron already

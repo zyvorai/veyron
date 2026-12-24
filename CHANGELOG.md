@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows
 ### Added (restart, stop, start and scale from the console)
 
 - Workloads page: Restart (rolling), Stop (scale to 0, remembering the count), Start and Scale ±1 for Deployments and StatefulSets; DaemonSets get Restart only. Pods page: Restart (deletes a pod its controller owns, so it is replaced; a pod with no controller, a static pod or a Job pod is refused). Apps page: Restart, Stop/Start and Scale buttons, and a live log panel (refreshes every 3 s) that opens by itself after a deploy. API: `POST /api/v1/workloads/:ns/:kind/:name/{restart,scale,stop,start}`, `POST /api/v1/pods/:ns/:name/restart`, and `POST /api/v1/containers/:ns/:name/{stop,start,restart}` for Kairon container Machines (API only, no console page yet; no container log route). All Write role, all audited; `kube-*`, `veyron-system` and `kairon-system` are refused. Docker, Podman and systemd-nspawn runtimes are not part of this: Kairon accepts `auto`, `container` and `vm` only. Unit tests and the role table; see the pull request for what was tried on a cluster.
+### Added (break-glass access)
+
+- `POST /api/v1/auth/break-glass` (Admin) issues a full-admin API key that expires in 1-240 minutes (default 60; `VEYRON_BREAK_GLASS_MAX_MINUTES`), needs a written reason, is audited as a high-severity event, notifies the configured channels and allows one active key per person. `GET` lists the active ones; the access review flags them `break_glass`. The key store gained minute-granular expiry. Unit tests only; not run on a cluster. See `docs/identity.md`.
 
 ### Added (credential and access review)
 

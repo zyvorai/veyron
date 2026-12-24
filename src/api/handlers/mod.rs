@@ -16,6 +16,7 @@ pub mod backups;
 #[cfg(feature = "web")]
 pub mod balancer;
 pub mod batch_migration;
+pub mod break_glass;
 pub mod capacity;
 pub mod capacity_what_if;
 pub mod catalog;
@@ -275,6 +276,7 @@ pub fn all_routes(
         .merge(machine_groups::router(state.clone()))
         .merge(dr_plans::router(state.clone()))
         .merge(access_review::router(state.clone()))
+        .merge(break_glass::router(state.clone()))
         .merge(maintenance_windows::router(state.clone()))
         .merge(change_requests::router(state.clone()))
         .merge(machine_compare::router(state.clone()))
