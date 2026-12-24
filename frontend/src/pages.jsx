@@ -25,6 +25,7 @@ import { canGenerateSshKey, generateSshKeyPair, keyFileName, sshConfigBlock } fr
 import { diskChoice } from './diskChoice.js';
 import { CopyCommand } from './CopyCommand.jsx';
 import { hostRoom, sizeFit } from './capacity.js';
+import { buildPreflightBody, preflightKey, summarizePreflight } from './createPreflight.js';
 import { loginChoice } from './loginChoice.js';
 import { CloudConfig } from './CloudConfig.jsx';
 import { PasswordHelp } from './PasswordHelp.jsx';
@@ -876,6 +877,26 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, dupl
     cloudConfig: login.method === 'key' ? cloud.text : '',
   };
   const imageTitle = isUpload ? 'Add an image or ISO' : 'Import a migrated VM';
+  // Preflight: ask the server what this machine would run into, a moment after the form stops changing.
+  // Advisory only: a failure or a warning never disables Create.
+  const [preflight, setPreflight] = useState(null);
+  const preflightBody = isVm ? buildPreflightBody(formValues) : null;
+  const pfKey = preflightBody ? preflightKey(preflightBody) : '';
+  useEffect(() => {
+    if (!pfKey) return undefined;
+    const ctl = new AbortController();
+    const t = setTimeout(() => {
+      api
+        .preflightCreate(JSON.parse(pfKey), ctl.signal)
+        .then((r) => setPreflight(r))
+        .catch(() => !ctl.signal.aborted && setPreflight(null));
+    }, 600);
+    return () => {
+      clearTimeout(t);
+      ctl.abort();
+    };
+  }, [pfKey]);
+  const preflightLines = summarizePreflight(preflight);
 
   return (
     <div className="scrim" onClick={onClose}>
@@ -1204,6 +1225,18 @@ export function NewSheet({ res, templates, storageClasses, initialTemplate, dupl
                 <dd>Immediately</dd>
               </dl>
               <SnapshotCreateNotice />
+              {preflightLines.length > 0 && (
+                <div className="create-preflight" role="status" aria-label="Preflight">
+                  {preflightLines.map((l) => (
+                    <p key={l.id} className={`ops-hint preflight-${l.tone}`}>
+                      {l.tone === 'warn' ? 'Warning: ' : ''}
+                      {l.text}
+                      {l.detail && l.detail.map((d) => <small key={d} className="preflight-detail">{d}</small>)}
+                    </p>
+                  ))}
+                  <small className="ops-hint">Advisory: from the cluster as it is now, not a reservation.</small>
+                </div>
+              )}
               {duplicate?.note && <p className="ops-hint" role="status">{duplicate.note}</p>}
               <CopyCommand values={formValues} instanceSize={chosenType} />
               <button className="btn primary create-go" disabled={!canCreate} onClick={submit}>

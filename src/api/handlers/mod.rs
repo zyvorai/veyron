@@ -31,6 +31,9 @@ pub mod content_library;
 pub mod copilot;
 pub mod cost_ops;
 pub mod costs;
+#[cfg(feature = "web")]
+pub mod create_preflight;
+pub mod create_preflight_core;
 pub mod custom_dashboards;
 pub mod custom_resources;
 pub mod custom_templates;
@@ -231,6 +234,7 @@ pub fn all_routes(
         .merge(batch_migration::router(state.clone()))
         .merge(state_backup::router(state.clone()))
         .merge(guided_restore::router(state.clone()))
+        .merge(create_preflight::router(state.clone()))
         .merge(migrations::router(state.clone()))
         .merge(storage::router(state.clone()))
         .merge(disks::router(state.clone()))

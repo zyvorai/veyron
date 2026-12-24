@@ -920,6 +920,7 @@ export const api = {
   planFence: async (node, body) =>
     unwrap(await request(`/api/v1/fencing/nodes/${encodeURIComponent(node)}/plan`, { method: 'POST', body: JSON.stringify(body || {}), timeout: 30000 })),
   listRestoreRuns: () => request('/api/v1/restore/runs').then(asArray),
+  preflightCreate: (body, signal) => request('/api/v1/vms/preflight', { method: 'POST', body: JSON.stringify(body), timeout: 15000, signal }),
   previewRestore: (body) => request('/api/v1/restore/preview', { method: 'POST', body: JSON.stringify(body) }),
   listDiscoverySources: () => request('/api/v1/discovery/sources').then((r) => r?.sources || []),
   createDiscoverySource: (body) => request('/api/v1/discovery/sources', { method: 'POST', body: JSON.stringify(body) }),

@@ -810,3 +810,9 @@ table.vt { width: 100%; border-collapse: collapse; font-size: 14px; user-select:
   padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-hover);
   border: 1px solid var(--hairline-1); color: var(--ink-2); font-size: 13px;
 }
+
+/* Create sheet preflight: advisory lines under the summary. */
+.create-preflight { margin: 8px 0; }
+.create-preflight .ops-hint { margin-bottom: 4px; }
+.create-preflight .preflight-warn { color: var(--warning-text); }
+.create-preflight .preflight-detail { display: block; margin-top: 2px; }

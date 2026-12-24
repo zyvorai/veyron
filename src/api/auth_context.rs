@@ -1011,6 +1011,15 @@ mod tests {
         }
     }
     #[test]
+    fn create_preflight_is_write_like_create() {
+        for prefix in ["/api/v1", "/api/v1/veyron"] {
+            assert_eq!(
+                min_role_for_route(&Method::POST, &format!("{prefix}/vms/preflight")),
+                ApiRole::Write
+            );
+        }
+    }
+    #[test]
     fn guided_restore_preview_is_write_start_and_abort_are_admin() {
         for prefix in ["/api/v1", "/api/v1/veyron"] {
             let p = |s: &str| format!("{prefix}{s}");

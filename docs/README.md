@@ -46,6 +46,7 @@ Kubernetes API.
 | Change approvals and maintenance windows · closed-loop remediation · patch center | [change-approvals.md](change-approvals.md) · [remediation.md](remediation.md) · [patch-center.md](patch-center.md) |
 | Compliance frameworks (PCI DSS, HIPAA, SOC 2) | [compliance-frameworks.md](compliance-frameworks.md) |
 | Content library, cluster blueprints, git template sync | [content-library.md](content-library.md) |
+| Create preflight (nodes with room, quota left, cost) | [create-preflight.md](create-preflight.md) |
 | Disaster recovery plans · guided restore · Veyron state backup | [dr-plans.md](dr-plans.md) · [guided-restore.md](guided-restore.md) · [state-backup.md](state-backup.md) |
 | Identity (SSO button, sessions, SCIM) · two-step verification | [identity.md](identity.md) · [mfa.md](mfa.md) |
 | Batch live migration · manual node fencing · multi-hypervisor discovery | [migrate-batch.md](migrate-batch.md) · [node-fencing.md](node-fencing.md) · [multi-hypervisor-discovery.md](multi-hypervisor-discovery.md) |

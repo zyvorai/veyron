@@ -672,6 +672,9 @@ Has UI: GET `/recommendations`.
 ### restore
 Has UI: POST `/restore/preview`, POST `/restore/start`, GET `/restore/runs`, GET `/restore/runs/:id`, POST `/restore/runs/:id/abort` (Storage and network > Guided restore). Verification level: unit tests with fakes, **not verified on hardware**; see [guided restore](guided-restore.md).
 
+### vms preflight
+Has UI: POST `/vms/preflight` (Create machine sheet, preflight panel). Verification level: unit tests on fixtures only, **not run on a cluster**; see [create preflight](create-preflight.md).
+
 ### sandbox-templates
 Has UI: GET `/sandbox-templates`.
 
