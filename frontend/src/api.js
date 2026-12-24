@@ -1102,6 +1102,8 @@ export const api = {
   /** Delete a pod its controller owns, so it is replaced (Write). */
   restartPod: (ns, name) =>
     request(`/api/v1/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/restart`, { method: 'POST' }).then(unwrap),
+  /** Kairon container Machines (the /containers routes). */
+  listContainers: async () => unwrap(await request('/api/v1/containers?namespace=all')),
   /** Power for a Kairon container Machine: stop, start or restart (Write). */
   containerPower: (ns, name, verb) =>
     request(`/api/v1/containers/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/${verb}`, { method: 'POST' }).then(unwrap),
@@ -1721,6 +1723,24 @@ export function mapCustomResource(raw, i) {
   };
 }
 
+export function mapContainer(raw, i) {
+  const ns = raw.namespace || 'default';
+  const name = raw.name || `container-${i}`;
+  const phase = raw.phase || 'Unknown';
+  const exited = raw.exited === true;
+  return {
+    id: `${ns}/${name}`,
+    name,
+    ns,
+    status: exited ? (raw.exit_code === 0 ? 'Exited' : 'Failed') : phase,
+    image: raw.image || '—',
+    node: raw.node || '—',
+    restarts: raw.restarts ?? 0,
+    exit: raw.exit_code ?? null,
+    note: raw.init_error || raw.message || '',
+  };
+}
+
 export function mapWorkload(raw, i) {
   return {
     id: `${raw.namespace || ''}/${raw.workload_type || ''}/${raw.name || i}`,
@@ -2063,6 +2083,7 @@ export const destructiveApi = {
       method: 'POST',
       body: JSON.stringify({ confirm: true }),
     }),
+  deleteContainer: (ns, name) => request(`/api/v1/containers/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deletePod: (ns, name) =>
     request(`/api/v1/pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   deleteMachineImage: (name) => request(`/api/v1/machine-images/${encodeURIComponent(name)}`, { method: 'DELETE' }),

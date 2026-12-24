@@ -77,3 +77,28 @@ export function replicaField(current) {
     validate: (v) => (Number.isInteger(Number(v)) && String(v).trim() !== '' && Number(v) >= 0 && Number(v) <= 100 ? null : 'A whole number from 0 to 100'),
   };
 }
+
+const STOPPED = /^(stopped|halted|exited|failed)$/i;
+
+/** Stop only while it runs; Start only when it does not. */
+export function visibleContainerActs(acts, row) {
+  const off = STOPPED.test(row?.status || '');
+  return (acts || []).filter((a) => !(a === 'stop' && off) && !(a === 'start' && !off));
+}
+
+/** What `act` does to a Kairon container row. */
+export function containerStep(act, row) {
+  if (!row) return { error: 'Select a container first' };
+  const l = `${row.ns}/${row.name}`;
+  const call = (verb) => (api) => api.containerPower(row.ns, row.name, verb);
+  switch (act) {
+    case 'stop':
+      return { confirm: { title: `Stop ${l}?`, message: 'The container stops. Start runs it again; what it wrote outside a volume may be reset.', confirmLabel: 'Stop', danger: true }, run: call('stop'), done: () => `${row.name}: stop requested` };
+    case 'start':
+      return { run: call('start'), done: (r) => r?.note || `${row.name}: start requested` };
+    case 'restart':
+      return { confirm: { title: `Restart ${l}?`, message: 'The container is stopped and started again.', confirmLabel: 'Restart', danger: true }, run: call('restart'), done: (r) => r?.note || `${row.name}: restarting` };
+    default:
+      return null;
+  }
+}

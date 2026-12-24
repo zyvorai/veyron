@@ -75,7 +75,7 @@ import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBan
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { UNFINISHED, savingBlock, savingKeys, usePendingSaves } from './inFlight.js';
-import { workloadStep, podStep, visibleWorkloadActs } from './workloadActions.js';
+import { workloadStep, podStep, containerStep, visibleContainerActs, visibleWorkloadActs } from './workloadActions.js';
 import { attentionItems, controlBlock, controlFlag, cycleFirst, lostVm, machineTiles, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
@@ -167,6 +167,11 @@ const PAGE_METRICS = {
     [rows.length, 'definitions'],
     [count((r) => r.count > 0), 'in use'],
     [sumBy(rows, 'count'), 'objects'],
+  ],
+  containers: (rows, count) => [
+    [rows.length, 'containers'],
+    [count((r) => r.status === 'Running'), 'running'],
+    [count((r) => r.status === 'Failed'), 'failed', true],
   ],
   workloads: (rows, count) => [
     [rows.length, 'workloads'],
@@ -1053,9 +1058,9 @@ export default function App() {
           showToast(`${t.name}: ${next} replica${next === 1 ? '' : 's'} requested`);
           reported = true;
         }
-      } else if (page === 'workloads' || page === 'pods') {
+      } else if (page === 'workloads' || page === 'pods' || page === 'containers') {
         for (const t of targets) {
-          const step = (page === 'pods' ? podStep : workloadStep)(a, t);
+          const step = (page === 'pods' ? podStep : page === 'containers' ? containerStep : workloadStep)(a, t);
           if (!step || step.error) {
             showToast(step?.error || `Unsupported ${page} action: ${a}`, true);
             return;
@@ -1787,7 +1792,7 @@ export default function App() {
 
       {menu && res && (
         <div className="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
-          {(res.kind === 'Workload' ? visibleWorkloadActs(res.acts || [], focusRow) : res.acts || [])
+          {(res.kind === 'Workload' ? visibleWorkloadActs(res.acts || [], focusRow) : res.kind === 'Container' ? visibleContainerActs(res.acts || [], focusRow) : res.acts || [])
             .filter((a) => a !== 'delete' && canAct(role, a, res))
             .map((a) => {
               const [l, I] = ACT[a] || [a, Activity];

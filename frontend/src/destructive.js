@@ -166,6 +166,8 @@ export function deletePlan(page, targets, { onNote } = {}) {
       return plan('catalog image', (d, t) => d.deleteMachineImage(t.name), {
         note: 'It is removed from the catalog and new machines can no longer boot from it. This cannot be undone.',
       });
+    case 'containers':
+      return plan('container', (d, t) => d.deleteContainer(nsOf(t), t.name), { note: 'The container is stopped and removed. Anything it wrote that was not on a volume is lost. This cannot be undone.' });
     case 'pods':
       return plan('pod', (d, t) => d.deletePod(nsOf(t), t.name), { note: 'Its controller may start a replacement.' });
     case 'networks':
