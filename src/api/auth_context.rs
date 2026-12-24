@@ -601,6 +601,7 @@ mod tests {
                 ApiRole::Write
             );
             assert_eq!(role(Method::GET, "/machines/leases"), ApiRole::ReadOnly);
+            assert_eq!(role(Method::GET, "/machines/schedules"), ApiRole::ReadOnly);
             assert_eq!(role(Method::GET, "/machines/health"), ApiRole::ReadOnly);
         }
     }

@@ -39,6 +39,14 @@ All notable changes to this project are documented here. The format follows
   ports, resources, security contexts of the first container. Limits: apps deployed before this are `unknown`; only Veyron-owned fields are
   compared; an HPA-scaled app shows replica drift. Tested with unit tests on fixtures only (Rust and vitest); not run on a cluster or in a browser.
   See `docs/apps.md`.
+### Added (off-hours scheduler for Machines)
+
+- Annotation `veyron.io/schedule` (`days=mon-fri;from=08:00;to=19:00;offset=330`) keeps a single Machine in a weekly window: stopped outside it, started
+  in the first 10 minutes of it (a hand stop mid-window is respected). Reuses the lease reaper's protected label and skipped namespaces, `power::stop`/`start`,
+  audit and notification dispatch; a notice goes out 10 minutes before the window closes (that is the only grace period). Worker is off unless
+  `VEYRON_OFFHOURS_ENABLED=1`; `GET /machines/schedules` is a read-only "would do" preview. Power schedules (`/power-schedules`) already cover single
+  timed start/stop and are unchanged. Limits: fixed UTC offset only (no daylight saving), no API/console to set the annotation, a Machine started by
+  hand outside its window is stopped again. Unit tests on fixtures only; not run on a cluster. See `docs/machine-offhours.md`.
 
 ### Added (apps: generate a password in the console)
 
