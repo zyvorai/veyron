@@ -37,6 +37,83 @@ export function nodeLine(n) {
   return `${n.restartable} of ${n.running_machines} would restart; needs ${n.required_cpu_cores} cores, ${n.required_memory_gib} GiB; the other nodes have ${n.survivor_free_cpu_cores} cores, ${n.survivor_free_memory_gib} GiB free.`;
 }
 
+// ── What-if capacity planner ────────────────────────────────────────
+
+const MAX_COUNT = 500;
+
+/**
+ * The request body for POST /capacity/what-if from the form fields, or `{ error }`.
+ * `form`: { source: 'none'|'template'|'custom', template, cpu, memoryGib, diskGib, count, nodeAction: 'none'|'drain'|'cordon', node }.
+ */
+export function buildWhatIfBody(form) {
+  const body = {};
+  const num = (v) => (v === '' || v == null ? NaN : Number(v));
+  if (form.source && form.source !== 'none') {
+    const count = form.count === '' || form.count == null ? 1 : Number(form.count);
+    if (!Number.isInteger(count) || count < 0 || count > MAX_COUNT) return { error: `Count must be a whole number from 0 to ${MAX_COUNT}.` };
+    if (form.source === 'template') {
+      const template = (form.template || '').trim();
+      if (!template) return { error: 'Name a template.' };
+      body.additions = [{ template, count }];
+    } else {
+      const cpu = num(form.cpu);
+      const memory = num(form.memoryGib);
+      if (!Number.isInteger(cpu) || cpu < 1) return { error: 'vCPUs must be a whole number of at least 1.' };
+      if (!Number.isFinite(memory) || memory <= 0) return { error: 'Memory must be more than 0 GiB.' };
+      const add = { cpu, memory_gib: memory, count };
+      if (form.diskGib !== '' && form.diskGib != null) {
+        const disk = num(form.diskGib);
+        if (!Number.isFinite(disk) || disk < 0) return { error: 'Disk must be 0 GiB or more.' };
+        add.disk_gib = disk;
+      }
+      body.additions = [add];
+    }
+  }
+  if (form.nodeAction === 'drain' || form.nodeAction === 'cordon') {
+    if (!form.node) return { error: `Choose the node to ${form.nodeAction}.` };
+    body[form.nodeAction] = [form.node];
+  }
+  if (!body.additions && !body.drain && !body.cordon) return { error: 'Add machines, or choose a node to drain or cordon.' };
+  return { body };
+}
+
+/** Headline and tone for a what-if answer. */
+export function whatIfHeadline(r) {
+  if (!r) return { text: '', tone: 'info' };
+  return { text: r.summary, tone: r.fits ? (r.n_plus_1_after?.holds ? 'ok' : 'warn') : 'err' };
+}
+
+/** Every machine that did not fit or move, with the reason, for the table. */
+export function blockedRows(r) {
+  const rows = [];
+  for (const m of r?.drain?.machines || []) {
+    if (m.verdict === 'blocked') rows.push({ key: `d/${m.namespace}/${m.name}`, what: `${m.namespace}/${m.name} (drain)`, reason: reasonLabel(m.reason_code), detail: m.reason });
+  }
+  for (const m of r?.additions?.machines || []) {
+    if (m.verdict === 'blocked') rows.push({ key: `a/${m.name}`, what: `${m.name} (new)`, reason: reasonLabel(m.reason_code), detail: m.reason });
+  }
+  return rows;
+}
+
+/** One line about the monthly cost; never states a figure the server did not give. */
+export function costLine(cost) {
+  if (!cost) return '';
+  if (cost.status !== 'priced') return 'Monthly cost: no list price.';
+  const cur = cost.currency || '';
+  const fmt = (v) => `${v.toFixed(2)} ${cur}`.trim();
+  if (cost.requested_monthly === cost.placed_monthly) return `Monthly cost: ${fmt(cost.requested_monthly)}.`;
+  return `Monthly cost: ${fmt(cost.placed_monthly)} for the machines that fit, ${fmt(cost.requested_monthly)} for all requested.`;
+}
+
+/** N+1 before and after, in words. */
+export function nPlusOneLine(r) {
+  if (!r) return '';
+  const word = (b) => (b ? 'holds' : 'does not hold');
+  const after = r.n_plus_1_after || {};
+  const risk = after.at_risk_nodes?.length ? ` Losing ${after.at_risk_nodes.join(', ')} would strand machines.` : '';
+  return `N+1 ${word(r.n_plus_1_before)} now and ${word(after.holds)} after the change.${risk}`;
+}
+
 const RATING = {
   protected: { label: 'Protected', tone: 'ok' },
   at_risk: { label: 'At risk', tone: 'warn' },

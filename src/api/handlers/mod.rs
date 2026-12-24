@@ -17,6 +17,7 @@ pub mod backups;
 pub mod balancer;
 pub mod batch_migration;
 pub mod capacity;
+pub mod capacity_what_if;
 pub mod catalog;
 pub mod change_requests;
 pub mod chaos_engineering;
@@ -256,6 +257,7 @@ pub fn all_routes(
         .merge(compute::router(state.clone()))
         .merge(guest_ops::router(state.clone()))
         .merge(capacity::router(state.clone()))
+        .merge(capacity_what_if::router(state.clone()))
         .merge(failover_headroom::router(state.clone()))
         .merge(patch_center::router(state.clone()))
         .merge(upgrade_check::router(state.clone()))

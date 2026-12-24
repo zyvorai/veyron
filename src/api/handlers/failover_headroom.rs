@@ -651,11 +651,12 @@ pub enum Error {
     Kube(String),
 }
 
-/// Read the cluster and build the report. `storage_note` is set when PersistentVolumes could not be read.
-pub async fn build(
+/// Nodes and machines as the placement simulation sees them, plus a note when PersistentVolumes
+/// could not be read. `only` must name an existing node, or the call fails with `NoSuchNode`.
+pub async fn read_cluster(
     client: &kube::Client,
     only: Option<&str>,
-) -> Result<(Report, Option<String>), Error> {
+) -> Result<(Vec<NodeIn>, Vec<VmIn>, Option<String>), Error> {
     use k8s_openapi::api::core::v1::{Node, PersistentVolume, PersistentVolumeClaim};
     use kube::api::{Api, ListParams};
     let lp = ListParams::default();
@@ -695,6 +696,15 @@ pub async fn build(
         .iter()
         .map(|m| vm_in(m, &local, &unknown))
         .collect();
+    Ok((nodes, vms, note))
+}
+
+/// Read the cluster and build the report. `storage_note` is set when PersistentVolumes could not be read.
+pub async fn build(
+    client: &kube::Client,
+    only: Option<&str>,
+) -> Result<(Report, Option<String>), Error> {
+    let (nodes, vms, note) = read_cluster(client, only).await?;
     Ok((assess(&nodes, &vms, only), note))
 }
 

@@ -1019,6 +1019,8 @@ export const api = {
   setStatusOverride: async (id, body) =>
     unwrap(await request(`/api/v1/status-page/components/${encodeURIComponent(id)}/override`, { method: 'PUT', body: JSON.stringify(body) })),
   failoverHeadroom: async (node) => unwrap(await request(`/api/v1/failover/headroom${node ? `?node=${encodeURIComponent(node)}` : ''}`, { timeout: 30000 })),
+  /** Read-only what-if: hypothetical additions and/or nodes to drain or cordon. Nothing is changed. */
+  capacityWhatIf: async (body) => unwrap(await request('/api/v1/capacity/what-if', { method: 'POST', body: JSON.stringify(body), timeout: 60000 })),
   timelineFrames: async (from, to) => unwrap(await request(`/api/v1/timeline/frames?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { timeout: 30000 })),
   timelineAt: async (time) => unwrap(await request(`/api/v1/timeline/at?time=${encodeURIComponent(time)}`, { timeout: 30000 })),
   timelineDiff: async (from, to) => unwrap(await request(`/api/v1/timeline/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { timeout: 30000 })),

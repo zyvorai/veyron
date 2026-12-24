@@ -102,6 +102,7 @@ const MUTATING: &[(&str, &str)] = &[
     ("POST", "/api/v1/atlas/volumes/:id/backup"),
     ("POST", "/api/v1/atlas/volumes/:id/snapshot"),
     ("POST", "/api/v1/auth/api-keys"),
+    ("POST", "/api/v1/capacity/what-if"),
     ("DELETE", "/api/v1/auth/api-keys/:id"),
     ("POST", "/api/v1/auth/login"),
     ("POST", "/api/v1/auth/oidc/token"),
@@ -458,6 +459,8 @@ const OPEN_TO_VIEWERS: &[&str] = &[
     "/api/v1/ai/search",
     "/api/v1/ai/intent/vm",
     "/api/v1/ai/policies/draft",
+    // The what-if planner only simulates placement.
+    "/api/v1/capacity/what-if",
     "/api/v1/experience/copilot/ask",
     "/api/v1/experience/copilot/chat",
     "/mcp",
