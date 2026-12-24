@@ -2,10 +2,20 @@ import { describe, expect, it, vi } from 'vitest';
 import { api, destructiveApi } from '../api.js';
 import { confirmDestroy } from '../destructive.js';
 import {
-  checksText, humanMinutes, humanSeconds, mapPlan, nameError, parseChecks, parseSelector, parseTiers, planBody, planDefaults,
+  checkLabel, checksText, humanMinutes, humanSeconds, mapPlan, nameError, parseChecks, parseSelector, parseTiers, planBody, planDefaults,
   planFields, readinessHeadline, runRows, statusInfo, testLines, testableCount, tiersError, tiersFrom, tiersText,
 } from '../drPlans.js';
 import { RES_META, NAV } from '../resources.js';
+
+describe('DR check labels', () => {
+  it('names every check the readiness reports, including the schedule interval one', () => {
+    for (const id of ['exists', 'backup', 'offnode', 'schedule', 'schedule_rpo', 'restore_test', 'rto', 'members', 'tiers']) {
+      expect(checkLabel(id)).not.toBe(id);
+    }
+    expect(checkLabel('schedule_rpo')).toMatch(/RPO/);
+    expect(checkLabel('something_new')).toBe('something_new');
+  });
+});
 
 describe('DR plan forms', () => {
   it('parses tiers and checks', () => {

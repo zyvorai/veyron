@@ -81,7 +81,7 @@ fn conflict(message: impl std::fmt::Display) -> anyhow::Error {
 }
 
 /// Seconds of a duration Kairon's CRD accepts: whole days (`30d`) or `1h30m`-style parts.
-fn duration_secs(text: &str) -> Option<u64> {
+pub(crate) fn duration_secs(text: &str) -> Option<u64> {
     if let Some(days) = text.strip_suffix('d') {
         return days.parse::<u64>().ok()?.checked_mul(86_400);
     }
