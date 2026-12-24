@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, CornerDownLeft, Plus, Sun, Moon, Monitor, Terminal, ArrowRight, Sparkles, Filter, Star } from 'lucide-react';
+import { Search, CornerDownLeft, Plus, Sun, Moon, Monitor, Terminal, ArrowRight, Sparkles, Filter, Star, Play, Square, RotateCw, Pause, Camera } from 'lucide-react';
 import { api } from './api.js';
 import { nextTheme } from './theme.js';
 import { applyFilter, looksLikeQuestion, newRemoteHits } from './aisearch.js';
@@ -7,10 +7,13 @@ import { NAV, RES_META, CHAPTER_ICONS, pageLabel, pageBlurb } from './resources.
 import { Status } from './status.jsx';
 import { useFocusTrap } from './a11y.js';
 import { PAGE_KEYWORDS, rankItems } from './searchRank.js';
+import { verbItems } from './vmVerbs.js';
 import { idleList, isPinnable, loadPins, loadRecent, pushRecent, togglePin } from './paletteStore.js';
 
+const VERB_ICONS = { start: Play, stop: Square, restart: RotateCw, pause: Pause, unpause: Play, snapshot: Camera };
+
 /** ⌘K palette: jump to pages, resources and actions. */
-export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, onCreate, onConsole, onAsk }) {
+export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, onCreate, onConsole, onAsk, onVerb, role }) {
   const [q, setQ] = useState('');
   const [found, setFound] = useState(null);
   const [remote, setRemote] = useState([]);
@@ -126,7 +129,9 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
     if (!q.trim()) {
       return idleList(items, { pins, recent: loadRecent() });
     }
-    const ranked = rankItems(items, q);
+    // Machine verbs ("restart web-01") only exist while searching, so they never crowd the starter list.
+    const verbs = onVerb ? verbItems(data.vms?.rows, role, onVerb, VERB_ICONS) : [];
+    const ranked = rankItems(verbs.length ? [...items, ...verbs] : items, q);
     const order = [...new Set(ranked.map((it) => it.group))];
     const grouped = order.flatMap((g) => ranked.filter((it) => it.group === g));
     const cluster = remote.map((h) => ({
@@ -141,7 +146,7 @@ export function CommandPalette({ open, onClose, data, go, theme, onToggleTheme, 
     if (cluster.length) grouped.push(...cluster);
     return ranked.length && !looksLikeQuestion(q) ? [...grouped, ...askItems] : [...askItems, ...grouped];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, q, found, data, onAsk, remote, pins]);
+  }, [items, q, found, data, onAsk, onVerb, role, remote, pins]);
 
   useEffect(() => {
     setIdx(0);
