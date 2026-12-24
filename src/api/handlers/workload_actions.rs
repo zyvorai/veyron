@@ -27,11 +27,13 @@ use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
 use k8s_openapi::api::core::v1::Pod;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::api::{Api, DeleteParams, Patch, PatchParams};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const MAX_REPLICAS: i64 = 100;
 pub const STOPPED_ANNOTATION: &str = "veyron.io/stopped-replicas";
+/// What the last scale, stop or start changed, so Undo can put it back.
+pub const LAST_CHANGE_ANNOTATION: &str = "veyron.io/last-change";
 const PROTECTED: &[&str] = &["veyron-system", "kairon-system"];
 
 pub fn router(state: SharedState) -> Router {
@@ -40,6 +42,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/workloads/:ns/:kind/:name/scale", post(scale))
         .route("/workloads/:ns/:kind/:name/stop", post(stop))
         .route("/workloads/:ns/:kind/:name/start", post(start))
+        .route("/workloads/:ns/:kind/:name/undo", post(undo))
         .route("/pods/:ns/:name/restart", post(restart_pod))
         .route("/containers/:ns/:name/stop", post(container_stop))
         .route("/containers/:ns/:name/start", post(container_start))
@@ -103,6 +106,66 @@ pub fn start_target(remembered: Option<&str>) -> i32 {
 
 pub fn start_patch(target: i32) -> Value {
     json!({"metadata": {"annotations": {STOPPED_ANNOTATION: null}}, "spec": {"replicas": target}})
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LastChange {
+    pub action: String,
+    pub from: i32,
+    pub to: i32,
+    pub by: String,
+    pub at: String,
+}
+
+/// Adds the Undo record to a patch that changes the replica count. A patch that does not (a restart) is left alone.
+pub fn with_record(mut patch: Value, action: &str, from: i32, by: &str, at: &str) -> Value {
+    let Some(to) = patch["spec"]["replicas"].as_i64() else {
+        return patch;
+    };
+    // Setting the count it already has changes nothing, so keep the earlier record.
+    if to == i64::from(from) {
+        return patch;
+    }
+    let rec = LastChange {
+        action: action.trim_start_matches("workload.").to_string(),
+        from,
+        to: to as i32,
+        by: by.to_string(),
+        at: at.to_string(),
+    };
+    patch["metadata"]["annotations"][LAST_CHANGE_ANNOTATION] =
+        Value::String(serde_json::to_string(&rec).unwrap_or_default());
+    patch
+}
+
+/// The patch that puts the replica count back, or why it is not safe to.
+/// `current` is the count now: if someone changed it since, Undo must not overwrite that.
+pub fn undo_plan(rec: &LastChange, current: i32) -> Result<Value, String> {
+    if current != rec.to {
+        return Err(format!(
+            "it has been changed since ({} now, {} after the {}), so Undo would overwrite that",
+            current, rec.to, rec.action
+        ));
+    }
+    check_replicas(rec.from as i64)?;
+    let stopped = if rec.from == 0 {
+        Value::String(rec.to.to_string())
+    } else {
+        Value::Null
+    };
+    Ok(json!({
+        "metadata": {"annotations": {LAST_CHANGE_ANNOTATION: null, STOPPED_ANNOTATION: stopped}},
+        "spec": {"replicas": rec.from},
+    }))
+}
+
+/// One line for the list: "scale 3 to 1 by alice".
+pub fn undo_summary(
+    meta: &k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta,
+) -> Option<String> {
+    let raw = meta.annotations.as_ref()?.get(LAST_CHANGE_ANNOTATION)?;
+    let r: LastChange = serde_json::from_str(raw).ok()?;
+    Some(format!("{} {} to {} by {}", r.action, r.from, r.to, r.by))
 }
 
 /// A pod may be restarted by deleting it only when something will recreate it.
@@ -264,6 +327,13 @@ async fn run(
         Ok(v) => v,
         Err(r) => return r,
     };
+    let patch = with_record(
+        patch,
+        action,
+        replicas,
+        &actor,
+        &chrono::Utc::now().to_rfc3339(),
+    );
     let what = format!("{ns}/{kind}/{name}");
     if let Err(e) = apply(&c, k, ns, name, &patch).await {
         audit(state, &actor, action, "failure", format!("{what}: {e}")).await;
@@ -378,6 +448,99 @@ async fn start(
         },
     )
     .await
+}
+
+async fn undo(
+    State(state): State<SharedState>,
+    auth: Option<Extension<AuthContext>>,
+    Path((ns, kind, name)): Path<(String, String, String)>,
+) -> Response {
+    let k = match target(&ns, &kind, &name) {
+        Ok(k) => k,
+        Err(r) => return r,
+    };
+    if !k.scalable() {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a DaemonSet has no replica count to undo",
+        );
+    }
+    let actor = who(&auth);
+    let c = state.read().await.kube_client.client();
+    let (replicas, rec) = match last_change(&c, k, &ns, &name).await {
+        Ok(v) => v,
+        Err(e) => return kube_err(e),
+    };
+    let Some(rec) = rec else {
+        return err(
+            StatusCode::NOT_FOUND,
+            "nothing to undo: no scale, stop or start is recorded",
+        );
+    };
+    let patch = match undo_plan(&rec, replicas) {
+        Ok(p) => p,
+        Err(m) => return err(StatusCode::CONFLICT, format!("{name}: {m}")),
+    };
+    let what = format!("{ns}/{kind}/{name}");
+    if let Err(e) = apply(&c, k, &ns, &name, &patch).await {
+        audit(
+            &state,
+            &actor,
+            "workload.undo",
+            "failure",
+            format!("{what}: {e}"),
+        )
+        .await;
+        return kube_err(e);
+    }
+    audit(
+        &state,
+        &actor,
+        "workload.undo",
+        "success",
+        format!("{what}: {} {} back to {}", rec.action, rec.to, rec.from),
+    )
+    .await;
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({"name": name, "undone": rec.action, "replicas": rec.from})),
+    )
+        .into_response()
+}
+
+/// The count now and the recorded last change, if it parses.
+async fn last_change(
+    c: &kube::Client,
+    k: Kind,
+    ns: &str,
+    name: &str,
+) -> kube::Result<(i32, Option<LastChange>)> {
+    fn parse(
+        meta: &k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta,
+    ) -> Option<LastChange> {
+        serde_json::from_str(meta.annotations.as_ref()?.get(LAST_CHANGE_ANNOTATION)?).ok()
+    }
+    match k {
+        Kind::Deployment => {
+            let d = Api::<Deployment>::namespaced(c.clone(), ns)
+                .get(name)
+                .await?;
+            Ok((
+                d.spec.as_ref().and_then(|s| s.replicas).unwrap_or(1),
+                parse(&d.metadata),
+            ))
+        }
+        Kind::StatefulSet => {
+            let d = Api::<StatefulSet>::namespaced(c.clone(), ns)
+                .get(name)
+                .await?;
+            Ok((
+                d.spec.as_ref().and_then(|s| s.replicas).unwrap_or(1),
+                parse(&d.metadata),
+            ))
+        }
+        Kind::DaemonSet => Ok((0, None)),
+    }
 }
 
 async fn restart_pod(
@@ -590,6 +753,80 @@ mod tests {
             "2026-12-24T00:00:00Z"
         );
         assert!(p["spec"].get("replicas").is_none());
+    }
+
+    fn rec(action: &str, from: i32, to: i32) -> LastChange {
+        LastChange {
+            action: action.into(),
+            from,
+            to,
+            by: "alice".into(),
+            at: "t".into(),
+        }
+    }
+
+    #[test]
+    fn a_replica_change_is_recorded_and_a_restart_is_not() {
+        let p = with_record(
+            stop_patch(3),
+            "workload.stop",
+            3,
+            "alice",
+            "2026-12-24T00:00:00Z",
+        );
+        let raw = p["metadata"]["annotations"][LAST_CHANGE_ANNOTATION]
+            .as_str()
+            .unwrap();
+        let r: LastChange = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            (r.action.as_str(), r.from, r.to, r.by.as_str()),
+            ("stop", 3, 0, "alice")
+        );
+        // the stop's own annotation survives the merge
+        assert_eq!(p["metadata"]["annotations"][STOPPED_ANNOTATION], "3");
+        let r = with_record(restart_patch("t"), "workload.restart", 2, "alice", "t");
+        assert!(r["metadata"].is_null());
+        let s = with_record(scale_patch(5), "workload.scale", 2, "bob", "t");
+        assert!(s["metadata"]["annotations"][LAST_CHANGE_ANNOTATION].is_string());
+        let same = with_record(scale_patch(2), "workload.scale", 2, "bob", "t");
+        assert!(same["metadata"]["annotations"][LAST_CHANGE_ANNOTATION].is_null());
+    }
+
+    #[test]
+    fn undo_of_a_scale_restores_the_count_and_clears_the_record() {
+        let p = undo_plan(&rec("scale", 2, 5), 5).unwrap();
+        assert_eq!(p["spec"]["replicas"], 2);
+        assert!(p["metadata"]["annotations"][LAST_CHANGE_ANNOTATION].is_null());
+        assert!(p["metadata"]["annotations"][STOPPED_ANNOTATION].is_null());
+    }
+
+    #[test]
+    fn undo_of_a_start_puts_it_back_to_stopped_remembering_the_count() {
+        let p = undo_plan(&rec("start", 0, 3), 3).unwrap();
+        assert_eq!(p["spec"]["replicas"], 0);
+        assert_eq!(p["metadata"]["annotations"][STOPPED_ANNOTATION], "3");
+    }
+
+    #[test]
+    fn undo_refuses_when_it_changed_since() {
+        let e = undo_plan(&rec("stop", 3, 0), 2).unwrap_err();
+        assert!(e.contains("changed since"), "{e}");
+    }
+
+    #[test]
+    fn undo_summary_reads_the_annotation_and_ignores_junk() {
+        use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+        let mk = |v: &str| ObjectMeta {
+            annotations: Some([(LAST_CHANGE_ANNOTATION.to_string(), v.to_string())].into()),
+            ..Default::default()
+        };
+        let good = serde_json::to_string(&rec("scale", 3, 1)).unwrap();
+        assert_eq!(
+            undo_summary(&mk(&good)).as_deref(),
+            Some("scale 3 to 1 by alice")
+        );
+        assert_eq!(undo_summary(&mk("not json")), None);
+        assert_eq!(undo_summary(&ObjectMeta::default()), None);
     }
 
     #[test]

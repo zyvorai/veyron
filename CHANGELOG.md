@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (undo a scale, stop or start)
+
+- Workloads page: **Undo last change** puts a Deployment's or StatefulSet's replica count back after a scale, stop or start made from Veyron, and shows what it will reverse in the "Last change" column. One step only, kept in the `veyron.io/last-change` annotation. Refused if the count has changed since. Restarts and DaemonSets have no undo. API: `POST /api/v1/workloads/:ns/:kind/:name/undo` (Write role, audited). Unit tests and the role table only; not run on a cluster.
+
 ### Added (daily digest)
 
 - A once-a-day summary to the notification channels (alerts firing, nodes ready, machines running, unhealthy pods; unreadable parts are named, not reported as healthy). Off unless `VEYRON_DIGEST_ENABLED=1`; `VEYRON_DIGEST_HOUR_UTC` sets the hour (default 6); the last day sent is kept so a restart does not repeat it. `GET /api/v1/notification-channels/digest` previews and `POST .../digest/send` sends now (Admin); the Notification channels page has both buttons. A snapshot of now, not a 24 h history. Unit tests; see the pull request for what was tried on a cluster. See `docs/alerting.md`.

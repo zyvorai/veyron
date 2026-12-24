@@ -344,6 +344,7 @@ const MUTATING: &[(&str, &str)] = &[
     ("POST", "/api/v1/workloads/:ns/:kind/:name/scale"),
     ("POST", "/api/v1/workloads/:ns/:kind/:name/stop"),
     ("POST", "/api/v1/workloads/:ns/:kind/:name/start"),
+    ("POST", "/api/v1/workloads/:ns/:kind/:name/undo"),
     ("POST", "/api/v1/quotas/:ns"),
     ("DELETE", "/api/v1/quotas/:ns/:name"),
     ("PUT", "/api/v1/quotas/:ns/:name"),

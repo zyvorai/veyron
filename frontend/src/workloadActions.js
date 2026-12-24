@@ -13,6 +13,7 @@ export function visibleWorkloadActs(acts, row) {
     if (a === 'stop' && n === 0) return false;
     if (a === 'start' && n !== null && n > 0) return false;
     if (a === 'scaledown' && n === 0) return false;
+    if (a === 'undo' && !row?.undo) return false;
     return true;
   });
 }
@@ -51,6 +52,13 @@ export function workloadStep(act, row) {
         confirm: n === 1 ? { title: `Scale ${label(row)} to 0?`, message: 'It stops serving until you scale it up or Start it.', confirmLabel: 'Scale down', danger: true } : null,
         run: call('scale', { replicas: n - 1 }),
         done: () => `${row.name}: ${n - 1} replica${n - 1 === 1 ? '' : 's'} requested`,
+      };
+    case 'undo':
+      if (!row.undo) return { error: `Nothing to undo on ${row.name}` };
+      return {
+        confirm: { title: `Undo the last change to ${label(row)}?`, message: `Reverses: ${row.undo}. It is refused if the replica count was changed since.`, confirmLabel: 'Undo' },
+        run: call('undo'),
+        done: (r) => `${row.name}: back to ${r?.replicas ?? 'the earlier count'}`,
       };
     default:
       return null;
