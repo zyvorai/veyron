@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (console: machine verbs in the ⌘K palette)
+
+- Type a verb and a machine name in the palette: "restart web-01", "stop db", "snapshot web-01", also "reboot", "shutdown", "boot", "suspend" and "resume". Only verbs the machine can take right now are offered (Start for a stopped one, never Restart; none while it is busy or being deleted; only Stop while a restart is in flight) and only ones the signed-in role may use. Choosing one opens the Machines page with that machine selected and runs the same action as its button, so the confirmation for Stop and Restart, the busy checks and the snapshot rules are unchanged; the palette never calls the API itself. Verbs appear only while searching, are not pinnable and are not kept in Recent, so a destructive one is never a single key away. Tested with vitest only; not run in a browser.
+
 ### Added (console: pins and recents in the ⌘K palette)
 
 - Star a page, machine or action in the palette (the star at the end of a row, or ⌘D / Ctrl+D on the highlighted row). Pins show first when the palette is empty, then the last eight things you opened, then the starter list. Per browser (localStorage), so nothing is sent to the server. Pins to a machine that no longer exists drop out of the list and return if it does. At 12 pins a new pin is refused with a message, so an old pin is never dropped silently. Search-only rows (ask, cluster search) are neither pinned nor recorded. Tested with vitest and, after the first deploy, in a browser on the demo host.

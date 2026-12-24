@@ -63,6 +63,7 @@ import { consumeSsoHash, takeSsoError } from './identity.js';
 import { shouldShowSetup } from './setupWizard.js';
 import { GlobalNav } from './GlobalNav.jsx';
 import { CommandPalette } from './CommandPalette.jsx';
+import { resolvePendingVerb } from './vmVerbs.js';
 import { canAct, canMutate, normRole, RoleContext, VmRowsContext, SavingContext } from './roles.js';
 import { InvestigationStrip } from './InvestigationStrip.jsx';
 import { Assistant } from './Assistant.jsx';
@@ -322,6 +323,8 @@ export default function App() {
   const [sheetMode, setSheetMode] = useState('console');
   const [showInsp, setShowInsp] = useState(false);
   const [palette, setPalette] = useState(false);
+  // A machine verb chosen in the palette ('restart web-01'), waiting for the Machines page to be showing.
+  const [pendingVerb, setPendingVerb] = useState(null);
   const [initialTemplate, setInitialTemplate] = useState(null);
   // Create-form draft made from an existing machine (Duplicate), or null.
   const [duplicate, setDuplicate] = useState(null);
@@ -1241,6 +1244,18 @@ export default function App() {
 
   useFocusTrap(inspRef, !!(showInsp && focusRow));
 
+  // Runs a palette verb through the same act() as the Machines page buttons, so the role check, busy
+  // checks and confirmations are the same. The palette only chooses; it never calls the API.
+  useEffect(() => {
+    if (!pendingVerb || page !== 'vms') return;
+    const next = resolvePendingVerb(pendingVerb, res?.rows, Date.now());
+    if (next.step === 'wait') return;
+    setPendingVerb(null);
+    if (next.step === 'drop') showToast(`${pendingVerb.name} is not in the list any more`, true);
+    else act(pendingVerb.verb, new Set([next.row.id]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingVerb, page, res]);
+
   if (setupPending) {
     return (
       <SetupWizard
@@ -1748,6 +1763,13 @@ export default function App() {
           openCreate();
         }}
         onConsole={openConsole}
+        role={role}
+        onVerb={(verb, row) => {
+          setPendingVerb({ verb, id: row.id, name: row.name, at: Date.now() });
+          go('vms');
+          setSelected(new Set([row.id]));
+          setFocus(row.id);
+        }}
       />
 
       {menu && res && (
