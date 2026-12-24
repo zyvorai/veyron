@@ -63,3 +63,17 @@ describe('notification channel forms', () => {
     expect(testSummary({ channel: 'c', success: false, latency_ms: 1, detail: 'boom' })).toContain('failed. boom');
   });
 });
+
+import { digestText, digestSent } from '../channels.js';
+
+describe('daily digest text', () => {
+  it('shows the subject, then a line per fact', () => {
+    expect(digestText({ digest: { subject: 'S', lines: ['a', 'b'] } })).toBe('S\n\na\nb');
+    expect(digestText(null)).toBe('');
+  });
+  it('says plainly when it went nowhere', () => {
+    expect(digestSent({ sent_to: 0 })).toMatch(/no channel/);
+    expect(digestSent({ sent_to: 1 })).toMatch(/1 channel\./);
+    expect(digestSent({ sent_to: 2 })).toMatch(/2 channels\./);
+  });
+});

@@ -40,6 +40,7 @@ pub mod custom_dashboards;
 pub mod custom_resources;
 pub mod custom_templates;
 pub mod dependencies;
+pub mod digest;
 pub mod discovery;
 pub mod disks;
 pub mod dr_plans;
@@ -252,6 +253,7 @@ pub fn all_routes(
         .merge(network_policies::router(state.clone()))
         .merge(workloads::router(state.clone()))
         .merge(workload_actions::router(state.clone()))
+        .merge(digest::router(state.clone()))
         .merge(ingress::router(state.clone()))
         .merge(hpa::router(state.clone()))
         .merge(backups::router(state.clone()))

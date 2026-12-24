@@ -72,3 +72,12 @@ Secrets are read from `VEYRON_CHANNEL_URL`, `VEYRON_CHANNEL_SECRET`, `VEYRON_CHA
 ## Console
 
 Security > Notification channels (admin only): add, test, enable or disable, and delete channels; the last delivery result and error are shown.
+
+## Daily digest
+
+One short message a day to the notification channels, so a quiet day is visible and not only a bad one: alerts firing, nodes ready, machines running, pods failing, pending or crash-looping. Anything Veyron could not read is named as unread, never reported as healthy.
+
+- Off unless `VEYRON_DIGEST_ENABLED=1`. Sent once a day after `VEYRON_DIGEST_HOUR_UTC` (default 6). The day it was last sent is kept in the ConfigMap `veyron-digest-state`, so a restart does not send it twice. Run one `veyron-api` replica.
+- It goes out as an `info` event (`warning` when something needs a look), so a channel that accepts only warning and above will skip a quiet day's digest.
+- `GET /api/v1/notification-channels/digest` previews it and `POST /api/v1/notification-channels/digest/send` sends it now. Both are Admin only. The Notification channels page has Preview daily digest and Send digest now.
+- It is a snapshot of now, not a 24-hour history: Veyron does not keep one to summarise.

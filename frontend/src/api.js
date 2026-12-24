@@ -939,6 +939,10 @@ export const api = {
   createChannel: (body) => request('/api/v1/notification-channels', { method: 'POST', body: JSON.stringify(body) }),
   updateChannel: (name, body) =>
     request(`/api/v1/notification-channels/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  /** The daily digest as it would read now (Admin). */
+  digestPreview: () => request('/api/v1/notification-channels/digest').then(unwrap),
+  /** Send the digest to the channels now (Admin). */
+  digestSend: () => request('/api/v1/notification-channels/digest/send', { method: 'POST', body: '{}' }).then(unwrap),
   testChannel: (name) =>
     request(`/api/v1/notification-channels/${encodeURIComponent(name)}/test`, { method: 'POST', body: JSON.stringify({}) }),
   resolveAlert: (id) =>
