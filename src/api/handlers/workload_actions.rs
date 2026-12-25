@@ -215,14 +215,20 @@ fn kube_err(e: kube::Error) -> Response {
     }
 }
 
-fn who(auth: &Option<Extension<AuthContext>>) -> String {
+pub(crate) fn who(auth: &Option<Extension<AuthContext>>) -> String {
     auth.as_ref()
         .map(|a| a.0.subject.clone())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".into())
 }
 
-async fn audit(state: &SharedState, actor: &str, action: &str, outcome: &str, detail: String) {
+pub(crate) async fn audit(
+    state: &SharedState,
+    actor: &str,
+    action: &str,
+    outcome: &str,
+    detail: String,
+) {
     let (client, ns) = {
         let s = state.read().await;
         (s.kube_client.client(), s.namespace.clone())

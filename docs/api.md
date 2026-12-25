@@ -337,6 +337,12 @@ passthrough VM), `413` upload over the cap, `422` failed preflight, `429` rate l
 over a concurrency cap. Features the current VM engine can't provide return
 `501 Not Implemented` with a reason, never a fake success.
 
+Names in the path or in `?namespace=` must be valid: a namespace is an RFC 1123 label, an object name on a
+namespaced, node or pod route is an RFC 1123 subdomain (dots allowed), and any other path value is one plain
+segment. Otherwise the answer is `400`.
+
+`DELETE /pods/:ns/:name` is `403` in `kube-*`, `veyron-system` and `kairon-system`.
+
 ### Request ids
 
 Every response carries an `X-Request-Id` header, including `401`, `403`, `429` and timeout responses. A request that
