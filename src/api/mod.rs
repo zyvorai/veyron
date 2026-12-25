@@ -42,6 +42,8 @@ pub mod opencost;
 pub mod pagination;
 pub mod pam_auth;
 #[cfg(feature = "web")]
+pub mod path_names;
+#[cfg(feature = "web")]
 pub mod power;
 #[cfg(feature = "web")]
 pub mod prometheus;

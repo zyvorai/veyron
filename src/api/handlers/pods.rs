@@ -3,7 +3,7 @@
 
 #[cfg(feature = "web")]
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     routing::{delete, get},
@@ -11,10 +11,14 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "web")]
+use crate::api::auth_context::AuthContext;
+#[cfg(feature = "web")]
 use crate::api::http_server::web::SharedState;
 
 #[cfg(feature = "web")]
 use super::namespace_scope::{self, DashboardNamespaceQuery};
+#[cfg(feature = "web")]
+use super::workload_actions::{audit, protected_namespace, who};
 
 /// Pod response
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -204,6 +208,7 @@ async fn get_pod_logs(
 #[cfg(feature = "web")]
 pub async fn delete_pod(
     State(state): State<SharedState>,
+    auth: Option<Extension<AuthContext>>,
     Path((ns, name)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     use k8s_openapi::api::core::v1::Pod;
@@ -215,16 +220,37 @@ pub async fn delete_pod(
             Json(serde_json::json!({ "error": "namespace and name required" })),
         ));
     }
+    if protected_namespace(&ns) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": format!("{ns} runs the platform itself; its pods are not deleted from here"),
+            })),
+        ));
+    }
+    let actor = who(&auth);
     let client = { state.read().await.kube_client.client() };
     let api: Api<Pod> = Api::namespaced(client, &ns);
+    let what = format!("{ns}/{name}");
     match api.delete(&name, &DeleteParams::default()).await {
-        Ok(_) => Ok(Json(serde_json::json!({
-            "status": "deleted",
-            "name": name,
-            "namespace": ns,
-        }))),
+        Ok(_) => {
+            audit(&state, &actor, "pod.delete", "success", what).await;
+            Ok(Json(serde_json::json!({
+                "status": "deleted",
+                "name": name,
+                "namespace": ns,
+            })))
+        }
         Err(e) => {
             let msg = e.to_string();
+            audit(
+                &state,
+                &actor,
+                "pod.delete",
+                "failure",
+                format!("{what}: {msg}"),
+            )
+            .await;
             let code = if msg.contains("NotFound") || msg.contains("not found") {
                 StatusCode::NOT_FOUND
             } else {

@@ -1630,6 +1630,8 @@ pub mod web {
         Router::new()
             .merge(long_lived_ws)
             .merge(timed_rest)
+            // Every name in a path or `?namespace=` is checked before a handler sees it.
+            .route_layer(middleware::from_fn(crate::api::path_names::validate))
             // Innermost, so a refusal is audited like any other failed call.
             .layer(middleware::from_fn_with_state(
                 state.clone(),

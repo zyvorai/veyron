@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (names and pod delete)
+
+- Names in request paths and in `?namespace=` are validated before a request is handled: namespaces as RFC 1123 labels, object names on namespaced, node and pod routes as RFC 1123 subdomains (dots allowed), other path values as one plain segment. Anything else is 400.
+- `DELETE /api/v1/pods/:ns/:name` is refused (403) in `kube-*`, `veyron-system` and `kairon-system`, as pod restart already is, and each delete is written to the audit log as `pod.delete`. The console's Delete on such a pod now shows that refusal.
+
 ### Added (show the command, why is it stuck)
 
 - **Show the command**: the question before a restart, stop, scale down, undo, app update, app remove, "Keep forever" or a delete on the resource pages offers the equivalent kubectl command, and after an action a panel shows what was run, with copy buttons (app deploy shows the YAML). Where kubectl cannot do the same thing it says so instead of approximating. Secret values and credential-looking env values and arguments are never shown. API: `GET /api/v1/workloads/:ns/:kind/:name/command?verb=`, `GET /api/v1/apps/:ns/:name/command?verb=`, and a `command` field on the action replies. See `docs/show-command.md`.

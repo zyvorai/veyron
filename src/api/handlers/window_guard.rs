@@ -138,6 +138,14 @@ pub async fn guard(State(state): State<SharedState>, request: Request, next: Nex
     let Some(g) = classify(request.method(), request.uri().path()) else {
         return next.run(request).await;
     };
+    // Nothing is read for a name the path check is going to refuse.
+    let unusable = |v: &Option<String>| {
+        v.as_deref()
+            .is_some_and(|v| !crate::api::path_names::is_subdomain(v))
+    };
+    if unusable(&g.namespace) || unusable(&g.name) || unusable(&g.node) {
+        return next.run(request).await;
+    }
     let (kube, ns) = {
         let s = state.read().await;
         (s.kube_client.clone(), s.namespace.clone())
