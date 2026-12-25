@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/social/veyron-banner-dark.png">
-  <img src="docs/social/veyron-banner-light.png" width="840" alt="Veyron: Virtual machines on Kubernetes. Console, API and CLI, on Kairon and KVM.">
-</picture>
+<img src="docs/assets/hero.svg" width="100%" alt="Veyron: Virtual machines on Kubernetes. Console, API and CLI, on Kairon and KVM.">
 
 [![CI](https://github.com/zyvorai/veyron/actions/workflows/ci.yml/badge.svg)](https://github.com/zyvorai/veyron/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/zyvorai/veyron?label=release&color=0071e3)](https://github.com/zyvorai/veyron/releases)
