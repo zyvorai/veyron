@@ -138,7 +138,7 @@ Use the same route you installed with. This page adds no steps of its own.
 
 - **One-command installer:** `--uninstall` removes Veyron and Kairon (and FluxVM and the cluster if the installer put them
   there). It needs `--yes` or a typed confirmation, and keeps machine disks ([install.md](install.md#options)).
-- **Veyron, remote script install:** delete your VMs first, then follow [README: Uninstall](../README.md#uninstall).
+- **Veyron, remote script install:** delete your VMs first, then follow [Uninstall](uninstall.md).
 - **Veyron, Helm:** `helm uninstall veyron -n veyron-system`; the image-store PVC is kept ([deploy.md](deploy.md)).
 - **Kairon:** `kaironctl uninstall`. It refuses while Machine objects exist unless you pass `--force`; `--dry-run`
   shows what it would do.
