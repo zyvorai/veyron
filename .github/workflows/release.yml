@@ -24,7 +24,7 @@ jobs:
     name: Tag matches versions
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # `veyron --version`, the image tag docs pin and the chart's appVersion all have to name this tag.
       - name: Cargo.toml and charts/veyron/Chart.yaml carry the tag's version
         run: |
@@ -42,15 +42,15 @@ jobs:
     needs: [version]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - working-directory: frontend
         run: npm ci && npm run lint && npm test && npm run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: console-dist
           path: frontend/dist
@@ -60,13 +60,13 @@ jobs:
     needs: [frontend]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: ${{ env.GUESTKIT_REPO }}
           ref: ${{ env.GUESTKIT_REF }}
           path: guestkit
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: console-dist
           path: frontend/dist
@@ -100,13 +100,13 @@ jobs:
             artifact: veyron-darwin-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: ${{ env.GUESTKIT_REPO }}
           ref: ${{ env.GUESTKIT_REF }}
           path: guestkit
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: console-dist
           path: frontend/dist
@@ -130,7 +130,7 @@ jobs:
           cp target/${{ matrix.target }}/release/veyron dist/${{ matrix.artifact }}
           chmod +x dist/${{ matrix.artifact }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.artifact }}
@@ -144,15 +144,15 @@ jobs:
       digest: ${{ steps.push.outputs.digest }}
       cloud_digest: ${{ steps.push_cloud.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: ${{ env.GUESTKIT_REPO }}
           ref: ${{ env.GUESTKIT_REF }}
           path: guestkit
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           # The built-in token has packages: write (see permissions above); no personal access token to expire or go missing.
@@ -165,17 +165,17 @@ jobs:
 
       # QEMU only runs the small runtime stage of the arm64 image (apk, a smoke test); the Rust compile is a cross-compile
       # on this amd64 runner (see the Dockerfile), not emulated.
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
         with:
           platforms: arm64
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       # One multi-arch image index (linux/amd64 + linux/arm64) per tag. The pushed digest is the index digest, so the
       # keyless signature below covers both architectures, and provenance / SBOM attestations are attached per platform.
       - name: Build and push
         id: push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -193,7 +193,7 @@ jobs:
       # stable release.
       - name: Build and push (cloud variant)
         id: push_cloud
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: cloud
@@ -228,9 +228,9 @@ jobs:
     needs: [build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           pattern: veyron-*
@@ -254,7 +254,7 @@ jobs:
         run: cosign sign-blob --yes --bundle SHA256SUMS.cosign.bundle SHA256SUMS
 
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
