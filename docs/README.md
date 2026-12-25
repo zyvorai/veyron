@@ -60,4 +60,4 @@ Kubernetes API.
 | Prometheus, Atlas, Netra, Paqtra, Copilot and more | [integrations.md](integrations.md) |
 
 **Status.** Kairon is Veyron's only VM engine (Machines on FluxVM). KubeVirt and CDI support has been
-removed. What has been tested, and known issues: [README § Maturity](../README.md#maturity).
+removed. What has been tested, and known issues: [Maturity](maturity.md).

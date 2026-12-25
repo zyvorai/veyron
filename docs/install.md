@@ -23,7 +23,7 @@ If you are unsure, start with path 1. It uses nothing private and does not chang
 **Build time and memory, one number.** Anything that builds the Veyron image or binary from source takes about 45-60
 minutes on 4 vCPUs and needs about 12 GB of RAM including swap (a 6 GB node without swap ran out of memory). This page
 owns that number; other pages link here. A source build of the binary alone is described in
-[README, Option 1](../README.md#option-1-the-binary).
+[Build from source](build.md).
 
 ## Path 1: release binary
 
@@ -265,7 +265,7 @@ Delete the VMs you made first: they are Kairon `Machine`s and are **not** remove
 |---|---|
 | Path 1 | Stop `veyron api-serve`; `sudo rm /usr/local/bin/veyron`; `rm -r ~/.config/veyron` (this deletes `api.env`, the certificate and the header file). Veyron's own state stays in the cluster in the namespace it used (`VEYRON_NAMESPACE`, default `default`): list it with `kubectl -n <ns> get configmaps,secrets` and delete the `veyron-*` objects you do not want |
 | Helm | `helm uninstall veyron -n veyron-system` (the image-store PVC is kept; delete it to drop uploads). Check the chart's state in `api.namespace` (default `default`) as above |
-| `deploy-remote.sh` | [README, Uninstall](../README.md#uninstall) |
+| `deploy-remote.sh` | [Uninstall](uninstall.md) |
 | The installer | `sudo bash scripts/install.sh --uninstall`, see [Options](#options) |
 
 Kairon and FluxVM stay installed unless you remove them separately.
