@@ -10,6 +10,8 @@
 
 </div>
 
+<p align="center"><b>Real virtual machines on your Kubernetes cluster, managed like a cloud.</b></p>
+
 ![Veyron Mission Control on a single-node test install: machines running, host CPU, VM memory and alerts.](docs/assets/console-mission.png)
 
 Veyron is a browser console, an HTTPS API and a CLI for virtual machines on Kubernetes, in one Rust binary.
@@ -58,15 +60,65 @@ with fakes; it has not been run for real).
 
 ## What you get
 
-| Feature | What it does |
-|---|---|
-| **Templates and console** | Pick a Linux or Windows template and a size, boot, then open the VM's screen in the browser. |
-| **Day-2 operations** | Hotplug, bulk actions, node maintenance, guest patching, disk reclaim and self-healing, as buttons and API calls. |
-| **Protection** | Snapshots, clones, backups and DR failback. Ceph snapshots and S3 backups need [Atlas](https://github.com/zyvorai/zyvor-atlas). |
-| **Access** | Admin, write and read-only roles, API keys, local accounts, and OIDC bearer tokens on the API. [Single sign-on](docs/sso.md) |
-| **Security** | SOC detections, such as public RDP and SSH or policy gaps, with SIEM export. [SOC](docs/soc.md) |
-| **Migration** | [h2kvm](https://github.com/zyvorai/zyvor-h2kvm) repairs a guest offline and boots it as a Kairon `Machine`. [Migrate](docs/migrate.md) |
-| **Veyron AI** | An MCP server, investigations and forecasts. Every change is a proposal a person approves. [AI](docs/ai.md) |
+<table>
+<tr>
+<td width="33%" valign="top">
+
+**Templates and console**
+
+Pick a Linux or Windows template and a size, boot, then open the VM's screen in the browser.
+
+</td>
+<td width="33%" valign="top">
+
+**Day-2 operations**
+
+Hotplug, bulk actions, node maintenance, guest patching, disk reclaim and self-healing, as buttons and API calls.
+
+</td>
+<td width="33%" valign="top">
+
+**Protection**
+
+Snapshots, clones, backups and DR failback. Ceph snapshots and S3 backups need [Atlas](https://github.com/zyvorai/zyvor-atlas).
+
+</td>
+</tr>
+<tr>
+<td width="33%" valign="top">
+
+**Access**
+
+Admin, write and read-only roles, API keys, local accounts, and OIDC bearer tokens on the API. [Single sign-on](docs/sso.md)
+
+</td>
+<td width="33%" valign="top">
+
+**Security**
+
+SOC detections, such as public RDP and SSH or policy gaps, with SIEM export. [SOC](docs/soc.md)
+
+</td>
+<td width="33%" valign="top">
+
+**Migration**
+
+[h2kvm](https://github.com/zyvorai/zyvor-h2kvm) repairs a guest offline and boots it as a Kairon `Machine`. [Migrate](docs/migrate.md)
+
+</td>
+</tr>
+<tr>
+<td width="33%" valign="top">
+
+**Veyron AI**
+
+An MCP server, investigations and forecasts. Every change is a proposal a person approves. [AI](docs/ai.md)
+
+</td>
+<td width="33%"></td>
+<td width="33%"></td>
+</tr>
+</table>
 
 [More screens and tasks](docs/tour.md)
 
