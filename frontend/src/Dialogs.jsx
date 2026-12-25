@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, createContext, useContext } from 'react';
 import { ShowCommand, CommandTray } from './CommandShown.jsx';
+import { Impact } from './BlastRadius.jsx';
 import { dialogs, askConfirm, askText, askForm, notice, initialValues, keyAction, trapIndex, cancelOnPageChange } from './dialogCore.js';
 
 export { askConfirm, askText, askForm, notice };
@@ -85,6 +86,7 @@ function DialogView({ dialog, manager }) {
         <div className="dlg-body">
           {spec.title && <h2 id={titleId} className="dlg-title">{spec.title}</h2>}
           {spec.message && <p id={descId} className="dlg-msg">{spec.message}</p>}
+          {spec.impact && <Impact source={spec.impact} />}
           {spec.command && <ShowCommand source={spec.command} />}
           {fields.map((f) => (
             <label key={f.name} className="dlg-field">

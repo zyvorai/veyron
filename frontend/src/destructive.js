@@ -5,14 +5,15 @@ import { destructiveApi } from './api.js';
 import { askConfirm } from './dialogCore.js';
 import { deleteCommand, mergeShown, showCommand } from './commands.js';
 import { lostControl } from './attention.js';
+import { pageImpact } from './blastRadius.js';
 
 /**
  * Ask first, then run `fn(destroy)`. Resolves false, with nothing called, when the user cancels.
  * `title` and `message` are required so a dialog always says what is about to happen.
  */
-export async function confirmDestroy({ title, message, confirmLabel = 'Delete', command }, fn, { ask = askConfirm } = {}) {
+export async function confirmDestroy({ title, message, confirmLabel = 'Delete', command, impact }, fn, { ask = askConfirm } = {}) {
   if (!title || !message) throw new Error('A destructive action needs a title and a message');
-  if ((await ask({ title, message, confirmLabel, danger: true, ...(command ? { command } : {}) })) !== true) return false;
+  if ((await ask({ title, message, confirmLabel, danger: true, ...(command ? { command } : {}), ...(impact ? { impact } : {}) })) !== true) return false;
   const ran = [];
   try {
     await fn(recording(ran));
@@ -83,7 +84,8 @@ export function powerPrompt(action, targets) {
   const note = lost.length
     ? `${known[1]} FluxVM cannot control ${lost.join(', ')}, so the guest is powered off without a clean shutdown; shut it down from inside first to avoid losing data.`
     : known[1];
-  return deletePrompt('machine', targets, { verb: known[0], note });
+  const impact = pageImpact('vms', action, targets);
+  return { ...deletePrompt('machine', targets, { verb: known[0], note }), ...(impact ? { impact } : {}) };
 }
 
 /** Cordon, uncordon and reboot, saying what happens to the machines already on the node. */
@@ -165,7 +167,8 @@ export function deletePlan(page, targets, { onNote } = {}) {
     const all = targets.map((t) => deleteCommand(method, args(t))).filter(Boolean);
     return all.length ? mergeShown(all) : undefined;
   };
-  const plan = (noun, call, opts, command) => ({ ...deletePrompt(noun, targets, opts), run: each(targets, call), ...(command ? { command: preview(...command) } : {}) });
+  const impact = pageImpact(page, 'delete', targets);
+  const plan = (noun, call, opts, command) => ({ ...deletePrompt(noun, targets, opts), run: each(targets, call), ...(command ? { command: preview(...command) } : {}), ...(impact ? { impact } : {}) });
   switch (page) {
     case 'vms': {
       const one = targets.length === 1;
@@ -175,6 +178,7 @@ export function deletePlan(page, targets, { onNote } = {}) {
         }),
         run: (d) => deleteMachines(d, targets),
         command: preview('deleteVm', (t) => [nsOf(t), t.name]),
+        ...(impact ? { impact } : {}),
       };
     }
     case 'snapshots':

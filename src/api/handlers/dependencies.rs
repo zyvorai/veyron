@@ -39,6 +39,32 @@ pub fn router(state: SharedState) -> Router {
         .with_state(state)
 }
 
+/// The `namespace/name` of everything a VM's `veyron.io/depends-on` annotation or label names
+/// (comma-separated; a bare name means the VM's own namespace), without repeats.
+pub fn declared_dependencies(
+    namespace: &str,
+    annotations: Option<&std::collections::BTreeMap<String, String>>,
+    labels: Option<&std::collections::BTreeMap<String, String>>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for list in [annotations, labels]
+        .into_iter()
+        .filter_map(|m| m?.get("veyron.io/depends-on"))
+    {
+        for dep in list.split(',').map(str::trim).filter(|d| !d.is_empty()) {
+            let id = if dep.contains('/') {
+                dep.to_string()
+            } else {
+                format!("{namespace}/{dep}")
+            };
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(feature = "web")]
 async fn get_dependency_graph(State(state): State<SharedState>) -> Json<DependencyGraph> {
     let s = state.read().await;
@@ -59,51 +85,16 @@ async fn get_dependency_graph(State(state): State<SharedState>) -> Json<Dependen
                 namespace: namespace.clone(),
             });
 
-            // Check for veyron.io/depends-on annotation
-            if let Some(annotations) = &vm.metadata.annotations {
-                if let Some(depends_on) = annotations.get("veyron.io/depends-on") {
-                    // depends-on can be comma-separated list of VM names
-                    for dep in depends_on.split(',') {
-                        let dep = dep.trim();
-                        if !dep.is_empty() {
-                            let dep_id = if dep.contains('/') {
-                                dep.to_string()
-                            } else {
-                                format!("{}/{}", namespace, dep)
-                            };
-                            edges.push(DependencyEdge {
-                                from: format!("{}/{}", namespace, name),
-                                to: dep_id,
-                                dependency_type: "depends_on".to_string(),
-                            });
-                        }
-                    }
-                }
-            }
-
-            // Also check labels for dependency info
-            if let Some(labels) = &vm.metadata.labels {
-                if let Some(depends_on) = labels.get("veyron.io/depends-on") {
-                    for dep in depends_on.split(',') {
-                        let dep = dep.trim();
-                        if !dep.is_empty() {
-                            let dep_id = if dep.contains('/') {
-                                dep.to_string()
-                            } else {
-                                format!("{}/{}", namespace, dep)
-                            };
-                            // Avoid duplicate edges
-                            let edge = DependencyEdge {
-                                from: format!("{}/{}", namespace, name),
-                                to: dep_id,
-                                dependency_type: "depends_on".to_string(),
-                            };
-                            if !edges.iter().any(|e| e.from == edge.from && e.to == edge.to) {
-                                edges.push(edge);
-                            }
-                        }
-                    }
-                }
+            for dep in declared_dependencies(
+                &namespace,
+                vm.metadata.annotations.as_ref(),
+                vm.metadata.labels.as_ref(),
+            ) {
+                edges.push(DependencyEdge {
+                    from: format!("{}/{}", namespace, name),
+                    to: dep,
+                    dependency_type: "depends_on".to_string(),
+                });
             }
         }
     }

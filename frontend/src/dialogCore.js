@@ -135,8 +135,9 @@ export function createDialogManager() {
     submit,
     choose,
     // `command` is the kubectl equivalent (or a function that fetches it); the dialog offers to show it.
-    askConfirm: ({ title = 'Are you sure?', message = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false, altLabel = '', command } = {}) =>
-      open('confirm', { title, message, confirmLabel, cancelLabel, danger, altLabel, ...(command ? { command } : {}) }),
+    // `impact` fetches what the action would affect; the dialog shows it.
+    askConfirm: ({ title = 'Are you sure?', message = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false, altLabel = '', command, impact } = {}) =>
+      open('confirm', { title, message, confirmLabel, cancelLabel, danger, altLabel, ...(command ? { command } : {}), ...(impact ? { impact } : {}) }),
     askText: ({ title = '', message = '', defaultValue = '', placeholder = '', validate, confirmLabel = 'OK', type = 'text', required = true } = {}) =>
       open('text', {
         title,

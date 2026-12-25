@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (blast radius preview)
+
+- The question before a stop, scale to 0, restart or delete (workloads, apps, pods, VMs, containers, volume claims) shows what would be affected: Services left without endpoints, others sharing a volume or port, which volumes are deleted or kept, declared dependents, and whether it will come back. A failed or refused read shows as "could not check". Scaling an app to 0 from the Apps page now asks first. API: `GET /api/v1/blast-radius/:ns/:kind/:name` (ReadOnly). See `docs/blast-radius.md`. Tests against a fake API server only; not run on a cluster.
+
 ### Changed (names and pod delete)
 
 - Names in request paths and in `?namespace=` are validated before a request is handled: namespaces as RFC 1123 labels, object names on namespaced, node and pod routes as RFC 1123 subdomains (dots allowed), other path values as one plain segment. Anything else is 400.

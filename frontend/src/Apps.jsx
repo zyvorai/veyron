@@ -7,6 +7,7 @@ import { normRole } from './roles.js';
 import { APPS_NOTE, plainText, catalogBody, catalogFields, customBody, customFields, expiryText, KEEP_FOR_OPTIONS, serviceText, openUrl, accessNote, updateBlock, clampTail, driftBadge } from './apps.js';
 import { stepQuestion, workloadStep, replicaField } from './workloadActions.js';
 import { showCommand } from './commands.js';
+import { affected, impactOf } from './blastRadius.js';
 import { WhyStuck } from './WhyStuck.jsx';
 import { AppSecretsSheet } from './AppSecretsSheet.jsx';
 import './maintenance.css';
@@ -151,6 +152,11 @@ export function AppsPage({ role, onToast }) {
       if (!f) return;
       const n = Number(f.replicas);
       step = { run: (x) => x.workloadAction(a.namespace, 'Deployment', a.name, 'scale', { replicas: n }), done: () => `${a.name}: ${n} replica${n === 1 ? '' : 's'} requested` };
+      // Scaling to 0 stops the app, so it is asked about like Stop.
+      if (n === 0 && a.replicas > 0) {
+        step.confirm = { title: `Scale ${a.namespace}/${a.name} to 0?`, message: 'It stops serving until you scale it up or Start it.', confirmLabel: 'Scale down', danger: true };
+        step.affects = affected('Deployment', 'scale', row, { replicas: 0 });
+      }
     }
     if (!step || step.error) return fail(new Error(step?.error || 'Not available'));
     if (step.confirm && (await askConfirm(stepQuestion(step, api))) !== true) return;
@@ -205,7 +211,7 @@ export function AppsPage({ role, onToast }) {
   const remove = async (a) => {
     try {
       const done = await confirmDestroy(
-        { title: `Remove ${a.namespace}/${a.name}?`, message: `The Deployment, Service and credentials Secret of ${a.name} are deleted. Its data volume is kept.`, confirmLabel: 'Remove', command: () => api.appCommand(a.namespace, a.name, 'remove') },
+        { title: `Remove ${a.namespace}/${a.name}?`, message: `The Deployment, Service and credentials Secret of ${a.name} are deleted. Its data volume is kept.`, confirmLabel: 'Remove', command: () => api.appCommand(a.namespace, a.name, 'remove'), impact: impactOf([affected('app', 'delete', { ns: a.namespace, name: a.name })]) },
         (x) => x.deleteApp(a.namespace, a.name, false),
       );
       if (done) await load();

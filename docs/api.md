@@ -168,7 +168,7 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
 | Import mappings | `GET/POST /import-mappings`, `GET/PUT/DELETE /import-mappings/:name` — named source-network/datastore to Kairon network/pool profiles, applied with `"mapping": "name"` on an import |
 | Guest logs | `GET /vms/:ns/:name/logs?tail=` |
 | Fleet | `/nodes`, `/gpus`, `/pods`, `/workloads`, `/capacity/headroom`, `/platform/capabilities` |
-| Diagnosis | `GET /why/:ns/:kind/:name` ([why-stuck.md](why-stuck.md)), `GET /workloads/:ns/:kind/:name/command`, `GET /apps/:ns/:name/command` ([show-command.md](show-command.md)) |
+| Diagnosis | `GET /why/:ns/:kind/:name` ([why-stuck.md](why-stuck.md)), `GET /blast-radius/:ns/:kind/:name` ([blast-radius.md](blast-radius.md)), `GET /workloads/:ns/:kind/:name/command`, `GET /apps/:ns/:name/command` ([show-command.md](show-command.md)) |
 | Operations | `/alerts`, `/events`, `/incidents/timeline`, `/logs`, `/metrics`, `/costs`, `/costs/budgets`, `/recommendations`, `/slo/*`, `/self-healing/*` |
 | Security | `/soc/*` ([soc.md](soc.md)), `/security/{findings,posture}`, `/compliance/*`, `/audit/{trail,stats}` (who changed what through Veyron; filter and export at `/soc/audit`), `/rbac/*`, `/vms/:ns/:name/security` |
 | Platform | `/operators`, `/helm/releases`, `/namespaces`, `/quotas`, `/gitops/*`, `/catalog/*`, `/custom-resources`, `/clusters` |

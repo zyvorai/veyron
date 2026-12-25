@@ -18,6 +18,10 @@ pub mod backups;
 #[cfg(feature = "web")]
 pub mod balancer;
 pub mod batch_migration;
+#[cfg(feature = "web")]
+pub mod blast_radius;
+#[cfg(feature = "web")]
+pub mod blast_radius_core;
 pub mod break_glass;
 pub mod capacity;
 pub mod capacity_what_if;
@@ -262,6 +266,7 @@ pub fn all_routes(
         .merge(workloads::router(state.clone()))
         .merge(workload_actions::router(state.clone()))
         .merge(why_stuck::router(state.clone()))
+        .merge(blast_radius::router(state.clone()))
         .merge(digest::router(state.clone()))
         .merge(ingress::router(state.clone()))
         .merge(hpa::router(state.clone()))

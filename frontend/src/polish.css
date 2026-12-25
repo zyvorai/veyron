@@ -197,3 +197,11 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
 .why-finding { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 4px; }
 .why-finding ul { margin: 4px 0; padding-left: 16px; }
 .why-finding li { font-size: 12px; overflow-wrap: anywhere; }
+.impact { font-size: 13px; line-height: 1.45; text-align: left; overflow-wrap: anywhere; }
+.impact p { margin: 6px 0 0; }
+.impact ul { margin: 2px 0 0; padding-left: 18px; }
+.impact-title { font-weight: 600; }
+.impact-scope, .impact-none, .impact-info { color: var(--ink-2); }
+.impact-scope { font-size: 11.5px; }
+.impact-warn::marker, .impact-unknown::marker { content: '! '; font-weight: 700; }
+.impact-unknown { font-style: italic; }
