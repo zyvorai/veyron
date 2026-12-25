@@ -76,7 +76,7 @@ impl Snapshot {
 
     /// Percent of eligible machines that are running; `None` when none are eligible.
     pub fn availability(&self) -> Option<f64> {
-        (self.eligible > 0).then(|| self.available as f64 / self.eligible as f64 * 100.0)
+        (self.eligible > 0).then_some(self.available as f64 / self.eligible as f64 * 100.0)
     }
 
     /// `unavailability / (1 - target)`: 1.0 is exactly what the target allows.

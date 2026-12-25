@@ -88,7 +88,7 @@ pub fn parse_linux_df_output(stdout: &str) -> Vec<GuestFilesystemMount> {
         let avail_1k = parts[3].parse::<u64>().unwrap_or(0);
         let capacity = parts[4].trim_end_matches('%');
         let mount = parts[5..].join(" ");
-        let use_percent = capacity.parse::<f64>().unwrap_or_else(|_| {
+        let use_percent = capacity.parse::<f64>().unwrap_or({
             if blocks_1k > 0 {
                 (used_1k as f64 / blocks_1k as f64) * 100.0
             } else {
@@ -184,7 +184,7 @@ pub fn parse_guestkit_filesystem_mounts(value: &serde_json::Value) -> Vec<GuestF
                 .get("use_percent")
                 .or_else(|| entry.get("use-percent"))
                 .and_then(|v| v.as_f64())
-                .unwrap_or_else(|| {
+                .unwrap_or({
                     if size_bytes > 0 {
                         (used_bytes as f64 / size_bytes as f64) * 100.0
                     } else {

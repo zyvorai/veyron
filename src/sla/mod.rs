@@ -205,7 +205,7 @@ pub fn score(acc: &Acc, covered: i64, window: i64, target: f64) -> Score {
     } else {
         0.0
     };
-    let availability = (measured > 0).then(|| acc.up as f64 / measured as f64 * 100.0);
+    let availability = (measured > 0).then_some(acc.up as f64 / measured as f64 * 100.0);
     let budget = 100.0 - target;
     let burn = availability.map(|a| (100.0 - a) / budget);
     let status = match (availability, burn) {
@@ -222,7 +222,7 @@ pub fn score(acc: &Acc, covered: i64, window: i64, target: f64) -> Score {
         down_seconds: acc.down,
         excluded_seconds: acc.excluded,
         target_pct: target,
-        allowed_down_seconds: (measured > 0).then(|| (measured as f64 * budget / 100.0) as i64),
+        allowed_down_seconds: (measured > 0).then_some((measured as f64 * budget / 100.0) as i64),
         error_budget_used_pct: burn.map(|b| round(b * 100.0, 1)),
         burn_rate: burn.map(|b| round(b, 3)),
         status,
