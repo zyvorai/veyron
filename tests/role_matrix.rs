@@ -231,6 +231,8 @@ const MUTATING: &[(&str, &str)] = &[
     ("POST", "/api/v1/limit-ranges/:ns"),
     ("DELETE", "/api/v1/limit-ranges/:ns/:name"),
     ("PUT", "/api/v1/limit-ranges/:ns/:name"),
+    ("POST", "/api/v1/apps/:ns/:name/extend"),
+    ("DELETE", "/api/v1/apps/:ns/:name/expiry"),
     ("PUT", "/api/v1/machines/:ns/:name/lease"),
     ("DELETE", "/api/v1/machines/:ns/:name/lease"),
     ("POST", "/api/v1/machines/:ns/:name/lease/extend"),

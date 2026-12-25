@@ -15,7 +15,7 @@ import {
 import { Status } from './status.jsx';
 import { api, loginErrorMessage } from './api.js';
 import { PremiumLoginShell, LoginError } from './PremiumLoginShell.jsx';
-import { HOT_PCT, hotHosts, overviewProblems } from './overview.js';
+import { HOT_PCT, hotHosts, overviewProblems, pctTitle } from './overview.js';
 import { ProblemList } from './ProblemList.jsx';
 import { parseSshKeys as parseKeys, preferredTemplate, sshKeyError } from './access.js';
 import { SavedKeys } from './SavedKeys.jsx';
@@ -56,7 +56,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
   const cpuAvg = measured.length ? Math.round(measured.reduce((a, h) => a + h.cpu, 0) / measured.length) : null;
   const memGiB = vms.filter((v) => v.status === 'Running').reduce((a, v) => a + (Number(v.ram) || 0), 0);
   const alertCount = (data.alerts?.rows || []).filter((a) => !/resolved/i.test(a.status || '')).length + problems.filter((p) => p.page !== 'alerts' && p.page !== 'pods').length;
-  const series = useSeries({ run, cpu: cpuAvg ?? 0, mem: memGiB, alerts: alertCount });
+  const series = useSeries({ run: loaded ? run : null, cpu: cpuAvg, mem: loaded ? memGiB : null, alerts: loaded ? alertCount : null });
 
   const needs = problems.length;
   // Until machines and hosts have loaded once, nothing is known about the cluster.
@@ -133,7 +133,7 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
 
       <section className="pulse-band">
         <Reveal className="pulse-grid">
-          <PulseFigure label="Machines running" value={run} unit={`/${vms.length}`} series={series.run} tone="sky" />
+          <PulseFigure label="Machines running" value={loaded ? run : '—'} unit={loaded ? `/${vms.length}` : ''} series={series.run} tone="sky" />
           <PulseFigure
             label="Node CPU"
             value={cpuAvg ?? '—'}
@@ -142,8 +142,8 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
             tone={cpuAvg != null && cpuAvg >= HOT_PCT ? 'amber' : 'violet'}
             sub={cpuAvg == null ? 'No metrics-server data' : `${hosts.length} node${hosts.length === 1 ? '' : 's'}`}
           />
-          <PulseFigure label="VM memory" value={memGiB} unit=" GiB" series={series.mem} tone="emerald" sub="Allocated to running machines" />
-          <PulseFigure label="Alerts" value={alertCount} series={series.alerts} tone={alertCount ? 'amber' : 'emerald'} />
+          <PulseFigure label="VM memory" value={loaded ? memGiB : '—'} unit={loaded ? ' GiB' : ''} series={series.mem} tone="emerald" sub="Allocated to running machines" />
+          <PulseFigure label="Alerts" value={loaded ? alertCount : '—'} series={series.alerts} tone={!loaded || alertCount ? 'amber' : 'emerald'} />
         </Reveal>
       </section>
 
@@ -172,10 +172,10 @@ export function Mission({ data, go, onCreate, onConsole, healthOk, podSummary, l
                       <b>{h.name}</b>
                       <Status s={h.status} />
                     </span>
-                    <span className="cap-bar" title={`CPU ${h.cpu}%`}>
+                    <span className="cap-bar" title={pctTitle('CPU', h.cpu)}>
                       <i style={{ width: `${Math.min(100, Number(h.cpu) || 0)}%` }} data-hot={Number(h.cpu) > 85 || undefined} />
                     </span>
-                    <span className="cap-bar mem" title={`Memory ${h.mem}%`}>
+                    <span className="cap-bar mem" title={pctTitle('Memory', h.mem)}>
                       <i style={{ width: `${Math.min(100, Number(h.mem) || 0)}%` }} data-hot={Number(h.mem) > 85 || undefined} />
                     </span>
                     <span className="cap-num">

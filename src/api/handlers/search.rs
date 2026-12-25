@@ -38,6 +38,8 @@ pub struct SearchResponse {
     pub scope: String,
     pub count: usize,
     pub results: Vec<SearchHit>,
+    /// Kinds that could not be read, so their absence from `results` means nothing.
+    pub unread: Vec<String>,
 }
 
 #[cfg(feature = "web")]
@@ -62,7 +64,7 @@ async fn search_handler(
         .namespace
         .clone()
         .unwrap_or_else(|| namespace_scope::resolve_opt(p.ns.namespace.clone(), &default_ns));
-    let results = search::search(
+    let (results, unread) = search::search_with_unread(
         &client,
         &scope,
         &parsed,
@@ -74,5 +76,6 @@ async fn search_handler(
         scope,
         count: results.len(),
         results,
+        unread,
     })
 }

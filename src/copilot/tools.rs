@@ -362,7 +362,8 @@ async fn search_tool(
         .clone()
         .or_else(|| args.namespace.clone())
         .unwrap_or_else(|| scope.to_string());
-    let hits = super::search::search(client, &scope, &q, super::search::DEFAULT_LIMIT).await;
+    let (hits, unread) =
+        super::search::search_with_unread(client, &scope, &q, super::search::DEFAULT_LIMIT).await;
     let mut r = CopilotResponse::new(
         "Veyron Search",
         "search_resources",
@@ -376,6 +377,10 @@ async fn search_tool(
             hits.len()
         )
     };
+    if !unread.is_empty() {
+        r.summary
+            .push_str(&format!(" Could not read {}.", unread.join(", ")));
+    }
     r.evidence = hits
         .iter()
         .map(|h| format!("{} {} — {}", h.kind, h.id, h.status))

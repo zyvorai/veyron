@@ -6,6 +6,8 @@ pub mod access_review;
 pub mod agent_sessions;
 pub mod alerts;
 #[cfg(feature = "web")]
+pub mod app_expiry;
+#[cfg(feature = "web")]
 pub mod apps;
 #[cfg(feature = "web")]
 pub mod atlas;

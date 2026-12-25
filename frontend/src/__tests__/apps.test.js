@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catalogBody, catalogFields, customBody, customFields, parseEnv, serviceText, openUrl, accessNote, updateBlock, clampTail, driftBadge } from '../apps.js';
+import { catalogBody, catalogFields, durationText, expiryText, customBody, customFields, parseEnv, serviceText, openUrl, accessNote, updateBlock, clampTail, driftBadge } from '../apps.js';
 
 const pg = { id: 'postgres', storage: { default_size: '10Gi', mount_path: '/var/lib/postgresql' } };
 
@@ -71,5 +71,31 @@ describe('app catalog forms', () => {
       expect(driftBadge(app).label).toBe('unknown');
     }
     expect(driftBadge({ drift: { status: 'unknown', note: 'No applied hash' } }).title).toBe('No applied hash');
+  });
+});
+
+describe('keep for', () => {
+  it('is offered only when asked for, defaults to keeping, and only sends a chosen time', () => {
+    expect(catalogFields(pg).map((x) => x.name)).not.toContain('keep_for');
+    const field = catalogFields(pg, { canExpire: true }).at(-1);
+    expect([field.name, field.defaultValue]).toEqual(['keep_for', '']);
+    expect(customFields({ canExpire: true }).at(-1).name).toBe('keep_for');
+    const f = { name: 'db', namespace: 'shop' };
+    expect(catalogBody(pg, f)).not.toHaveProperty('keep_for_hours');
+    expect(catalogBody(pg, { ...f, keep_for: '8' }).keep_for_hours).toBe(8);
+    expect(customBody({ ...f, image: 'a:1', keep_for: '2' }).keep_for_hours).toBe(2);
+  });
+
+  it('says what will happen and when', () => {
+    const now = Date.parse('2026-12-25T10:00:00Z');
+    const app = (on_expiry, at, replicas = 1) => ({ replicas, expiry: { expires_at: at, on_expiry } });
+    expect(expiryText({}, now)).toBe('');
+    expect(expiryText(app('remove', '2026-12-25T11:30:00Z'), now)).toBe('Removed in 1 h 30 min');
+    expect(expiryText(app('stop', '2026-12-25T10:45:00Z'), now)).toBe('Stops in 45 min');
+    expect(expiryText(app('none', '2026-12-25T12:00:00Z'), now)).toBe('Expires in 2 h');
+    expect(expiryText(app('stop', '2026-12-25T09:00:00Z', 0), now)).toBe('Expired, stopped');
+    expect(expiryText(app('remove', '2026-12-25T09:00:00Z'), now)).toBe('Expired, removal pending');
+    expect(expiryText(app('none', 'soon'), now)).toBe('unknown');
+    expect(durationText(20)).toBe('under a minute');
   });
 });

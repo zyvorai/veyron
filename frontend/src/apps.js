@@ -38,21 +38,36 @@ const nameField = (defaultValue) => ({
 const nsField = { name: 'namespace', label: 'Namespace (must exist)', defaultValue: 'default', validate: (v) => (/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(String(v).trim()) ? null : 'A Kubernetes namespace name') };
 const exposeField = { name: 'expose', label: 'Reach it from', options: EXPOSE_OPTIONS, defaultValue: 'cluster' };
 
+/** "Keep for" choices at deploy. Setting one needs an admin, so only an admin is offered it. */
+export const KEEP_FOR_OPTIONS = [
+  { value: '', label: 'Until I remove it' },
+  { value: '2', label: '2 hours' },
+  { value: '8', label: '8 hours' },
+  { value: '24', label: '24 hours' },
+];
+const keepForField = { name: 'keep_for', label: 'Keep for', options: KEEP_FOR_OPTIONS, defaultValue: '', required: false };
+
+function withKeepFor(body, f) {
+  const hours = Number(f.keep_for || 0);
+  return hours ? { ...body, keep_for_hours: hours } : body;
+}
+
 /** The form for a catalog app: name, namespace, how to reach it, and (if it keeps data) how much. */
-export function catalogFields(app) {
+export function catalogFields(app, { canExpire = false } = {}) {
   const f = [nameField(app.id), nsField, exposeField];
   if (app.storage) f.push({ name: 'storage', label: `Storage (default ${app.storage.default_size}, mounted at ${app.storage.mount_path})`, defaultValue: app.storage.default_size, validate: (v) => (SIZE.test(String(v).trim()) ? null : 'Like 10Gi') });
+  if (canExpire) f.push(keepForField);
   return f;
 }
 
 export function catalogBody(app, f) {
   const body = { app: app.id, name: String(f.name).trim(), namespace: String(f.namespace).trim(), expose: f.expose || 'cluster' };
   if (app.storage && String(f.storage || '').trim() && String(f.storage).trim() !== app.storage.default_size) body.storage = String(f.storage).trim();
-  return body;
+  return withKeepFor(body, f);
 }
 
 /** The form for any other image. */
-export function customFields() {
+export function customFields({ canExpire = false } = {}) {
   return [
     nameField(''),
     nsField,
@@ -63,6 +78,7 @@ export function customFields() {
     { name: 'storage', label: 'Storage (optional, e.g. 5Gi; one replica)', required: false, validate: (v) => (!String(v).trim() || SIZE.test(String(v).trim()) ? null : 'Like 5Gi') },
     { name: 'mount_path', label: 'Mount path for the storage (e.g. /data)', required: false, validate: (v) => (!String(v).trim() || /^\/[^\s:]+$/.test(String(v).trim()) ? null : 'An absolute path') },
     exposeField,
+    ...(canExpire ? [keepForField] : []),
   ];
 }
 
@@ -78,7 +94,30 @@ export function customBody(f) {
     body.storage = String(f.storage).trim();
     if (String(f.mount_path || '').trim()) body.mount_path = String(f.mount_path).trim();
   }
-  return body;
+  return withKeepFor(body, f);
+}
+
+/** "1 h 30 min", "45 min", "under a minute". */
+export function durationText(seconds) {
+  const min = Math.floor(seconds / 60);
+  if (min < 1) return 'under a minute';
+  const h = Math.floor(min / 60);
+  if (!h) return `${min} min`;
+  return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
+}
+
+/** What the Expires column says for an app, counted from `now` (ms). '' for an app with no expiry. */
+export function expiryText(app, now = Date.now()) {
+  const e = app?.expiry;
+  if (!e) return '';
+  const at = Date.parse(e.expires_at);
+  if (!Number.isFinite(at)) return 'unknown';
+  const left = (at - now) / 1000;
+  const what = { remove: 'Removed', stop: 'Stops' }[e.on_expiry];
+  if (left > 0) return what ? `${what} in ${durationText(left)}` : `Expires in ${durationText(left)}`;
+  if (e.on_expiry === 'stop' && app.replicas === 0) return 'Expired, stopped';
+  if (what) return `Expired, ${e.on_expiry === 'remove' ? 'removal' : 'stop'} pending`;
+  return 'Expired';
 }
 
 /** One line for a deployed app's service column. */

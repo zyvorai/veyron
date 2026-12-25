@@ -225,9 +225,21 @@ pub async fn search(
     q: &SearchQuery,
     limit: usize,
 ) -> Vec<SearchHit> {
+    search_with_unread(client, scope, q, limit).await.0
+}
+
+/// [`search`], plus the kinds that could not be read, so "no match" is not mistaken for "none".
+/// Only pods are reported so far.
+pub async fn search_with_unread(
+    client: &KubeClient,
+    scope: &str,
+    q: &SearchQuery,
+    limit: usize,
+) -> (Vec<SearchHit>, Vec<String>) {
     let mut hits = Vec::new();
+    let mut unread = Vec::new();
     if q.is_empty() {
-        return hits;
+        return (hits, unread);
     }
     let limit = limit.clamp(1, 200);
 
@@ -245,7 +257,12 @@ pub async fn search(
         }
     }
     if q.wants_kind("pod") {
-        for p in client.list_pods_for_scope(scope).await {
+        let pods = client.list_pods_for_scope(scope).await.unwrap_or_else(|e| {
+            log::warn!("search: listing pods failed: {e}");
+            unread.push("pods".to_string());
+            Vec::new()
+        });
+        for p in pods {
             let name = p.metadata.name.as_deref().unwrap_or("");
             let ns = p.metadata.namespace.as_deref().unwrap_or("default");
             let status = p
@@ -347,7 +364,7 @@ pub async fn search(
         }
     }
     hits.truncate(limit);
-    hits
+    (hits, unread)
 }
 
 #[cfg(test)]

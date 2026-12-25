@@ -15,6 +15,17 @@ const WHY = {
 
 const KIND = { vms: 'Machine', hosts: 'Host', pvcs: 'Volume claim', snapshots: 'Snapshot', alerts: 'Alert', pods: 'Pods' };
 
+/** `series` with `value` added, at most `max` long. An unknown value adds nothing. */
+export function appendSample(series = [], value, max = 24) {
+  const n = value == null || value === '' ? NaN : Number(value);
+  return Number.isFinite(n) ? [...series, n].slice(-max) : series.slice(-max);
+}
+
+/** Tooltip for a percentage bar: "CPU 41%", or "CPU unknown" when there is no reading. */
+export function pctTitle(label, value) {
+  return value == null || !Number.isFinite(Number(value)) ? `${label} unknown` : `${label} ${value}%`;
+}
+
 export const hotHosts = (hosts) => (hosts || []).filter((h) => (h.cpu ?? 0) >= HOT_PCT || (h.mem ?? 0) >= HOT_PCT);
 
 /**

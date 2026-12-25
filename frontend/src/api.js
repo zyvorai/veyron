@@ -2192,6 +2192,8 @@ export const destructiveApi = {
   /** Creates machines: the body must carry the plan hash and the typed blueprint name. */
   applyBlueprint: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply`, { method: 'POST', body: JSON.stringify(body), timeout: 300000 }),
   deleteApp: (ns, name, deleteData = false) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}${deleteData ? '?delete_data=true' : ''}`, { method: 'DELETE' }),
+  extendApp: (ns, name, hours) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/extend`, { method: 'POST', body: JSON.stringify({ hours }) }),
+  keepApp: (ns, name) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/expiry`, { method: 'DELETE' }),
   deleteCustomTemplate: (name) => request(`/api/v1/custom-templates/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   /** Deletes the machines of a failed apply: the body carries the rollback plan's hash and the typed phrase. */
   rollbackBlueprintApply: (name, id, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply/${encodeURIComponent(id)}/rollback`, { method: 'POST', body: JSON.stringify({ ...body, dry_run: false }), timeout: 300000 }),

@@ -708,25 +708,36 @@ impl KubeClient {
         Ok(out)
     }
 
-    /// List pods in one namespace or cluster-wide (`scope == "all"`), with RBAC-safe fan-out.
-    pub async fn list_pods_for_scope(&self, scope: &str) -> Vec<k8s_openapi::api::core::v1::Pod> {
-        if scope == "all" {
-            match self.list_all_pods().await {
-                Ok(pods) => pods,
-                Err(_) => {
-                    let mut out = Vec::new();
-                    if let Ok(namespaces) = self.list_namespaces().await {
-                        for ns in namespaces.into_iter().filter_map(|n| n.metadata.name) {
-                            if let Ok(mut pods) = self.list_pods(&ns).await {
-                                out.append(&mut pods);
-                            }
-                        }
-                    }
-                    out
-                }
+    /// Pods in one namespace or cluster-wide (`scope == "all"`). A failed read is an error, never an
+    /// empty list. Cluster-wide it falls back to a per-namespace sweep (for namespaced RBAC); that
+    /// fails too when nothing was found and some namespace could not be read, since "no pods" is
+    /// then unknown.
+    pub async fn list_pods_for_scope(
+        &self,
+        scope: &str,
+    ) -> Result<Vec<k8s_openapi::api::core::v1::Pod>> {
+        if scope != "all" {
+            return self.list_pods(scope).await;
+        }
+        let first_err = match self.list_all_pods().await {
+            Ok(pods) => return Ok(pods),
+            Err(e) => e,
+        };
+        let Ok(namespaces) = self.list_namespaces().await else {
+            return Err(first_err);
+        };
+        let mut out = Vec::new();
+        let mut failed = false;
+        for ns in namespaces.into_iter().filter_map(|n| n.metadata.name) {
+            match self.list_pods(&ns).await {
+                Ok(mut pods) => out.append(&mut pods),
+                Err(_) => failed = true,
             }
+        }
+        if failed && out.is_empty() {
+            Err(first_err)
         } else {
-            self.list_pods(scope).await.unwrap_or_default()
+            Ok(out)
         }
     }
 

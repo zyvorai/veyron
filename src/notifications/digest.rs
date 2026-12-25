@@ -216,9 +216,13 @@ pub async fn gather(kube: &crate::kube::KubeClient, namespace: &str) -> Facts {
         }
         Err(_) => f.unread.push("machines".into()),
     }
-    let pods = kube.list_pods_for_scope("all").await;
-    f.pods_total = pods.len();
-    f.pods_unhealthy = pods.iter().filter(|p| pod_unhealthy(p)).count();
+    match kube.list_pods_for_scope("all").await {
+        Ok(pods) => {
+            f.pods_total = pods.len();
+            f.pods_unhealthy = pods.iter().filter(|p| pod_unhealthy(p)).count();
+        }
+        Err(_) => f.unread.push("pods".into()),
+    }
     f
 }
 

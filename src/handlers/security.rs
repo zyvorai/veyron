@@ -399,6 +399,9 @@ fn compliance_verdict(vm: &str, fw: &ComplianceFramework, report: &ComplianceRep
     if report.compliant {
         Ok(())
     } else {
+        if report.summary.compliance_score.is_none() {
+            anyhow::bail!("Compliance of {vm} with {fw} is unknown: no check applied");
+        }
         anyhow::bail!(
             "{vm} is not compliant with {fw}: {} failed, {} need manual review",
             report.summary.failed,
@@ -414,13 +417,18 @@ fn print_compliance_table(vm: &str, fw: &ComplianceFramework, report: &Complianc
     println!("  Framework:   {}", color::value(&fw.to_string()));
     println!(
         "  Status:      {}",
-        if report.compliant {
+        if report.summary.compliance_score.is_none() {
+            color::value("Unknown")
+        } else if report.compliant {
             color::success("Compliant")
         } else {
             color::error("Non-Compliant")
         }
     );
-    println!("  Score:       {}%", report.summary.compliance_score as u8);
+    match report.summary.compliance_score {
+        Some(score) => println!("  Score:       {}%", score as u8),
+        None => println!("  Score:       unknown (no check applied)"),
+    }
     println!("  Total:       {}", report.summary.total_checks);
     println!(
         "  Passed:      {}",
