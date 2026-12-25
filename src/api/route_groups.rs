@@ -150,6 +150,7 @@ pub const UNSCOPED: &[(&str, &str)] = &[
     ("gpus", FLEET),
     ("workloads", FLEET),
     ("why", FLEET),
+    ("blast-radius", FLEET),
     ("upgrade-check", FLEET),
     ("windows", FLEET),
     ("limit-ranges", FLEET),

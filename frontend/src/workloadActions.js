@@ -2,6 +2,7 @@
 // menu and the tests agree on what each one asks and what it calls.
 
 import { shQuote, AUDIT_NOTE } from './commands.js';
+import { affected, impactOf } from './blastRadius.js';
 
 const label = (row) => `${row.ns}/${row.name}`;
 const podRestartCommand = (row) => ({
@@ -27,7 +28,11 @@ export function visibleWorkloadActs(acts, row) {
 
 /** The question for a step, offering its command when the step has one. */
 export function stepQuestion(step, client) {
-  return step.preview ? { ...step.confirm, command: () => step.preview(client) } : step.confirm;
+  return {
+    ...step.confirm,
+    ...(step.preview ? { command: () => step.preview(client) } : {}),
+    ...(step.affects ? { impact: impactOf([step.affects], client) } : {}),
+  };
 }
 
 /** What `act` does to a workload row: an optional confirmation, the call, and the closing message. */
@@ -36,11 +41,13 @@ export function workloadStep(act, row) {
   const n = count(row);
   const call = (verb, body) => (api) => api.workloadAction(row.ns, row.type, row.name, verb, body);
   const preview = (verb, replicas) => (api) => api.workloadCommand(row.ns, row.type, row.name, verb, replicas);
+  const affects = (action, replicas) => affected(row.type, action, row, replicas == null ? {} : { replicas });
   switch (act) {
     case 'restart':
       return {
         confirm: { title: `Restart ${label(row)}?`, message: 'Its pods are replaced one at a time, so it keeps serving while it restarts.', confirmLabel: 'Restart' },
         preview: preview('restart'),
+        affects: affects('restart'),
         run: call('restart'),
         done: () => `${row.name}: rolling restart started`,
       };
@@ -50,6 +57,7 @@ export function workloadStep(act, row) {
       return {
         confirm: { title: `Stop ${label(row)}?`, message: `Scales it to 0, so it stops serving. Start brings back ${n ?? 'the same number of'} pod${n === 1 ? '' : 's'}.`, confirmLabel: 'Stop', danger: true },
         preview: preview('stop'),
+        affects: affects('stop'),
         run: call('stop'),
         done: () => `${row.name} stopped`,
       };
@@ -66,6 +74,7 @@ export function workloadStep(act, row) {
       return {
         confirm: n === 1 ? { title: `Scale ${label(row)} to 0?`, message: 'It stops serving until you scale it up or Start it.', confirmLabel: 'Scale down', danger: true } : null,
         preview: preview('scale', n - 1),
+        affects: affects('scale', n - 1),
         run: call('scale', { replicas: n - 1 }),
         done: () => `${row.name}: ${n - 1} replica${n - 1 === 1 ? '' : 's'} requested`,
       };
@@ -74,6 +83,7 @@ export function workloadStep(act, row) {
       return {
         confirm: { title: `Undo the last change to ${label(row)}?`, message: `Reverses: ${row.undo}. It is refused if the replica count was changed since.`, confirmLabel: 'Undo' },
         preview: preview('undo'),
+        affects: affects('undo'),
         run: call('undo'),
         done: (r) => `${row.name}: back to ${r?.replicas ?? 'the earlier count'}`,
       };
@@ -89,6 +99,7 @@ export function podStep(act, row) {
   return {
     confirm: { title: `Restart ${label(row)}?`, message: 'The pod is deleted and its controller starts a replacement. A pod with no controller is refused, so it cannot be lost this way.', confirmLabel: 'Restart', danger: true },
     preview: () => Promise.resolve(podRestartCommand(row)),
+    affects: affected('pod', 'restart', row),
     run: (api) => api.restartPod(row.ns, row.name),
     done: () => `${row.name}: restarting`,
   };
@@ -119,11 +130,11 @@ export function containerStep(act, row) {
   const call = (verb) => (api) => api.containerPower(row.ns, row.name, verb);
   switch (act) {
     case 'stop':
-      return { confirm: { title: `Stop ${l}?`, message: 'The container stops. Start runs it again; what it wrote outside a volume may be reset.', confirmLabel: 'Stop', danger: true }, run: call('stop'), done: () => `${row.name}: stop requested` };
+      return { confirm: { title: `Stop ${l}?`, message: 'The container stops. Start runs it again; what it wrote outside a volume may be reset.', confirmLabel: 'Stop', danger: true }, affects: affected('vm', 'stop', row), run: call('stop'), done: () => `${row.name}: stop requested` };
     case 'start':
       return { run: call('start'), done: (r) => r?.note || `${row.name}: start requested` };
     case 'restart':
-      return { confirm: { title: `Restart ${l}?`, message: 'The container is stopped and started again.', confirmLabel: 'Restart', danger: true }, run: call('restart'), done: (r) => r?.note || `${row.name}: restarting` };
+      return { confirm: { title: `Restart ${l}?`, message: 'The container is stopped and started again.', confirmLabel: 'Restart', danger: true }, affects: affected('vm', 'restart', row), run: call('restart'), done: (r) => r?.note || `${row.name}: restarting` };
     default:
       return null;
   }

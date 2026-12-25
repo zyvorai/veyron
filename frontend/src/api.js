@@ -1104,6 +1104,9 @@ export const api = {
   /** The kubectl equivalent of an app action (update, remove, extend, keep); changes nothing. */
   appCommand: async (ns, name, verb, query = '') =>
     unwrap(await request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/command?verb=${encodeURIComponent(verb)}${query}`)),
+  /** What a stop, scale, restart or delete would affect; changes nothing. */
+  blastRadius: async (ns, kind, name, action, { replicas } = {}) =>
+    unwrap(await request(`/api/v1/blast-radius/${encodeURIComponent(ns)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}?action=${encodeURIComponent(action)}${replicas == null ? '' : `&replicas=${encodeURIComponent(replicas)}`}`)),
   /** Why a Pod, Deployment, StatefulSet or DaemonSet is stuck. */
   whyStuck: async (ns, kind, name) =>
     unwrap(await request(`/api/v1/why/${encodeURIComponent(ns)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`)),

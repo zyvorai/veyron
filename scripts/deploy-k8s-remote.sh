@@ -390,7 +390,7 @@ rules:
     resources: ['clusterroles', 'clusterrolebindings', 'roles', 'rolebindings']
     verbs: ['get', 'list', 'watch']
   - apiGroups: ['apps']
-    resources: ['deployments', 'statefulsets', 'daemonsets']
+    resources: ['deployments', 'statefulsets', 'daemonsets', 'replicasets']
     verbs: ['get', 'list', 'watch']
   # App catalog (src/apps): Deployments Veyron created for a deployed app
   - apiGroups: ['apps']
