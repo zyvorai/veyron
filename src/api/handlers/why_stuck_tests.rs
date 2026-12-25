@@ -141,6 +141,32 @@ fn terminating_is_only_stuck_after_the_deadline() {
 }
 
 #[test]
+fn a_pod_that_exited_cleanly_but_is_not_gone_is_still_stuck() {
+    let mut p = pod(json!({"phase": "Succeeded"}));
+    p.metadata.deletion_timestamp = Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+        now() - chrono::Duration::minutes(10),
+    ));
+    p.metadata.finalizers = Some(vec!["example.com/hold".into()]);
+    assert!(one(&p, &[]).sentence.contains("example.com/hold"));
+}
+
+#[test]
+fn a_crash_looping_container_that_is_briefly_ready_is_not_called_healthy() {
+    let ago = |secs: i64| (now() - chrono::Duration::seconds(secs)).to_rfc3339();
+    let running = |since: i64| {
+        let mut c = container(
+            json!({"running": {"startedAt": ago(since)}}),
+            json!({"terminated": {"exitCode": 3, "finishedAt": ago(since + 1)}}),
+            3,
+        );
+        c["containerStatuses"][0]["ready"] = json!(true);
+        pod(c)
+    };
+    assert_eq!(one(&running(5), &[]).problem, "crash_loop");
+    assert!(diagnose_pod(&running(300), Some(&[]), Some(true), now()).is_empty());
+}
+
+#[test]
 fn events_that_cannot_be_read_are_never_nothing_wrong() {
     let p = pod(json!({"phase": "Pending"}));
     let f = diagnose_pod(&p, None, Some(true), now());

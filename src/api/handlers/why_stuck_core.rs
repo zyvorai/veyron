@@ -18,6 +18,8 @@ const STARTING_SECS: i64 = 60;
 const SHUTDOWN_SLACK_SECS: i64 = 30;
 /// Restarts after which a container that keeps exiting is called a crash loop between back-offs.
 const CRASH_RESTARTS: i32 = 3;
+/// How long a restarted container must stay up before its earlier crashes stop counting.
+const SETTLED_SECS: i64 = 120;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Evidence {
@@ -266,14 +268,15 @@ fn diagnose(ctx: &Ctx, node_ready: Option<bool>, now: DateTime<Utc>) -> Vec<Find
         .creation_timestamp
         .as_ref()
         .map(|t| (now - t.0).num_seconds());
-    if phase == "Succeeded" {
-        return vec![];
-    }
+    // Before the phase: a container that exits cleanly on shutdown leaves a pod being deleted in `Succeeded`.
     if let Some(deadline) = &pod.metadata.deletion_timestamp {
         if (now - deadline.0).num_seconds() <= SHUTDOWN_SLACK_SECS {
             return vec![];
         }
         return vec![terminating(ctx, deadline.0, node_ready)];
+    }
+    if phase == "Succeeded" {
+        return vec![];
     }
     if phase == "Failed" {
         return vec![failed(ctx)];
@@ -310,7 +313,14 @@ fn diagnose(ctx: &Ctx, node_ready: Option<bool>, now: DateTime<Utc>) -> Vec<Find
             }
             continue;
         }
-        if !restarts_forever || s.ready || s.restart_count < CRASH_RESTARTS {
+        // Without a readiness probe a container that is about to crash again counts as ready, so only one that
+        // has stayed up is called recovered.
+        let settled = s.ready
+            && state
+                .and_then(|st| st.running.as_ref())
+                .and_then(|r| r.started_at.as_ref())
+                .is_none_or(|t| (now - t.0).num_seconds() >= SETTLED_SECS);
+        if !restarts_forever || settled || s.restart_count < CRASH_RESTARTS {
             continue;
         }
         // Between two back-offs the container is briefly terminated or running again.
@@ -318,9 +328,10 @@ fn diagnose(ctx: &Ctx, node_ready: Option<bool>, now: DateTime<Utc>) -> Vec<Find
             .and_then(|st| st.terminated.as_ref())
             .is_some_and(|t| t.exit_code != 0);
         let recent = last.is_some_and(|t| {
-            t.finished_at
-                .as_ref()
-                .is_some_and(|f| (now - f.0).num_seconds() < 600)
+            t.exit_code != 0
+                && t.finished_at
+                    .as_ref()
+                    .is_some_and(|f| (now - f.0).num_seconds() < 600)
         });
         if exited || recent {
             out.push(crash_loop(ctx, s));
@@ -695,8 +706,10 @@ fn image_pull(ctx: &Ctx, s: &ContainerStatus, reason: &str, message: &str) -> Fi
         "no basic auth",
     ]) {
         Some((
-            format!("The registry refused the login for {image}."),
-            "Add or correct the imagePullSecret.",
+            format!(
+                "The registry refused access to {image}: it may not exist, or the login is missing or wrong."
+            ),
+            "Check the name and tag; for a private image add or correct the imagePullSecret.",
         ))
     } else if has(&["no match for platform"]) {
         Some((
