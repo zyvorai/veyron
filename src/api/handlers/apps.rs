@@ -12,12 +12,15 @@
 //! * `DELETE /apps/:ns/:name/expiry` (Write): keep the app forever.
 //! * `DELETE /apps/:ns/:name[?delete_data=true]` (Write): remove an app. Its volume is kept unless asked.
 //! * `POST /apps/:ns/:name/update` (Write): pull the app's image tag again and restart its pods. A digest-pinned image is refused.
+//! * `GET /apps/:ns/:name/command?verb=update|remove|extend|keep[&hours=&delete_data=]` (ReadOnly): the kubectl
+//!   equivalent (`super::show_command`). Changes nothing. Deploy, update, extend, keep and remove replies carry it.
 //! * `GET /apps/:ns/:name/logs[?tail=&pod=&previous=]` (Write, logs can hold secrets): the last lines of a pod's log, capped.
 //!
 //! The console, the CLI and the agent tools (`list_app_catalog`, `list_apps`, `deploy_app`, `remove_app`) all use these
 //! routes, so every check is made once. Tested with fakes for the planning and manifests; not verified on a live cluster.
 
 use super::app_expiry;
+use super::show_command;
 use crate::api::auth_context::AuthContext;
 use crate::api::handlers::machine_leases::EXPIRES_ANNOTATION;
 use crate::api::http_server::web::{ApiRole, SharedState};
@@ -44,6 +47,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/apps/:ns/:name", delete(remove))
         .route("/apps/:ns/:name/update", post(update))
         .route("/apps/:ns/:name/logs", get(logs))
+        .route("/apps/:ns/:name/command", get(command))
         .route("/apps/:ns/:name/drift", get(drift))
         .route("/apps/:ns/:name/extend", post(extend))
         .route("/apps/:ns/:name/expiry", delete(keep))
@@ -415,6 +419,7 @@ async fn update(
         Json(json!({
             "name": name, "namespace": ns, "image": image,
             "restarting": true,
+            "command": show_command::app_update(&ns, &name, &patch),
             "note": if recreate {
                 format!("Restarting {name} and pulling {image} again. It has storage, so the old pod stops first and the app is down for a moment.")
             } else {
@@ -424,6 +429,81 @@ async fn update(
         })),
     )
         .into_response()
+}
+
+#[derive(Deserialize)]
+struct CommandQuery {
+    verb: String,
+    hours: Option<f64>,
+    #[serde(default)]
+    delete_data: bool,
+}
+
+/// What an app action would run, without running it.
+async fn command(
+    State(state): State<SharedState>,
+    Path((ns, name)): Path<(String, String)>,
+    Query(q): Query<CommandQuery>,
+) -> Response {
+    let c = state.read().await.kube_client.client();
+    let d = match managed_deployment(&c, &ns, &name).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let shown = match q.verb.as_str() {
+        "update" => {
+            let Some((container, image)) = first_container(&d) else {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "the Deployment has no container",
+                );
+            };
+            if is_digest_pinned(&image) {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "the image is pinned by digest, so there is nothing to update",
+                );
+            }
+            let patch = update_patch(&container, &chrono::Utc::now().to_rfc3339());
+            show_command::app_update(&ns, &name, &patch)
+        }
+        "remove" => {
+            // The removal deletes each of these if it is there.
+            let mut kinds: Vec<String> =
+                ["Deployment", "Service", "Secret"].map(String::from).into();
+            let pvc = format!("{name}-data");
+            let has_data = match Api::<PersistentVolumeClaim>::namespaced(c, &ns)
+                .get_opt(&pvc)
+                .await
+            {
+                Ok(p) => p.is_some(),
+                Err(e) => return kube_err(e),
+            };
+            if has_data && q.delete_data {
+                kinds.push("PersistentVolumeClaim".into());
+            }
+            let kept = (has_data && !q.delete_data).then_some(pvc.as_str());
+            show_command::app_remove(&ns, &name, &kinds, kept)
+        }
+        "extend" => {
+            let Some(hours) = q.hours else {
+                return err(StatusCode::UNPROCESSABLE_ENTITY, "hours required");
+            };
+            let at = match app_expiry::extended(chrono::Utc::now(), &d, hours) {
+                Ok(t) => app_expiry::rfc3339(t),
+                Err(m) => return err(StatusCode::UNPROCESSABLE_ENTITY, m),
+            };
+            show_command::app_expiry(&ns, &name, &app_expiry::expiry_patch(Some(&at)))
+        }
+        "keep" => show_command::app_expiry(&ns, &name, &app_expiry::expiry_patch(None)),
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "verb must be update, remove, extend or keep",
+            );
+        }
+    };
+    Json(shown).into_response()
 }
 
 /// Whether the app's Deployment still matches what Veyron applied. Read-only: it never changes anything.
@@ -678,6 +758,7 @@ async fn deploy(
         Err(m) => return err(StatusCode::UNPROCESSABLE_ENTITY, m),
     };
     let mut m = apps::manifests(&plan);
+    let secret_name = plan.secret_name();
     // An expiry ends in a removal, so setting one is opt-in like a delete lease on a machine.
     let expires_at = match req.keep_for_hours {
         None => None,
@@ -694,8 +775,21 @@ async fn deploy(
     if let Some(at) = &expires_at {
         m.deployment["metadata"]["annotations"][EXPIRES_ANNOTATION] = json!(at);
     }
+    let shown = show_command::app_deploy(
+        &plan.namespace,
+        m.secret.as_ref().map(|_| {
+            (
+                secret_name.as_str(),
+                plan.secrets.keys().collect::<Vec<_>>(),
+            )
+        }),
+        m.pvc.as_ref(),
+        &m.deployment,
+        m.service.as_ref(),
+    );
     if req.dry_run {
-        return Json(json!({ "dry_run": true, "plan": apps::redacted(&m) })).into_response();
+        return Json(json!({ "dry_run": true, "plan": apps::redacted(&m), "command": shown }))
+            .into_response();
     }
     let actor = who(&auth);
     let c = state.read().await.kube_client.client();
@@ -815,6 +909,7 @@ async fn deploy(
                 "read": format!("kubectl -n {ns} get secret {} -o jsonpath='{{.data}}'", plan.secret_name()),
             })),
             "next": format!("GET /api/v1/apps?namespace={ns} shows when it is ready"),
+            "command": shown,
         })),
     )
         .into_response()
@@ -886,7 +981,11 @@ async fn set_expiry(
         None => format!("{ns}/{name} has no expiry"),
     };
     audit(state, &actor, action, "success", detail).await;
-    Json(json!({"name": name, "namespace": ns, "expires_at": at})).into_response()
+    Json(json!({
+        "name": name, "namespace": ns, "expires_at": at,
+        "command": show_command::app_expiry(ns, name, &patch),
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -968,6 +1067,7 @@ async fn remove(
     )
     .await;
     Json(json!({
+        "command": show_command::app_remove(&ns, &name, &removed, kept.as_deref()),
         "removed": removed,
         "data_kept": kept,
         "note": kept.as_ref().map(|k| format!("The volume {k} was kept; remove the app again with ?delete_data=true to delete it.")),

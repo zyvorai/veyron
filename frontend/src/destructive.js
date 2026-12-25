@@ -3,17 +3,39 @@
 
 import { destructiveApi } from './api.js';
 import { askConfirm } from './dialogCore.js';
+import { deleteCommand, mergeShown, showCommand } from './commands.js';
 import { lostControl } from './attention.js';
 
 /**
  * Ask first, then run `fn(destroy)`. Resolves false, with nothing called, when the user cancels.
  * `title` and `message` are required so a dialog always says what is about to happen.
  */
-export async function confirmDestroy({ title, message, confirmLabel = 'Delete' }, fn, { ask = askConfirm } = {}) {
+export async function confirmDestroy({ title, message, confirmLabel = 'Delete', command }, fn, { ask = askConfirm } = {}) {
   if (!title || !message) throw new Error('A destructive action needs a title and a message');
-  if ((await ask({ title, message, confirmLabel, danger: true })) !== true) return false;
-  await fn(destructiveApi);
+  if ((await ask({ title, message, confirmLabel, danger: true, ...(command ? { command } : {}) })) !== true) return false;
+  const ran = [];
+  try {
+    await fn(recording(ran));
+  } finally {
+    // What did run is shown even when a later call failed.
+    if (ran.length) showCommand(title.replace(/\?$/, ''), mergeShown(ran));
+  }
   return true;
+}
+
+/** `destructiveApi`, noting the kubectl equivalent of each delete that succeeded. */
+function recording(ran) {
+  return Object.fromEntries(
+    Object.keys(destructiveApi).map((method) => [
+      method,
+      async (...args) => {
+        const result = await destructiveApi[method](...args);
+        const shown = deleteCommand(method, args, result);
+        if (shown) ran.push(shown);
+        return result;
+      },
+    ]),
+  );
 }
 
 /**
@@ -138,7 +160,12 @@ async function deleteMachines(d, targets) {
  * Returns { error } when nothing may be deleted, null when the page has no delete.
  */
 export function deletePlan(page, targets, { onNote } = {}) {
-  const plan = (noun, call, opts) => ({ ...deletePrompt(noun, targets, opts), run: each(targets, call) });
+  // What each call would run, shown in the question before anything is deleted.
+  const preview = (method, args) => {
+    const all = targets.map((t) => deleteCommand(method, args(t))).filter(Boolean);
+    return all.length ? mergeShown(all) : undefined;
+  };
+  const plan = (noun, call, opts, command) => ({ ...deletePrompt(noun, targets, opts), run: each(targets, call), ...(command ? { command: preview(...command) } : {}) });
   switch (page) {
     case 'vms': {
       const one = targets.length === 1;
@@ -147,6 +174,7 @@ export function deletePlan(page, targets, { onNote } = {}) {
           note: `The machine${one ? '' : 's'} and ${one ? 'its' : 'their'} local disks (everything written to ${one ? 'it' : 'them'}) are removed, together with ${one ? 'its' : 'their'} checkpoints and snapshots. Volume claims ${one ? 'it uses' : 'they use'} are kept. This cannot be undone. To keep the data, choose Stop it instead.`,
         }),
         run: (d) => deleteMachines(d, targets),
+        command: preview('deleteVm', (t) => [nsOf(t), t.name]),
       };
     }
     case 'snapshots':
@@ -154,37 +182,37 @@ export function deletePlan(page, targets, { onNote } = {}) {
         const r = await d.deleteSnapshot(nsOf(t), t.name);
         const note = r?.data?.note || r?.note;
         if (note) onNote?.(note);
-      });
+      }, undefined, ['deleteSnapshot', (t) => [nsOf(t), t.name]]);
     case 'backups':
       return plan('backup', (d, t) => d.deleteBackup(t.name || t.id, t.ns), {
         note: 'It can no longer be restored from. The machine itself is not changed. This cannot be undone.',
-      });
+      }, ['deleteBackup', (t) => [t.name || t.id, t.ns]]);
     case 'pvcs':
-      return plan('disk', (d, t) => d.deletePvc(nsOf(t), t.name), { note: 'The volume and the data on it are removed. This cannot be undone.' });
+      return plan('disk', (d, t) => d.deletePvc(nsOf(t), t.name), { note: 'The volume and the data on it are removed. This cannot be undone.' }, ['deletePvc', (t) => [nsOf(t), t.name]]);
     case 'images':
       if (targets.some((t) => !t.catalog)) return { error: 'Only catalog images can be deleted here' };
       return plan('catalog image', (d, t) => d.deleteMachineImage(t.name), {
         note: 'It is removed from the catalog and new machines can no longer boot from it. This cannot be undone.',
-      });
+      }, ['deleteMachineImage', (t) => [t.name]]);
     case 'containers':
-      return plan('container', (d, t) => d.deleteContainer(nsOf(t), t.name), { note: 'The container is stopped and removed. Anything it wrote that was not on a volume is lost. This cannot be undone.' });
+      return plan('container', (d, t) => d.deleteContainer(nsOf(t), t.name), { note: 'The container is stopped and removed. Anything it wrote that was not on a volume is lost. This cannot be undone.' }, ['deleteContainer', (t) => [nsOf(t), t.name]]);
     case 'pods':
-      return plan('pod', (d, t) => d.deletePod(nsOf(t), t.name), { note: 'Its controller may start a replacement.' });
+      return plan('pod', (d, t) => d.deletePod(nsOf(t), t.name), { note: 'Its controller may start a replacement.' }, ['deletePod', (t) => [nsOf(t), t.name]]);
     case 'networks':
-      return plan('network', (d, t) => d.deleteNad(nsOf(t), t.name));
+      return plan('network', (d, t) => d.deleteNad(nsOf(t), t.name), undefined, ['deleteNad', (t) => [nsOf(t), t.name]]);
     case 'templates':
       if (targets.some((t) => !t.catalog)) return { error: 'Builtin templates cannot be deleted' };
-      return plan('template', (d, t) => d.deleteTemplate(t.name));
+      return plan('template', (d, t) => d.deleteTemplate(t.name), undefined, ['deleteTemplate', (t) => [t.name]]);
     case 'migrations': {
       const done = targets.find((t) => FINISHED_MIGRATION.test(t.status || ''));
       if (done) return { error: `${done.name} is already ${done.status}; there is nothing to cancel.` };
       return plan('migration', (d, t) => d.cancelMigration(nsOf(t), t.vm, t.id || t.name), {
         verb: 'Cancel',
         note: 'The migration is stopped.',
-      });
+      }, ['cancelMigration', (t) => [nsOf(t), t.vm, t.id || t.name]]);
     }
     case 'schedules':
-      return plan('snapshot schedule', (d, t) => d.deleteSnapshotSchedule(t.ns, t.name), { note: 'Existing snapshots are kept.' });
+      return plan('snapshot schedule', (d, t) => d.deleteSnapshotSchedule(t.ns, t.name), { note: 'Existing snapshots are kept.' }, ['deleteSnapshotSchedule', (t) => [t.ns, t.name]]);
     default:
       return null;
   }

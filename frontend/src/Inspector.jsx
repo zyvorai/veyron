@@ -30,6 +30,7 @@ import { savingBlock } from './inFlight.js';
 import { visibleContainerActs, visibleWorkloadActs } from './workloadActions.js';
 import { ErrorHelp, RemedyPanel } from './RemedyPanel.jsx';
 import { ForksList } from './ApiOnlyPanels.jsx';
+import { WhyStuck } from './WhyStuck.jsx';
 
 /** Tab strip. It wraps rather than scrolling sideways, so no tab is ever hidden. */
 export function ITabs({ names, tab, onPick }) {
@@ -713,6 +714,9 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
         </div>
         <RemedyPanel kind={res.kind} row={row} vms={vms} onChanged={onChanged} />
         {isVm && <StartingNote row={row} />}
+        {(res.kind === 'Pod' || res.kind === 'Workload') && (
+          <WhyStuck key={row.id} ns={row.ns} kind={res.kind === 'Pod' ? 'Pod' : row.type} name={row.name} />
+        )}
         <ErrorHelp message={opError} ns={row.ns} name={isVm ? row.name : undefined} onChanged={onChanged} />
         {res.spark && <Vitals row={row} live={live} />}
         {isVm ? (

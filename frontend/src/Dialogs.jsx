@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, createContext, useContext } from 'react';
+import { ShowCommand, CommandTray } from './CommandShown.jsx';
 import { dialogs, askConfirm, askText, askForm, notice, initialValues, keyAction, trapIndex, cancelOnPageChange } from './dialogCore.js';
 
 export { askConfirm, askText, askForm, notice };
@@ -10,7 +11,7 @@ export function useDialogs() {
   return useContext(Ctx);
 }
 
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'summary, button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
 function DialogView({ dialog, manager }) {
   const { id, kind, spec } = dialog;
@@ -84,6 +85,7 @@ function DialogView({ dialog, manager }) {
         <div className="dlg-body">
           {spec.title && <h2 id={titleId} className="dlg-title">{spec.title}</h2>}
           {spec.message && <p id={descId} className="dlg-msg">{spec.message}</p>}
+          {spec.command && <ShowCommand source={spec.command} />}
           {fields.map((f) => (
             <label key={f.name} className="dlg-field">
               {f.label && <span>{f.label}</span>}
@@ -144,6 +146,7 @@ export function DialogProvider({ children }) {
     <Ctx.Provider value={{ askConfirm, askText, askForm, notice }}>
       {children}
       <DialogHost />
+      <CommandTray />
     </Ctx.Provider>
   );
 }

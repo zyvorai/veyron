@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (show the command, why is it stuck)
+
+- **Show the command**: the question before a restart, stop, scale down, undo, app update, app remove, "Keep forever" or a delete on the resource pages offers the equivalent kubectl command, and after an action a panel shows what was run, with copy buttons (app deploy shows the YAML). Where kubectl cannot do the same thing it says so instead of approximating. Secret values and credential-looking env values and arguments are never shown. API: `GET /api/v1/workloads/:ns/:kind/:name/command?verb=`, `GET /api/v1/apps/:ns/:name/command?verb=`, and a `command` field on the action replies. See `docs/show-command.md`.
+- **Why is it stuck?** on Pods, Workloads and Apps: for a pod that is Pending, Terminating past its deadline, crash-looping or unable to pull its image, one sentence with the condition, event or container state behind it and a suggested fix. It says "unknown" and shows the raw evidence when that is all there is. API: `GET /api/v1/why/:ns/:kind/:name` (ReadOnly). See `docs/why-stuck.md`. Unit tests only; not run on a cluster.
+
+### Fixed (Apps page)
+
+- **Extend** and **Keep forever** on an expiring app did nothing but show an error: the console called functions that did not exist on its API client. Keep forever now asks first.
+- Workload action routes refuse a namespace or name that is not a valid Kubernetes name (400).
+
 ### Added (expiring apps, Undo on the Apps page)
 
 - Apps page: an admin can deploy an app with **Keep for** 2, 8 or 24 hours. The list shows the time left, with **Extend** and **Keep forever** (Write role). When the time is up the app is removed like **Remove** does (Deployment, Service and credentials Secret; the volume is kept), but only if the server has `VEYRON_LEASE_ALLOW_DELETE=true`. **By default it is not set, so an expired app is stopped (scaled to 0), not removed.** Protected apps and the namespaces the machine lease reaper skips are left alone. API: `keep_for_hours` with `confirm_expiry: true` on `POST /api/v1/apps` (Admin), `POST /api/v1/apps/:ns/:name/extend`, `DELETE /api/v1/apps/:ns/:name/expiry`. See `docs/apps.md`. Unit tests against a fake API server; not run on a cluster.

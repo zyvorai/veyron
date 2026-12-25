@@ -183,3 +183,17 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "ss01", "cv11"
 .snap-create-note { display: block; margin: 8px 0; }
 .snap-reason { color: var(--warning-text); font-size: 12px; }
 .page-snap-banner { margin: 0 0 4px; }
+
+/* "Show the command" and "Why is it stuck?" */
+.cmd-shown pre { margin: 8px 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; text-align: left; }
+.cmd-note { font-size: 12px; opacity: 0.75; margin: 4px 0; }
+.cmd-warn { font-size: 12px; color: var(--orange, #c77700); margin: 4px 0; }
+.cmd-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.cmd-details { margin-top: 10px; font-size: 13px; }
+.dlg-body { max-height: 70vh; overflow-y: auto; }
+.cmd-tray { position: fixed; left: 16px; bottom: 16px; z-index: 80; width: min(520px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; padding: 12px 14px; border-radius: 12px; background: var(--bg-elevated); border: 1px solid var(--line-2); box-shadow: 0 14px 40px -10px rgba(0, 0, 0, 0.45); font-size: 13px; }
+.cmd-tray-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.why-stuck { margin: 8px 0; font-size: 13px; text-align: left; }
+.why-finding { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 4px; }
+.why-finding ul { margin: 4px 0; padding-left: 16px; }
+.why-finding li { font-size: 12px; overflow-wrap: anywhere; }

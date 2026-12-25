@@ -51,7 +51,7 @@ export function keyAction(key, targetTag = '') {
   if (key === 'Escape') return 'cancel';
   if (key === 'Enter') {
     const t = String(targetTag).toUpperCase();
-    return t === 'BUTTON' || t === 'TEXTAREA' || t === 'A' ? null : 'submit';
+    return t === 'BUTTON' || t === 'TEXTAREA' || t === 'A' || t === 'SUMMARY' ? null : 'submit';
   }
   if (key === 'Tab') return 'tab';
   return null;
@@ -134,8 +134,9 @@ export function createDialogManager() {
     cancel,
     submit,
     choose,
-    askConfirm: ({ title = 'Are you sure?', message = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false, altLabel = '' } = {}) =>
-      open('confirm', { title, message, confirmLabel, cancelLabel, danger, altLabel }),
+    // `command` is the kubectl equivalent (or a function that fetches it); the dialog offers to show it.
+    askConfirm: ({ title = 'Are you sure?', message = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false, altLabel = '', command } = {}) =>
+      open('confirm', { title, message, confirmLabel, cancelLabel, danger, altLabel, ...(command ? { command } : {}) }),
     askText: ({ title = '', message = '', defaultValue = '', placeholder = '', validate, confirmLabel = 'OK', type = 'text', required = true } = {}) =>
       open('text', {
         title,
