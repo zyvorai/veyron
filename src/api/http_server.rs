@@ -1826,6 +1826,18 @@ pub mod web {
                         log::warn!("lease reaper tick: {}", e);
                     }
                 }
+                // Remove (or, unless deleting is allowed, stop) apps whose "keep for" time is up.
+                {
+                    let (kube_for_apps, api_ns) = {
+                        let s = schedule_state.read().await;
+                        (s.kube_client.clone(), s.namespace.clone())
+                    };
+                    if let Err(e) =
+                        crate::api::handlers::app_expiry::expiry_tick(kube_for_apps, api_ns).await
+                    {
+                        log::warn!("app expiry tick: {}", e);
+                    }
+                }
                 // End timed network-access changes whose time is up (Kairon backend).
                 {
                     let (kube_for_egress, api_ns) = {

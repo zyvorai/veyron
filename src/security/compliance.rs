@@ -136,18 +136,21 @@ impl ComplianceReport {
 
     pub fn finalize(&mut self) {
         self.summary.compliance_score = self.calculate_compliance_score();
-        self.compliant = self.summary.failed == 0 && self.summary.manual_review == 0;
+        // With nothing checked there is no evidence either way.
+        self.compliant = self.summary.compliance_score.is_some()
+            && self.summary.failed == 0
+            && self.summary.manual_review == 0;
     }
 
-    fn calculate_compliance_score(&self) -> f64 {
+    fn calculate_compliance_score(&self) -> Option<f64> {
         let applicable = self
             .summary
             .total_checks
             .saturating_sub(self.summary.not_applicable);
         if applicable == 0 {
-            return 100.0;
+            return None;
         }
-        (self.summary.passed as f64 / applicable as f64) * 100.0
+        Some((self.summary.passed as f64 / applicable as f64) * 100.0)
     }
 
     pub fn critical_failures(&self) -> Vec<&CheckResult> {
@@ -159,7 +162,7 @@ impl ComplianceReport {
 }
 
 /// Compliance summary
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ComplianceSummary {
     pub total_checks: usize,
     pub passed: usize,
@@ -167,21 +170,8 @@ pub struct ComplianceSummary {
     pub not_applicable: usize,
     pub manual_review: usize,
     pub critical_failures: usize,
-    pub compliance_score: f64,
-}
-
-impl Default for ComplianceSummary {
-    fn default() -> Self {
-        Self {
-            total_checks: 0,
-            passed: 0,
-            failed: 0,
-            not_applicable: 0,
-            manual_review: 0,
-            critical_failures: 0,
-            compliance_score: 0.0,
-        }
-    }
+    /// `None` (unknown) when no check applied.
+    pub compliance_score: Option<f64>,
 }
 
 /// Check result
@@ -802,6 +792,15 @@ mod tests {
     }
 
     #[test]
+    fn test_score_is_unknown_when_no_check_applies() {
+        let mut report = ComplianceReport::new("vm", ComplianceFramework::SOC2);
+        report.add_result(CheckResult::new("a", "b", "c").not_applicable());
+        report.finalize();
+        assert_eq!(report.summary.compliance_score, None);
+        assert!(!report.compliant);
+    }
+
+    #[test]
     fn test_compliance_score() {
         let mut report = ComplianceReport::new("test-vm", ComplianceFramework::HIPAA);
 
@@ -812,7 +811,7 @@ mod tests {
 
         report.finalize();
 
-        assert_eq!(report.summary.compliance_score, 75.0); // 3 out of 4
+        assert_eq!(report.summary.compliance_score, Some(75.0)); // 3 out of 4
         assert!(!report.compliant);
     }
 

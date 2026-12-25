@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { overviewProblems } from '../overview.js';
+import { appendSample, pctTitle, overviewProblems } from '../overview.js';
 import { ProblemList } from '../ProblemList.jsx';
 import { Mission } from '../pages.jsx';
 
@@ -58,5 +58,21 @@ describe('overview problems', () => {
     expect(render(ProblemList, { problems: [] })).toContain('No degraded');
     expect(render(Mission, { data: {}, healthOk: true, loaded: false, go() {} })).not.toContain('No degraded');
     expect(render(Mission, { data: {}, healthOk: false, go() {} })).not.toContain('No degraded');
+  });
+});
+
+describe('unknown is not zero', () => {
+  it('leaves an unknown sample out of a sparkline', () => {
+    expect(appendSample([4], null)).toEqual([4]);
+    expect(appendSample([4], undefined)).toEqual([4]);
+    expect(appendSample(undefined, '—')).toEqual([]);
+    expect(appendSample([4], 0)).toEqual([4, 0]);
+    expect(appendSample([1, 2, 3], 4, 3)).toEqual([2, 3, 4]);
+  });
+
+  it('never titles a bar null% or undefined%', () => {
+    expect(pctTitle('CPU', null)).toBe('CPU unknown');
+    expect(pctTitle('Memory', undefined)).toBe('Memory unknown');
+    expect(pctTitle('CPU', 0)).toBe('CPU 0%');
   });
 });

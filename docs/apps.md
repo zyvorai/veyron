@@ -33,6 +33,8 @@ MongoDB, RabbitMQ and Grafana. Each runs as the non-root user its image document
 | `GET /api/v1/apps?namespace=` | ReadOnly | deployed apps: image, ready replicas, service (with the node port), credentials Secret |
 | `POST /api/v1/apps` | Write | deploy. `dry_run: true` returns the objects with secret values hidden and creates nothing |
 | `DELETE /api/v1/apps/:ns/:name[?delete_data=true]` | Write | remove. The volume is kept unless `delete_data` is true |
+| `POST /api/v1/apps/:ns/:name/extend` `{hours}` | Write | move an existing expiry later (see below) |
+| `DELETE /api/v1/apps/:ns/:name/expiry` | Write | keep the app forever |
 | `POST /api/v1/apps/:ns/:name/update` | Write | pull the app's image tag again and restart its pods (202). Refused with 422 for an image pinned by digest |
 | `GET /api/v1/apps/:ns/:name/logs[?tail=&pod=&previous=]` | Write | last lines of a pod's log (`tail` 1-1000, default 200; at most 256 KiB). Write, not ReadOnly, because logs can hold secrets |
 
@@ -48,7 +50,7 @@ kubectl -n shop get secret db-credentials -o jsonpath='{.data.POSTGRES_PASSWORD}
 
 Request fields: `app`, `name`, `namespace` (must exist; not `kube-system`, `kube-public`, `kube-node-lease`, `veyron-system`, `kairon-system`,
 `cert-manager`), `image`, `port`, `replicas`, `env`, `secret_env`, `storage`, `mount_path`, `command`, `args`, `expose`, `cpu`, `memory`,
-`run_as_user`, `dry_run`. Unknown fields are refused, so there is no way to ask for a privileged pod, host networking or a host path.
+`run_as_user`, `dry_run`, `keep_for_hours`, `confirm_expiry`. Unknown fields are refused, so there is no way to ask for a privileged pod, host networking or a host path.
 
 Checks: the image needs an explicit tag or `@sha256:` digest and no URL; names are DNS labels of at most 52 characters; `run_as_user` 0 is
 refused; mount paths cannot be a system path; storage needs a mount path and one replica. A custom image with no `run_as_user` runs with all
@@ -77,6 +79,30 @@ storage uses the `Recreate` strategy, so it is briefly down. The route only touc
 **Logs.** Reads the app container's log from the newest pod (or `pod=`, which must be a pod of this app). `pods/log` `get` is already in
 all three ClusterRoles. The size is capped (1000 lines, 256 KiB, `truncated` flag). Nothing is added or redacted: what the container
 prints is what you see, which is why the route needs Write.
+
+## Expiring apps
+
+Deploy with `keep_for_hours` (2, 8 or 24) and `confirm_expiry: true`, which needs the Admin role. The default is no expiry. The time is kept
+in the `veyron.io/expires-at` annotation on the Deployment; `GET /api/v1/apps` reports it as `expiry` (`expires_at`, `seconds_left`,
+`on_expiry` = `remove`, `stop` or `none`, and a `note`).
+
+The rules are those of [machine leases](machine-leases-health.md), and they share its settings:
+
+| Setting on veyron-api | Effect on an expired app |
+|---|---|
+| none (default) | stopped: scaled to 0, with an Undo record. Nothing is deleted |
+| `VEYRON_LEASE_ALLOW_DELETE=true` | removed: Deployment, Service and credentials Secret. The volume is kept |
+| `veyron.io/protected` label, a system namespace, or `VEYRON_LEASE_SKIP_NAMESPACES` | left alone |
+| `VEYRON_LEASE_REAP_INTERVAL_SECS=0` | the reaper is off |
+
+Turning `VEYRON_LEASE_ALLOW_DELETE` on also applies to apps that expired earlier and were only stopped: they are removed on the next pass.
+An expired app that is started again is stopped again within about ten minutes; extend it or keep it forever first.
+
+Only the leader acts, about once a minute. It touches only Deployments labelled as app-catalog apps, and only the Service and Secret that
+carry the same labels. It reads the Deployment again before deleting and deletes with that read's uid and resourceVersion, so an extension
+made meanwhile wins. Each outcome is audited (`app.expiry-delete`, `app.expiry-stop`) and sent to the notification channels. If the Service or
+Secret cannot be deleted after the Deployment is gone, that is reported and they must be deleted by hand. Agent tools cannot set an expiry.
+Tested against a fake API server; not run on a cluster.
 
 ## Drift from the applied config
 

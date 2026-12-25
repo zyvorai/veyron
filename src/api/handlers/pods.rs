@@ -51,8 +51,13 @@ pub fn router(state: SharedState) -> Router {
 async fn list_pods_resolved(
     client: &crate::kube::KubeClient,
     scope: &str,
-) -> Vec<k8s_openapi::api::core::v1::Pod> {
-    client.list_pods_for_scope(scope).await
+) -> Result<Vec<k8s_openapi::api::core::v1::Pod>, (StatusCode, Json<serde_json::Value>)> {
+    client.list_pods_for_scope(scope).await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": format!("could not list pods: {e}")})),
+        )
+    })
 }
 
 #[cfg(feature = "web")]
@@ -92,15 +97,15 @@ fn pod_to_response(pod: &k8s_openapi::api::core::v1::Pod) -> PodResponse {
 async fn list_pods(
     State(state): State<SharedState>,
     Query(q): Query<DashboardNamespaceQuery>,
-) -> Json<Vec<PodResponse>> {
+) -> Result<Json<Vec<PodResponse>>, (StatusCode, Json<serde_json::Value>)> {
     let (kube_client, default_ns) = {
         let s = state.read().await;
         (s.kube_client.clone(), s.namespace.clone())
     };
     let scope = namespace_scope::resolve_opt(q.namespace.clone(), &default_ns);
-    let pods = list_pods_resolved(&kube_client, &scope).await;
+    let pods = list_pods_resolved(&kube_client, &scope).await?;
     let results: Vec<PodResponse> = pods.iter().map(pod_to_response).collect();
-    Json(results)
+    Ok(Json(results))
 }
 
 #[cfg(feature = "web")]
@@ -108,14 +113,16 @@ pub async fn get_pod(
     State(state): State<SharedState>,
     Path(name): Path<String>,
     Query(q): Query<DashboardNamespaceQuery>,
-) -> Json<Option<PodResponse>> {
+) -> Result<Json<Option<PodResponse>>, (StatusCode, Json<serde_json::Value>)> {
     let (kube_client, default_ns) = {
         let s = state.read().await;
         (s.kube_client.clone(), s.namespace.clone())
     };
     let scope = namespace_scope::resolve_opt(q.namespace.clone(), &default_ns);
-    let pods = list_pods_resolved(&kube_client, &scope).await;
-    Json(pods.iter().map(pod_to_response).find(|p| p.name == name))
+    let pods = list_pods_resolved(&kube_client, &scope).await?;
+    Ok(Json(
+        pods.iter().map(pod_to_response).find(|p| p.name == name),
+    ))
 }
 
 #[cfg(feature = "web")]
@@ -135,6 +142,7 @@ async fn get_pod_logs(
     let pod_ns = if namespace_scope::is_all_namespaces(&scope) {
         list_pods_resolved(&kube_client, &scope)
             .await
+            .unwrap_or_default()
             .into_iter()
             .find(|p| p.metadata.name.as_deref() == Some(name.as_str()))
             .and_then(|p| p.metadata.namespace)

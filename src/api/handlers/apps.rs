@@ -7,6 +7,9 @@
 //! * `GET /apps/catalog` (ReadOnly): the catalog and the fields a custom app takes.
 //! * `GET /apps[?namespace=]` (ReadOnly): the apps Veyron deployed.
 //! * `POST /apps` (Write): deploy. `dry_run: true` returns the objects, secret values hidden, and creates nothing.
+//!   `keep_for_hours` (2, 8 or 24) with `confirm_expiry: true` needs Admin; see [`super::app_expiry`].
+//! * `POST /apps/:ns/:name/extend {hours}` (Write): move an app's expiry later.
+//! * `DELETE /apps/:ns/:name/expiry` (Write): keep the app forever.
 //! * `DELETE /apps/:ns/:name[?delete_data=true]` (Write): remove an app. Its volume is kept unless asked.
 //! * `POST /apps/:ns/:name/update` (Write): pull the app's image tag again and restart its pods. A digest-pinned image is refused.
 //! * `GET /apps/:ns/:name/logs[?tail=&pod=&previous=]` (Write, logs can hold secrets): the last lines of a pod's log, capped.
@@ -14,8 +17,10 @@
 //! The console, the CLI and the agent tools (`list_app_catalog`, `list_apps`, `deploy_app`, `remove_app`) all use these
 //! routes, so every check is made once. Tested with fakes for the planning and manifests; not verified on a live cluster.
 
+use super::app_expiry;
 use crate::api::auth_context::AuthContext;
-use crate::api::http_server::web::SharedState;
+use crate::api::handlers::machine_leases::EXPIRES_ANNOTATION;
+use crate::api::http_server::web::{ApiRole, SharedState};
 use crate::apps::{self, DeployRequest, KIND_APP, LABEL_APP, LABEL_KIND};
 use axum::{
     Extension, Json, Router,
@@ -40,6 +45,8 @@ pub fn router(state: SharedState) -> Router {
         .route("/apps/:ns/:name/update", post(update))
         .route("/apps/:ns/:name/logs", get(logs))
         .route("/apps/:ns/:name/drift", get(drift))
+        .route("/apps/:ns/:name/extend", post(extend))
+        .route("/apps/:ns/:name/expiry", delete(keep))
         .with_state(state)
 }
 
@@ -72,7 +79,7 @@ struct NsQuery {
     namespace: Option<String>,
 }
 
-fn app_selector() -> ListParams {
+pub(super) fn app_selector() -> ListParams {
     ListParams::default().labels(&format!("{LABEL_KIND}={KIND_APP}"))
 }
 
@@ -117,6 +124,7 @@ pub fn summarize_with(
         "access": access(svc, ingresses, nodes),
         "image_pinned": image.as_deref().is_some_and(is_digest_pinned),
         "credentials_secret": format!("{name}-credentials"),
+        "undo": super::workload_actions::undo_summary(meta),
         "drift": apps::drift::check(&serde_json::to_value(d).unwrap_or(Value::Null)).to_json(),
         "created": meta.creation_timestamp.as_ref().map(|t| t.0.to_rfc3339()),
     })
@@ -303,7 +311,7 @@ pub fn clamp_tail(t: Option<i64>) -> i64 {
     t.unwrap_or(LOG_DEFAULT_TAIL).clamp(1, LOG_MAX_TAIL)
 }
 
-fn is_managed(d: &Deployment) -> bool {
+pub(super) fn is_managed(d: &Deployment) -> bool {
     let labels = d.metadata.labels.clone().unwrap_or_default();
     labels.get(LABEL_KIND).map(String::as_str) == Some(KIND_APP)
         && labels.get(apps::LABEL_MANAGED_BY).map(String::as_str) == Some("veyron")
@@ -580,6 +588,8 @@ async fn list(State(state): State<SharedState>, Query(q): Query<NsQuery>) -> Res
             )
         })
         .collect();
+    let cfg = app_expiry::config(&state.read().await.namespace);
+    let reaper_on = app_expiry::reaper_on();
     let items: Vec<Value> = d
         .items
         .iter()
@@ -588,7 +598,11 @@ async fn list(State(state): State<SharedState>, Query(q): Query<NsQuery>) -> Res
                 x.metadata.namespace.clone().unwrap_or_default(),
                 x.metadata.name.clone().unwrap_or_default(),
             );
-            summarize_with(x, by_key.get(&key).copied(), &ingresses, &nodes)
+            let mut v = summarize_with(x, by_key.get(&key).copied(), &ingresses, &nodes);
+            if let Some(e) = app_expiry::expiry_view(chrono::Utc::now(), x, &cfg, reaper_on) {
+                v["expiry"] = e;
+            }
+            v
         })
         .collect();
     Json(json!({ "items": items })).into_response()
@@ -663,7 +677,23 @@ async fn deploy(
         Ok(p) => p,
         Err(m) => return err(StatusCode::UNPROCESSABLE_ENTITY, m),
     };
-    let m = apps::manifests(&plan);
+    let mut m = apps::manifests(&plan);
+    // An expiry ends in a removal, so setting one is opt-in like a delete lease on a machine.
+    let expires_at = match req.keep_for_hours {
+        None => None,
+        Some(_) if !auth.as_ref().is_some_and(|a| a.0.allows(&ApiRole::Admin)) => {
+            return err(
+                StatusCode::FORBIDDEN,
+                "Only an admin may deploy an app that removes itself",
+            );
+        }
+        Some(h) => Some(app_expiry::rfc3339(
+            chrono::Utc::now() + chrono::Duration::hours(i64::from(h)),
+        )),
+    };
+    if let Some(at) = &expires_at {
+        m.deployment["metadata"]["annotations"][EXPIRES_ANNOTATION] = json!(at);
+    }
     if req.dry_run {
         return Json(json!({ "dry_run": true, "plan": apps::redacted(&m) })).into_response();
     }
@@ -753,7 +783,16 @@ async fn deploy(
         &actor,
         "app.deploy",
         "success",
-        format!("{ns}/{} app={} image={}", plan.name, plan.app, plan.image),
+        format!(
+            "{ns}/{} app={} image={}{}",
+            plan.name,
+            plan.app,
+            plan.image,
+            expires_at
+                .as_deref()
+                .map(|t| format!(" expires_at={t}"))
+                .unwrap_or_default()
+        ),
     )
     .await;
     (
@@ -764,6 +803,7 @@ async fn deploy(
             "app": plan.app,
             "image": plan.image,
             "replicas": plan.replicas,
+            "expires_at": expires_at,
             "service": m.service.as_ref().map(|s| json!({
                 "type": s["spec"]["type"], "port": plan.port,
                 "dns": format!("{}.{}.svc", plan.name, ns),
@@ -778,6 +818,75 @@ async fn deploy(
         })),
     )
         .into_response()
+}
+
+#[derive(Deserialize)]
+struct ExtendRequest {
+    hours: f64,
+}
+
+/// Moves an app's expiry later. It never creates one, so it cannot make an app removable.
+async fn extend(
+    State(state): State<SharedState>,
+    auth: Option<Extension<AuthContext>>,
+    Path((ns, name)): Path<(String, String)>,
+    Json(req): Json<ExtendRequest>,
+) -> Response {
+    let c = state.read().await.kube_client.client();
+    let d = match managed_deployment(&c, &ns, &name).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let at = match app_expiry::extended(chrono::Utc::now(), &d, req.hours) {
+        Ok(t) => app_expiry::rfc3339(t),
+        Err(m) => return err(StatusCode::UNPROCESSABLE_ENTITY, m),
+    };
+    set_expiry(&state, &auth, c, &ns, &name, "app.extend", Some(at)).await
+}
+
+async fn keep(
+    State(state): State<SharedState>,
+    auth: Option<Extension<AuthContext>>,
+    Path((ns, name)): Path<(String, String)>,
+) -> Response {
+    let c = state.read().await.kube_client.client();
+    if let Err(r) = managed_deployment(&c, &ns, &name).await {
+        return r;
+    }
+    set_expiry(&state, &auth, c, &ns, &name, "app.keep", None).await
+}
+
+async fn set_expiry(
+    state: &SharedState,
+    auth: &Option<Extension<AuthContext>>,
+    c: kube::Client,
+    ns: &str,
+    name: &str,
+    action: &str,
+    at: Option<String>,
+) -> Response {
+    let actor = who(auth);
+    let patch = app_expiry::expiry_patch(at.as_deref());
+    if let Err(e) = Api::<Deployment>::namespaced(c, ns)
+        .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+        .await
+    {
+        audit(
+            state,
+            &actor,
+            action,
+            "failure",
+            format!("{ns}/{name}: {e}"),
+        )
+        .await;
+        return kube_err(e);
+    }
+    let detail = match &at {
+        Some(t) => format!("{ns}/{name} expires_at={t}"),
+        None => format!("{ns}/{name} has no expiry"),
+    };
+    audit(state, &actor, action, "success", detail).await;
+    Json(json!({"name": name, "namespace": ns, "expires_at": at})).into_response()
 }
 
 #[derive(Deserialize)]

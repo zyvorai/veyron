@@ -1,3 +1,4 @@
+import { appendSample } from './overview.js';
 import { useEffect, useRef, useState } from 'react';
 
 /** Fade-and-rise when the element scrolls into view (apple.com chapter reveal). */
@@ -35,7 +36,8 @@ export function Reveal({ children, as: Tag = 'div', delay = 0, className = '', .
   );
 }
 
-/** Rolling client-side history of a few numbers, sampled whenever `sample` changes. */
+/** Rolling client-side history of a few numbers, sampled whenever `sample` changes. A value that is not
+ * known (null, not a number) is left out of its series: it is not a zero. */
 export function useSeries(sample, max = 24) {
   const [series, setSeries] = useState({});
   const key = JSON.stringify(sample);
@@ -43,8 +45,7 @@ export function useSeries(sample, max = 24) {
     setSeries((prev) => {
       const next = {};
       for (const [k, v] of Object.entries(sample)) {
-        const arr = [...(prev[k] || []), Number(v) || 0];
-        next[k] = arr.slice(-max);
+        next[k] = appendSample(prev[k], v, max);
       }
       return next;
     });
@@ -69,7 +70,8 @@ function smoothPath(points) {
 export function PulseFigure({ label, value, unit, series = [], tone = 'sky', sub }) {
   const w = 220;
   const h = 56;
-  const arr = series.length > 1 ? series : [0, ...(series.length ? series : [0])];
+  // One sample is a flat line; none at all draws nothing.
+  const arr = series.length === 1 ? [series[0], series[0]] : series;
   const hi = Math.max(1, ...arr);
   const lo = Math.min(...arr);
   const span = hi - lo || 1;

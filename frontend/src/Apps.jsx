@@ -4,7 +4,7 @@ import { PageHero } from './PageHero.jsx';
 import { askConfirm, askForm } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
-import { APPS_NOTE, plainText, catalogBody, catalogFields, customBody, customFields, serviceText, openUrl, accessNote, updateBlock, clampTail, driftBadge } from './apps.js';
+import { APPS_NOTE, plainText, catalogBody, catalogFields, customBody, customFields, expiryText, KEEP_FOR_OPTIONS, serviceText, openUrl, accessNote, updateBlock, clampTail, driftBadge } from './apps.js';
 import { workloadStep, replicaField } from './workloadActions.js';
 import { AppSecretsSheet } from './AppSecretsSheet.jsx';
 import './maintenance.css';
@@ -49,6 +49,12 @@ function AppLogsPanel({ app, onClose }) {
 /** Apps: popular containers and any image, deployed as Kubernetes Deployments. */
 export function AppsPage({ role, onToast }) {
   const canWrite = ['admin', 'write'].includes(normRole(role));
+  const canExpire = normRole(role) === 'admin';
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
   const [catalog, setCatalog] = useState([]);
   const [items, setItems] = useState([]);
   const [err, setErr] = useState('');
@@ -76,6 +82,11 @@ export function AppsPage({ role, onToast }) {
   const fail = (e) => onToast?.(e.message || String(e), true);
 
   const send = async (body) => {
+    if (body.keep_for_hours) {
+      const ok = await askConfirm({ title: `Remove ${body.namespace}/${body.name} after ${body.keep_for_hours} hours?`, message: 'When the time is up its Deployment, Service and credentials Secret are deleted and any data volume is kept. If removing is not enabled on this server, it is stopped instead. You can extend it or keep it forever before then.', confirmLabel: 'Deploy' });
+      if (ok !== true) return;
+      body = { ...body, confirm_expiry: true };
+    }
     setBusy('deploy');
     try {
       const r = await api.deployApp(body);
@@ -95,7 +106,7 @@ export function AppsPage({ role, onToast }) {
       setSheet(app);
       return;
     }
-    const f = await askForm({ title: `Deploy ${app.name}`, message: `${plainText(app.description)} Image ${app.image}.`, confirmLabel: 'Deploy', fields: catalogFields(app) });
+    const f = await askForm({ title: `Deploy ${app.name}`, message: `${plainText(app.description)} Image ${app.image}.`, confirmLabel: 'Deploy', fields: catalogFields(app, { canExpire }) });
     if (f) await send(catalogBody(app, f));
   };
 
@@ -107,7 +118,7 @@ export function AppsPage({ role, onToast }) {
   };
 
   const deployCustom = async () => {
-    const f = await askForm({ title: 'Deploy any image', message: 'The image needs an explicit tag or digest. Pods get no host access and a few capabilities; set storage and a mount path for data that must survive a restart.', confirmLabel: 'Deploy', fields: customFields() });
+    const f = await askForm({ title: 'Deploy any image', message: 'The image needs an explicit tag or digest. Pods get no host access and a few capabilities; set storage and a mount path for data that must survive a restart.', confirmLabel: 'Deploy', fields: customFields({ canExpire }) });
     if (f) await send(customBody(f));
   };
 
@@ -129,7 +140,7 @@ export function AppsPage({ role, onToast }) {
 
   // Restart, Stop, Start and Scale go through the workload routes; the app is a Deployment.
   const lifecycle = async (a, act) => {
-    const row = { ns: a.namespace, name: a.name, type: 'Deployment', replicas: a.replicas };
+    const row = { ns: a.namespace, name: a.name, type: 'Deployment', replicas: a.replicas, undo: a.undo };
     let step = workloadStep(act, row);
     if (act === 'scale') {
       const f = await askForm({ title: `Scale ${a.namespace}/${a.name}`, message: `Now ${a.replicas} replica${a.replicas === 1 ? '' : 's'}. An app with storage keeps one.`, confirmLabel: 'Scale', fields: [replicaField(a.replicas)] });
@@ -151,6 +162,26 @@ export function AppsPage({ role, onToast }) {
     }
   };
 
+  const run = async (call, done) => {
+    setBusy('act');
+    try {
+      await call();
+      onToast?.(done);
+      await load();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const extend = async (a) => {
+    const f = await askForm({ title: `Extend ${a.namespace}/${a.name}`, confirmLabel: 'Extend', fields: [{ name: 'hours', label: 'Add', options: KEEP_FOR_OPTIONS.filter((o) => o.value), defaultValue: '2' }] });
+    if (f) await run(() => api.extendApp(a.namespace, a.name, Number(f.hours)), `${a.name}: expiry moved ${f.hours} hours later`);
+  };
+
+  const keep = (a) => run(() => api.keepApp(a.namespace, a.name), `${a.name} is kept until you remove it`);
+
   const remove = async (a) => {
     try {
       const done = await confirmDestroy(
@@ -166,7 +197,7 @@ export function AppsPage({ role, onToast }) {
   return (
     <div className="chapter-page mt-page">
       <PageHero kicker="Compute" title="Apps" lede={APPS_NOTE} onRefresh={load} busy={busy !== ''} />
-      {sheet && <AppSecretsSheet app={sheet} fields={catalogFields(sheet)} credentials={sheet.credentials} onClose={() => setSheet(null)} onDeploy={(f, se) => sheetDeploy(sheet, f, se)} />}
+      {sheet && <AppSecretsSheet app={sheet} fields={catalogFields(sheet, { canExpire })} credentials={sheet.credentials} onClose={() => setSheet(null)} onDeploy={(f, se) => sheetDeploy(sheet, f, se)} />}
       {err && <div className="ops-err page-err">{err}</div>}
       {logApp && <AppLogsPanel app={logApp} onClose={() => setLogApp(null)} />}
       <div className="mt-inner">
@@ -176,7 +207,7 @@ export function AppsPage({ role, onToast }) {
             <p className="mt-hint">Nothing deployed yet. Pick an app below.</p>
           ) : (
             <table className="mt-table">
-              <thead><tr><th>Name</th><th>Namespace</th><th>App</th><th>Image</th><th>Ready</th><th>Config</th><th>Service</th><th>Open</th><th /></tr></thead>
+              <thead><tr><th>Name</th><th>Namespace</th><th>App</th><th>Image</th><th>Ready</th><th>Expires</th><th>Config</th><th>Service</th><th>Open</th><th /></tr></thead>
               <tbody>
                 {items.map((a) => (
                   <tr key={`${a.namespace}/${a.name}`}>
@@ -185,6 +216,20 @@ export function AppsPage({ role, onToast }) {
                     <td>{a.app}</td>
                     <td className="mono">{a.image}</td>
                     <td>{a.ready}/{a.replicas}</td>
+                    <td>
+                      {a.expiry ? (
+                        <>
+                          <span title={a.expiry.expires_at}>{expiryText(a, now)}</span>
+                          {a.expiry.note && <div className="mt-hint">{a.expiry.note}</div>}
+                          {canWrite && (
+                            <div>
+                              <button type="button" className="btn sm secondary" onClick={() => extend(a)}>Extend</button>
+                              <button type="button" className="btn sm secondary" onClick={() => keep(a)}>Keep forever</button>
+                            </div>
+                          )}
+                        </>
+                      ) : <span className="mt-hint">Never</span>}
+                    </td>
                     <td>{(() => { const b = driftBadge(a); return <span className={`badge-pill ${b.tone}`} title={b.title}>{b.label}</span>; })()}</td>
                     <td className="mono">{serviceText(a.service)}</td>
                     <td>
@@ -203,6 +248,7 @@ export function AppsPage({ role, onToast }) {
                             <button type="button" className="btn sm secondary" onClick={() => lifecycle(a, 'start')}>Start</button>
                           )}
                           <button type="button" className="btn sm secondary" onClick={() => lifecycle(a, 'scale')}>Scale</button>
+                          {a.undo && <button type="button" className="btn sm secondary" title={`Reverses: ${a.undo}`} onClick={() => lifecycle(a, 'undo')}>Undo</button>}
                           <button type="button" className="btn sm secondary" onClick={() => remove(a)}>Remove</button>
                         </>
                       )}

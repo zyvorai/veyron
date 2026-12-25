@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (expiring apps, Undo on the Apps page)
+
+- Apps page: an admin can deploy an app with **Keep for** 2, 8 or 24 hours. The list shows the time left, with **Extend** and **Keep forever** (Write role). When the time is up the app is removed like **Remove** does (Deployment, Service and credentials Secret; the volume is kept), but only if the server has `VEYRON_LEASE_ALLOW_DELETE=true`. **By default it is not set, so an expired app is stopped (scaled to 0), not removed.** Protected apps and the namespaces the machine lease reaper skips are left alone. API: `keep_for_hours` with `confirm_expiry: true` on `POST /api/v1/apps` (Admin), `POST /api/v1/apps/:ns/:name/extend`, `DELETE /api/v1/apps/:ns/:name/expiry`. See `docs/apps.md`. Unit tests against a fake API server; not run on a cluster.
+- Apps page: **Undo** after a Stop, Start or Scale, as on the Workloads page.
+
+### Fixed (unknown reads as unknown)
+
+- Overview: the sparklines no longer record a missing reading as 0, figures that have not loaded show a dash, and node bar tooltips say "unknown" instead of "null%".
+- A pod listing that fails is no longer an empty list: the daily digest names pods as unreadable, and search returns them in `unread`.
+- VM compliance check: the score is `null` (unknown) and the VM is not reported compliant when no check applies, instead of scoring 100.
+
 ### Added (undo a scale, stop or start)
 
 - Workloads page: **Undo last change** puts a Deployment's or StatefulSet's replica count back after a scale, stop or start made from Veyron, and shows what it will reverse in the "Last change" column. One step only, kept in the `veyron.io/last-change` annotation. Refused if the count has changed since. Restarts and DaemonSets have no undo. API: `POST /api/v1/workloads/:ns/:kind/:name/undo` (Write role, audited). Unit tests and the role table only; not run on a cluster.

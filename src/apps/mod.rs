@@ -22,6 +22,9 @@ pub const KIND_APP: &str = "app";
 pub const LABEL_APP: &str = "veyron.io/app";
 pub const LABEL_MANAGED_BY: &str = "app.kubernetes.io/managed-by";
 
+/// The "keep for" choices an app can be deployed with, in hours.
+pub const KEEP_FOR_HOURS: &[u32] = &[2, 8, 24];
+
 /// Namespaces an app cannot be deployed into.
 pub const RESERVED_NAMESPACES: &[&str] = &[
     "kube-system",
@@ -253,6 +256,12 @@ pub struct DeployRequest {
     /// Plan and return the objects (secret values hidden) without creating anything.
     #[serde(default)]
     pub dry_run: bool,
+    /// Remove the app after this many hours (one of [`KEEP_FOR_HOURS`]). Absent: it is kept until removed.
+    #[serde(default)]
+    pub keep_for_hours: Option<u32>,
+    /// Must be true with `keep_for_hours`: the app removes itself.
+    #[serde(default)]
+    pub confirm_expiry: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,6 +395,17 @@ pub fn generate_password() -> String {
 
 /// Check a request and resolve it. `secret` makes the generated passwords (a fixed one in tests).
 pub fn plan(req: &DeployRequest, secret: &mut dyn FnMut() -> String) -> Result<Plan, String> {
+    if let Some(h) = req.keep_for_hours {
+        if !KEEP_FOR_HOURS.contains(&h) {
+            return Err(format!("keep_for_hours is one of {KEEP_FOR_HOURS:?}"));
+        }
+        if !req.confirm_expiry {
+            return Err(
+                "keep_for_hours removes the app when the time is up: send confirm_expiry: true"
+                    .into(),
+            );
+        }
+    }
     let app = match req.app.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
         Some(id) => Some(catalog_app(id).ok_or_else(|| {
             format!(
@@ -757,6 +777,20 @@ mod tests {
 
     fn req(v: Value) -> DeployRequest {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn keep_for_is_one_of_the_choices_and_has_to_be_confirmed() {
+        let ok = json!({"app": "nginx", "keep_for_hours": 8, "confirm_expiry": true});
+        assert!(plan(&req(ok), &mut pw()).is_ok());
+        let unconfirmed = json!({"app": "nginx", "keep_for_hours": 2});
+        assert!(
+            plan(&req(unconfirmed), &mut pw())
+                .unwrap_err()
+                .contains("confirm_expiry")
+        );
+        let odd = json!({"app": "nginx", "keep_for_hours": 3, "confirm_expiry": true});
+        assert!(plan(&req(odd), &mut pw()).is_err());
     }
 
     #[test]
