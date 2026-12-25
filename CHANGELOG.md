@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-25
+
+### Security
+
+- Names in request URLs are now validated, and pod delete is refused in system namespaces. Upgrade from 0.8.0 or earlier; see the repository security advisories.
+
 ### Added (blast radius preview)
 
 - The question before a stop, scale to 0, restart or delete (workloads, apps, pods, VMs, containers, volume claims) shows what would be affected: Services left without endpoints, others sharing a volume or port, which volumes are deleted or kept, declared dependents, and whether it will come back. A failed or refused read shows as "could not check". Scaling an app to 0 from the Apps page now asks first. API: `GET /api/v1/blast-radius/:ns/:kind/:name` (ReadOnly). See `docs/blast-radius.md`. Tests against a fake API server only; not run on a cluster.
