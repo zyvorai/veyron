@@ -10,22 +10,26 @@
 //! * `POST /pods/:ns/:name/restart` (Write): delete a pod that a controller owns, so it is replaced.
 //! * `POST /containers/:ns/:name/{stop,start,restart}` (Write): power for a Kairon container Machine.
 //!
+//! * `GET /workloads/:ns/:kind/:name/command?verb=&replicas=` (ReadOnly): the kubectl equivalent of one of the
+//!   actions above, from the same patch it would apply. Changes nothing. Action replies carry it as `command`.
+//!
 //! Workloads in `kube-*`, `veyron-system` and `kairon-system` are refused: stopping those takes the platform down.
 //! Every action is written to the audit log. The planning is pure and unit tested; nothing here has run on a cluster
 //! until it is deployed and tried.
 
 use crate::api::auth_context::AuthContext;
+use crate::api::handlers::show_command;
 use crate::api::http_server::web::SharedState;
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
 use k8s_openapi::api::core::v1::Pod;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, OwnerReference};
 use kube::api::{Api, DeleteParams, Patch, PatchParams};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,6 +47,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/workloads/:ns/:kind/:name/stop", post(stop))
         .route("/workloads/:ns/:kind/:name/start", post(start))
         .route("/workloads/:ns/:kind/:name/undo", post(undo))
+        .route("/workloads/:ns/:kind/:name/command", get(command))
         .route("/pods/:ns/:name/restart", post(restart_pod))
         .route("/containers/:ns/:name/stop", post(container_stop))
         .route("/containers/:ns/:name/start", post(container_start))
@@ -64,6 +69,14 @@ impl Kind {
             "statefulset" | "statefulsets" => Some(Kind::StatefulSet),
             "daemonset" | "daemonsets" => Some(Kind::DaemonSet),
             _ => None,
+        }
+    }
+    /// The name kubectl uses.
+    pub fn resource(self) -> &'static str {
+        match self {
+            Kind::Deployment => "deployment",
+            Kind::StatefulSet => "statefulset",
+            Kind::DaemonSet => "daemonset",
         }
     }
     pub fn scalable(self) -> bool {
@@ -240,29 +253,24 @@ fn target(ns: &str, kind: &str, name: &str) -> Result<Kind, Response> {
             format!("{ns} runs the platform itself; its workloads are not changed from here"),
         ));
     }
-    if name.is_empty() {
-        return Err(err(StatusCode::BAD_REQUEST, "name required"));
+    // Nothing from the URL may reach another API path.
+    if !crate::apps::valid_dns_label(ns) || !super::why_stuck::valid_name(name) {
+        return Err(err(StatusCode::BAD_REQUEST, "invalid namespace or name"));
     }
     Ok(k)
 }
 
-/// (replicas, annotations) of the workload as it is now.
-async fn current(
-    c: &kube::Client,
-    k: Kind,
-    ns: &str,
-    name: &str,
-) -> kube::Result<(i32, Option<String>)> {
-    fn pick(
-        r: Option<i32>,
-        meta: &k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta,
-    ) -> (i32, Option<String>) {
-        (
-            r.unwrap_or(1),
-            meta.annotations
-                .as_ref()
-                .and_then(|a| a.get(STOPPED_ANNOTATION).cloned()),
-        )
+/// The replica count and the annotations the actions read.
+async fn current(c: &kube::Client, k: Kind, ns: &str, name: &str) -> kube::Result<Now> {
+    fn pick(r: Option<i32>, meta: &ObjectMeta) -> Now {
+        let a = meta.annotations.as_ref();
+        Now {
+            replicas: r.unwrap_or(1),
+            remembered: a.and_then(|a| a.get(STOPPED_ANNOTATION).cloned()),
+            last: a
+                .and_then(|a| a.get(LAST_CHANGE_ANNOTATION))
+                .and_then(|v| serde_json::from_str(v).ok()),
+        }
     }
     match k {
         Kind::Deployment => {
@@ -277,7 +285,11 @@ async fn current(
                 .await?;
             Ok(pick(d.spec.and_then(|s| s.replicas), &d.metadata))
         }
-        Kind::DaemonSet => Ok((1, None)),
+        Kind::DaemonSet => Ok(Now {
+            replicas: 1,
+            remembered: None,
+            last: None,
+        }),
     }
 }
 
@@ -304,59 +316,203 @@ async fn apply(c: &kube::Client, k: Kind, ns: &str, name: &str, body: &Value) ->
     Ok(())
 }
 
+/// A refusal: the status and what to tell the user.
+type Refusal = (StatusCode, String);
+
+/// The workload as it is now.
+pub struct Now {
+    pub replicas: i32,
+    pub remembered: Option<String>,
+    pub last: Option<LastChange>,
+}
+
+/// What one action would do: the patch it applies and the reply it gives. The action routes and the
+/// command preview both call this, so what is shown is what is done.
+pub fn plan_action(
+    verb: &str,
+    k: Kind,
+    name: &str,
+    now: &Now,
+    want: Option<i64>,
+    by: &str,
+    at: &str,
+) -> Result<(Value, Value), Refusal> {
+    let refuse = |status, msg: &str| Err((status, msg.to_string()));
+    let had = now.replicas;
+    let (patch, reply) = match verb {
+        "restart" => (
+            restart_patch(at),
+            json!({"name": name, "restarting": true, "note": "Rolling restart started; pods are replaced one at a time."}),
+        ),
+        "scale" => {
+            let Some(want) = want else {
+                return refuse(StatusCode::UNPROCESSABLE_ENTITY, "replicas required");
+            };
+            let want = check_replicas(want).map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))?;
+            if !k.scalable() {
+                return refuse(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "a DaemonSet runs one pod per node and has no replica count; restart it instead",
+                );
+            }
+            (
+                scale_patch(want),
+                json!({"name": name, "from": had, "replicas": want}),
+            )
+        }
+        "stop" => {
+            if !k.scalable() {
+                return refuse(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "a DaemonSet cannot be stopped by scaling; delete it to stop it",
+                );
+            }
+            if had == 0 {
+                return Err((StatusCode::CONFLICT, format!("{name} is already stopped")));
+            }
+            (
+                stop_patch(had),
+                json!({"name": name, "stopped": true, "was": had, "note": format!("Scaled to 0. Start brings back {had}.")}),
+            )
+        }
+        "start" => {
+            if !k.scalable() {
+                return refuse(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "a DaemonSet is always running",
+                );
+            }
+            if had > 0 {
+                return Err((
+                    StatusCode::CONFLICT,
+                    format!("{name} is already running {had}"),
+                ));
+            }
+            let to = start_target(now.remembered.as_deref());
+            (
+                start_patch(to),
+                json!({"name": name, "started": true, "replicas": to}),
+            )
+        }
+        "undo" => {
+            if !k.scalable() {
+                return refuse(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "a DaemonSet has no replica count to undo",
+                );
+            }
+            let Some(rec) = &now.last else {
+                return refuse(
+                    StatusCode::NOT_FOUND,
+                    "nothing to undo: no scale, stop or start is recorded",
+                );
+            };
+            let patch =
+                undo_plan(rec, had).map_err(|m| (StatusCode::CONFLICT, format!("{name}: {m}")))?;
+            // Undo clears the record rather than writing a new one.
+            return Ok((
+                patch,
+                json!({"name": name, "undone": rec.action, "replicas": rec.from}),
+            ));
+        }
+        _ => {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "verb must be restart, scale, stop, start or undo",
+            );
+        }
+    };
+    Ok((
+        with_record(patch, &format!("workload.{verb}"), had, by, at),
+        reply,
+    ))
+}
+
 async fn run(
     state: &SharedState,
     auth: &Option<Extension<AuthContext>>,
-    action: &str,
-    ns: &str,
-    kind: &str,
-    name: &str,
-    f: impl FnOnce(i32, Option<String>, Kind) -> Result<(Value, Value), Response>,
+    verb: &str,
+    (ns, kind, name): (String, String, String),
+    want: Option<i64>,
 ) -> Response {
-    let k = match target(ns, kind, name) {
+    let k = match target(&ns, &kind, &name) {
         Ok(k) => k,
         Err(r) => return r,
     };
     let actor = who(auth);
     let c = state.read().await.kube_client.client();
-    let (replicas, remembered) = match current(&c, k, ns, name).await {
+    let now = match current(&c, k, &ns, &name).await {
         Ok(v) => v,
         Err(e) => return kube_err(e),
     };
-    let (patch, reply) = match f(replicas, remembered, k) {
+    let at = chrono::Utc::now().to_rfc3339();
+    let (patch, mut reply) = match plan_action(verb, k, &name, &now, want, &actor, &at) {
         Ok(v) => v,
-        Err(r) => return r,
+        Err((status, m)) => return err(status, m),
     };
-    let patch = with_record(
-        patch,
-        action,
-        replicas,
-        &actor,
-        &chrono::Utc::now().to_rfc3339(),
-    );
+    let action = format!("workload.{verb}");
     let what = format!("{ns}/{kind}/{name}");
-    if let Err(e) = apply(&c, k, ns, name, &patch).await {
-        audit(state, &actor, action, "failure", format!("{what}: {e}")).await;
+    if let Err(e) = apply(&c, k, &ns, &name, &patch).await {
+        audit(state, &actor, &action, "failure", format!("{what}: {e}")).await;
         return kube_err(e);
     }
-    audit(state, &actor, action, "success", what).await;
+    let detail = match (&now.last, verb) {
+        (Some(rec), "undo") => format!("{what}: {} {} back to {}", rec.action, rec.to, rec.from),
+        _ => what,
+    };
+    audit(state, &actor, &action, "success", detail).await;
+    reply["command"] = json!(show_command::workload(
+        verb,
+        k.resource(),
+        &ns,
+        &name,
+        &patch
+    ));
     (StatusCode::ACCEPTED, Json(reply)).into_response()
+}
+
+#[derive(Deserialize)]
+struct CommandQuery {
+    verb: String,
+    replicas: Option<i64>,
+}
+
+/// What an action would run, without running it.
+async fn command(
+    State(state): State<SharedState>,
+    auth: Option<Extension<AuthContext>>,
+    Path((ns, kind, name)): Path<(String, String, String)>,
+    Query(q): Query<CommandQuery>,
+) -> Response {
+    let k = match target(&ns, &kind, &name) {
+        Ok(k) => k,
+        Err(r) => return r,
+    };
+    let c = state.read().await.kube_client.client();
+    let now = match current(&c, k, &ns, &name).await {
+        Ok(v) => v,
+        Err(e) => return kube_err(e),
+    };
+    let at = chrono::Utc::now().to_rfc3339();
+    match plan_action(&q.verb, k, &name, &now, q.replicas, &who(&auth), &at) {
+        Ok((patch, _)) => Json(show_command::workload(
+            &q.verb,
+            k.resource(),
+            &ns,
+            &name,
+            &patch,
+        ))
+        .into_response(),
+        Err((status, m)) => err(status, m),
+    }
 }
 
 async fn restart(
     State(state): State<SharedState>,
     auth: Option<Extension<AuthContext>>,
-    Path((ns, kind, name)): Path<(String, String, String)>,
+    Path(path): Path<(String, String, String)>,
 ) -> Response {
-    let now = chrono::Utc::now().to_rfc3339();
-    let nm = name.clone();
-    run(&state, &auth, "workload.restart", &ns, &kind, &name, move |_, _, _| {
-        Ok((
-            restart_patch(&now),
-            json!({"name": nm, "restarting": true, "note": "Rolling restart started; pods are replaced one at a time."}),
-        ))
-    })
-    .await
+    run(&state, &auth, "restart", path, None).await
 }
 
 #[derive(Deserialize)]
@@ -367,180 +523,38 @@ struct ScaleBody {
 async fn scale(
     State(state): State<SharedState>,
     auth: Option<Extension<AuthContext>>,
-    Path((ns, kind, name)): Path<(String, String, String)>,
+    Path(path): Path<(String, String, String)>,
     Json(body): Json<ScaleBody>,
 ) -> Response {
-    let want = match check_replicas(body.replicas) {
-        Ok(n) => n,
-        Err(m) => return err(StatusCode::UNPROCESSABLE_ENTITY, m),
-    };
-    let nm = name.clone();
-    run(&state, &auth, "workload.scale", &ns, &kind, &name, move |had, _, k| {
-        if !k.scalable() {
-            return Err(err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "a DaemonSet runs one pod per node and has no replica count; restart it instead",
-            ));
-        }
-        Ok((
-            scale_patch(want),
-            json!({"name": nm, "from": had, "replicas": want}),
-        ))
-    })
-    .await
+    // Checked before anything is read, so a bad count is refused even for a missing workload.
+    if let Err(m) = check_replicas(body.replicas) {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, m);
+    }
+    run(&state, &auth, "scale", path, Some(body.replicas)).await
 }
 
 async fn stop(
     State(state): State<SharedState>,
     auth: Option<Extension<AuthContext>>,
-    Path((ns, kind, name)): Path<(String, String, String)>,
+    Path(path): Path<(String, String, String)>,
 ) -> Response {
-    let nm = name.clone();
-    run(&state, &auth, "workload.stop", &ns, &kind, &name, move |had, _, k| {
-        if !k.scalable() {
-            return Err(err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "a DaemonSet cannot be stopped by scaling; delete it to stop it",
-            ));
-        }
-        if had == 0 {
-            return Err(err(StatusCode::CONFLICT, format!("{nm} is already stopped")));
-        }
-        Ok((
-            stop_patch(had),
-            json!({"name": nm, "stopped": true, "was": had, "note": format!("Scaled to 0. Start brings back {had}.")}),
-        ))
-    })
-    .await
+    run(&state, &auth, "stop", path, None).await
 }
 
 async fn start(
     State(state): State<SharedState>,
     auth: Option<Extension<AuthContext>>,
-    Path((ns, kind, name)): Path<(String, String, String)>,
+    Path(path): Path<(String, String, String)>,
 ) -> Response {
-    let nm = name.clone();
-    run(
-        &state,
-        &auth,
-        "workload.start",
-        &ns,
-        &kind,
-        &name,
-        move |had, remembered, k| {
-            if !k.scalable() {
-                return Err(err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "a DaemonSet is always running",
-                ));
-            }
-            if had > 0 {
-                return Err(err(
-                    StatusCode::CONFLICT,
-                    format!("{nm} is already running {had}"),
-                ));
-            }
-            let to = start_target(remembered.as_deref());
-            Ok((
-                start_patch(to),
-                json!({"name": nm, "started": true, "replicas": to}),
-            ))
-        },
-    )
-    .await
+    run(&state, &auth, "start", path, None).await
 }
 
 async fn undo(
     State(state): State<SharedState>,
     auth: Option<Extension<AuthContext>>,
-    Path((ns, kind, name)): Path<(String, String, String)>,
+    Path(path): Path<(String, String, String)>,
 ) -> Response {
-    let k = match target(&ns, &kind, &name) {
-        Ok(k) => k,
-        Err(r) => return r,
-    };
-    if !k.scalable() {
-        return err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "a DaemonSet has no replica count to undo",
-        );
-    }
-    let actor = who(&auth);
-    let c = state.read().await.kube_client.client();
-    let (replicas, rec) = match last_change(&c, k, &ns, &name).await {
-        Ok(v) => v,
-        Err(e) => return kube_err(e),
-    };
-    let Some(rec) = rec else {
-        return err(
-            StatusCode::NOT_FOUND,
-            "nothing to undo: no scale, stop or start is recorded",
-        );
-    };
-    let patch = match undo_plan(&rec, replicas) {
-        Ok(p) => p,
-        Err(m) => return err(StatusCode::CONFLICT, format!("{name}: {m}")),
-    };
-    let what = format!("{ns}/{kind}/{name}");
-    if let Err(e) = apply(&c, k, &ns, &name, &patch).await {
-        audit(
-            &state,
-            &actor,
-            "workload.undo",
-            "failure",
-            format!("{what}: {e}"),
-        )
-        .await;
-        return kube_err(e);
-    }
-    audit(
-        &state,
-        &actor,
-        "workload.undo",
-        "success",
-        format!("{what}: {} {} back to {}", rec.action, rec.to, rec.from),
-    )
-    .await;
-    (
-        StatusCode::ACCEPTED,
-        Json(json!({"name": name, "undone": rec.action, "replicas": rec.from})),
-    )
-        .into_response()
-}
-
-/// The count now and the recorded last change, if it parses.
-async fn last_change(
-    c: &kube::Client,
-    k: Kind,
-    ns: &str,
-    name: &str,
-) -> kube::Result<(i32, Option<LastChange>)> {
-    fn parse(
-        meta: &k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta,
-    ) -> Option<LastChange> {
-        serde_json::from_str(meta.annotations.as_ref()?.get(LAST_CHANGE_ANNOTATION)?).ok()
-    }
-    match k {
-        Kind::Deployment => {
-            let d = Api::<Deployment>::namespaced(c.clone(), ns)
-                .get(name)
-                .await?;
-            Ok((
-                d.spec.as_ref().and_then(|s| s.replicas).unwrap_or(1),
-                parse(&d.metadata),
-            ))
-        }
-        Kind::StatefulSet => {
-            let d = Api::<StatefulSet>::namespaced(c.clone(), ns)
-                .get(name)
-                .await?;
-            Ok((
-                d.spec.as_ref().and_then(|s| s.replicas).unwrap_or(1),
-                parse(&d.metadata),
-            ))
-        }
-        Kind::DaemonSet => Ok((0, None)),
-    }
+    run(&state, &auth, "undo", path, None).await
 }
 
 async fn restart_pod(
@@ -571,7 +585,12 @@ async fn restart_pod(
             audit(&state, &actor, "pod.restart", "success", what).await;
             (
                 StatusCode::ACCEPTED,
-                Json(json!({"name": name, "restarting": true, "note": "The pod is deleted; its controller starts a replacement."})),
+                Json(json!({
+                    "name": name,
+                    "restarting": true,
+                    "note": "The pod is deleted; its controller starts a replacement.",
+                    "command": show_command::pod_restart(&ns, &name),
+                })),
             )
                 .into_response()
         }

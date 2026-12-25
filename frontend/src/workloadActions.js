@@ -1,7 +1,14 @@
 // Everyday lifecycle actions for pods and workloads, planned in one place so the page, the
 // menu and the tests agree on what each one asks and what it calls.
 
+import { shQuote, AUDIT_NOTE } from './commands.js';
+
 const label = (row) => `${row.ns}/${row.name}`;
+const podRestartCommand = (row) => ({
+  commands: [`kubectl delete pod ${shQuote(row.name)} -n ${shQuote(row.ns)}`],
+  exact: true,
+  notes: ['Veyron first checks that a controller will replace the pod; kubectl deletes it either way.', AUDIT_NOTE],
+});
 const isDaemon = (row) => /daemon/i.test(row?.type || '');
 const count = (row) => (Number.isFinite(Number(row?.replicas)) ? Number(row.replicas) : null);
 
@@ -18,15 +25,22 @@ export function visibleWorkloadActs(acts, row) {
   });
 }
 
+/** The question for a step, offering its command when the step has one. */
+export function stepQuestion(step, client) {
+  return step.preview ? { ...step.confirm, command: () => step.preview(client) } : step.confirm;
+}
+
 /** What `act` does to a workload row: an optional confirmation, the call, and the closing message. */
 export function workloadStep(act, row) {
   if (!row) return { error: 'Select a workload first' };
   const n = count(row);
   const call = (verb, body) => (api) => api.workloadAction(row.ns, row.type, row.name, verb, body);
+  const preview = (verb, replicas) => (api) => api.workloadCommand(row.ns, row.type, row.name, verb, replicas);
   switch (act) {
     case 'restart':
       return {
         confirm: { title: `Restart ${label(row)}?`, message: 'Its pods are replaced one at a time, so it keeps serving while it restarts.', confirmLabel: 'Restart' },
+        preview: preview('restart'),
         run: call('restart'),
         done: () => `${row.name}: rolling restart started`,
       };
@@ -35,6 +49,7 @@ export function workloadStep(act, row) {
       if (n === 0) return { error: `${row.name} is already stopped` };
       return {
         confirm: { title: `Stop ${label(row)}?`, message: `Scales it to 0, so it stops serving. Start brings back ${n ?? 'the same number of'} pod${n === 1 ? '' : 's'}.`, confirmLabel: 'Stop', danger: true },
+        preview: preview('stop'),
         run: call('stop'),
         done: () => `${row.name} stopped`,
       };
@@ -50,6 +65,7 @@ export function workloadStep(act, row) {
       if (!n) return { error: `${row.name} is already at 0` };
       return {
         confirm: n === 1 ? { title: `Scale ${label(row)} to 0?`, message: 'It stops serving until you scale it up or Start it.', confirmLabel: 'Scale down', danger: true } : null,
+        preview: preview('scale', n - 1),
         run: call('scale', { replicas: n - 1 }),
         done: () => `${row.name}: ${n - 1} replica${n - 1 === 1 ? '' : 's'} requested`,
       };
@@ -57,6 +73,7 @@ export function workloadStep(act, row) {
       if (!row.undo) return { error: `Nothing to undo on ${row.name}` };
       return {
         confirm: { title: `Undo the last change to ${label(row)}?`, message: `Reverses: ${row.undo}. It is refused if the replica count was changed since.`, confirmLabel: 'Undo' },
+        preview: preview('undo'),
         run: call('undo'),
         done: (r) => `${row.name}: back to ${r?.replicas ?? 'the earlier count'}`,
       };
@@ -71,6 +88,7 @@ export function podStep(act, row) {
   if (act !== 'restart') return null;
   return {
     confirm: { title: `Restart ${label(row)}?`, message: 'The pod is deleted and its controller starts a replacement. A pod with no controller is refused, so it cannot be lost this way.', confirmLabel: 'Restart', danger: true },
+    preview: () => Promise.resolve(podRestartCommand(row)),
     run: (api) => api.restartPod(row.ns, row.name),
     done: () => `${row.name}: restarting`,
   };

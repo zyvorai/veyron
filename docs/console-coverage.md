@@ -840,7 +840,7 @@ Has UI: GET `/vms`, POST `/vms`, DELETE `/vms/:ns/:name`, GET `/vms/:ns/:name`, 
 | GET `/windows/setup-plan` | safe to add, not built | read-only; not shown |
 
 ### workloads
-Has UI: GET `/workloads`.
+Has UI: GET `/workloads`, GET `/workloads/:ns/:kind/:name/command`, GET `/why/:ns/:kind/:name`.
 
 ### ws
 Has UI: POST `/ws/ticket`.

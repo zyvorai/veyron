@@ -151,6 +151,8 @@ pub mod search;
 pub mod security;
 pub mod self_healing;
 pub mod setup;
+#[cfg(feature = "web")]
+pub mod show_command;
 pub mod sla;
 pub mod slo;
 #[cfg(feature = "web")]
@@ -181,6 +183,10 @@ pub mod vm_resize;
 #[cfg(feature = "web")]
 pub mod webauthn;
 pub mod webhooks;
+#[cfg(feature = "web")]
+pub mod why_stuck;
+#[cfg(feature = "web")]
+pub mod why_stuck_core;
 pub mod window_guard;
 pub mod windows;
 pub mod workload_actions;
@@ -255,6 +261,7 @@ pub fn all_routes(
         .merge(network_policies::router(state.clone()))
         .merge(workloads::router(state.clone()))
         .merge(workload_actions::router(state.clone()))
+        .merge(why_stuck::router(state.clone()))
         .merge(digest::router(state.clone()))
         .merge(ingress::router(state.clone()))
         .merge(hpa::router(state.clone()))

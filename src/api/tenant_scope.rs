@@ -168,6 +168,20 @@ mod tests {
         ));
     }
     #[test]
+    fn diagnoses_and_command_previews_are_not_open_to_scoped_callers() {
+        // They read pods, events and workloads, which a scoped caller cannot list.
+        for path in [
+            "/api/v1/why/tenant-a/pod/web",
+            "/api/v1/workloads/tenant-a/deployment/web/command",
+            "/api/v1/apps/tenant-a/web/command",
+        ] {
+            assert!(
+                !route_allowed(&Method::GET, path, None, &scopes()),
+                "{path}"
+            );
+        }
+    }
+    #[test]
     fn operation_reads_require_explicit_scope() {
         assert!(route_allowed(
             &Method::GET,

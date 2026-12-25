@@ -5,7 +5,9 @@ import { askConfirm, askForm } from './dialogCore.js';
 import { confirmDestroy } from './destructive.js';
 import { normRole } from './roles.js';
 import { APPS_NOTE, plainText, catalogBody, catalogFields, customBody, customFields, expiryText, KEEP_FOR_OPTIONS, serviceText, openUrl, accessNote, updateBlock, clampTail, driftBadge } from './apps.js';
-import { workloadStep, replicaField } from './workloadActions.js';
+import { stepQuestion, workloadStep, replicaField } from './workloadActions.js';
+import { showCommand } from './commands.js';
+import { WhyStuck } from './WhyStuck.jsx';
 import { AppSecretsSheet } from './AppSecretsSheet.jsx';
 import './maintenance.css';
 
@@ -90,6 +92,7 @@ export function AppsPage({ role, onToast }) {
     setBusy('deploy');
     try {
       const r = await api.deployApp(body);
+      showCommand(`Deploy ${r.namespace}/${r.name}`, r.command);
       const creds = r.credentials ? ` Its password is in Secret ${r.credentials.secret}.` : '';
       onToast?.(`Deployed ${r.namespace}/${r.name}.${creds}`);
       setLogApp({ namespace: r.namespace, name: r.name });
@@ -123,10 +126,11 @@ export function AppsPage({ role, onToast }) {
   };
 
   const update = async (a) => {
-    if ((await askConfirm({ title: `Update ${a.namespace}/${a.name}?`, message: `Pulls ${a.image} again and restarts the pods. An app with storage is down for a moment.`, confirmLabel: 'Update' })) !== true) return;
+    if ((await askConfirm({ title: `Update ${a.namespace}/${a.name}?`, message: `Pulls ${a.image} again and restarts the pods. An app with storage is down for a moment.`, confirmLabel: 'Update', command: () => api.appCommand(a.namespace, a.name, 'update') })) !== true) return;
     setBusy('update');
     try {
       const r = await api.updateApp(a.namespace, a.name);
+      showCommand(`Update ${a.namespace}/${a.name}`, r.command);
       onToast?.(r.note || `Updating ${a.name}.`);
       await load();
     } catch (e) {
@@ -149,10 +153,11 @@ export function AppsPage({ role, onToast }) {
       step = { run: (x) => x.workloadAction(a.namespace, 'Deployment', a.name, 'scale', { replicas: n }), done: () => `${a.name}: ${n} replica${n === 1 ? '' : 's'} requested` };
     }
     if (!step || step.error) return fail(new Error(step?.error || 'Not available'));
-    if (step.confirm && (await askConfirm(step.confirm)) !== true) return;
+    if (step.confirm && (await askConfirm(stepQuestion(step, api))) !== true) return;
     setBusy('act');
     try {
       const r = await step.run(api);
+      showCommand(`${act} ${a.namespace}/${a.name}`, r?.command);
       onToast?.(step.done(r));
       await load();
     } catch (e) {
@@ -162,10 +167,11 @@ export function AppsPage({ role, onToast }) {
     }
   };
 
-  const run = async (call, done) => {
+  const run = async (call, done, title) => {
     setBusy('act');
     try {
-      await call();
+      const r = await call();
+      if (title) showCommand(title, r?.command);
       onToast?.(done);
       await load();
     } catch (e) {
@@ -177,15 +183,29 @@ export function AppsPage({ role, onToast }) {
 
   const extend = async (a) => {
     const f = await askForm({ title: `Extend ${a.namespace}/${a.name}`, confirmLabel: 'Extend', fields: [{ name: 'hours', label: 'Add', options: KEEP_FOR_OPTIONS.filter((o) => o.value), defaultValue: '2' }] });
-    if (f) await run(() => api.extendApp(a.namespace, a.name, Number(f.hours)), `${a.name}: expiry moved ${f.hours} hours later`);
+    if (f) await run(() => api.extendApp(a.namespace, a.name, Number(f.hours)), `${a.name}: expiry moved ${f.hours} hours later`, `Extend ${a.namespace}/${a.name}`);
   };
 
-  const keep = (a) => run(() => api.keepApp(a.namespace, a.name), `${a.name} is kept until you remove it`);
+  // Keeping removes the expiry, a DELETE, so it goes through the same door as deletes.
+  const keep = async (a) => {
+    try {
+      const done = await confirmDestroy(
+        { title: `Keep ${a.namespace}/${a.name} forever?`, message: `Removes the expiry of ${a.name}, so it stays until you remove it.`, confirmLabel: 'Keep forever', command: () => api.appCommand(a.namespace, a.name, 'keep') },
+        (x) => x.keepApp(a.namespace, a.name),
+      );
+      if (done) {
+        onToast?.(`${a.name} is kept until you remove it`);
+        await load();
+      }
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   const remove = async (a) => {
     try {
       const done = await confirmDestroy(
-        { title: `Remove ${a.namespace}/${a.name}?`, message: `The Deployment, Service and credentials Secret of ${a.name} are deleted. Its data volume is kept.`, confirmLabel: 'Remove' },
+        { title: `Remove ${a.namespace}/${a.name}?`, message: `The Deployment, Service and credentials Secret of ${a.name} are deleted. Its data volume is kept.`, confirmLabel: 'Remove', command: () => api.appCommand(a.namespace, a.name, 'remove') },
         (x) => x.deleteApp(a.namespace, a.name, false),
       );
       if (done) await load();
@@ -215,7 +235,10 @@ export function AppsPage({ role, onToast }) {
                     <td className="mono">{a.namespace}</td>
                     <td>{a.app}</td>
                     <td className="mono">{a.image}</td>
-                    <td>{a.ready}/{a.replicas}</td>
+                    <td>
+                      {a.ready}/{a.replicas}
+                      {a.ready < a.replicas && <WhyStuck ns={a.namespace} kind="Deployment" name={a.name} label="Why?" />}
+                    </td>
                     <td>
                       {a.expiry ? (
                         <>

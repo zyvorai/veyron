@@ -1097,6 +1097,16 @@ export const api = {
   updateApp: (ns, name) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/update`, { method: 'POST' }),
   /** Last lines of an app pod's log (Write; capped by the API). */
   appLogs: async (ns, name, tail = 200, pod = '') => unwrap(await request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/logs?tail=${tail}${pod ? `&pod=${encodeURIComponent(pod)}` : ''}`)),
+  extendApp: (ns, name, hours) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/extend`, { method: 'POST', body: JSON.stringify({ hours }) }),
+  /** The kubectl equivalent of a workload action; changes nothing. */
+  workloadCommand: async (ns, kind, name, verb, replicas) =>
+    unwrap(await request(`/api/v1/workloads/${encodeURIComponent(ns)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}/command?verb=${encodeURIComponent(verb)}${replicas == null ? '' : `&replicas=${encodeURIComponent(replicas)}`}`)),
+  /** The kubectl equivalent of an app action (update, remove, extend, keep); changes nothing. */
+  appCommand: async (ns, name, verb, query = '') =>
+    unwrap(await request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/command?verb=${encodeURIComponent(verb)}${query}`)),
+  /** Why a Pod, Deployment, StatefulSet or DaemonSet is stuck. */
+  whyStuck: async (ns, kind, name) =>
+    unwrap(await request(`/api/v1/why/${encodeURIComponent(ns)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`)),
   /** Rolling restart, scale, stop or start of a Deployment, StatefulSet or DaemonSet (Write). */
   workloadAction: (ns, kind, name, verb, body) =>
     request(`/api/v1/workloads/${encodeURIComponent(ns)}/${encodeURIComponent(kind)}/${encodeURIComponent(name)}/${verb}`, {
@@ -2192,7 +2202,6 @@ export const destructiveApi = {
   /** Creates machines: the body must carry the plan hash and the typed blueprint name. */
   applyBlueprint: (name, body) => request(`/api/v1/cluster-blueprints/${encodeURIComponent(name)}/apply`, { method: 'POST', body: JSON.stringify(body), timeout: 300000 }),
   deleteApp: (ns, name, deleteData = false) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}${deleteData ? '?delete_data=true' : ''}`, { method: 'DELETE' }),
-  extendApp: (ns, name, hours) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/extend`, { method: 'POST', body: JSON.stringify({ hours }) }),
   keepApp: (ns, name) => request(`/api/v1/apps/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/expiry`, { method: 'DELETE' }),
   deleteCustomTemplate: (name) => request(`/api/v1/custom-templates/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   /** Deletes the machines of a failed apply: the body carries the rollback plan's hash and the typed phrase. */

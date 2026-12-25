@@ -75,7 +75,8 @@ import { SnapshotBanner, ScheduleNote, useSchedulesBlocked } from './SnapshotBan
 import { canRestore, restorePlan, snapshotFailure, validMachineName } from './snapshotCaps.js';
 import { quotaHero } from './quotaMath.js';
 import { UNFINISHED, savingBlock, savingKeys, usePendingSaves } from './inFlight.js';
-import { workloadStep, podStep, containerStep, visibleContainerActs, visibleWorkloadActs } from './workloadActions.js';
+import { showCommand, mergeShown } from './commands.js';
+import { stepQuestion, workloadStep, podStep, containerStep, visibleContainerActs, visibleWorkloadActs } from './workloadActions.js';
 import { attentionItems, controlBlock, controlFlag, cycleFirst, lostVm, machineTiles, warnCount } from './attention.js';
 import { noSuchPage, parseVmRoute, sameVmRoute, unknownRoute, vmHash, vmRouteFor } from './routes.js';
 import { VmPage } from './VmPage.jsx';
@@ -1059,14 +1060,20 @@ export default function App() {
           reported = true;
         }
       } else if (page === 'workloads' || page === 'pods' || page === 'containers') {
+        const ran = [];
         for (const t of targets) {
           const step = (page === 'pods' ? podStep : page === 'containers' ? containerStep : workloadStep)(a, t);
           if (!step || step.error) {
             showToast(step?.error || `Unsupported ${page} action: ${a}`, true);
             return;
           }
-          if (step.confirm && (await askConfirm(step.confirm)) !== true) return;
+          if (step.confirm && (await askConfirm(stepQuestion(step, api))) !== true) return;
           const r = await step.run(api);
+          const shown = r?.command || r?.data?.command;
+          if (shown) {
+            ran.push(shown);
+            showCommand(ran.length > 1 ? `${ACT[a]?.[0] || a}: ${ran.length} items` : `${ACT[a]?.[0] || a} ${t.ns}/${t.name}`, mergeShown(ran));
+          }
           showToast(step.done(r));
           reported = true;
         }

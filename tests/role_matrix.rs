@@ -750,6 +750,24 @@ fn viewers_cannot_change_anything_and_operators_stay_out_of_admin_routes() {
             "{status}"
         );
 
+        // Diagnoses and command previews only read, so a viewer may call them; no token may not.
+        for path in [
+            "/api/v1/why/default/pod/web-1",
+            "/api/v1/why/default/deployment/web",
+            "/api/v1/workloads/default/deployment/web/command?verb=stop",
+            "/api/v1/apps/default/web/command?verb=remove",
+        ] {
+            let (status, body) = call(&app, "GET", path, viewer, Value::Null).await;
+            assert!(
+                status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN,
+                "{path}: {status} {body}"
+            );
+            // The mock API server has none of these objects: an error, never "nothing wrong".
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+            let (status, _) = call(&app, "GET", path, "", Value::Null).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+        }
+
         // The two fleet reports only read, so a viewer may call them.
         for path in [
             "/api/v1/failover/headroom",

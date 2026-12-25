@@ -35,6 +35,7 @@ MongoDB, RabbitMQ and Grafana. Each runs as the non-root user its image document
 | `DELETE /api/v1/apps/:ns/:name[?delete_data=true]` | Write | remove. The volume is kept unless `delete_data` is true |
 | `POST /api/v1/apps/:ns/:name/extend` `{hours}` | Write | move an existing expiry later (see below) |
 | `DELETE /api/v1/apps/:ns/:name/expiry` | Write | keep the app forever |
+| `GET /api/v1/apps/:ns/:name/command?verb=` | ReadOnly | the kubectl equivalent of `update`, `remove`, `extend` or `keep` ([show-command.md](show-command.md)) |
 | `POST /api/v1/apps/:ns/:name/update` | Write | pull the app's image tag again and restart its pods (202). Refused with 422 for an image pinned by digest |
 | `GET /api/v1/apps/:ns/:name/logs[?tail=&pod=&previous=]` | Write | last lines of a pod's log (`tail` 1-1000, default 200; at most 256 KiB). Write, not ReadOnly, because logs can hold secrets |
 
