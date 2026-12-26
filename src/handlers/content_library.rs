@@ -39,6 +39,7 @@ pub(super) async fn backend_or_builtins(ns: &str) -> Result<Option<ClusterBacken
     one_namespace(ns)?;
     match KubeClient::new().await {
         Ok(k) => Ok(Some(ClusterBackend::new(&k, ns))),
+        Err(e) if crate::kube::explicit_kubeconfig().is_some() => Err(e),
         Err(e) => {
             eprintln!("note: no cluster reachable ({e}); showing the built-ins only");
             Ok(None)

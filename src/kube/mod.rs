@@ -87,7 +87,13 @@ pub fn active_kube_context() -> Option<String> {
         .and_then(|g| g.clone())
 }
 
-fn kubeconfig_path_string() -> Option<String> {
+static KUBECONFIG_FROM_CONFIG_FILE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The kubeconfig file to load. A path named with `--kubeconfig` or in the config file is returned
+/// whether or not it exists, so that reading it fails instead of falling back to another cluster.
+/// `$KUBECONFIG` and `~/.kube/config` count only when they name an existing file.
+fn kubeconfig_file_to_load() -> Option<String> {
     if let Some(path) = KUBECONFIG_PATH.get() {
         return Some(path.clone());
     }
@@ -95,11 +101,47 @@ fn kubeconfig_path_string() -> Option<String> {
         .ok()
         .filter(|p| !p.is_empty())
         .or_else(|| dirs::home_dir().map(|h| h.join(".kube/config").to_string_lossy().into_owned()))
+        .filter(|p| std::path::Path::new(p).exists())
+}
+
+/// The kubeconfig named with `--kubeconfig` or in the config file, if any.
+pub fn explicit_kubeconfig() -> Option<&'static str> {
+    KUBECONFIG_PATH.get().map(String::as_str)
+}
+
+/// Where [`explicit_kubeconfig`] was named, for messages.
+pub fn explicit_kubeconfig_source() -> &'static str {
+    if KUBECONFIG_FROM_CONFIG_FILE.load(std::sync::atomic::Ordering::Relaxed) {
+        "the config file"
+    } else {
+        "--kubeconfig"
+    }
+}
+
+/// Error if an explicitly named kubeconfig is missing, unreadable or not a kubeconfig.
+pub fn check_explicit_kubeconfig() -> Result<()> {
+    let Some(path) = explicit_kubeconfig() else {
+        return Ok(());
+    };
+    kube::config::Kubeconfig::read_from(path)
+        .map(drop)
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "cannot use kubeconfig '{path}' from {}: {e}",
+                explicit_kubeconfig_source()
+            )
+        })
 }
 
 /// Set the global kubeconfig path (called once at startup)
 pub fn set_kubeconfig_path(path: String) {
     let _ = KUBECONFIG_PATH.set(path);
+}
+
+/// [`set_kubeconfig_path`] for a path that came from the Veyron config file.
+pub fn set_kubeconfig_path_from_config_file(path: String) {
+    KUBECONFIG_FROM_CONFIG_FILE.store(true, std::sync::atomic::Ordering::Relaxed);
+    set_kubeconfig_path(path);
 }
 
 /// Resolve the kube `Config`, caching it for subsequent calls.
@@ -112,8 +154,7 @@ pub async fn config_for_context(ctx: &str) -> Result<Config> {
 }
 
 async fn resolve_config_for_context(ctx: &str) -> Result<Config> {
-    let path = kubeconfig_path_string()
-        .filter(|p| std::path::Path::new(p).exists())
+    let path = kubeconfig_file_to_load()
         .context("kubeconfig file required for context switch (set KUBECONFIG or --kubeconfig)")?;
     let kubeconfig = kube::config::Kubeconfig::read_from(&path).map_err(|e| anyhow::anyhow!(e))?;
     let opts = kube::config::KubeConfigOptions {
@@ -137,9 +178,7 @@ async fn resolve_config() -> Result<Config> {
 async fn resolve_home_config() -> Result<Config> {
     let config = CACHED_CONFIG
         .get_or_try_init(|| async {
-            let cfg = if let Some(path) =
-                kubeconfig_path_string().filter(|p| std::path::Path::new(p).exists())
-            {
+            let cfg = if let Some(path) = kubeconfig_file_to_load() {
                 let kubeconfig =
                     kube::config::Kubeconfig::read_from(&path).map_err(|e| anyhow::anyhow!(e))?;
                 Config::from_custom_kubeconfig(
@@ -164,11 +203,15 @@ async fn resolve_home_config() -> Result<Config> {
 /// `Client::try_from` is cheap — it only allocates a connection pool.
 pub async fn get_client() -> Result<Client> {
     let config = resolve_config().await.map_err(|e| {
-        let hint = if KUBECONFIG_PATH.get().is_some() {
-            "Check that the --kubeconfig path is correct and the file is readable."
+        let hint = if let Some(path) = explicit_kubeconfig() {
+            format!(
+                "Check that kubeconfig '{path}' from {} is correct and readable.",
+                explicit_kubeconfig_source()
+            )
         } else {
             "Set KUBECONFIG, pass --kubeconfig, or run inside a Kubernetes pod.\n  \
              Verify with: kubectl cluster-info"
+                .to_string()
         };
         anyhow::anyhow!("Failed to connect to Kubernetes: {}\n  Hint: {}", e, hint)
     })?;

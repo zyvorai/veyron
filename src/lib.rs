@@ -169,13 +169,13 @@ pub async fn run(mut cli: Cli) -> Result<()> {
 
     // Apply config file defaults where CLI didn't override.
     // We detect "not explicitly set" by checking against clap's default_value.
-    if cli.kubeconfig.is_none() {
-        if let Some(ref kc) = app_config.kubeconfig {
-            cli.kubeconfig = Some(kc.clone());
-        }
-    }
+    // $KUBECONFIG is left to the kube layer; it still ranks above the config file.
     if let Some(ref kc) = cli.kubeconfig {
         crate::kube::set_kubeconfig_path(kc.clone());
+    } else if std::env::var_os("KUBECONFIG").is_none_or(|v| v.is_empty()) {
+        if let Some(ref kc) = app_config.kubeconfig {
+            crate::kube::set_kubeconfig_path_from_config_file(kc.clone());
+        }
     }
     // VEYRON_NAMESPACE wins when CLI still has clap default and VEYRON_NAMESPACE unset.
     if cli.namespace == "default" {
@@ -227,6 +227,21 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         logger.filter_module("kube_client::client", log::LevelFilter::Error);
     }
     logger.try_init().ok();
+
+    // A kubeconfig the user named must work: stop before any command can act on another cluster.
+    // `doctor` and `preflight` report it themselves; the others here never contact a cluster and
+    // are needed to repair the setting.
+    if !matches!(
+        &*cli.command,
+        Commands::Doctor { .. }
+            | Commands::Preflight { .. }
+            | Commands::Completions { .. }
+            | Commands::CommandList
+            | Commands::ConfigInit { .. }
+            | Commands::ConfigShow { .. }
+    ) {
+        crate::kube::check_explicit_kubeconfig()?;
+    }
 
     match *cli.command {
         // ========== CORE VM MANAGEMENT ==========

@@ -69,10 +69,9 @@ fn clusters_context() -> super::feature_context::VmrogueFeatureContext {
 
 #[cfg(feature = "web")]
 fn kubeconfig_file_current_context() -> String {
-    let path = std::env::var("KUBECONFIG")
-        .ok()
-        .filter(|p| !p.is_empty())
-        .or_else(|| crate::kube::KUBECONFIG_PATH.get().map(|s| s.to_string()))
+    let path = crate::kube::explicit_kubeconfig()
+        .map(str::to_string)
+        .or_else(|| std::env::var("KUBECONFIG").ok().filter(|p| !p.is_empty()))
         .or_else(|| dirs::home_dir().map(|h| h.join(".kube/config").to_string_lossy().into_owned()))
         .unwrap_or_default();
     if path.is_empty() {

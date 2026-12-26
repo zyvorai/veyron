@@ -2223,13 +2223,21 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
 
     // 1. Check kubeconfig
     hpn!("  Kubeconfig ............ ");
-    let kc = check_kubeconfig(
-        crate::kube::KUBECONFIG_PATH.get().map(String::as_str),
+    let mut kc = check_kubeconfig(
+        crate::kube::explicit_kubeconfig(),
         std::env::var("KUBECONFIG").ok().as_deref(),
         std::env::var_os("HOME").map(std::path::PathBuf::from),
         std::env::var_os("KUBERNETES_SERVICE_HOST").is_some(),
         |p| p.is_file(),
     );
+    if let Err(e) = crate::kube::check_explicit_kubeconfig() {
+        kc = KubeconfigCheck {
+            found: false,
+            detail: e.to_string(),
+        };
+    } else if let Some(p) = crate::kube::explicit_kubeconfig() {
+        kc.detail = format!("{p} (from {})", crate::kube::explicit_kubeconfig_source());
+    }
     if kc.found {
         hp!("{}", color::success(&kc.detail));
         check("Kubeconfig", "ok", kc.detail.clone());
