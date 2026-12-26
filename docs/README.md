@@ -55,7 +55,7 @@ Kubernetes API.
 | Batch live migration · manual node fencing · multi-hypervisor discovery | [migrate-batch.md](migrate-batch.md) · [node-fencing.md](node-fencing.md) · [multi-hypervisor-discovery.md](multi-hypervisor-discovery.md) |
 | SLA dashboard and status page | [sla-status.md](sla-status.md) |
 | SDKs and the Ansible collection | [sdks.md](sdks.md) |
-| What changed in each release | [../CHANGELOG.md](../CHANGELOG.md) |
+| What changed in the current release | [../CHANGELOG.md](../CHANGELOG.md) |
 | Security operations (detections, SIEM export) | [soc.md](soc.md) |
 | AI assistant, MCP, proposals, sandboxes, in-cluster models | [ai.md](ai.md) |
 | Copilot agent: search, plan, approve, execute (API) | [COPILOT_AGENT.md](COPILOT_AGENT.md) |

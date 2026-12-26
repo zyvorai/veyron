@@ -53,6 +53,9 @@ veyron api-serve --host 127.0.0.1 --port 5151 --tls --tls-cert tls.crt --tls-key
 The full walkthrough, with check commands and what to add so the console, logs and snapshots work, is
 [docs/install.md, path 1](docs/install.md#path-1-release-binary).
 
+The container images and Helm chart are still at 0.8.0, which does not have the 0.8.1 security fix:
+see [published versions](docs/install.md#published-versions) before an in-cluster or installer setup.
+
 Other ways in: [Helm or manifests](docs/install.md#path-2-in-the-cluster-helm-or-manifests),
 [build on a node and deploy](docs/cluster-quickstart.md), or a
 [one-command installer for a bare server](docs/install.md#path-3-one-command-on-a-bare-server) (its logic is tested
@@ -89,7 +92,7 @@ Snapshots, clones, backups and DR failback. Ceph snapshots and S3 backups need [
 
 **Access**
 
-Admin, write and read-only roles, API keys, local accounts, and OIDC bearer tokens on the API. [Single sign-on](docs/sso.md)
+Admin, write and read-only roles, API keys, local accounts and OIDC single sign-on. [Single sign-on](docs/sso.md)
 
 </td>
 <td width="33%" valign="top">

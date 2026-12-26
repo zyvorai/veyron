@@ -35,7 +35,7 @@ and the AI assistant were **not** part of that run.
 **1. Download and verify.** Nothing here needs a login.
 
 ```bash
-V=v0.8.0; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
+V=v0.8.1; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/veyron-$A
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS
 grep " veyron-$A\$" SHA256SUMS | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)   # expect "veyron-$A: OK"
@@ -110,16 +110,22 @@ image-store volume of the in-cluster install is also absent. Next: [create a VM]
 
 ## Path 2: in the cluster (Helm or manifests)
 
-**The container image is public.** `ghcr.io/zyvorai/veyron` can be pulled without logging in (it was made public on
-2026-12-19; anonymous pulls of `latest` and `0.7.0` were checked that day), so `helm install` needs no pull Secret. Pin the
-tag: the chart's default `latest` moves with each release. If you mirror the image into a private registry of your own,
+### Published versions
+
+The newest release, 0.8.1, has binaries only. The newest container images (`0.8.0`, `0.8.0-cloud`; `latest` points at the
+same build) and Helm chart (`0.8.0`) are one release behind and **do not include the 0.8.1 security fix** for unvalidated
+names in request URLs ([security advisories](https://github.com/zyvorai/veyron/security/advisories)). If you need the fix, use the
+[release binary](#path-1-release-binary) or build the image from source.
+
+**The container image is public.** `ghcr.io/zyvorai/veyron` can be pulled without logging in, so `helm install` needs no
+pull Secret. Pin the tag: the chart's default `latest` moves with each release. If you mirror the image into a private registry of your own,
 set `image.repository` and, for a registry that needs a login, `imagePullSecrets` (a standard `kubernetes.io/dockerconfigjson`
 Secret; see the Kubernetes documentation). You can also skip the image and use [path 1](#path-1-release-binary).
 
 ### Install with Helm
 
-The chart is in the repository (`charts/veyron`); it is not published as a package. Pin the image tag, because the
-chart's default `latest` moves. Put the credentials in a values file instead of `--set` flags:
+The chart is in the repository (`charts/veyron`) and is also published as `oci://ghcr.io/zyvorai/charts/veyron`
+(version `0.8.0`); the steps below use a checkout. Pin the image tag, because the chart's default `latest` moves. Put the credentials in a values file instead of `--set` flags:
 
 ```bash
 git clone https://github.com/zyvorai/veyron.git && cd veyron && git checkout v0.8.0
@@ -288,8 +294,9 @@ neither was the one-line `curl | sudo bash` form. To install on a cluster you al
 
 ## If the image download fails
 
-The installer downloads `ghcr.io/zyvorai/veyron:<version>`. That package is public (anonymous pulls were checked on 2026-12-19; on
-2026-12-08 it was still private), so a failure now means no network path to ghcr.io, a mirror you set with `--image`, or a version that was
+The installer downloads `ghcr.io/zyvorai/veyron:<version>`. The default version is the one in `Cargo.toml`. No
+`0.8.1` image is published, so on current `main` a default run fails at this step: add `--build-from-source` (which includes
+the security fix), or `--version 0.8.0` (which [does not](#published-versions)). Otherwise the package is public, so a failure means no network path to ghcr.io, a mirror you set with `--image`, or a version that was
 never published. Without access, build on the server instead (about 45-60 minutes, about 12 GB of memory including swap):
 
 ```bash

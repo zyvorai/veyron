@@ -18,7 +18,7 @@ Secrets (**only** when asked for and a passphrase is given): label `veyron.io/ty
 ## The bundle
 
 ```json
-{ "manifest": { "format": "veyron-state-backup/v1", "veyron_version": "0.7.0", "created_at": "...",
+{ "manifest": { "format": "veyron-state-backup/v1", "veyron_version": "0.8.1", "created_at": "...",
                 "namespace": "veyron-system", "encrypted": true, "includes_secrets": true,
                 "objects": [ { "kind": "ConfigMap", "name": "...", "sha256": "..." } ],
                 "cipher": { "alg": "AES-256-GCM", "kdf": "argon2id", "m_cost": 19456, "t_cost": 2, "p_cost": 1, "salt": "...", "nonce": "..." } },

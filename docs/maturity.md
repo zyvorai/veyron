@@ -34,14 +34,14 @@ certification.
 | Snapshots, clones, backups, Velero | Stable; Kairon's incremental S3 backups are experimental |
 | Day-2 operations (hotplug, bulk, guest patching, self-healing) | Stable |
 | API keys, roles, local accounts | Stable |
-| OIDC SSO | Bearer tokens on the API; no SSO button in the console yet (it signs in with local accounts or API keys) |
+| OIDC SSO | Bearer tokens on the API and a console sign-in button ([identity.md](identity.md)) |
 | SOC detections and SIEM export | Stable |
-| GPU passthrough | Phase 1 (whole-GPU); vGPU next |
+| GPU passthrough | Whole GPU; no vGPU support beyond requesting its resource name ([gpu.md](gpu.md)) |
 | Atlas (Ceph) protection, Kryton lab machines, Netra, Paqtra | Integration, needs those products |
 | Kairon engine | The only VM engine. KubeVirt and CDI support has been removed |
 | VM import (h2kvm → Kairon) | Stable (verified live, 2026-10-07) |
 | Multi-node live migration on Kairon | API done; hardware matrix needs a second node |
-| Release artifacts | Four binaries, `SHA256SUMS` and an SBOM; signing differs by release ([docs/deploy.md](deploy.md#release-binaries)). macOS binaries are not Developer ID signed. The container image is public ([docs/deploy.md](deploy.md#container-image)) |
+| Release artifacts | 0.8.1: four binaries and `SHA256SUMS`, not signed, no SBOM ([deploy.md](deploy.md#release-binaries)). macOS binaries are not Developer ID signed. The container image is public; the newest is 0.8.0 ([published versions](install.md#published-versions)) |
 
 ### Limits
 
