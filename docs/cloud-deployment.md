@@ -24,7 +24,7 @@ design is in the FluxVM repository under `docs/cloud/`
 | Need | Notes |
 |---|---|
 | A cluster with Kairon `v1beta1` CRDs | Kairon needs KVM on its nodes, so nested virtualization or bare metal. That is Kairon's requirement and is covered in the FluxVM cloud docs, not here. Veyron itself needs no KVM and no privileges |
-| `linux/amd64` or `linux/arm64` nodes for the Veyron pod | Images from 0.8.0 on are multi-arch. 0.7.1 and older are amd64 only, see [Architecture](#architecture) |
+| `linux/amd64` or `linux/arm64` nodes for the Veyron pod | Images are multi-arch, see [Architecture](#architecture) |
 | Egress to `ghcr.io` | The image is public, anonymous pull, no pull Secret ([deploy.md](deploy.md#container-image)). Private clusters need a NAT or a registry mirror (`image.repository` plus `imagePullSecrets`) |
 | A DNS name and a certificate for the console | Browsers should not see the self-signed certificate. See [Exposing the console](#exposing-the-console) |
 | A public HTTPS identity provider, if you want SSO | See [Sign-in with Haven or another OIDC issuer](#sign-in-with-haven-or-another-oidc-issuer) |
@@ -37,12 +37,10 @@ linux/arm64**, one digest, signed once. The Dockerfile cross-compiles the static
 emulated Rust build) and only the small Alpine runtime stage runs under QEMU. A pull request builds both architectures
 without pushing (`.github/workflows/ci.yml`, job "Docker Build").
 
-- **Releases up to and including 0.7.1 are amd64 only.** On a cluster with mixed pools keep `nodeSelector:
-  {kubernetes.io/arch: amd64}` while you pin one of those tags: on an arm64 node the pod fails with `exec format error`.
-- **0.8.0 is the first release built with this workflow.** The three example files pin `0.8.0` with `image.variant: cloud` and
-  no architecture selector, so arm64 node pools (AWS Graviton, GCP Axion and Tau T2A, Azure Ampere and Cobalt) can run the
-  Veyron pod. The published `0.8.0` and `0.8.0-cloud` tags are multi-arch indexes (amd64 and arm64 entries seen in the registry
-  on 2026-12-20). Not run on any arm64 node yet; see the gaps list.
+- The three example files pin `0.8.0` with `image.variant: cloud` and no architecture selector, so arm64 node pools (AWS
+  Graviton, GCP Axion and Tau T2A, Azure Ampere and Cobalt) can run the Veyron pod. The published `0.8.0` and `0.8.0-cloud`
+  tags are multi-arch indexes (amd64 and arm64 entries seen in the registry on 2026-12-20). Not run on any arm64 node yet;
+  see the gaps list. `0.8.0` lacks the 0.8.1 security fix ([published versions](install.md#published-versions)).
 - Kairon's own arm64 status is separate and not covered here.
 
 ## Exposing the console
@@ -56,8 +54,7 @@ on a VM where you open one port. On a managed cluster you normally want a name a
 | **Service `LoadBalancer`** (`service.type: LoadBalancer`) | You want a cloud load balancer straight to the pod and are fine with the pod's certificate, or you give it a real one with `tls.existingSecret` | One cloud load balancer per Service; annotations differ per cloud (see examples); TCP passthrough means no host-based routing |
 | **Ingress** (`ingress.enabled: true`) | You already run an ingress controller and cert-manager, want one load balancer for several apps, and a trusted certificate | Needs the controller to speak **HTTPS to the pod** (the API serves TLS itself); long-lived console and log streams need generous proxy timeouts |
 
-How the chart helps (all off or unchanged by default, so existing installs render byte-for-byte the same, apart from one
-duplicate label line removed from the Deployment metadata):
+How the chart helps (all off or unchanged by default, so existing installs render the same):
 
 - `service.annotations`, `service.externalTrafficPolicy`, `service.loadBalancerSourceRanges` (only with `LoadBalancer`).
 - `ingress.enabled`, `ingress.className`, `ingress.annotations`, `ingress.hosts`, `ingress.tls`. The chart renders one rule
@@ -122,8 +119,7 @@ cluster DNS (`src/kairon/egress.rs`), and the resolver written into guest cloud-
 - **Cluster DNS is detected.** `api.clusterDns` is empty by default and the chart then omits `VEYRON_CLUSTER_DNS`. The API
   takes the first IPv4 `nameserver` of the pod's `/etc/resolv.conf`, which is the cluster DNS Service on EKS, GKE, AKS and
   k3s alike (default `dnsPolicy: ClusterFirst`), and falls back to the k3s address `10.43.0.10` only when that file has none.
-  This needs **0.8.0 or later**: 0.7.1 ignores the empty value and uses `10.43.0.10`, so with a 0.7.1 image on a cloud
-  set `api.clusterDns` yourself. A value you set always wins and installs that set it are unchanged. Override it (for example
+  A value you set always wins. Override it (for example
   with `hostNetwork` or a custom `dnsPolicy`) from `kubectl -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}'`.
   Detection is unit-tested (parsing, precedence, fallback); it was not run in a pod.
 - `VEYRON_API_NODE_PORT` follows `service.nodePort`. With `ClusterIP` or `LoadBalancer` the node-port rule has no Service
@@ -185,7 +181,7 @@ oidc:
 ```
 
 - Register the **same** redirect URI at the provider. It must be the public console URL (the ingress host), not a node IP.
-- Haven needs Veyron 0.7.1 or newer (ES256); the examples pin `image.tag: "0.8.0"`.
+- Haven signs with ES256, which Veyron verifies; the examples pin `image.tag: "0.8.0"`.
 - The default NetworkPolicy allows egress to port 443 on any address, so an issuer on 443 works without `extraEgress`. An
   issuer on another port needs a rule.
 - Pods on private subnets need NAT egress to the issuer. An issuer behind a **private CA** needs `extraCABundle`
@@ -228,7 +224,7 @@ node answer "VM not found".
 
 Relay security on a cloud is the weak part, and the design notes say so: the default URL is plain `http://` with one
 shared token for every node. Prefer `https://` and a network that does not leave your private address space. Do not expose
-port 8090 on a public address. Per-cluster settings now exist (next section); TLS defaults for cloud installs are still the
+port 8090 on a public address. Per-cluster settings are in the next section; the default is still the
 single `VEYRON_KAIRON_NODE_URL`, which is plain `http://` unless you set it.
 
 ### Per-cluster relay settings
@@ -284,18 +280,16 @@ What that means across clouds, and what is missing:
   (public endpoint with an allow-list, or a private endpoint over peering/VPN). Not tried.
 - **Credentials.** See the next section: a static ServiceAccount token works in the plain image; the usual cloud
   kubeconfigs with an exec plugin need the `-cloud` image.
-- ~~**Relay settings are one set per API** (`VEYRON_KAIRON_NODE_URL`, one token).~~ Resolved for the active cluster:
-  per-cluster URL template, token, CA and TLS mode, see
-  [Per-cluster relay settings](#per-cluster-relay-settings). Still open: it is one active cluster at a time, and none of
-  it was tested against a real second cluster.
-- **No merged VM list and no per-cluster credentials.** ~~No fleet view.~~ A read-only **Fleet** page and
-  `GET /api/v1/fleet/clusters` now list the kubeconfig's clusters side by side ([multicluster.md](multicluster.md#the-fleet-page-read-only-first-version)).
-  Still open: per-user cluster switching (activation is one cluster for everyone), merged VM lists, per-cluster
-  credentials. The design notes list "real multi-cluster" as a large piece of work, mostly not started.
-- ~~**No cloud inventory.**~~ Cloud, region, zone and instance types are now read from node labels and `providerID`
-  (`unknown` when a cluster does not set them). Not verified on a real EKS, GKE or AKS cluster. The Clusters page's
-  region column still reads `unknown` until a later change reuses the detection.
-- **Prices are mostly placeholders.** FinOps and chargeback still use the unit rates from `VEYRON_PRICE_*`. New: shipped
+- **Relay settings** (URL template, token, CA and TLS mode) can differ per cluster, see
+  [Per-cluster relay settings](#per-cluster-relay-settings). It is one active cluster at a time, and none of it was tested
+  against a real second cluster.
+- **No merged VM list and no per-cluster credentials.** A read-only **Fleet** page and `GET /api/v1/fleet/clusters` list
+  the kubeconfig's clusters side by side ([multicluster.md](multicluster.md#the-fleet-page-read-only-first-version)).
+  Missing: per-user cluster switching (activation is one cluster for everyone), merged VM lists, per-cluster credentials.
+- **Cloud inventory.** Cloud, region, zone and instance types are read from node labels and `providerID` (`unknown` when a
+  cluster does not set them). Not verified on a real EKS, GKE or AKS cluster. The Clusters page's region column reads
+  `unknown`.
+- **Prices are mostly placeholders.** FinOps and chargeback still use the unit rates from `VEYRON_PRICE_*`. Shipped
   list-price tables (`src/finops/prices/{aws,gcp,azure}.json`, embedded; list price, on-demand, Linux, not live, may be
   stale) are looked up by detected cloud, region and instance type, and `GET /api/v1/costs/pricing` reports `node_prices` as
   `list price` or `placeholder` per row. **Only Azure has entries (four SKUs, `eastus`, from the Azure Retail Prices API,
@@ -365,7 +359,7 @@ helm upgrade veyron-api ... --set kubeconfig.existingSecret=veyron-kubeconfig
 The token does not expire until you delete the Secret, so scope the ClusterRole narrowly and rotate by recreating it.
 
 **2. Exec plugins (the `-cloud` image).** Select the image with `image.variant: cloud` (the chart then uses `<tag>-cloud`,
-`latest` becomes `latest-cloud`) or set the tag yourself (`image.tag: 0.7.2-cloud`). The variant is the plain image plus
+`latest` becomes `latest-cloud`) or set the tag yourself (`image.tag: 0.8.0-cloud`). The variant is the plain image plus
 three static binaries on `PATH`, each downloaded at a pinned version and **checked against a SHA256** in the Dockerfile:
 
 | Binary | Version | For | Source of the checksum |
@@ -480,17 +474,14 @@ On a real cluster (**not done**; mark each when you do it):
 
 Gaps found while writing this page (struck through when resolved, with what remains):
 
-1. ~~No arm64 image.~~ Multi-arch image build added (amd64 + arm64). Built and published as 0.8.0. Open: not run on arm64 by the author; releases up to
-   0.7.1 stay amd64 only.
-2. ~~Cloud kubeconfigs with exec plugins will not work in the pod; no documented static-credential recipe.~~ Static-credential recipe
-   and the `-cloud` image added. Open: no AWS CLI v2 (glibc), so `aws eks get-token` kubeconfigs need the
-   `aws-iam-authenticator` form; plugins not run in a pod.
-3. **One relay URL and token per API**, plain `http://` by default, shared by every node; no per-cluster settings.
-4. **One active cluster for everyone**; no fleet view, no region or cloud data.
-5. ~~No chart value for a private CA bundle, for mounting a kubeconfig~~ `extraCABundle` and `kubeconfig.existingSecret` added. Open: no
-   value for a Secrets Store CSI volume.
+1. **arm64** images are published but were not run on arm64.
+2. **Cloud kubeconfigs with exec plugins** need the `-cloud` image or a static credential. There is no AWS CLI v2 (glibc), so
+   `aws eks get-token` kubeconfigs need the `aws-iam-authenticator` form; the plugins were not run in a pod.
+3. **The relay URL is plain `http://` by default**, with one token for every node of a cluster.
+4. **One active cluster for everyone**; no merged view of VMs across clusters.
+5. **No chart value for a Secrets Store CSI volume.**
 6. **Guest-agent callbacks** assume NodePort or cluster IP rules from `egress.rs`; behaviour with `LoadBalancer` or
    `Ingress` only was not tested.
 7. **Prices** are environment-variable placeholders, not cloud price data.
 8. **The chart does not expose the HTTP redirect port** (5150).
-9. ~~Cluster DNS defaulted to the k3s address~~ Detected from the pod's resolv.conf (0.8.0 and later); open: not run in a pod.
+9. **Cluster DNS detection** from the pod's resolv.conf was not run in a pod.

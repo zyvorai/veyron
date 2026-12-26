@@ -369,32 +369,31 @@ RUST_LOG=debug cargo run -- command
 
 1. Bump `version` in `Cargo.toml` and `Cargo.lock`, `charts/veyron/Chart.yaml` (`version` and `appVersion`), and move the
    `CHANGELOG.md` entries from `[Unreleased]` under the new version. Merge that through a pull request.
-2. Tag the merge commit and push the tag: `git tag -a v0.4.2 -m "Veyron 0.4.2" && git push origin v0.4.2`. Pushing a `v*`
+2. Tag the merge commit and push the tag: `git tag -a vX.Y.Z -m "Veyron X.Y.Z" && git push origin vX.Y.Z`. Pushing a `v*`
    tag starts `.github/workflows/release.yml`.
 3. The workflow checks that the tag matches `Cargo.toml` and `charts/veyron/Chart.yaml` (`version`, `appVersion`), builds
    the console, runs lint and tests, and stops if any of that fails. `build` then produces the four binaries
    (`veyron-{linux,darwin}-{amd64,arm64}`); after it, `docker` builds and pushes `ghcr.io/zyvorai/veyron:<version>` (and
    `:latest`, except for a tag with a hyphen such as `v1.2.3-rc.1`, which also becomes a GitHub pre-release) with an SBOM
    and provenance, then signs the digest with keyless cosign.
-   The `release` job needs only `build` (since PR #59): it writes `SHA256SUMS`, an SPDX SBOM and a cosign bundle for
+   The `release` job needs only `build`: it writes `SHA256SUMS`, an SPDX SBOM and a cosign bundle for
    `SHA256SUMS`, and creates the GitHub Release with the binaries and those files. The macOS binaries are not signed or notarized.
 4. **If the image push fails** (`permission_denied: write_package`), the GitHub Release is still created, because `release`
    no longer waits for `docker`. The `veyron` GHCR package must grant `zyvorai/veyron` the Write role (package settings,
    **Manage Actions access**); then re-run the failed `docker` job ([docs/deploy.md](docs/deploy.md#container-image)).
-   Re-running the whole workflow also re-runs `release`, which re-uploads the release assets (this is how v0.4.1 ended up
-   with the cosign bundle and SBOM after a hand-published first release). The GHCR package is public (since 2026-12-19), so pulling the image
-   needs no login.
+   Re-running the whole workflow also re-runs `release`, which re-uploads the release assets. The GHCR package is public, so pulling the image needs no
+   login.
    If the `release` job itself fails, the manual fallback is (not re-run when this section was written):
 
    ```bash
    gh run download <run-id> -R zyvorai/veyron -p 'veyron-*' -D dl        # one folder per artifact
    mkdir rel && find dl -type f -name 'veyron-*' -exec mv {} rel/ \;      # flatten
    (cd rel && sha256sum veyron-* > SHA256SUMS)
-   gh release create v0.4.2 rel/* -R zyvorai/veyron --title v0.4.2 --notes-file notes.md
+   gh release create vX.Y.Z rel/* -R zyvorai/veyron --title vX.Y.Z --notes-file notes.md
    ```
 
    State in the notes what is missing and check the checksums against the release page's asset digests
-   (`gh release view v0.4.2 --json assets`). Hand-written release notes are not updated by a re-run, so check them afterwards.
+   (`gh release view vX.Y.Z --json assets`). Hand-written release notes are not updated by a re-run, so check them afterwards.
 5. Crates.io is not published (the crate depends on a local `guestkit` path), so there is no `cargo publish` step.
 
 ## 🤝 Community

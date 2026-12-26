@@ -14,16 +14,16 @@ this page were checked against the code and scripts, not run for it.
 
 ## Release binaries
 
-The [v0.8.0 release](https://github.com/zyvorai/veyron/releases/tag/v0.8.0) carries `veyron-linux-amd64`,
-`veyron-linux-arm64`, `veyron-darwin-amd64`, `veyron-darwin-arm64`, `SHA256SUMS` and an SPDX SBOM (`veyron.spdx.json`).
-v0.8.0 was built and published by hand (the release runners were unavailable), so it has **no** `SHA256SUMS.cosign.bundle` and its images are
-not cosign-signed. v0.7.1 and older carry the bundle, so use `V=v0.7.1` for the optional signature check below; check the `SHA256SUMS` hashes for v0.8.0. The console is embedded. Linux builds link glibc dynamically.
+The [v0.8.1 release](https://github.com/zyvorai/veyron/releases/tag/v0.8.1) carries `veyron-linux-amd64`,
+`veyron-linux-arm64`, `veyron-darwin-amd64`, `veyron-darwin-arm64` and `SHA256SUMS`. It was built and published by hand:
+it is **not** cosign-signed and has no SBOM, so check the `SHA256SUMS` hashes. `linux-arm64` and `darwin-amd64` were
+cross-compiled and not run. The console is embedded. Linux builds link glibc dynamically.
 
 The release workflow has no macOS signing step, so the macOS binaries are not Developer ID signed or notarized. A binary
 saved from a browser is quarantined by Gatekeeper; clear it with `xattr -d com.apple.quarantine veyron-darwin-*`.
 
 ```bash
-V=v0.8.0; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
+V=v0.8.1; A=linux-amd64        # linux-arm64, darwin-amd64 or darwin-arm64
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/veyron-$A
 curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS
 grep " veyron-$A\$" SHA256SUMS | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)   # expect "veyron-$A: OK"
@@ -32,16 +32,6 @@ veyron --version
 ```
 
 The `grep` keeps the check to the one file you downloaded.
-
-Optional signature check with [`cosign`](https://docs.sigstore.dev/cosign/) (`SHA256SUMS` is signed keyless by the
-release workflow):
-
-```bash
-curl -fsSLO https://github.com/zyvorai/veyron/releases/download/$V/SHA256SUMS.cosign.bundle
-cosign verify-blob --bundle SHA256SUMS.cosign.bundle \
-  --certificate-identity "https://github.com/zyvorai/veyron/.github/workflows/release.yml@refs/tags/$V" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-```
 
 Run the API and console with `veyron api-serve`:
 
@@ -181,7 +171,8 @@ Veyron runs VMs on Kairon (FluxVM/QEMU runtime). It needs:
 ## 2. Helm
 
 > **Image.** The `ghcr.io/zyvorai/veyron` package is public: no pull Secret is needed. The chart's `image.tag` defaults to `latest`,
-> which moves with each release; pin `--set image.tag=0.8.0` for reproducible installs. To use your own registry, set `image.repository` /
+> which moves with each release; pin `--set image.tag=0.8.0` for reproducible installs (see
+> [published versions](install.md#published-versions): that image lacks the 0.8.1 security fix). To use your own registry, set `image.repository` /
 > `image.tag` (and `imagePullSecrets` if it needs a login), or use the remote deploy script, which builds on a node.
 
 ```bash
@@ -257,20 +248,20 @@ for HTTPS, 30150 for the redirect), and loads these Secrets if present: `veyron-
 
 The `Release` workflow (`.github/workflows/release.yml`) builds `ghcr.io/zyvorai/veyron` with an SBOM and provenance
 attestation, pushes `:<version>` and `:latest` (not `:latest` for a pre-release tag with a hyphen), and signs the digest
-with keyless cosign. Tags in the registry on 2026-12-19: `0.3.0`, `0.3.1`, `0.3.2`, `0.4.1`, `0.5.0`, `0.6.0`, `0.6.1`, `0.7.0` and `latest` (no `v` prefix).
+with keyless cosign. Tags have no `v` prefix. The newest published ones are `0.8.0`, `0.8.0-cloud`, `latest` and
+`latest-cloud`; there is no `0.8.1` image ([published versions](install.md#published-versions)).
 
-**The package is public** (made public on 2026-12-19; an anonymous pull token and manifest requests for `latest`, `0.7.0` and
-`0.5.0` succeeded that day, the layers were not pulled). No pull Secret is needed. A pod in `ErrImagePull` then
-`ImagePullBackOff` means no route to ghcr.io, a tag that does not exist, or a private mirror without its Secret.
+**The package is public**; no pull Secret is needed. A pod in `ErrImagePull` then `ImagePullBackOff` means no route to
+ghcr.io, a tag that does not exist, or a private mirror without its Secret.
 
-The image signature was not verified here. The workflow signs `ghcr.io/zyvorai/veyron@<digest>` keyless, so `cosign
+The `0.8.0` images were published by hand and are not cosign-signed. The workflow signs `ghcr.io/zyvorai/veyron@<digest>` keyless, so `cosign
 verify` needs the digest, the release workflow identity and the GitHub OIDC issuer.
 
 **For maintainers.** The workflow logs in with the built-in `GITHUB_TOKEN` (`packages: write` is granted in the
 workflow), which works only while the package grants `zyvorai/veyron` the **Write** role (Packages, `veyron`, *Package
 settings*, **Manage Actions access**). If the push fails with `permission_denied: write_package`, fix that and re-run the
-failed `docker` job. Since PR #59 the GitHub Release job does not depend on the image job, so a failed push no longer
-blocks the release. Making the image public is a separate choice in the same settings page.
+failed `docker` job. The GitHub Release job does not depend on the image job, so a failed push does not
+block the release. Making the image public is a separate choice in the same settings page.
 
 **Without GHCR access**, build your own. The first route builds on a node and keeps the image there; the second mirrors
 the workflow and pushes to a registry you choose:
@@ -280,7 +271,7 @@ the workflow and pushes to a registry you choose:
 
 # or, anywhere with Docker (GUESTKIT_REF is pinned in .github/workflows/ci.yml)
 git clone https://github.com/zyvorai/zyvor-guestkit guestkit && git -C guestkit fetch origin <GUESTKIT_REF> && git -C guestkit checkout <GUESTKIT_REF>
-docker build -t registry.example.com/veyron:0.8.0 . && docker push registry.example.com/veyron:0.8.0
+docker build -t registry.example.com/veyron:0.8.1 . && docker push registry.example.com/veyron:0.8.1
 ```
 
 (The second route was read from the Dockerfile and the workflow, not run for this page.)
@@ -296,7 +287,7 @@ ClusterRole for dashboards.
 ## Production checklist
 
 - [ ] Replace the well-known `Admin@321` if this install has it (older installs and the lab opt-in); use `VEYRON_API_KEYS` for role-scoped keys. Give
-      automation the least role it needs: since 0.4.1 only `admin` approves a `VeyronAction` or edits a `VeyronPolicy`.
+      automation the least role it needs: only `admin` approves a `VeyronAction` or edits a `VeyronPolicy`.
 - [ ] Put a real certificate in `tls.existingSecret`, and set `VEYRON_PUBLIC_HOST` so the HTTP redirect never
       echoes a client-supplied `Host`.
 - [ ] Turn on SSO ([sso.md](sso.md)) and set `VEYRON_OIDC_AUDIENCE`.

@@ -110,7 +110,7 @@ veyron --namespace veyron-system compliance-report --framework pci-dss --history
 veyron --namespace veyron-system compliance-report --run-id cr-pci-dss-1781234567890
 ```
 
-`--namespace` must be the namespace veyron-api runs in. The old per-VM `compliance-report <vm>` was removed (it printed a fresh per-VM report and could not store one); `compliance-check <vm>` for a single VM is unchanged.
+`--namespace` must be the namespace veyron-api runs in. `compliance-check <vm>` for a single VM is unchanged.
 
 ## RBAC
 

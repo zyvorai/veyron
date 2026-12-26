@@ -57,7 +57,7 @@ Three roles, each including the one below it. The rule is by route and method, f
 | Role | Can |
 |---|---|
 | `readonly` | `GET`, `HEAD` and `OPTIONS` on everything except the routes listed below; chat, search, intent and draft AI routes; `POST /mcp`; the Copilot `ask` and `chat` routes; the side-effect-free enterprise checks (`POST /enterprise/blueprints/validate`, `/enterprise/placement`, `/enterprise/assess/*`) |
-| `write` | Create, change and delete VMs, snapshots, networks, alerts and the rest; also `GET` on `/vms/:ns/:name/{vnc,serial,tunnel}` (the interactive consoles and the TCP tunnel), `/diagnostics/*` and `/network/capture/*`. Since 0.4.1 a `write` key can no longer approve a `VeyronAction` or change a `VeyronPolicy` (both `admin`), and a `readonly` key can no longer open VNC or serial |
+| `write` | Create, change and delete VMs, snapshots, networks, alerts and the rest; also `GET` on `/vms/:ns/:name/{vnc,serial,tunnel}` (the interactive consoles and the TCP tunnel), `/diagnostics/*` and `/network/capture/*`. A `write` key cannot approve a `VeyronAction` or change a `VeyronPolicy` (both `admin`), and a `readonly` key cannot open VNC or serial |
 | `admin` | The routes below, and user management |
 
 Some `GET` routes need `write` because they can expose credentials: `/vms/:ns/:name/{manifest,yaml}` and

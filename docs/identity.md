@@ -60,11 +60,9 @@ A SCIM-disabled user cannot sign in. A user the provider has not pushed over SCI
 
 ## Signing in with Haven
 
-[Haven](https://github.com/zyvorai/zyvor-haven) (`haven-idp`) signs its ID tokens with ES256, which Veyron verifies since #319
+[Haven](https://github.com/zyvorai/zyvor-haven) (`haven-idp`) signs its ID tokens with ES256, which Veyron verifies
 (see [supported algorithms](sso.md#supported-signing-algorithms)). Haven's discovery document lists only `ES256` in
 `id_token_signing_alg_values_supported`, and Veyron accepts that.
-
-Haven sign-in needs Veyron 0.7.1 or newer; 0.7.0 and older refuse Haven's ES256 ID tokens. The 0.7.1 release binary has it (and `VEYRON_OIDC_SCOPES`, and trims the client secret); the `0.7.1` image is built from the same tag.
 
 Tested on 2026-12-19 (Veyron built from `main` at `b4cd435`, Haven `main`, Ubuntu 24.04 VM, k3s): a browser sign-in with Haven's ES256 ID
 token succeeded for three users, sessions were recorded, and the roles below were enforced by the API. Earlier an ignored test

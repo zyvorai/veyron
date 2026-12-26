@@ -4,15 +4,15 @@
 
 ## Supported Versions
 
-We release patches for security vulnerabilities for the following versions:
+Security fixes go into new releases; only the latest release line is supported.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.4.x   | :white_check_mark: |
-| < 0.4   | :x:                |
+| 0.8.x (latest: 0.8.1) | :white_check_mark: |
+| < 0.8   | :x:                |
 
-Versions 0.3.x were never released as binaries; container images with those tags on `ghcr.io/zyvorai/veyron` predate the
-Kairon rewrite and are not supported.
+0.8.0 is affected by the [published advisory](https://github.com/zyvorai/veyron/security/advisories) fixed in 0.8.1. The newest
+published container images and Helm chart are still 0.8.0; see [published versions](docs/install.md#published-versions).
 
 ## Reporting a Vulnerability
 
@@ -95,13 +95,13 @@ Veyron implements the following security measures:
 - `veyron api-key-create`, `api-key-delete` and `api-key-list` do not persist anything and now fail with an explanation: keys come from `VEYRON_API_KEY` / `VEYRON_API_KEYS`
 - OIDC bearer tokens are verified for signature, issuer and expiry, and audience when `VEYRON_OIDC_AUDIENCE` is set (unset: not checked)
 - Constant-time API key comparison prevents timing attacks
-- **Auth bypass removed**: A previous referer-based dashboard bypass has been removed. The dashboard now sends the API key via the `X-API-Key` header like any other client, ensuring uniform authentication for all API requests.
+- No referer-based bypass: the console authenticates every API request like any other client
 
 #### Audit & Secrets
 - **API audit trail**: every mutating call on VMs, snapshots, expose routes, the guest agent, `/soc/`, AI proposals and models, and sandboxes is recorded in the SOC event log (`veyron-soc-events` ConfigMap) with the caller's key name, username or token subject, after authentication succeeds. The log keeps the newest 500 events within 900 KB; request paths are cut at 256 bytes and actors at 128 so a caller cannot crowd out or block later entries. It is a rolling buffer, not an archive: export to a SIEM ([docs/soc.md](docs/soc.md)) for retention. `GET /audit/trail` lists Kubernetes Events, not this log
 - The interactive TUI keeps a separate local audit file (`audit_trail.json` in the `veyron` folder of your user data directory); it records what that terminal session did, not API calls
-- Approving a `VeyronAction` and changing a `VeyronPolicy` need the `admin` role (a `write` key cannot, since 0.4.1)
-- Interactive consoles (`/vnc`, `/serial`) and the TCP tunnel need the `write` role; a `readonly` key cannot open them (before 0.4.1 it could open VNC and serial)
+- Approving a `VeyronAction` and changing a `VeyronPolicy` need the `admin` role (a `write` key cannot)
+- Interactive consoles (`/vnc`, `/serial`) and the TCP tunnel need the `write` role; a `readonly` key cannot open them
 - **Local secrets encryption** with key expansion and integrity tag for at-rest protection
 - Secret values are zeroized on drop, rotate, and revoke using the `zeroize` crate
 - `Secret` type does not implement `Clone` to prevent accidental copies that bypass zeroization
@@ -122,7 +122,7 @@ Veyron implements the following security measures:
 
 #### API Security
 - CORS disabled by default; requires explicit origin configuration
-- Outbound TLS verification is on by default. Explicit opt-outs exist for self-signed lab setups: `VEYRON_KAIRON_NODE_TLS_INSECURE`, `VEYRON_IMAGE_STORE_INSECURE_TLS`, `VEYRON_NETRA_TLS_VERIFY`, `VEYRON_PAQTRA_TLS_VERIFY`, the Gryvia and MCP server settings, and the legacy KubeVirt console proxy (`VEYRON_KUBEVIRT_WS_INSECURE_TLS=1`; by default it verifies the Kubernetes API certificate against the cluster CA)
+- Outbound TLS verification is on by default. Explicit opt-outs exist for self-signed lab setups: `VEYRON_KAIRON_NODE_TLS_INSECURE`, `VEYRON_IMAGE_STORE_INSECURE_TLS`, `VEYRON_NETRA_TLS_VERIFY`, `VEYRON_PAQTRA_TLS_VERIFY`, and the Gryvia and MCP server settings
 - PAM usernames limited to 32 characters
 - API error responses do not leak internal details
 - Security headers on all responses (CSP, X-Frame-Options DENY, HSTS, no-sniff, no-referrer)
@@ -131,7 +131,7 @@ Veyron implements the following security measures:
 - Global rate limiting (`--rate-limit`, requests per minute, default 60, one shared bucket; health, OIDC config/token and operator `GET` polling are exempt, the console shell and assets are not; `0` disables it)
 - JSON request bodies are capped at 10 MiB; `/ws/metrics` streams at `VEYRON_WS_METRICS_MAX` (64); `cpus` at 256, `gpu.count` at 16, guest-exec timeout at 3600 s
 - Kubernetes name validation (RFC 1123) on all VM/snapshot names
-- On Kairon, VNC and serial WebSockets are proxied to the kairon-node relay with its bearer token (`KAIRON_NODE_CONSOLE_TOKEN`); on the legacy KubeVirt backend they go through the Kubernetes API's `subresources.kubevirt.io` WebSocket
+- VNC and serial WebSockets are proxied to the kairon-node relay with its bearer token (`KAIRON_NODE_CONSOLE_TOKEN`)
 - **VeyronPolicy CRD enforcement**: VM creation evaluates VeyronPolicy CRDs before proceeding. Policies with `Deny` enforcement block creation outright; policies with `Warn` enforcement log warnings but allow the operation to continue.
 - **Structured error types**: The API returns proper HTTP status codes (e.g., 401 for auth failures, 409 for conflicts) instead of returning 200 with silent failures where feasible. VM lifecycle routes use Kubernetes directly; analytics routes may return heuristic projections labeled in JSON where applicable.
 - **Input validation on batch operations**: Batch VM operations validate Kubernetes names (RFC 1123) before processing. Budget creation ensures the `veyron-system` namespace exists before writing resources.
@@ -153,12 +153,6 @@ Veyron implements the following security measures:
 - **Real Kubernetes metrics**: Replaced random number generation (`rand::thread_rng`) with real data from the Kubernetes Metrics Server. When the Metrics Server is unavailable, the API returns allocation-only metrics (zeros) instead of fabricated random numbers, preventing misleading resource reporting.
 
 ### 🚨 Known Security Considerations
-
-> **Note:** Several previous security considerations have been addressed:
-> the referer-based auth bypass has been removed, random metric generation has been
-> replaced with real Metrics Server data, all experimental modules have been promoted
-> (no feature gates), JWT Bearer auth and multi-key RBAC have been added, and local
-> secrets encryption is now available. See the "Security Hardening" section above for details.
 
 #### Kubernetes Access
 - veyron requires access to Kubernetes API
@@ -183,7 +177,6 @@ Veyron implements the following security measures:
 ### 📚 Security Resources
 
 - [Kubernetes Security Best Practices](https://kubernetes.io/docs/concepts/security/)
-- [KubeVirt Security](https://kubevirt.io/user-guide/security/)
 - [Rust Security Guidelines](https://anssi-fr.github.io/rust-guide/)
 
 ### 🤝 Security Hall of Fame
@@ -192,7 +185,7 @@ We'd like to thank the following people for responsibly disclosing security issu
 
 <!-- Will be updated as security reports are received and fixed -->
 
-*No security issues reported yet.*
+Published advisories are on the [Security tab](https://github.com/zyvorai/veyron/security/advisories).
 
 ---
 

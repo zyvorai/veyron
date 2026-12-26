@@ -79,7 +79,6 @@ veyron --namespace veyron-system autoscale-delete web --yes
 
 ## Relation to other autoscaling
 
-- This replaces an unwired in-memory module (`src/autoscaler/`, KubeVirt VMs with made-up cost constants) and an API route that listed Kubernetes HorizontalPodAutoscalers; HPAs are shown on their own page (`/hpa`).
 - Kairon has its own fleet object `autoscalers` (`fleet.kairon.zyvor.dev`, see [kairon-ops](kairon-ops.md)). Do not point both at the same MachineSet.
 
 ## Hardware

@@ -129,5 +129,5 @@ With Helm, create your own Secret holding all the `VEYRON_OIDC_*` keys and name 
 | Token accepted but role is `readonly` | Group names don't match; set `VEYRON_OIDC_GROUP_ADMIN` / `_WRITE` |
 | `401` for a valid token with `VEYRON_OIDC_ROLE_MAP` set | No group matches `*` (or the path's namespace), the map is invalid (see the API log), or `VEYRON_OIDC_JWKS_URL` is not set |
 
-**Console note:** the console currently signs in with local accounts or API keys. OIDC bearer
-tokens work on the API today, and an SSO button in the console is on the roadmap.
+**Console note:** besides local accounts and API keys, the console has an SSO sign-in button when SSO is configured
+([identity.md](identity.md)). OIDC bearer tokens work on the API.

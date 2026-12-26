@@ -35,9 +35,9 @@ request bodies are not. The `GET /audit/trail` route and the console's Audit log
 newest first. Changes made with `kubectl` or another client of the Kubernetes API are not recorded. The records survive
 a restart of Veyron; they share the bounded log below with other security events, so old ones are dropped.
 
-**Bounds (0.4.1).** The log lives in one ConfigMap, and a ConfigMap tops out at 1 MiB. Request paths are cut at 256
+**Bounds.** The log lives in one ConfigMap, and a ConfigMap tops out at 1 MiB. Request paths are cut at 256
 bytes and actors at 128, and the stored log keeps the newest 500 events that fit in 900 KB, dropping the oldest first,
-so a client sending very long URLs can no longer fill the ConfigMap and make later audit writes fail silently.
+so a client sending very long URLs cannot fill the ConfigMap and make later audit writes fail silently.
 
 ## API
 
