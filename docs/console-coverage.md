@@ -100,7 +100,7 @@ them back.
 | ai, mcp | has UI | assistant, proposals and MCP servers |
 | gitops export/diff/status | has UI (export and status) | |
 | vrvm, vrbp, vrpol, vrin, vract | has UI (list) | editors: safe to add, not built |
-| clusters | has UI (list) | switching: safe to add, not built |
+| clusters | has UI | Platform > Clusters: list, sync, and switch (admin) |
 | disk usage/health/expand | has UI | `disk script`: not applicable |
 | network | has UI | Network access and networks |
 | init, config, completions, tui, api serve/status/routes/spec, preflight, diff, batch, export, list-json, info, logs query/stats/patterns, events, resources | not applicable | local tooling, or covered by the pages above |
@@ -272,12 +272,7 @@ Has UI: GET `/discovery/sources`, POST `/discovery/sources`, DELETE `/discovery/
 Has UI: GET `/cilium/flows`, GET `/cilium/policies`, GET `/cilium/status`.
 
 ### clusters
-Has UI: GET `/clusters`.
-
-| Route | Status | Why |
-|---|---|---|
-| POST `/clusters/:name/activate` | safe to add, not built | multi-cluster switch; changes what every page shows |
-| GET `/clusters/:name/sync` | safe to add, not built | multi-cluster switch; changes what every page shows |
+Has UI (Platform > Clusters): GET `/clusters`, GET `/clusters/:name/sync`, POST `/clusters/:name/activate` (the Switch button is shown to admins).
 
 ### apps
 Has UI (Compute > Apps): GET `/apps/catalog`, GET `/apps`, POST `/apps` (write), DELETE `/apps/:ns/:name` (write), POST `/apps/:ns/:name/update` (write), GET `/apps/:ns/:name/logs` (write), GET `/apps/:ns/:name/drift` (read; also a `drift` field on GET `/apps`). Agents: tools `list_app_catalog`, `list_apps`, `deploy_app`, `update_app`, `remove_app` (change tools draft proposals).

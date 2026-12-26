@@ -20,6 +20,11 @@ Kubernetes API.
 | Day-to-day operations | [operations.md](operations.md) |
 | When something fails | [troubleshooting.md](troubleshooting.md) |
 | Reference | [reference.md](reference.md) |
+| A tour of the screens and tasks | [tour.md](tour.md) |
+| What has been tested, status by area, known issues | [maturity.md](maturity.md) |
+| Build from source | [build.md](build.md) |
+| Apps: run containers and Helm releases, and connect them to VMs | [apps.md](apps.md) |
+| Off-hours power schedules for machines | [machine-offhours.md](machine-offhours.md) |
 | Run Veyron, Kairon and FluxVM together on one Apple Silicon Mac | [macos-server.md](macos-server.md) |
 | How the pieces fit | [architecture.md](architecture.md) |
 | Deploy to a cluster, Helm, client tarball, trial builds | [deploy.md](deploy.md) |

@@ -50,8 +50,8 @@ We welcome feature suggestions! Please create an issue with:
    cargo clippy --all-targets -- -D warnings
    ```
    The build needs a checkout of `zyvorai/zyvor-guestkit` at `./guestkit`, checked out at the commit pinned as `GUESTKIT_REF` in
-   `.github/workflows/ci.yml` (GuestKit `main` also builds, but CI tests the pin). CI also runs the console's `npm run lint` and `npm test`, the Go operator's `go vet` and
-   `go test` (`operator/`), `cargo audit`, CLI smoke tests and a Docker build.
+   `.github/workflows/ci.yml` (GuestKit `main` also builds, but CI tests the pin). CI also runs the console's `npm run lint` and `npm test`, a
+   template check of the monitoring chart, `cargo audit`, CLI smoke tests and a Docker build.
 
 5. **Commit your changes**
    ```bash
@@ -334,7 +334,7 @@ make clippy     # Run clippy linter
 make fmt        # Format code
 make lint       # Run fmt-check + clippy + script lint
 make ci         # fmt-check, clippy, script lint and tests, as CI does
-make helm-veyron-validate   # helm template for charts/veyron and charts/veyron-operator
+make helm-veyron-validate   # helm template for charts/veyron
 make clean      # Clean build artifacts
 make install    # Install to ~/.cargo/bin
 ```
@@ -382,7 +382,8 @@ RUST_LOG=debug cargo run -- command
    no longer waits for `docker`. The `veyron` GHCR package must grant `zyvorai/veyron` the Write role (package settings,
    **Manage Actions access**); then re-run the failed `docker` job ([docs/deploy.md](docs/deploy.md#container-image)).
    Re-running the whole workflow also re-runs `release`, which re-uploads the release assets. The GHCR package is public, so pulling the image needs no
-   login.
+   login. If the images or chart of an existing tag still cannot be published this way, run
+   `.github/workflows/publish-release-artifacts.yml` by hand with the tag (it must be the latest release).
    If the `release` job itself fails, the manual fallback is (not re-run when this section was written):
 
    ```bash

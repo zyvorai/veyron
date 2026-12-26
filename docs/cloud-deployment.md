@@ -268,8 +268,8 @@ What exists ([multicluster.md](multicluster.md), read from `src/multi_cluster` a
 
 - One Veyron API lists every context of **one kubeconfig file** and points itself at **one** of them (the active one) for
   **all users**. It does not merge clusters.
-- `GET /api/v1/clusters`, `GET /api/v1/clusters/:name/sync`, `POST /api/v1/clusters/:name/activate`. The console shows the
-  list only; sync and activate have no button.
+- `GET /api/v1/clusters`, `GET /api/v1/clusters/:name/sync`, `POST /api/v1/clusters/:name/activate`. The console's
+  **Clusters** page lists and syncs them, and admins can switch there.
 - A kubeconfig must be mounted on the pod with `KUBECONFIG` set: `kubeconfig.existingSecret` in the chart does that
   (below). In-cluster service accounts alone do not work for a second cluster.
 - Veyron's own state (users, settings) stays on the cluster where the API started.

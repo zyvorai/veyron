@@ -6,7 +6,9 @@
 
 Where to look up routes, settings and commands, and how far each part has been tested.
 
-## All pages
+## Main pages
+
+Every guide, by task, is in the [documentation index](README.md).
 
 | Section | Pages |
 |---|---|
