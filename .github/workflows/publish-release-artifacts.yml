@@ -1,0 +1,137 @@
+name: Publish release images and chart
+
+# Publishes the container images and Helm chart of a tag that already exists, for when release.yml could not. It builds
+# the tag's own source (the Dockerfile pins its Rust version) and leaves the tag and the GitHub Release alone.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag, e.g. v0.8.1. It must be the latest GitHub release, because `latest` moves to it.
+        required: true
+        type: string
+
+concurrency:
+  group: publish-release-artifacts
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: zyvorai/veyron
+  CHARTS_REPO: ghcr.io/zyvorai/charts
+  GUESTKIT_REPO: zyvorai/zyvor-guestkit
+  # Same commit as release.yml at v0.8.1.
+  GUESTKIT_REF: 7736c26de254e81576503ff1d71530206716b4ae
+  TAG: ${{ inputs.tag }}
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+jobs:
+  docker:
+    name: Docker Image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tag is the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a stable version tag: $TAG" >&2; exit 1; }
+          latest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
+          [ "$latest" = "$TAG" ] || { echo "latest release is $latest, not $TAG" >&2; exit 1; }
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: Cargo.toml and charts/veyron/Chart.yaml carry the tag's version
+        run: |
+          set -euo pipefail
+          have="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          [ "$have" = "$VERSION" ] || { echo "Cargo.toml version $have does not match $TAG" >&2; exit 1; }
+          for k in version appVersion; do
+            have="$(sed -n "s/^${k}: *\"\{0,1\}\([^\"]*\)\"\{0,1\} *\$/\1/p" charts/veyron/Chart.yaml)"
+            [ "$have" = "$VERSION" ] || { echo "charts/veyron/Chart.yaml $k $have does not match $TAG" >&2; exit 1; }
+          done
+
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.GUESTKIT_REPO }}
+          ref: ${{ env.GUESTKIT_REF }}
+          path: guestkit
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha,scope=release-plain
+          cache-to: type=gha,scope=release-plain,mode=max
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+
+      - name: Build and push (cloud variant)
+        id: push_cloud
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: cloud
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha,scope=release-plain
+          cache-to: type=gha,scope=release-cloud,mode=max
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}-cloud
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest-cloud
+
+      - uses: sigstore/cosign-installer@v3
+
+      # The signing identity is this workflow on the branch it was dispatched from, not release.yml on the tag.
+      - name: Sign image (keyless)
+        run: |
+          cosign sign --yes "${REGISTRY}/${IMAGE_NAME}@${{ steps.push.outputs.digest }}"
+          cosign sign --yes "${REGISTRY}/${IMAGE_NAME}@${{ steps.push_cloud.outputs.digest }}"
+
+  chart:
+    name: Helm chart
+    # After the images, so the chart never points at a tag that does not exist.
+    needs: [docker]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: Package and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | helm registry login "$REGISTRY" -u "$GITHUB_ACTOR" --password-stdin
+          helm package charts/veyron -d dist
+          helm push "dist/veyron-${TAG#v}.tgz" "oci://${CHARTS_REPO}" || {
+            echo "::error title=Chart push failed::If the log says permission_denied, open the charts/veyron package settings > Manage Actions access, add ${GITHUB_REPOSITORY} with the Write role, then re-run this job."
+            exit 1
+          }
