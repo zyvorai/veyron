@@ -37,10 +37,10 @@ linux/arm64**, one digest, signed once. The Dockerfile cross-compiles the static
 emulated Rust build) and only the small Alpine runtime stage runs under QEMU. A pull request builds both architectures
 without pushing (`.github/workflows/ci.yml`, job "Docker Build").
 
-- The three example files pin `0.8.0` with `image.variant: cloud` and no architecture selector, so arm64 node pools (AWS
-  Graviton, GCP Axion and Tau T2A, Azure Ampere and Cobalt) can run the Veyron pod. The published `0.8.0` and `0.8.0-cloud`
-  tags are multi-arch indexes (amd64 and arm64 entries seen in the registry on 2026-12-20). Not run on any arm64 node yet;
-  see the gaps list. `0.8.0` lacks the 0.8.1 security fix ([published versions](install.md#published-versions)).
+- The three example files pin `0.8.1` with `image.variant: cloud` and no architecture selector, so arm64 node pools (AWS
+  Graviton, GCP Axion and Tau T2A, Azure Ampere and Cobalt) can run the Veyron pod. The published `0.8.1` and `0.8.1-cloud`
+  tags are multi-arch indexes (amd64 and arm64 entries seen in the registry on 2026-12-26). Not run on any arm64 node yet;
+  see the gaps list. `0.8.0` and older lack the 0.8.1 security fix ([published versions](install.md#published-versions)).
 - Kairon's own arm64 status is separate and not covered here.
 
 ## Exposing the console
@@ -181,7 +181,7 @@ oidc:
 ```
 
 - Register the **same** redirect URI at the provider. It must be the public console URL (the ingress host), not a node IP.
-- Haven signs with ES256, which Veyron verifies; the examples pin `image.tag: "0.8.0"`.
+- Haven signs with ES256, which Veyron verifies; the examples pin `image.tag: "0.8.1"`.
 - The default NetworkPolicy allows egress to port 443 on any address, so an issuer on 443 works without `extraEgress`. An
   issuer on another port needs a rule.
 - Pods on private subnets need NAT egress to the issuer. An issuer behind a **private CA** needs `extraCABundle`
@@ -359,7 +359,7 @@ helm upgrade veyron-api ... --set kubeconfig.existingSecret=veyron-kubeconfig
 The token does not expire until you delete the Secret, so scope the ClusterRole narrowly and rotate by recreating it.
 
 **2. Exec plugins (the `-cloud` image).** Select the image with `image.variant: cloud` (the chart then uses `<tag>-cloud`,
-`latest` becomes `latest-cloud`) or set the tag yourself (`image.tag: 0.8.0-cloud`). The variant is the plain image plus
+`latest` becomes `latest-cloud`) or set the tag yourself (`image.tag: 0.8.1-cloud`). The variant is the plain image plus
 three static binaries on `PATH`, each downloaded at a pinned version and **checked against a SHA256** in the Dockerfile:
 
 | Binary | Version | For | Source of the checksum |
@@ -464,7 +464,7 @@ On a real cluster (**not done**; mark each when you do it):
 | Chart tests for scheduling, PDB, annotations, LoadBalancer fields, Ingress, DNS and node port | Run (offline), 50 checks |
 | Chart tests for `kubeconfig.existingSecret`, `extraCABundle`, `image.variant`, empty `api.clusterDns` | Run (offline), 44 checks |
 | Cluster DNS detection from `/etc/resolv.conf` | Unit-tested (parser, precedence, fallback); not run in a pod |
-| Multi-arch image (amd64 + arm64) and the `-cloud` image | Published as `0.8.0` and `0.8.0-cloud`; the registry index lists amd64 and arm64 entries (checked 2026-12-20). **Not run** on an arm64 node, and the cloud plugins were not run in a pod |
+| Multi-arch image (amd64 + arm64) and the `-cloud` image | Published as `0.8.1` and `0.8.1-cloud`; the registry index lists amd64 and arm64 entries (checked 2026-12-26). **Not run** on an arm64 node, and the cloud plugins were not run in a pod |
 | Pinned plugin downloads | Checksums compared with the vendors' own files and recomputed on the downloaded files; plugins not run |
 | Cloud load balancer annotations, ingress-nginx, cert-manager, IRSA / Workload Identity | Written from memory, **never applied** |
 | External Secrets Operator and CSI examples | Written from memory, **never applied** |

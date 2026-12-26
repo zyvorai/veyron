@@ -11,8 +11,8 @@ Security fixes go into new releases; only the latest release line is supported.
 | 0.8.x (latest: 0.8.1) | :white_check_mark: |
 | < 0.8   | :x:                |
 
-0.8.0 is affected by the [published advisory](https://github.com/zyvorai/veyron/security/advisories) fixed in 0.8.1. The newest
-published container images and Helm chart are still 0.8.0; see [published versions](docs/install.md#published-versions).
+0.8.0 is affected by the [published advisory](https://github.com/zyvorai/veyron/security/advisories) fixed in 0.8.1. Container images
+and the Helm chart are published for 0.8.1; see [published versions](docs/install.md#published-versions).
 
 ## Reporting a Vulnerability
 

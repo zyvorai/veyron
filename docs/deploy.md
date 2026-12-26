@@ -171,15 +171,15 @@ Veyron runs VMs on Kairon (FluxVM/QEMU runtime). It needs:
 ## 2. Helm
 
 > **Image.** The `ghcr.io/zyvorai/veyron` package is public: no pull Secret is needed. The chart's `image.tag` defaults to `latest`,
-> which moves with each release; pin `--set image.tag=0.8.0` for reproducible installs (see
-> [published versions](install.md#published-versions): that image lacks the 0.8.1 security fix). To use your own registry, set `image.repository` /
+> which moves with each release; pin `--set image.tag=0.8.1` for reproducible installs (see
+> [published versions](install.md#published-versions): 0.8.0 and older lack the 0.8.1 security fix). To use your own registry, set `image.repository` /
 > `image.tag` (and `imagePullSecrets` if it needs a login), or use the remote deploy script, which builds on a node.
 
 ```bash
 umask 077
 printf 'auth:\n  apiKey: "%s"\n  adminPassword: "%s"\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 16)" > veyron-secrets.yaml
 helm upgrade --install veyron ./charts/veyron -n veyron-system --create-namespace \
-  --set image.repository=registry.example.com/veyron --set image.tag=0.8.0 \
+  --set image.repository=registry.example.com/veyron --set image.tag=0.8.1 \
   -f veyron-secrets.yaml
 ```
 
@@ -233,7 +233,7 @@ kubectl -n veyron-system create secret generic veyron-api-key \
 openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout "$d/tls.key" -out "$d/tls.crt" -subj /CN=veyron-api
 kubectl -n veyron-system create secret tls veyron-tls --cert="$d/tls.crt" --key="$d/tls.key"
 rm -r "$d"
-sed -e 's#image: docker.io/library/veyron:.*#image: registry.example.com/veyron:0.8.0#' \
+sed -e 's#image: docker.io/library/veyron:.*#image: registry.example.com/veyron:0.8.1#' \
     -e 's#imagePullPolicy: Never#imagePullPolicy: IfNotPresent#' deploy/k8s.yaml | kubectl apply -f -
 ```
 
@@ -248,14 +248,16 @@ for HTTPS, 30150 for the redirect), and loads these Secrets if present: `veyron-
 
 The `Release` workflow (`.github/workflows/release.yml`) builds `ghcr.io/zyvorai/veyron` with an SBOM and provenance
 attestation, pushes `:<version>` and `:latest` (not `:latest` for a pre-release tag with a hyphen), and signs the digest
-with keyless cosign. Tags have no `v` prefix. The newest published ones are `0.8.0`, `0.8.0-cloud`, `latest` and
-`latest-cloud`; there is no `0.8.1` image ([published versions](install.md#published-versions)).
+with keyless cosign. Tags have no `v` prefix. The newest published ones are `0.8.1`, `0.8.1-cloud`, `latest` and
+`latest-cloud` ([published versions](install.md#published-versions)).
 
 **The package is public**; no pull Secret is needed. A pod in `ErrImagePull` then `ImagePullBackOff` means no route to
 ghcr.io, a tag that does not exist, or a private mirror without its Secret.
 
-The `0.8.0` images were published by hand and are not cosign-signed. The workflow signs `ghcr.io/zyvorai/veyron@<digest>` keyless, so `cosign
-verify` needs the digest, the release workflow identity and the GitHub OIDC issuer.
+The workflows sign `ghcr.io/zyvorai/veyron@<digest>` keyless, so `cosign verify` needs the digest, the workflow identity and
+the GitHub OIDC issuer. The `0.8.1` images were published by `.github/workflows/publish-release-artifacts.yml` (run by hand
+for an existing tag), so their identity is that file at `refs/heads/main`, not the release workflow at the tag. The `0.8.0`
+images were published by hand and are not cosign-signed.
 
 **For maintainers.** The workflow logs in with the built-in `GITHUB_TOKEN` (`packages: write` is granted in the
 workflow), which works only while the package grants `zyvorai/veyron` the **Write** role (Packages, `veyron`, *Package
@@ -292,7 +294,7 @@ ClusterRole for dashboards.
       echoes a client-supplied `Host`.
 - [ ] Turn on SSO ([sso.md](sso.md)) and set `VEYRON_OIDC_AUDIENCE`.
 - [ ] Behind a reverse proxy, remember that the login limiter and rate limiter see the proxy's address.
-- [ ] Pin `image.tag` (for example `0.8.0`) instead of the moving default `latest`, and (only if you mirror the image to a private registry) give the cluster pull credentials ([Container image](#container-image)).
+- [ ] Pin `image.tag` (for example `0.8.1`) instead of the moving default `latest`, and (only if you mirror the image to a private registry) give the cluster pull credentials ([Container image](#container-image)).
 - [ ] Keep RDP behind a VPN or gateway. Public RDP NodePorts are refused unless
       `VEYRON_ALLOW_PUBLIC_RDP=1`.
 - [ ] Wire Prometheus and Alertmanager ([integrations.md](integrations.md)).

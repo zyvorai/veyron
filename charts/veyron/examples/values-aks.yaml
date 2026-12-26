@@ -10,8 +10,8 @@
 # helm upgrade --install veyron-api oci://ghcr.io/zyvorai/charts/veyron -n veyron-system --create-namespace -f values-aks.yaml
 
 image:
-  tag: "0.8.0"          # pin; "latest" moves
-  variant: cloud        # pulls 0.8.0-cloud: the plain image plus aws-iam-authenticator, gke-gcloud-auth-plugin and kubelogin
+  tag: "0.8.1"          # pin; "latest" moves
+  variant: cloud        # pulls 0.8.1-cloud: the plain image plus aws-iam-authenticator, gke-gcloud-auth-plugin and kubelogin
                         # (exec-plugin kubeconfigs). Delete this line for the plain image.
 
 # No kubernetes.io/arch selector: the images are multi-arch (linux/amd64 and linux/arm64), so arm64 node pools work.

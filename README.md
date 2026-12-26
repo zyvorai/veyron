@@ -53,8 +53,8 @@ veyron api-serve --host 127.0.0.1 --port 5151 --tls --tls-cert tls.crt --tls-key
 The full walkthrough, with check commands and what to add so the console, logs and snapshots work, is
 [docs/install.md, path 1](docs/install.md#path-1-release-binary).
 
-The container images and Helm chart are still at 0.8.0, which does not have the 0.8.1 security fix:
-see [published versions](docs/install.md#published-versions) before an in-cluster or installer setup.
+Container images and the Helm chart are published for 0.8.1. 0.8.0 and older lack its security fix; see
+[published versions](docs/install.md#published-versions).
 
 Other ways in: [Helm or manifests](docs/install.md#path-2-in-the-cluster-helm-or-manifests),
 [build on a node and deploy](docs/cluster-quickstart.md), or a

@@ -41,7 +41,7 @@ certification.
 | Kairon engine | The only VM engine. KubeVirt and CDI support has been removed |
 | VM import (h2kvm → Kairon) | Stable (verified live, 2026-10-07) |
 | Multi-node live migration on Kairon | API done; hardware matrix needs a second node |
-| Release artifacts | 0.8.1: four binaries and `SHA256SUMS`, not signed, no SBOM ([deploy.md](deploy.md#release-binaries)). macOS binaries are not Developer ID signed. The container image is public; the newest is 0.8.0 ([published versions](install.md#published-versions)) |
+| Release artifacts | 0.8.1: four binaries and `SHA256SUMS`, not signed, no SBOM ([deploy.md](deploy.md#release-binaries)). macOS binaries are not Developer ID signed. The container image is public; the newest is 0.8.1 ([published versions](install.md#published-versions)) |
 
 ### Limits
 
