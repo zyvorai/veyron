@@ -2194,7 +2194,11 @@ pub async fn handle_batch(
 }
 
 /// Diagnose environment: kubeconfig, cluster connectivity, KubeVirt CRDs, namespace.
-pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
+pub async fn handle_doctor(
+    namespace: &str,
+    output: String,
+    config_error: Option<&str>,
+) -> Result<()> {
     use crate::output::format::{self, DoctorCheck, DoctorReport};
 
     let fmt = format::parse(&output)?;
@@ -2221,6 +2225,12 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
     let mut issues = 0u32;
     let mut notes = 0u32;
 
+    // A config file that did not load may be what names the kubeconfig: unless the flag or
+    // $KUBECONFIG outranks it, which cluster is meant is unknown, so none is contacted.
+    let unknown_cluster = config_error.is_some()
+        && crate::kube::explicit_kubeconfig().is_none()
+        && std::env::var_os("KUBECONFIG").is_none_or(|v| v.is_empty());
+
     // 1. Check kubeconfig
     hpn!("  Kubeconfig ............ ");
     let mut kc = check_kubeconfig(
@@ -2238,6 +2248,12 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
     } else if let Some(p) = crate::kube::explicit_kubeconfig() {
         kc.detail = format!("{p} (from {})", crate::kube::explicit_kubeconfig_source());
     }
+    if unknown_cluster {
+        kc = KubeconfigCheck {
+            found: false,
+            detail: "unknown: the config file did not load and may name one".into(),
+        };
+    }
     if kc.found {
         hp!("{}", color::success(&kc.detail));
         check("Kubeconfig", "ok", kc.detail.clone());
@@ -2250,7 +2266,12 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
 
     // 2. Check cluster connectivity
     hpn!("  Cluster connection .... ");
-    let client = match crate::kube::get_client().await {
+    let connection = if unknown_cluster {
+        Err(anyhow!("not attempted: the config file did not load"))
+    } else {
+        crate::kube::get_client().await
+    };
+    let client = match connection {
         Ok(c) => {
             hp!("{}", color::success("ok"));
             check("Cluster connection", "ok", String::new());
@@ -2401,6 +2422,13 @@ pub async fn handle_doctor(namespace: &str, output: String) -> Result<()> {
     // 6. Config file
     hpn!("  Config file ........... ");
     match crate::config::AppConfig::user_path() {
+        _ if config_error.is_some() => {
+            let detail = config_error.unwrap_or_default();
+            hp!("{}", color::error("FAILED"));
+            hp!("    {}", color::muted(detail));
+            check("Config file", "fail", detail.to_string());
+            issues += 1;
+        }
         Ok(path) => {
             check(
                 "Config file",
