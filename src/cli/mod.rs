@@ -77,8 +77,10 @@ pub struct Cli {
     )]
     pub namespace: String,
 
-    /// Path to kubeconfig file (works before or after the command)
-    #[arg(long, global = true, env = "KUBECONFIG")]
+    /// Path to kubeconfig file (works before or after the command). The command fails if it
+    /// cannot be read. Without it, $KUBECONFIG, ~/.kube/config or in-cluster credentials are used
+    // No `env = "KUBECONFIG"`: the flag must stay distinct from the variable, which may be a list.
+    #[arg(long, global = true)]
     pub kubeconfig: Option<String>,
 
     /// Path to config file (default: ~/.config/veyron/config.toml; works before or after the command)

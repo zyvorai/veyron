@@ -103,7 +103,10 @@ pub(super) fn ws_connector(
 pub(super) fn build_k8s_tls_config() -> rustls::ClientConfig {
     crate::install_crypto_provider();
     // Try reading client cert/key from kubeconfig
-    if let Ok(kubeconfig_path) = std::env::var("KUBECONFIG") {
+    let kubeconfig_path = crate::kube::explicit_kubeconfig()
+        .map(str::to_string)
+        .or_else(|| std::env::var("KUBECONFIG").ok());
+    if let Some(kubeconfig_path) = kubeconfig_path {
         if let Ok(contents) = std::fs::read_to_string(&kubeconfig_path) {
             let mut cert_b64 = None;
             let mut key_b64 = None;

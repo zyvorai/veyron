@@ -94,6 +94,8 @@ pub struct Inputs {
     /// The `--rate-limit` value `api-serve` will use (flag, else config file); `None` when unknown.
     pub rate_limit: Option<u32>,
     pub probe: Box<dyn Fn(&str) -> FileProbe>,
+    /// A kubeconfig named with `--kubeconfig` or in the config file; no other is used then.
+    pub explicit_kubeconfig: Option<String>,
 }
 
 impl Inputs {
@@ -108,6 +110,7 @@ impl Inputs {
             })
             .collect();
         Self {
+            explicit_kubeconfig: crate::kube::explicit_kubeconfig().map(str::to_string),
             env,
             tls_cert,
             tls_key,
@@ -675,6 +678,22 @@ fn check_insecure_flags(inp: &Inputs, o: &mut Out) {
 }
 
 fn check_kubeconfig(inp: &Inputs, o: &mut Out) {
+    if let Some(path) = &inp.explicit_kubeconfig {
+        let parses = matches!(
+            (inp.probe)(path),
+            FileProbe::Text(s) if kube::config::Kubeconfig::from_yaml(&s).is_ok()
+        );
+        if parses {
+            o.ok("kubeconfig", format!("kubeconfig '{path}' is readable"));
+        } else {
+            o.fail(
+                "kubeconfig",
+                format!("kubeconfig '{path}' is missing, unreadable or not a kubeconfig"),
+                "fix the path given with --kubeconfig or in the config file",
+            );
+        }
+        return;
+    }
     if inp.get("KUBERNETES_SERVICE_HOST").is_some() {
         o.ok("kubeconfig", "running in a cluster (service account)");
         return;
@@ -724,7 +743,17 @@ mod tests {
             tls_key: None,
             rate_limit: None,
             probe: Box::new(|_| FileProbe::Missing),
+            explicit_kubeconfig: None,
         }
+    }
+
+    #[test]
+    fn an_explicit_kubeconfig_that_cannot_be_read_fails_even_in_a_cluster() {
+        let mut i = inputs(&[("KUBERNETES_SERVICE_HOST", "10.0.0.1")]);
+        i.explicit_kubeconfig = Some("/no/such/file".into());
+        let mut o = Out(Vec::new());
+        check_kubeconfig(&i, &mut o);
+        assert!(matches!(o.0[0].status, Status::Fail));
     }
 
     fn status(r: &Report, id: &str) -> Vec<Status> {

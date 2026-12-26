@@ -242,8 +242,11 @@ impl MultiClusterManager {
         }
     }
 
-    /// Resolve the kubeconfig file path from `KUBECONFIG` env or default location.
+    /// The explicitly named kubeconfig, else `KUBECONFIG` env or the default location.
     pub(crate) fn kubeconfig_path() -> String {
+        if let Some(path) = crate::kube::explicit_kubeconfig() {
+            return path.to_string();
+        }
         std::env::var("KUBECONFIG").unwrap_or_else(|_| {
             dirs::home_dir()
                 .map(|h| h.join(".kube/config").to_string_lossy().into_owned())

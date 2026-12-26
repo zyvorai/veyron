@@ -32,8 +32,10 @@ pub struct KubernetesInfo {
 impl KubernetesInfo {
     pub fn new() -> Self {
         Self {
-            kubeconfig: std::env::var("KUBECONFIG")
-                .unwrap_or_else(|_| "~/.kube/config".to_string()),
+            kubeconfig: crate::kube::explicit_kubeconfig()
+                .map(str::to_string)
+                .or_else(|| std::env::var("KUBECONFIG").ok())
+                .unwrap_or_else(|| "~/.kube/config".to_string()),
             context: "current-context".to_string(),
             cluster: "unknown".to_string(),
             namespace: "default".to_string(),
@@ -253,11 +255,7 @@ pub fn run_diagnostics() -> Vec<DiagnosticCheck> {
     let mut checks = Vec::new();
 
     // Check kubeconfig
-    let kubeconfig = std::env::var("KUBECONFIG").unwrap_or_else(|_| {
-        dirs::home_dir()
-            .map(|h| format!("{}/.kube/config", h.to_string_lossy()))
-            .unwrap_or_default()
-    });
+    let kubeconfig = crate::multi_cluster::MultiClusterManager::kubeconfig_path();
 
     if std::path::Path::new(&kubeconfig).exists() {
         checks.push(DiagnosticCheck::pass(
