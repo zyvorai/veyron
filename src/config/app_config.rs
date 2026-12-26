@@ -72,28 +72,30 @@ impl AppConfig {
         let mut config = Self::default();
 
         // Layer 1: system-wide config
-        let system_path = Self::system_path();
-        if system_path.exists() {
-            let system_config = Self::load_from(system_path)?;
-            config.merge(system_config);
-        }
+        config.merge(Self::load_from(Self::system_path())?);
 
-        // Layer 2: user config overrides system
-        let user_path = Self::user_path()?;
-        if user_path.exists() {
-            let user_config = Self::load_from(user_path)?;
-            config.merge(user_config);
+        // Layer 2: user config overrides system. Without a home directory there is none.
+        if let Ok(user_path) = Self::user_path() {
+            config.merge(Self::load_from(user_path)?);
         }
 
         Ok(config)
     }
 
-    /// Load configuration from a specific file
+    /// Load configuration from a file that may be absent (then the defaults apply). A file that
+    /// is there but cannot be read or parsed, including a dangling symlink, is an error.
     pub fn load_from(path: PathBuf) -> Result<Self> {
-        if !path.exists() {
-            return Ok(Self::default());
+        use std::io::ErrorKind;
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                Ok(Self::default())
+            }
+            _ => Self::load_required(path),
         }
+    }
 
+    /// Load a configuration file the user named: it must exist, be readable and parse.
+    pub fn load_required(path: PathBuf) -> Result<Self> {
         let content = std::fs::read_to_string(&path)
             .with_context(|| format!("Failed to read config file: {}", path.display()))?;
 

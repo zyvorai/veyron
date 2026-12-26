@@ -214,3 +214,93 @@ fn normal_lookup_still_applies_when_nothing_is_named() {
         "$KUBECONFIG list not used"
     );
 }
+
+/// The user config path the binary reads inside the sandbox (it differs by platform).
+fn user_config(s: &Sandbox) -> PathBuf {
+    let out = s.run(None, &["config-show", "--path"]);
+    assert!(out.status.success());
+    let path = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    assert!(
+        path.starts_with(s.home.path()),
+        "{path:?} is outside the sandbox"
+    );
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+
+#[test]
+fn a_named_config_file_that_cannot_be_loaded_stops_every_command() {
+    let s = sandbox();
+    let missing = s.path("no-such-config.toml");
+    let junk = s.path("junk.toml");
+    std::fs::write(&junk, "kubeconfig = \"/x\"\nnot toml [").unwrap();
+    for bad in [&missing, &junk] {
+        let bad = bad.to_str().unwrap();
+        for command in COMMANDS.iter().chain(&[&["config-show"][..]]) {
+            let args = [&["--config", bad], *command].concat();
+            s.assert_refused(&s.run(None, &args), bad, &args);
+        }
+    }
+    let empty = s.run(None, &["--config", "", "ls"]);
+    s.assert_refused(&empty, "config file", &["empty --config"]);
+}
+
+#[test]
+fn a_broken_default_config_stops_commands() {
+    let s = sandbox();
+    let config = user_config(&s);
+    std::fs::write(&config, "not toml [").unwrap();
+    let name = config.to_str().unwrap();
+    for command in COMMANDS {
+        s.assert_refused(&s.run(None, command), name, command);
+    }
+    // The repair commands still run.
+    for command in [
+        &["config-show", "--path"][..],
+        &["config-init", "--force"],
+        &["config-show"],
+    ] {
+        assert!(s.run(None, command).status.success(), "{command:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_default_config_link_is_not_treated_as_absent() {
+    let s = sandbox();
+    let config = user_config(&s);
+    std::os::unix::fs::symlink(s.path("gone"), &config).unwrap();
+    s.assert_refused(&s.run(None, &["ls"]), config.to_str().unwrap(), &["ls"]);
+}
+
+#[test]
+fn doctor_and_preflight_report_a_broken_config_and_do_not_connect() {
+    let s = sandbox();
+    let bad = s.path("no-such-config.toml");
+    let bad = bad.to_str().unwrap();
+    for command in [&["doctor"][..], &["doctor", "-o", "json"], &["preflight"]] {
+        let args = [&["--config", bad], command].concat();
+        s.assert_refused(&s.run(None, &args), bad, &args);
+    }
+    // $KUBECONFIG outranks the file, so doctor may use it, and still fails.
+    let out = s.run(Some(&s.fallback), &["--config", bad, "doctor"]);
+    assert!(!out.status.success());
+    assert!(s.hits.load(Ordering::SeqCst) > 0);
+}
+
+#[test]
+fn an_absent_default_config_or_empty_veyron_config_is_fine() {
+    let s = sandbox();
+    s.run(None, &["ls"]);
+    assert!(s.hits.load(Ordering::SeqCst) > 0);
+
+    let out = Command::new(env!("CARGO_BIN_EXE_veyron"))
+        .env_clear()
+        .env("HOME", s.home.path())
+        .env("XDG_CONFIG_HOME", s.path(".config"))
+        .env("VEYRON_CONFIG", "")
+        .args(["config-show"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}

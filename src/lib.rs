@@ -151,20 +151,20 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         colored::control::set_override(false);
     }
 
-    // Load application config file
-    let app_config = if let Some(ref config_path) = cli.config {
-        match AppConfig::load_from(std::path::PathBuf::from(config_path)) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!(
-                    "Warning: Failed to load config file '{}': {}",
-                    config_path, e
-                );
-                AppConfig::default()
-            }
+    // Load application config file. A file that was named, or that is there, must load: it may
+    // name the kubeconfig, so going on with defaults could act on another cluster. The error is
+    // held until the command is known.
+    let loaded = match cli.config.as_deref() {
+        // An empty $VEYRON_CONFIG means unset.
+        Some("") if std::env::var_os("VEYRON_CONFIG").is_some_and(|v| v.is_empty()) => {
+            AppConfig::load()
         }
-    } else {
-        AppConfig::load().unwrap_or_default()
+        Some(path) => AppConfig::load_required(std::path::PathBuf::from(path)),
+        None => AppConfig::load(),
+    };
+    let (app_config, config_error) = match loaded {
+        Ok(c) => (c, None),
+        Err(e) => (AppConfig::default(), Some(format!("{e:#}"))),
     };
 
     // Apply config file defaults where CLI didn't override.
@@ -227,6 +227,21 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         logger.filter_module("kube_client::client", log::LevelFilter::Error);
     }
     logger.try_init().ok();
+
+    // Commands that report the error themselves, or are needed to repair the file, go on.
+    if let Some(ref e) = config_error {
+        if !matches!(
+            &*cli.command,
+            Commands::Doctor { .. }
+                | Commands::Preflight { .. }
+                | Commands::Completions { .. }
+                | Commands::CommandList
+                | Commands::ConfigInit { .. }
+                | Commands::ConfigShow { path: true }
+        ) {
+            anyhow::bail!("{e}");
+        }
+    }
 
     // A kubeconfig the user named must work: stop before any command can act on another cluster.
     // `doctor` and `preflight` report it themselves; the others here never contact a cluster and
@@ -1453,11 +1468,22 @@ pub async fn run(mut cli: Cli) -> Result<()> {
             let tls_cert = tls_cert.or(app_config.api.tls_cert.clone());
             let tls_key = tls_key.or(app_config.api.tls_key.clone());
             let rate_limit = rate_limit.unwrap_or(app_config.api.rate_limit);
-            let report = preflight::run(&preflight::Inputs::from_process(
+            let mut report = preflight::run(&preflight::Inputs::from_process(
                 tls_cert,
                 tls_key,
                 Some(rate_limit),
             ));
+            if let Some(ref e) = config_error {
+                report.findings.insert(
+                    0,
+                    preflight::Finding {
+                        id: "config",
+                        status: preflight::Status::Fail,
+                        message: e.clone(),
+                        fix: Some("fix or remove the config file".into()),
+                    },
+                );
+            }
             match output.as_str() {
                 "json" => println!("{}", serde_json::to_string_pretty(&report)?),
                 _ => print!("{}", report.to_text()),
@@ -1744,7 +1770,7 @@ pub async fn run(mut cli: Cli) -> Result<()> {
         }
 
         Commands::Doctor { output } => {
-            handlers::vm::handle_doctor(&cli.namespace, output).await?;
+            handlers::vm::handle_doctor(&cli.namespace, output, config_error.as_deref()).await?;
         }
 
         Commands::AuthUser { command } => {

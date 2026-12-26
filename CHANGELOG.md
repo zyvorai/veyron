@@ -11,6 +11,7 @@ Releases before 0.8.1 are not listed here; earlier entries are in this file's gi
 ### Fixed
 
 - A kubeconfig named with `--kubeconfig` or `kubeconfig =` in the config file that is missing, unreadable or not a kubeconfig is now an error. Before, Veyron silently used `$KUBECONFIG` or `~/.kube/config` and exited 0, so a command, including a delete, could act on another cluster. `api-serve` does not start, and `doctor` and `preflight` report it as failed. `clusters-discover` and the context list now read the named file too. A path such as `~/...` in the config file is not expanded, so it is now an error where it was silently ignored. With nothing named, the lookup is unchanged.
+- A config file that cannot be loaded is now an error. Before, a file that did not parse was ignored (silently at the default paths, with a warning for `--config`), and a `--config` or `VEYRON_CONFIG` path that did not exist gave the defaults, so a `kubeconfig =` set there was skipped and another cluster could be used. This covers a named file that is missing, and `/etc/veyron/config.toml` or the user config when present but unreadable or invalid. A default config file that does not exist is still fine. `doctor` and `preflight` report the error; `doctor` contacts no cluster unless `--kubeconfig` or `$KUBECONFIG` says which one. `config-init`, `config-show --path`, completions and the command list still run.
 
 ## [0.8.1] - 2026-12-25
 
