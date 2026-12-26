@@ -6,14 +6,14 @@
 # Run scripts/prepare-guestkit-docker.sh before docker build (copies ../guestkit -> ./guestkit).
 
 # React console (frontend/) — Vite build embedded via include_dir! into the Rust binary.
-FROM docker.io/library/node:22-slim AS frontend-builder
+FROM docker.io/library/node:24-slim AS frontend-builder
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.95-slim-bookworm AS builder
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100-slim-bookworm AS builder
 
 # Set by BuildKit: the architecture of the image being built and of the machine building it.
 ARG TARGETARCH
@@ -65,7 +65,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && install -Dm755 "target/$(xcargo triple)/release/veyron" /out/veyron
 
 # Runtime image — alpine for minimal size with debugging capability
-FROM docker.io/library/alpine:3.20 AS runtime
+FROM docker.io/library/alpine:3.24 AS runtime
 
 # git: the content library syncs templates and blueprints from a git repository by running the git binary in a subprocess.
 # Needs git 2.37 or newer (alpine 3.20 ships 2.45) and the https remote helper; the build fails if either is missing.
@@ -90,7 +90,7 @@ CMD ["api-serve", "--port", "5151", "--host", "0.0.0.0"]
 #   gke-gcloud-auth-plugin dl.google.com/dl/cloudsdk/channels/rapid            components-2.json (component checksum)
 # The AWS CLI v2 is not included: its Linux build needs glibc and Alpine is musl. `aws eks get-token` kubeconfigs need the
 # aws-iam-authenticator form instead (docs/cloud-deployment.md).
-FROM --platform=$BUILDPLATFORM docker.io/library/alpine:3.20 AS cloud-tools
+FROM --platform=$BUILDPLATFORM docker.io/library/alpine:3.24 AS cloud-tools
 ARG TARGETARCH
 ARG AWS_IAM_AUTHENTICATOR_VERSION=0.7.25
 ARG AWS_IAM_AUTHENTICATOR_SHA256_AMD64=c9fea917388c9d629425220269a638ece73ce28fa7293f535f70e80912b21972
