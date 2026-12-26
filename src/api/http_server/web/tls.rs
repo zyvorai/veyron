@@ -56,6 +56,17 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAllVerifier {
     }
 }
 
+/// A client config builder on the aws-lc-rs provider with the default protocol
+/// versions: what `ClientConfig::builder()`, now deprecated, picked up from the
+/// process default.
+fn client_config_builder() -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier> {
+    rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("aws-lc-rs supports the default protocol versions")
+}
+
 /// TLS connector for the upstream kairon-node relay WebSocket. Verifies the server
 /// certificate by default: against the cluster CA (`roots`, DER, from the
 /// kube config / service account) when present, else the default trust store
@@ -69,7 +80,7 @@ pub(super) fn ws_connector(
         log::warn!(
             "VEYRON_KAIRON_NODE_TLS_INSECURE is set: the console proxy does not verify the kairon-node relay certificate"
         );
-        let cfg = rustls::ClientConfig::builder()
+        let cfg = client_config_builder()
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(AcceptAllVerifier))
             .with_no_client_auth();
@@ -80,7 +91,7 @@ pub(super) fn ws_connector(
     for der in roots {
         let _ = store.add(rustls::pki_types::CertificateDer::from(der.clone()));
     }
-    let cfg = rustls::ClientConfig::builder()
+    let cfg = client_config_builder()
         .with_root_certificates(store)
         .with_no_client_auth();
     Some(tokio_tungstenite::Connector::Rustls(Arc::new(cfg)))
@@ -137,7 +148,7 @@ pub(super) fn build_k8s_tls_config() -> rustls::ClientConfig {
 
                     if !certs.is_empty() {
                         if let Some(key) = private_key {
-                            if let Ok(cfg) = rustls::ClientConfig::builder()
+                            if let Ok(cfg) = client_config_builder()
                                 .dangerous()
                                 .with_custom_certificate_verifier(Arc::new(AcceptAllVerifier))
                                 .with_client_auth_cert(certs, key)
@@ -154,7 +165,7 @@ pub(super) fn build_k8s_tls_config() -> rustls::ClientConfig {
 
     // Fallback: no client auth
     log::warn!("VNC proxy: no client certificate found, using anonymous TLS");
-    rustls::ClientConfig::builder()
+    client_config_builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AcceptAllVerifier))
         .with_no_client_auth()
