@@ -112,10 +112,10 @@ image-store volume of the in-cluster install is also absent. Next: [create a VM]
 
 ### Published versions
 
-The newest release, 0.8.1, has binaries only. The newest container images (`0.8.0`, `0.8.0-cloud`; `latest` points at the
-same build) and Helm chart (`0.8.0`) are one release behind and **do not include the 0.8.1 security fix** for unvalidated
-names in request URLs ([security advisories](https://github.com/zyvorai/veyron/security/advisories)). If you need the fix, use the
-[release binary](#path-1-release-binary) or build the image from source.
+The newest release, 0.8.1, has release binaries, container images (`0.8.1`, `0.8.1-cloud`; `latest` and `latest-cloud`
+point at the same builds; linux/amd64 and linux/arm64) and the Helm chart (`0.8.1`). 0.8.0 and older **do not include the
+0.8.1 security fix** for unvalidated names in request URLs
+([security advisories](https://github.com/zyvorai/veyron/security/advisories)), so upgrade from them.
 
 **The container image is public.** `ghcr.io/zyvorai/veyron` can be pulled without logging in, so `helm install` needs no
 pull Secret. Pin the tag: the chart's default `latest` moves with each release. If you mirror the image into a private registry of your own,
@@ -125,16 +125,16 @@ Secret; see the Kubernetes documentation). You can also skip the image and use [
 ### Install with Helm
 
 The chart is in the repository (`charts/veyron`) and is also published as `oci://ghcr.io/zyvorai/charts/veyron`
-(version `0.8.0`); the steps below use a checkout. Pin the image tag, because the chart's default `latest` moves. Put the credentials in a values file instead of `--set` flags:
+(version `0.8.1`); the steps below use a checkout. Pin the image tag, because the chart's default `latest` moves. Put the credentials in a values file instead of `--set` flags:
 
 ```bash
-git clone https://github.com/zyvorai/veyron.git && cd veyron && git checkout v0.8.0
+git clone https://github.com/zyvorai/veyron.git && cd veyron && git checkout v0.8.1
 umask 077
 {
   printf 'auth:\n  apiKey: "%s"\n  adminPassword: "%s"\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 16)"
 } > veyron-secrets.yaml
 helm upgrade --install veyron ./charts/veyron -n veyron-system --create-namespace \
-  --set image.tag=0.8.0 -f veyron-secrets.yaml
+  --set image.tag=0.8.1 -f veyron-secrets.yaml
 ```
 
 Helm stores the values you pass in its release record in the cluster, so treat `veyron-secrets.yaml` and that record as
@@ -294,9 +294,9 @@ neither was the one-line `curl | sudo bash` form. To install on a cluster you al
 
 ## If the image download fails
 
-The installer downloads `ghcr.io/zyvorai/veyron:<version>`. The default version is the one in `Cargo.toml`. No
-`0.8.1` image is published, so on current `main` a default run fails at this step: add `--build-from-source` (which includes
-the security fix), or `--version 0.8.0` (which [does not](#published-versions)). Otherwise the package is public, so a failure means no network path to ghcr.io, a mirror you set with `--image`, or a version that was
+The installer downloads `ghcr.io/zyvorai/veyron:<version>`. The default version is the one in `Cargo.toml`, which on
+`main` can be ahead of the newest [published version](#published-versions); then add `--version` with a published one, or
+`--build-from-source`. The package is public, so otherwise a failure means no network path to ghcr.io, a mirror you set with `--image`, or a version that was
 never published. Without access, build on the server instead (about 45-60 minutes, about 12 GB of memory including swap):
 
 ```bash
