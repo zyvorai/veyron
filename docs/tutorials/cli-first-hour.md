@@ -40,7 +40,7 @@ export NO_COLOR=1        # plain output, easier to paste into a ticket
 
 ```console
 $ veyron version
-veyron 0.7.0
+veyron 0.8.1
 $ veyron doctor
 ```
 
@@ -162,7 +162,7 @@ More: [troubleshooting](../troubleshooting.md) (cluster-side problems), [operati
 
 ## How this page was checked
 
-Command names, flags and help text come from `veyron` 0.7.0 built from `main`. The kubeconfig, `-n`, `version`,
-`doctor`-without-a-cluster and event messages were run for this page; the lifecycle commands were run against a
+The commands and flags were checked against the `--help` of the 0.8.1 release binary, which was also used for `version`
+and the rejected `-n`. The kubeconfig, `doctor`-without-a-cluster and event messages were run with 0.7.0; the lifecycle commands were run against a
 single-node k3s demo cluster during release testing. Sample output is deliberately not shown where it was not
 captured for this page: run the commands and trust what your build prints. `veyron --help` is the authority on flags.

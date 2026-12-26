@@ -6,7 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/zyvorai/veyron?label=release&color=0071e3)](https://github.com/zyvorai/veyron/releases)
 [![License: Zyvor Production Licence v2.0](https://img.shields.io/badge/license-Zyvor_Production_Licence_v2.0-0071e3)](LICENSE)
 
-[Quickstart](#quickstart) &nbsp;·&nbsp; [Documentation](docs/README.md) &nbsp;·&nbsp; [Website](https://zyvorai.github.io/veyron/) &nbsp;·&nbsp; [Client overview (PDF)](docs/Veyron-Client-Overview.pdf)
+[Quickstart](#quickstart) &nbsp;·&nbsp; [Documentation](docs/README.md) &nbsp;·&nbsp; [Website](https://zyvorai.github.io/veyron/)
 
 </div>
 

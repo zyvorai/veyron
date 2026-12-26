@@ -17,7 +17,7 @@ A DR plan names a set of Machines, how much data you accept losing (RPO), how lo
 | Velero backups as a backup source | **not built** | not read; `backupSource` only accepts `machine-backup` |
 | Comparing a schedule's interval with the RPO | built | unit tests on fixtures; **not run on a cluster**. It compares the schedule's interval, not how long a run takes (Kairon does not report that), so the real worst case can be longer |
 
-The old `src/dr/` module (in-memory plans, replication, HA and failover types that nothing called and that stored nothing) was deleted. The new code does not reuse it.
+
 
 ## A plan
 

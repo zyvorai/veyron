@@ -33,8 +33,9 @@ cluster, the *active* one.
   | `POST /api/v1/clusters/:name/activate` | Checks that the context connects, then switches the API's Kubernetes client to it for everything. The choice is stored in the ConfigMap `veyron-active-kube-context` (key `context`) in the API's namespace, on the cluster the API started on, and is picked up again at the next start |
 
   Activating changes what **every** page shows for **everyone** using that API.
-- **The console shows the list only.** The Clusters page reads `GET /clusters`. The sync and activate routes have no
-  button yet ([console-coverage.md](console-coverage.md): "safe to add, not built"), so use the API:
+- **In the console.** **Clusters** (under Platform) syncs each context when it opens, has **Sync** and **Sync all**
+  buttons, and gives admins a **Switch** button that asks for confirmation, activates that context and reloads the page.
+  The same through the API:
 
   ```bash
   umask 077
