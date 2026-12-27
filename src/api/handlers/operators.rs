@@ -237,6 +237,13 @@ const DEFAULT_SC_ANNOTATION: &str = "storageclass.kubernetes.io/is-default-class
 #[cfg(feature = "web")]
 use crate::kube::storage_caps::{is_node_local_provisioner, is_rwx_capable_provisioner};
 
+#[cfg(feature = "web")]
+/// A component's image tag, else why there is none: `not found` when the workloads were read and held
+/// no such component (or no readable tag), `unknown` when they could not be read.
+fn component_version(tag: Option<String>, listed: bool) -> String {
+    tag.unwrap_or_else(|| if listed { "not found" } else { "unknown" }.to_string())
+}
+
 /// Installed Kairon platform versions, read from the kairon-controller Deployment and the
 /// kairon-node DaemonSet image tags. Read-only.
 #[cfg(feature = "web")]
@@ -253,9 +260,10 @@ async fn platform_versions(State(state): State<SharedState>) -> Json<serde_json:
             .and_then(|c| c.image.as_deref())
             .and_then(extract_image_tag)
     };
+    let deployments = deployments.list(&ListParams::default()).await;
+    let daemonsets = daemonsets.list(&ListParams::default()).await;
+    let (deployments_read, daemonsets_read) = (deployments.is_ok(), daemonsets.is_ok());
     let controller = deployments
-        .list(&ListParams::default())
-        .await
         .ok()
         .and_then(|l| {
             l.items.into_iter().find(|d| {
@@ -267,8 +275,6 @@ async fn platform_versions(State(state): State<SharedState>) -> Json<serde_json:
         })
         .and_then(|d| tag_of(d.spec?.template.spec.as_ref().map(|s| &s.containers)));
     let node = daemonsets
-        .list(&ListParams::default())
-        .await
         .ok()
         .and_then(|l| {
             l.items.into_iter().find(|d| {
@@ -281,8 +287,8 @@ async fn platform_versions(State(state): State<SharedState>) -> Json<serde_json:
         .and_then(|d| tag_of(d.spec?.template.spec.as_ref().map(|s| &s.containers)));
     Json(serde_json::json!({
         "kairon": controller.clone().or_else(|| node.clone()),
-        "kairon_controller": controller,
-        "kairon_node": node,
+        "kairon_controller": component_version(controller, deployments_read),
+        "kairon_node": component_version(node, daemonsets_read),
     }))
 }
 

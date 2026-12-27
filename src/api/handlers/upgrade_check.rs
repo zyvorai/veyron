@@ -796,7 +796,11 @@ pub fn evaluate(f: &Facts, req: &Request, now: DateTime<Utc>) -> Report {
         }
         Component::Kairon => {
             checks.push(skew_kairon(f, target));
-            json!({"kairon_controller": f.kairon.as_ref().ok().and_then(|k| k.controller.clone()), "kairon_node": f.kairon.as_ref().ok().and_then(|k| k.node.clone())})
+            let part = |pick: fn(&KaironVersions) -> &Option<String>| match &f.kairon {
+                Ok(k) => pick(k).clone().unwrap_or_else(|| "not found".into()),
+                Err(_) => "unknown".into(),
+            };
+            json!({"kairon_controller": part(|k| &k.controller), "kairon_node": part(|k| &k.node)})
         }
         Component::Veyron => {
             checks.push(skew_semver(Some(&f.veyron_version), target, "Veyron"));
@@ -1371,6 +1375,20 @@ mod tests {
         );
         assert_eq!(get(&skew("v1.31.9"), "version_skew").status, Status::Pass);
         assert_eq!(get(&skew("banana"), "version_skew").status, Status::Fail);
+    }
+
+    #[test]
+    fn an_absent_kairon_part_is_named_not_null() {
+        let mut f = good();
+        f.kairon = Ok(KaironVersions {
+            controller: Some("v0.11.1".into()),
+            node: None,
+        });
+        let current = evaluate(&f, &req(Component::Kairon, None), now()).current;
+        assert_eq!(current["kairon_node"], "not found");
+        f.kairon = Err("forbidden".into());
+        let current = evaluate(&f, &req(Component::Kairon, None), now()).current;
+        assert_eq!(current["kairon_node"], "unknown");
     }
 
     #[test]

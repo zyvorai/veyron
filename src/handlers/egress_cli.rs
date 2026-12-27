@@ -242,6 +242,8 @@ fn print_plan(
 
 async fn fetch_machine(ns: &str, name: &str) -> Result<(Api<Machine>, Machine)> {
     let client = crate::kube::KubeClient::new().await?;
+    // The rules built next name the cluster DNS, which a shell outside the cluster has to ask for.
+    crate::kairon::egress::discover_cluster_dns(&client.client()).await;
     let api: Api<Machine> = Api::namespaced(client.client(), ns);
     let m = api
         .get_opt(name)

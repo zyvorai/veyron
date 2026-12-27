@@ -139,12 +139,6 @@ pub async fn handle_backup_list(vm: Option<String>, output: String, namespace: &
         return Ok(());
     }
     print!("{}", backup_table(&records));
-    if records.iter().any(|r| r.kind == "backup") {
-        eprintln!(
-            "{}",
-            color::info("Restore and delete rows of type Backup on the console's Backups page")
-        );
-    }
     Ok(())
 }
 
@@ -167,6 +161,17 @@ pub async fn handle_backup_get(name: String, output: String, namespace: &str) ->
     print_structured(fmt, find_backup(&records, &name)?)
 }
 
+/// The MachineBackup `name` refers to, if it names one and no snapshot: `backup-list` shows both, and
+/// snapshots (what `backup-create` makes) come first.
+fn machine_backup<'a>(
+    records: &'a [crate::api::kairon_ops::SnapshotRecord],
+    name: &str,
+) -> Option<&'a crate::api::kairon_ops::SnapshotRecord> {
+    find_backup(records, name)
+        .ok()
+        .filter(|r| r.kind == crate::api::kairon_ops::KIND_BACKUP)
+}
+
 pub async fn handle_backup_delete(name: String, yes: bool, namespace: &str) -> Result<()> {
     log::debug!("Using namespace: {}", namespace);
 
@@ -180,6 +185,16 @@ pub async fn handle_backup_delete(name: String, yes: bool, namespace: &str) -> R
 
     println!("{}", color::header(&format!("Deleting Backup: {}", name)));
     println!();
+
+    let kube = crate::kube::KubeClient::new().await?;
+    let records = backup_records(&kube, namespace, None).await?;
+    if machine_backup(&records, &name).is_some() {
+        crate::api::kairon_ops::delete_backup(&kube, namespace, &name)
+            .await
+            .map_err(|e| anyhow!("Failed to delete backup: {}", e))?;
+        println!("{}", color::success("Backup deleted successfully"));
+        return Ok(());
+    }
 
     // Delete actual VirtualMachineSnapshot via SnapshotManager
     let manager = crate::snapshots::SnapshotManager::new(namespace)
@@ -219,23 +234,31 @@ pub async fn handle_backup_restore(
     if super::dry_run_notice(
         dry_run,
         &format!(
-            "would restore backup '{backup}' into {planned_target} (start after restore: {start})"
+            "would restore backup '{backup}' into {planned_target} (start after restore: {start}); \
+             a row of type Backup is restored in place into its own VM instead"
         ),
     ) {
         return Ok(());
     }
-    // Ask before touching the cluster, so a script without --yes fails fast.
+    // A script without --yes fails before the cluster is touched.
+    if !yes && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        super::proceed(
+            yes,
+            &format!("Restore backup '{backup}' into {planned_target}?"),
+        )?;
+    }
+    let kube = crate::kube::KubeClient::new().await?;
+    let records = backup_records(&kube, namespace, None).await?;
+    let record = find_backup(&records, &backup)?;
+    if record.kind == crate::api::kairon_ops::KIND_BACKUP {
+        return restore_machine_backup(&kube, namespace, record, target, start, yes).await;
+    }
     if !super::proceed(
         yes,
         &format!("Restore backup '{backup}' into {planned_target}?"),
     )? {
         return Ok(());
     }
-    let kube = crate::kube::KubeClient::new().await?;
-    let records = crate::api::kairon_ops::list_snapshots(&kube, namespace, None)
-        .await
-        .map_err(|e| anyhow!("Failed to list snapshots: {}", e))?;
-    let record = find_backup(&records, &backup)?;
     let target_vm =
         target.unwrap_or_else(|| default_restore_target(&record.vm_name, chrono::Utc::now()));
 
@@ -261,6 +284,54 @@ pub async fn handle_backup_restore(
             restore_info.target_vm_name
         ))
     );
+    Ok(())
+}
+
+/// Kairon restores a MachineBackup into the machine it was taken from, which must be Halted, so
+/// `--target` and `--start` cannot apply and the question says what is overwritten.
+async fn restore_machine_backup(
+    kube: &crate::kube::KubeClient,
+    namespace: &str,
+    record: &crate::api::kairon_ops::SnapshotRecord,
+    target: Option<String>,
+    start: bool,
+    yes: bool,
+) -> Result<()> {
+    let (backup, vm) = (&record.name, &record.vm_name);
+    in_place_only(backup, vm, target.as_deref(), start)?;
+    if !super::proceed(
+        yes,
+        &format!("Restore backup '{backup}' in place, overwriting the disks of VM '{vm}'?"),
+    )? {
+        return Ok(());
+    }
+    let restore = crate::api::kairon_ops::restore_backup(kube, namespace, backup)
+        .await
+        .map_err(|e| anyhow!("Failed to initiate restore: {}", e))?;
+    println!("Restore:    {}", color::value(&restore));
+    println!("Backup:     {backup}");
+    println!("Target VM:  {vm} (in place)");
+    println!();
+    println!(
+        "{}",
+        color::info(&format!(
+            "Restore requested; it has not finished. Start the machine with 'veyron start {vm}' once it has"
+        ))
+    );
+    Ok(())
+}
+
+fn in_place_only(backup: &str, vm: &str, target: Option<&str>, start: bool) -> Result<()> {
+    if let Some(t) = target.filter(|t| *t != vm) {
+        bail!(
+            "'{backup}' is a MachineBackup, which restores only into its own VM '{vm}', not '{t}'; leave out --target"
+        );
+    }
+    if start {
+        bail!(
+            "'{backup}' is a MachineBackup, which restores while the VM is halted; leave out --start and run `veyron start {vm}` when the restore has finished"
+        );
+    }
     Ok(())
 }
 
@@ -1523,6 +1594,16 @@ pub async fn handle_evacuation_status(node: String, watch: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_machine_backup_is_restored_only_in_place() {
+        assert!(super::in_place_only("b", "web", None, false).is_ok());
+        assert!(super::in_place_only("b", "web", Some("web"), false).is_ok());
+        let e = super::in_place_only("b", "web", Some("copy"), false).unwrap_err();
+        assert!(e.to_string().contains("--target"), "{e}");
+        let e = super::in_place_only("b", "web", None, true).unwrap_err();
+        assert!(e.to_string().contains("--start"), "{e}");
+    }
+
     use super::*;
     use crate::api::kairon_ops::SnapshotRecord;
     use crate::kairon::{

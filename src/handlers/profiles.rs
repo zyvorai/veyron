@@ -422,6 +422,11 @@ pub async fn handle_deploy(
     println!("  VMs to create: {}", bp.vms.len());
     println!();
 
+    // Templates bake the cluster DNS into guest cloud-init, so ask for it before building them.
+    if !dry_run {
+        crate::handlers::vm::learn_api_endpoint().await;
+    }
+
     // Resolve every VM (template, profile, overrides) and order them by depends_on before
     // anything is created, so a bad template or profile name fails the run with nothing
     // half-deployed. This also applies to --dry-run.

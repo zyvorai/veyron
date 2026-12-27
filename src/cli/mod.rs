@@ -1620,7 +1620,7 @@ pub enum Commands {
 
     /// Restore VM from backup
     #[command(
-        after_help = "Asks first. When stdin is not a terminal, --yes is required.\n\nExamples:\n  veyron backup-restore b1 --target demo-copy\n  veyron backup-restore b1 --target demo-copy --yes       # no prompt (scripts)\n  veyron backup-restore b1 --target demo-copy --dry-run   # preview only"
+        after_help = "Asks first. When stdin is not a terminal, --yes is required.\nA row of type Backup in backup-list is restored in place into its own halted VM, so --target and --start do not apply.\n\nExamples:\n  veyron backup-restore b1 --target demo-copy\n  veyron backup-restore b1 --target demo-copy --yes       # no prompt (scripts)\n  veyron backup-restore b1 --target demo-copy --dry-run   # preview only"
     )]
     BackupRestore {
         /// Backup name

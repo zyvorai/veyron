@@ -153,6 +153,54 @@ pub(crate) fn vm_manifest(vm: &VirtualMachine, default_ns: &str) -> Value {
     })
 }
 
+/// The manifests of the Machines in `namespace` (or `all`), as export writes and diff compares them.
+async fn cluster_manifests(
+    client: &crate::kube::KubeClient,
+    namespace: &str,
+) -> Result<Vec<Value>> {
+    let machines = client.list_machines_strict(namespace).await?;
+    Ok(machines
+        .iter()
+        .filter_map(|m| machine_manifest(m, namespace))
+        .collect())
+}
+
+/// [`vm_manifest`] of a Machine, with the root disk made from `spec.image` put first: the
+/// `VirtualMachine` view has no volume for it, so without this the export lost it.
+fn machine_manifest(m: &crate::kairon::Machine, default_ns: &str) -> Option<Value> {
+    use crate::operator_crds::{CRDDiskSource, CRDDiskSpec};
+
+    let vm = crate::kairon::compat::machine_as_vm(m)?;
+    let mut manifest = vm_manifest(&vm, default_ns);
+    let Some(root) = crate::kairon::compat::image_root_disk(m) else {
+        return Some(manifest);
+    };
+    let by_name = matches!(root.source_type, "dataSource");
+    let spec = CRDDiskSpec {
+        name: "root".into(),
+        size: root.size.clone().unwrap_or_default(),
+        storage_class: None,
+        boot_order: 1,
+        source: CRDDiskSource {
+            source_type: root.source_type.to_string(),
+            name: root.reference.clone().filter(|_| by_name),
+            image: root.reference.filter(|_| !by_name),
+            namespace: None,
+            from_pvc: false,
+        },
+        device_type: "disk".to_string(),
+        bus: None,
+        cache: None,
+        io: None,
+    };
+    let mut disk = serde_json::to_value(&spec).ok()?;
+    if spec.size.is_empty() {
+        disk.as_object_mut()?.remove("size");
+    }
+    manifest["spec"]["disks"].as_array_mut()?.insert(0, disk);
+    Some(manifest)
+}
+
 /// Export the VMs of a namespace (or `all`) as VeyronVM CRD manifests to a directory.
 pub async fn handle_gitops_export(directory: String, namespace: &str) -> Result<()> {
     use crate::kube::KubeClient;
@@ -163,9 +211,9 @@ pub async fn handle_gitops_export(directory: String, namespace: &str) -> Result<
     println!();
 
     let client = KubeClient::new().await?;
-    let vms = client.list_vms(namespace).await?;
+    let manifests = cluster_manifests(&client, namespace).await?;
 
-    if vms.is_empty() {
+    if manifests.is_empty() {
         println!(
             "  {}",
             color::muted(&format!("No VMs found in namespace '{}'.", namespace))
@@ -184,15 +232,14 @@ pub async fn handle_gitops_export(directory: String, namespace: &str) -> Result<
 
     let mut exported_files = Vec::new();
     let mut namespaces = std::collections::BTreeSet::new();
-    for vm in &vms {
-        let manifest = vm_manifest(vm, namespace);
+    for manifest in &manifests {
         let vm_name = manifest["metadata"]["name"].as_str().unwrap_or("unknown");
         let vm_namespace = manifest["metadata"]["namespace"]
             .as_str()
             .unwrap_or(namespace);
         namespaces.insert(vm_namespace.to_string());
         let file_name = format!("{}-{}.yaml", vm_namespace, vm_name);
-        std::fs::write(dir_path.join(&file_name), serde_yml::to_string(&manifest)?)?;
+        std::fs::write(dir_path.join(&file_name), serde_yml::to_string(manifest)?)?;
         exported_files.push(file_name);
     }
 
@@ -376,10 +423,8 @@ pub async fn handle_gitops_diff(directory: String, namespace: &str, exit_code: b
 
     let dir_manifests = load_dir_manifests(std::path::Path::new(&directory), namespace)?;
     let client = KubeClient::new().await?;
-    let vms = client.list_vms(namespace).await?;
     let mut cluster = BTreeMap::new();
-    for vm in &vms {
-        let m = vm_manifest(vm, namespace);
+    for m in cluster_manifests(&client, namespace).await? {
         let key = format!(
             "{}/{}",
             m["metadata"]["namespace"].as_str().unwrap_or(namespace),
@@ -495,6 +540,23 @@ fn yaml_count(path: &std::path::Path) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn export_keeps_the_root_disk_made_from_the_image() {
+        let m: crate::kairon::Machine = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "web", "namespace": "prod"},
+            "spec": {"image": {"source": {"oci": "reg/ubuntu:24"}, "diskSize": "20Gi"},
+                     "disks": [{"name": "data", "claimName": "web-data"}]}
+        }))
+        .unwrap();
+        let out = super::machine_manifest(&m, "prod").unwrap();
+        let disks = out["spec"]["disks"].as_array().unwrap();
+        assert_eq!(disks.len(), 2, "{out}");
+        assert_eq!(disks[0]["source"]["image"], "reg/ubuntu:24");
+        assert_eq!(disks[0]["size"], "20Gi");
+        assert_eq!(disks[1]["source"]["name"], "web-data");
+    }
+
     use super::*;
 
     fn vm(json: Value) -> VirtualMachine {

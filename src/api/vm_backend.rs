@@ -718,6 +718,18 @@ mod kairon {
         Ok(volume_rows(&m))
     }
 
+    /// A Machine other than `name` whose boot volume, share or data disk is `claim`.
+    pub(super) fn other_user_of<'a>(
+        machines: &'a [Machine],
+        name: &str,
+        claim: &str,
+    ) -> Option<&'a str> {
+        machines
+            .iter()
+            .find(|m| m.name() != name && m.claim_names().iter().any(|c| c == claim))
+            .map(|m| m.name())
+    }
+
     pub(super) async fn attach_disk(
         c: &KubeClient,
         ns: &str,
@@ -734,6 +746,11 @@ mod kairon {
         }
         if m.claim_names().iter().any(|c| c == claim) {
             anyhow::bail!("Machine '{name}' already uses PVC '{claim}' (conflict)");
+        }
+        // Two guests writing one disk corrupt its filesystem.
+        let others = api.list(&ListParams::default()).await?.items;
+        if let Some(owner) = other_user_of(&others, name, claim) {
+            anyhow::bail!("PVC '{claim}' is already used by Machine '{owner}' (conflict)");
         }
         let claims: Api<k8s_openapi::api::core::v1::PersistentVolumeClaim> =
             Api::namespaced(c.client(), ns);
@@ -800,7 +817,7 @@ mod kairon {
         }
         let stamp = Utc::now().format("%Y%m%d%H%M%S");
         let mut mig = MachineMigration::new(
-            &format!("{}-mig-{stamp}", m.name()),
+            "",
             MachineMigrationSpec {
                 machine_name: m.name().to_string(),
                 strategy: Some(strategy.to_string()),
@@ -815,6 +832,9 @@ mod kairon {
                 ..Default::default()
             },
         );
+        // The API server adds a random suffix, so two requests in one second do not collide.
+        mig.metadata.name = None;
+        mig.metadata.generate_name = Some(format!("{}-mig-{stamp}-", m.name()));
         mig.metadata.namespace = Some(m.namespace().to_string());
         mig.metadata
             .labels
@@ -1110,6 +1130,20 @@ mod tests {
     }
 
     #[test]
+    fn a_claim_used_by_another_machine_is_found() {
+        let mut db = running("db");
+        db.spec.disks.push(crate::kairon::MachineDisk {
+            name: "data".into(),
+            claim_name: "db-data".into(),
+            ..Default::default()
+        });
+        let all = [running("web"), db];
+        assert_eq!(kairon::other_user_of(&all, "web", "db-data"), Some("db"));
+        assert_eq!(kairon::other_user_of(&all, "db", "db-data"), None);
+        assert_eq!(kairon::other_user_of(&all, "web", "free"), None);
+    }
+
+    #[test]
     fn migration_blocks_stopped_and_passthrough_machines() {
         let m = running("gpu");
         let req = MigrateRequest {
@@ -1120,6 +1154,15 @@ mod tests {
         assert_eq!(mig.spec.machine_name, "gpu");
         assert_eq!(mig.spec.target_node.as_deref(), Some("n2"));
         assert_eq!(mig.spec.strategy.as_deref(), Some("auto"));
+        // The server picks the final name, so repeating a request cannot hit AlreadyExists.
+        assert!(mig.metadata.name.is_none());
+        assert!(
+            mig.metadata
+                .generate_name
+                .as_deref()
+                .unwrap()
+                .starts_with("gpu-mig-")
+        );
 
         let mut gpu = running("gpu");
         gpu.spec
