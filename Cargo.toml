@@ -72,6 +72,7 @@ ratatui = "0.28"
 crossterm = "0.28"
 colored = "3.1"
 toml = "0.8"
+serde_ignored = "0.1"
 dirs = "5.0"
 
 # Web dashboard dependencies

@@ -99,8 +99,25 @@ impl AppConfig {
         let content = std::fs::read_to_string(&path)
             .with_context(|| format!("Failed to read config file: {}", path.display()))?;
 
-        toml::from_str(&content)
-            .with_context(|| format!("Failed to parse config file: {}", path.display()))
+        let (config, unknown) = Self::parse(&content)
+            .with_context(|| format!("Failed to parse config file: {}", path.display()))?;
+        for key in unknown {
+            // Not `log::warn!`: the logger is set up from this file, so it is not there yet.
+            eprintln!(
+                "Warning: {}: unknown key '{key}' is ignored",
+                path.display()
+            );
+        }
+        Ok(config)
+    }
+
+    /// The configuration in `content`, and the keys in it that nothing reads.
+    fn parse(content: &str) -> Result<(Self, Vec<String>), toml::de::Error> {
+        let mut unknown = Vec::new();
+        let config = serde_ignored::deserialize(toml::Deserializer::new(content), |key| {
+            unknown.push(key.to_string())
+        })?;
+        Ok((config, unknown))
     }
 
     /// Save configuration to user location (~/.config/veyron/config.toml)
@@ -302,7 +319,7 @@ pub struct ApiServerConfig {
 impl Default for ApiServerConfig {
     fn default() -> Self {
         Self {
-            port: 8080,
+            port: 5151,
             host: "127.0.0.1".to_string(),
             tls: false,
             tls_cert: None,
@@ -369,10 +386,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unknown_keys_are_reported_and_known_ones_still_load() {
+        let (config, unknown) =
+            AppConfig::parse("namepsace = \"a\"\n[api]\nport = 9\nprot = 1\n").unwrap();
+        assert_eq!(config.api.port, 9);
+        assert_eq!(unknown, ["namepsace", "api.prot"]);
+    }
+
+    #[test]
     fn test_default_config() {
         let config = AppConfig::default();
         assert_eq!(config.namespace, "default");
-        assert_eq!(config.api.port, 8080);
+        assert_eq!(config.api.port, 5151);
         assert_eq!(config.api.host, "127.0.0.1");
         assert!(!config.api.tls);
         assert_eq!(config.api.auth, "none");
@@ -388,7 +413,7 @@ mod tests {
         let content = AppConfig::default_config_string().unwrap();
         assert!(content.contains("namespace"));
         assert!(content.contains("port"));
-        assert!(content.contains("8080"));
+        assert!(content.contains("5151"));
         assert!(content.contains("[api]"));
         assert!(content.contains("[logging]"));
         assert!(content.contains("[output]"));
@@ -497,7 +522,7 @@ mod tests {
         let path = PathBuf::from("/tmp/nonexistent-veyron-test-config.toml");
         let config = AppConfig::load_from(path).unwrap();
         assert_eq!(config.namespace, "default");
-        assert_eq!(config.api.port, 8080);
+        assert_eq!(config.api.port, 5151);
     }
 
     #[test]

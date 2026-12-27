@@ -561,6 +561,13 @@ mod kairon {
         if !paused && state != POWER_PAUSED {
             anyhow::bail!("Machine '{name}' is not paused (powerState {state}) (conflict)");
         }
+        // powerState is what was asked for; a failed or stopped guest has nothing to pause.
+        if paused && !m.is_running() {
+            anyhow::bail!(
+                "Machine '{name}' is not running (phase {}) (conflict)",
+                m.phase()
+            );
+        }
         let target = if paused { POWER_PAUSED } else { POWER_RUNNING };
         crate::api::power::set_power(c, ns, name, target).await
     }
@@ -615,6 +622,34 @@ mod kairon {
         Ok(m)
     }
 
+    /// Hotplug cannot take vCPUs or memory away from a guest.
+    pub(super) fn refuse_shrink(
+        m: &Machine,
+        cpus: Option<u32>,
+        memory: Option<&str>,
+    ) -> Result<()> {
+        if let Some(n) = cpus
+            && n < m.vcpus()
+        {
+            anyhow::bail!(
+                "Machine '{}' has {} vCPUs; hotplug can only add, not go down to {n} (conflict)",
+                m.name(),
+                m.vcpus()
+            );
+        }
+        if let Some(mem) = memory
+            && let Some(bytes) = crate::kairon::parse_quantity_bytes(mem)
+            && bytes < m.memory_bytes()
+        {
+            anyhow::bail!(
+                "Machine '{}' has {} MiB of memory; hotplug can only add, not go down to {mem} (conflict)",
+                m.name(),
+                m.memory_bytes() / (1024 * 1024)
+            );
+        }
+        Ok(())
+    }
+
     /// Kairon hotplug is grow-only and bounded by `maxCpu`/`maxMemory` set at creation;
     /// kairon-controller rejects anything else, so its message is passed through.
     pub(super) async fn hotplug(
@@ -625,6 +660,7 @@ mod kairon {
         memory: Option<&str>,
     ) -> Result<()> {
         let current = api(c, Some(ns)).get(name).await?;
+        refuse_shrink(&current, cpus, memory)?;
         let mut target = current.clone();
         target.metadata.namespace = Some(ns.to_string());
         let mut resources = serde_json::Map::new();
@@ -695,6 +731,14 @@ mod kairon {
         let mut disks = m.spec.disks.clone();
         if disks.iter().any(|d| d.name == disk) {
             anyhow::bail!("disk '{disk}' is already attached");
+        }
+        if m.claim_names().iter().any(|c| c == claim) {
+            anyhow::bail!("Machine '{name}' already uses PVC '{claim}' (conflict)");
+        }
+        let claims: Api<k8s_openapi::api::core::v1::PersistentVolumeClaim> =
+            Api::namespaced(c.client(), ns);
+        if claims.get_opt(claim).await?.is_none() {
+            anyhow::bail!("PVC '{claim}' not found in namespace '{ns}'");
         }
         disks.push(MachineDisk {
             name: disk.to_string(),
@@ -1015,6 +1059,38 @@ mod tests {
             crate::api::power::stop_state(&m),
             crate::kairon::POWER_STOPPED
         );
+    }
+
+    #[tokio::test]
+    async fn pause_needs_a_running_guest() {
+        let machine = serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "web", "namespace": "prod"},
+            "spec": {"image": {}, "resources": {"cpu": "2", "memory": "2Gi"}},
+            "status": {"phase": "Failed"}
+        });
+        let svc = tower::service_fn(move |req: http::Request<kube::client::Body>| {
+            assert_eq!(req.method(), http::Method::GET, "nothing may be written");
+            let body = serde_json::to_vec(&machine).unwrap();
+            async move {
+                Ok::<_, std::convert::Infallible>(http::Response::new(kube::client::Body::from(
+                    body,
+                )))
+            }
+        });
+        let c = crate::kube::KubeClient::from_client(kube::Client::new(svc, "prod"));
+        let e = kairon::pause(&c, "prod", "web", true).await.unwrap_err();
+        assert!(e.to_string().contains("phase Failed"), "{e}");
+    }
+
+    #[test]
+    fn hotplug_refuses_to_shrink() {
+        let mut m = running("web");
+        m.spec.resources.cpu = "4".into();
+        m.spec.resources.memory = "4Gi".into();
+        assert!(kairon::refuse_shrink(&m, Some(2), None).is_err());
+        assert!(kairon::refuse_shrink(&m, None, Some("2Gi")).is_err());
+        assert!(kairon::refuse_shrink(&m, Some(4), Some("8Gi")).is_ok());
     }
 
     #[test]

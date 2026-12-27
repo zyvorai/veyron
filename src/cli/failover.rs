@@ -31,11 +31,11 @@ EXAMPLES:
     #[command(after_help = "\
 Rating per machine: protected (a successful backup within --max-age-hours and an active
 schedule), at-risk, unprotected (no backup, snapshot or active schedule), or unknown when the
-source could not be read. Uses --namespace (use -n all for every namespace).
+source could not be read. Uses --namespace (use --namespace all for every namespace).
 
 EXAMPLES:
-  veyron -n all protection-report
-  veyron -n all protection-report -o csv > protection.csv")]
+  veyron --namespace all protection-report
+  veyron --namespace all protection-report -o csv > protection.csv")]
     ProtectionReport {
         /// A backup older than this many hours counts as stale
         #[arg(long, default_value_t = 48.0)]

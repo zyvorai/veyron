@@ -243,7 +243,7 @@ pub async fn handle_users_list(
         "No users in that group.".to_string()
     } else {
         format!(
-            "No console accounts in namespace '{namespace}' (pass -n <namespace Veyron runs in>). Create one with `users-create`."
+            "No console accounts in namespace '{namespace}' (pass --namespace <namespace Veyron runs in>). Create one with `users-create`."
         )
     };
     println!(

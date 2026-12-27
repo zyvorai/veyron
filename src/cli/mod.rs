@@ -1,7 +1,8 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-use clap::{Parser, Subcommand};
+use clap::parser::ValueSource;
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 pub mod autoscale;
 pub mod balancer;
@@ -36,6 +37,25 @@ pub enum ListFormat {
 pub enum RecordFormat {
     Yaml,
     Json,
+}
+
+/// Parses the command line like `Cli::parse`, except that `tenants-create` only sees a
+/// `--namespace` that was typed: the global flag's default and `VEYRON_NAMESPACE` reach the
+/// subcommand's own field of the same name, which refuses any value.
+pub fn parse_args<I, T>(args: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let matches = Cli::command().try_get_matches_from(args)?;
+    let mut cli = Cli::from_arg_matches(&matches)?;
+    if let Commands::TenantsCreate { namespace, .. } = &mut *cli.command
+        && let Some((_, sub)) = matches.subcommand()
+        && sub.value_source("namespace") != Some(ValueSource::CommandLine)
+    {
+        *namespace = None;
+    }
+    Ok(cli)
 }
 
 #[derive(Parser, Debug)]
@@ -439,7 +459,7 @@ pub enum Commands {
         all_namespaces: bool,
 
         /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
+        #[arg(short, long, default_value = "table", value_parser = ["table", "yaml", "json"])]
         output: String,
     },
 
@@ -1851,7 +1871,7 @@ pub enum Commands {
     ///
     /// Examples:
     ///   veyron cost-summary --period 90d
-    ///   veyron cost-summary -n dev --group-by namespace -o json
+    ///   veyron cost-summary --namespace dev --group-by namespace -o json
     CostSummary {
         /// Namespace filter (default: all namespaces)
         #[arg(short, long)]
@@ -2483,7 +2503,7 @@ pub enum Commands {
         yes: bool,
     },
 
-    /// List console accounts (the ones the console's Users page manages; pass -n <namespace Veyron runs in>)
+    /// List console accounts (the ones the console's Users page manages; pass --namespace <namespace Veyron runs in>)
     UsersList {
         /// Show only active users
         #[arg(long)]
@@ -2578,7 +2598,7 @@ pub enum Commands {
         permissions: String,
     },
 
-    /// List Kubernetes ResourceQuotas (all namespaces unless -n is given)
+    /// List Kubernetes ResourceQuotas (all namespaces unless --namespace is given)
     QuotasList {
         /// Filter by namespace
         #[arg(short, long)]
@@ -3108,7 +3128,7 @@ pub enum Commands {
     /// Guided restore into a new Machine: preview, confirm with the hash, follow, abort
     #[command(flatten)]
     RestoreGuide(restore_guide::RestoreGuideCommands),
-    /// Who has a second factor (TOTP) and the MFA policy; applies to console sign-in (pass -n <namespace Veyron runs in>)
+    /// Who has a second factor (TOTP) and the MFA policy; applies to console sign-in (pass --namespace <namespace Veyron runs in>)
     MfaStatus,
     /// Remove a user's second factor (lost authenticator). Dry run unless --apply --confirm <user>
     MfaReset {
@@ -3257,7 +3277,7 @@ EXAMPLE:
     },
 
     // ========== GITOPS ==========
-    /// Export the VMs of the selected namespace (`-n all` for every namespace) as VeyronVM manifests, one file per VM
+    /// Export the VMs of the selected namespace (`--namespace all` for every namespace) as VeyronVM manifests, one file per VM
     #[command(
         name = "gitops-export",
         override_usage = "veyron gitops-export [-d DIRECTORY]"
@@ -3508,7 +3528,7 @@ EXAMPLE:
     },
 
     // ========== GITOPS (EXTENDED) ==========
-    /// Compare exported VeyronVM manifests with the live VMs, field by field (selected namespace, or `-n all`)
+    /// Compare exported VeyronVM manifests with the live VMs, field by field (selected namespace, or `--namespace all`)
     #[command(name = "gitops-diff")]
     GitopsDiff {
         /// Directory containing manifests
@@ -4392,5 +4412,27 @@ mod tests {
             _ => panic!("Expected Create"),
         }
         assert!(parse(&["veyron", "create", "x", "--backend", "xen"]).is_err());
+    }
+
+    #[test]
+    fn tenants_create_only_sees_a_namespace_that_was_typed() {
+        let namespace = |args: &[&str]| {
+            let mut argv = vec![
+                "veyron",
+                "tenants-create",
+                "t",
+                "--owner",
+                "o",
+                "--email",
+                "e@x.io",
+            ];
+            argv.extend(args);
+            match *super::parse_args(argv).unwrap().command {
+                super::Commands::TenantsCreate { namespace, .. } => namespace,
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(namespace(&[]), None);
+        assert_eq!(namespace(&["--namespace", "x"]).as_deref(), Some("x"));
     }
 }

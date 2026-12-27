@@ -29,6 +29,19 @@ pub struct KubernetesInfo {
     pub connected: bool,
 }
 
+/// The kubeconfig's current context, or "none" when no kubeconfig names one.
+fn current_context() -> String {
+    let kubeconfig = match crate::kube::explicit_kubeconfig() {
+        Some(path) => kube::config::Kubeconfig::read_from(path),
+        None => kube::config::Kubeconfig::read(),
+    };
+    kubeconfig
+        .ok()
+        .and_then(|k| k.current_context)
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| "none".to_string())
+}
+
 impl KubernetesInfo {
     pub fn new() -> Self {
         Self {
@@ -36,7 +49,7 @@ impl KubernetesInfo {
                 .map(str::to_string)
                 .or_else(|| std::env::var("KUBECONFIG").ok())
                 .unwrap_or_else(|| "~/.kube/config".to_string()),
-            context: "current-context".to_string(),
+            context: current_context(),
             cluster: "unknown".to_string(),
             namespace: "default".to_string(),
             server: "unknown".to_string(),
@@ -151,7 +164,7 @@ impl EnvironmentInfo {
 
         Self {
             veyron_version: env!("CARGO_PKG_VERSION").to_string(),
-            rust_version: "1.70+".to_string(),
+            rust_version: concat!(env!("CARGO_PKG_RUST_VERSION"), "+").to_string(),
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
             kubernetes: k8s,
@@ -295,7 +308,12 @@ pub fn run_diagnostics() -> Vec<DiagnosticCheck> {
     // Check Rust version
     checks.push(DiagnosticCheck::pass(
         "rust",
-        "Compiled with Rust 1.70+".to_string(),
+        concat!(
+            "Built for Rust ",
+            env!("CARGO_PKG_RUST_VERSION"),
+            " or newer"
+        )
+        .to_string(),
     ));
 
     checks
