@@ -479,6 +479,34 @@ async fn create_alert(
     }
 }
 
+/// Whether `id` names an alert: a Warning event's UID, or an alert already resolved in `ns`.
+/// Events are listed cluster-wide, or in `ns` alone when that is forbidden.
+pub async fn alert_exists(client: kube::Client, ns: &str, id: &str) -> Result<bool, kube::Error> {
+    use k8s_openapi::api::core::v1::{ConfigMap, Event};
+
+    let markers: kube::api::Api<ConfigMap> = kube::api::Api::namespaced(client.clone(), ns);
+    if markers
+        .get_opt(&format!("veyron-resolved-{id}"))
+        .await?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    let lp = kube::api::ListParams::default().fields("type=Warning");
+    let events = match kube::api::Api::<Event>::all(client.clone()).list(&lp).await {
+        Err(kube::Error::Api(e)) if e.code == 403 => {
+            kube::api::Api::<Event>::namespaced(client, ns)
+                .list(&lp)
+                .await?
+        }
+        other => other?,
+    };
+    Ok(events
+        .items
+        .iter()
+        .any(|e| e.metadata.uid.as_deref() == Some(id)))
+}
+
 /// Record alert `id` as resolved in a ConfigMap in `ns`; returns the resolve time. `id` must
 /// pass `valid_alert_id`. Shared by `PUT /alerts/:id/resolve` and `veyron alerts-resolve`.
 pub async fn mark_resolved(
@@ -540,6 +568,22 @@ async fn resolve_alert(
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "That is not an alert id." })),
         );
+    }
+    match alert_exists(raw_client.clone(), &default_ns, &id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": "There is no alert with that id." })),
+            );
+        }
+        Err(e) => {
+            log::error!("could not look up alert {id}: {e}");
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": "The alert could not be looked up." })),
+            );
+        }
     }
     let now = match mark_resolved(raw_client, &default_ns, &id).await {
         Ok(now) => now,

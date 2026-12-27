@@ -1053,6 +1053,9 @@ fn with_power_hint(err: anyhow::Error, name: &str, needs: &str) -> anyhow::Error
     if !msg.contains("(conflict)") {
         return err;
     }
+    if msg.contains("(phase ") {
+        return anyhow!("{msg}. Check it with `veyron status {name}`");
+    }
     match needs {
         "start" => anyhow!("{msg}. Start it first: `veyron start {name}`"),
         _ => anyhow!("{msg}. Nothing to unpause; check with `veyron status {name}`"),

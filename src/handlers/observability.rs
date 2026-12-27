@@ -352,6 +352,12 @@ pub async fn handle_alerts_resolve(alert_id: String, namespace: String) -> Resul
         bail!("'{alert_id}' is not an alert id; use the ID from the console Alerts page");
     }
     let client = crate::kube::KubeClient::new().await?;
+    if !crate::api::handlers::alerts::alert_exists(client.client(), &namespace, &alert_id)
+        .await
+        .with_context(|| format!("could not look up alert '{alert_id}'"))?
+    {
+        bail!("no alert with id '{alert_id}'; `veyron alerts-active` lists them");
+    }
     let at = crate::api::handlers::alerts::mark_resolved(client.client(), &namespace, &alert_id)
         .await
         .with_context(|| format!("could not mark alert '{alert_id}' resolved in '{namespace}'"))?;

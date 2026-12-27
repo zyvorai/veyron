@@ -1,13 +1,10 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-use clap::Parser;
-use veyron::cli::Cli;
-
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     veyron::install_crypto_provider();
-    let cli = Cli::parse();
+    let cli = veyron::cli::parse_args(std::env::args_os()).unwrap_or_else(|e| e.exit());
     match veyron::run(cli).await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
