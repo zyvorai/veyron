@@ -1816,18 +1816,47 @@ pub async fn handle_resources(
 }
 
 /// The boot disk of a Machine as a `VMConfig` disk: the inverse of `converter::apply_disks`, so
-/// an exported file validates and recreates the same VM. `None` for images with no OCI source.
+/// an exported file validates and recreates the same VM. `None` for images that are neither an
+/// OCI image nor a catalog image.
 fn root_disk_of(m: &crate::kairon::Machine) -> Option<crate::config::DiskConfig> {
-    let image = m.spec.image.source.as_ref()?.oci.clone()?;
-    let mut disk = VMConfigBuilder::new("x")
-        .add_container_disk("root", image, 1)
-        .build()
-        .disks
-        .pop()?;
-    if let Some(size) = m.spec.image.disk_size.clone() {
+    let image = &m.spec.image;
+    let oci = image.source.as_ref().and_then(|s| s.oci.clone());
+    let builder = VMConfigBuilder::new("x");
+    let mut disk = if let Some(oci) = oci {
+        builder.add_container_disk("root", oci, 1)
+    } else {
+        let size = crate::kairon::converter::DEFAULT_ROOT_DISK_SIZE;
+        builder.add_golden_image_disk("root", image.image_ref.clone()?, m.namespace(), size, 1)
+    }
+    .build()
+    .disks
+    .pop()?;
+    if let Some(size) = image.disk_size.clone() {
         disk.size = size;
     }
     Some(disk)
+}
+
+/// Puts a root disk made from `spec.image` ahead of the data disks. Without it the first data
+/// disk would be read back as the boot disk, so a root that cannot be written is an error.
+fn add_root_disk(config: &mut VMConfig, m: &crate::kairon::Machine) -> Result<()> {
+    if !m.spec.volumes.is_empty() {
+        return Ok(()); // volumes[0] is the boot disk and is already listed
+    }
+    match root_disk_of(m) {
+        Some(root) => config.disks.insert(0, root),
+        None if config.disks.is_empty() => {}
+        None => anyhow::bail!(
+            "'{}' has data disks and a boot image this format cannot describe; \
+             use `veyron export {} --machine`",
+            m.name(),
+            m.name()
+        ),
+    }
+    for (i, disk) in config.disks.iter_mut().enumerate() {
+        disk.boot_order = (i as u32).saturating_add(1);
+    }
+    Ok(())
 }
 
 pub async fn handle_export(
@@ -1863,13 +1892,9 @@ pub async fn handle_export(
                 .build()
                 .interfaces;
         }
-        if config.disks.is_empty() {
-            let api: ::kube::Api<crate::kairon::Machine> =
-                ::kube::Api::namespaced(client.client(), namespace);
-            if let Some(disk) = root_disk_of(&api.get(&name).await?) {
-                config.disks.push(disk);
-            }
-        }
+        let api: ::kube::Api<crate::kairon::Machine> =
+            ::kube::Api::namespaced(client.client(), namespace);
+        add_root_disk(&mut config, &api.get(&name).await?)?;
         output::to_yaml(&config)?
     };
 
@@ -3400,6 +3425,31 @@ mod tests {
             .build()
             .interfaces;
         validate_vm_config(&cfg).expect("an exported VM must pass `veyron validate`");
+    }
+
+    #[test]
+    fn export_puts_the_image_root_ahead_of_data_disks() {
+        let machine = |image: serde_json::Value| -> crate::kairon::Machine {
+            serde_json::from_value(serde_json::json!({
+                "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+                "metadata": {"name": "web", "namespace": "default"},
+                "spec": {"image": image, "resources": {"cpu": "1", "memory": "1Gi"},
+                         "disks": [{"name": "data", "claimName": "web-data"}]}
+            }))
+            .unwrap()
+        };
+        let export = |m: &crate::kairon::Machine| {
+            let vm = crate::kairon::compat::machine_as_vm(m).unwrap();
+            let mut cfg = vm_to_config(&vm, "default");
+            add_root_disk(&mut cfg, m).map(|()| cfg)
+        };
+        let cfg = export(&machine(serde_json::json!({"imageRef": "ubuntu"}))).unwrap();
+        let names: Vec<&str> = cfg.disks.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["root", "data"]);
+        assert_eq!(cfg.disks[1].boot_order, 2);
+        validate_vm_config(&cfg).expect("an exported VM must pass `veyron validate`");
+        let e = export(&machine(serde_json::json!({"path": "/img.qcow2"}))).unwrap_err();
+        assert!(e.to_string().contains("--machine"), "{e}");
     }
 
     #[test]

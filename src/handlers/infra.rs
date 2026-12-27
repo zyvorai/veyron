@@ -1248,7 +1248,9 @@ pub(crate) fn net_row(
         if n.pod.is_some() {
             Some("pod-network".to_string())
         } else if let Some(m) = &n.multus {
-            interface_type = "multus";
+            if iface.bridge.is_none() {
+                interface_type = "multus";
+            }
             Some(m.network_name.clone())
         } else {
             None
