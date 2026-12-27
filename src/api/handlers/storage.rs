@@ -52,8 +52,9 @@ pub struct StorageUsage {
     pub storage_class: String,
     pub capacity: String,
     pub used: String,
-    pub usage_percent: f64,
-    /// How `used` / `usage_percent` were derived (`pvc_allocated`, `kubelet_volume_stats`, or `unknown`).
+    /// `None` (JSON null) when nothing has measured the volume.
+    pub usage_percent: Option<f64>,
+    /// How `used` / `usage_percent` were derived (`kubelet_volume_stats` or `unknown`).
     pub usage_basis: String,
     /// Minimum reported free capacity for this PVC's StorageClass from `CSIStorageCapacity` (cluster-wide hint), if available.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -346,6 +347,19 @@ async fn list_storage_pools(
     }))
 }
 
+/// `(used, percent, basis)` of a claim. A bound claim's capacity is what was allocated, not
+/// what was written, so without a measurement both are unknown.
+fn measured_usage(used: Option<u64>, capacity: u64) -> (String, Option<f64>, String) {
+    match used {
+        Some(u) => (
+            format_bytes(u),
+            (capacity > 0).then(|| ((u as f64 / capacity as f64) * 100.0).min(100.0)),
+            "kubelet_volume_stats".to_string(),
+        ),
+        None => (String::new(), None, "unknown".to_string()),
+    }
+}
+
 fn format_bytes(bytes: u64) -> String {
     if bytes == 0 {
         return "0".to_string();
@@ -467,7 +481,6 @@ async fn get_storage_usage(
                 ))
                 .cloned();
 
-            let phase = status.and_then(|s| s.phase.as_deref()).unwrap_or("");
             let ns = meta.namespace.clone().unwrap_or_default();
             let pname = meta.name.clone().unwrap_or_default();
             let cap_bytes = if capacity.is_empty() {
@@ -479,22 +492,7 @@ async fn get_storage_usage(
             let key = (ns.clone(), pname.clone());
             let prom_used = pvc_used_bytes.as_ref().and_then(|m| m.get(&key).copied());
 
-            let (used, usage_percent, usage_basis) = if let Some(u) = prom_used {
-                let pct = if cap_bytes > 0 {
-                    ((u as f64) / (cap_bytes as f64)) * 100.0_f64
-                } else {
-                    0.0
-                };
-                (
-                    format_bytes(u),
-                    pct.min(100.0),
-                    "kubelet_volume_stats".to_string(),
-                )
-            } else if phase == "Bound" && !capacity.is_empty() && cap_bytes > 0 {
-                (capacity.clone(), 100.0, "pvc_allocated".to_string())
-            } else {
-                (String::new(), 0.0, "unknown".to_string())
-            };
+            let (used, usage_percent, usage_basis) = measured_usage(prom_used, cap_bytes);
 
             let csi_free_min_for_class = if !storage_class.is_empty() {
                 csi_free.get(&storage_class).copied().map(format_bytes)
@@ -642,6 +640,16 @@ mod capacity_tests {
         assert_eq!(m.get("local"), Some(&(10, 40)));
         assert_eq!(m.get("ceph"), Some(&(100, 100)));
         assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn an_unmeasured_claim_has_unknown_usage_not_full() {
+        assert_eq!(
+            measured_usage(None, 1 << 30),
+            (String::new(), None, "unknown".to_string())
+        );
+        assert_eq!(measured_usage(Some(1 << 29), 1 << 30).1, Some(50.0));
+        assert_eq!(measured_usage(Some(1), 0).1, None);
     }
 
     #[test]

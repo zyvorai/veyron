@@ -201,7 +201,7 @@ function pageMetrics(page, rows, { okRows, warnRows, podSummary, includeComplete
   if (page === 'templates') {
     return [
       [rows.length, 'templates'],
-      [count((r) => r.os === 'linux'), 'Linux'],
+      [count((r) => !r.custom && r.os !== 'windows' && r.os !== '—'), 'Linux'],
       [count((r) => r.os === 'windows'), 'Windows'],
     ];
   }

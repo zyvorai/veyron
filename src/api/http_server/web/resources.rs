@@ -97,6 +97,7 @@ pub(super) async fn list_templates_handler(State(state): State<SharedState>) -> 
                     .and_then(|ci| crate::templates::cloud_init_login_user(&ci.user_data));
                 serde_json::json!({
                     "name": name,
+                    "os": t.labels.get("os"),
                     "login_user": login_user,
                     "cpu": t.cpu.cores,
                     "memory": t.memory.size,
