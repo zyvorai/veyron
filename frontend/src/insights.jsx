@@ -1227,7 +1227,7 @@ export function StorageHealthPage() {
   const s = useSources({ usage: api.storageUsage, pools: api.storagePools });
   const usage = s.get('usage') || [];
   const pools = s.get('pools') || [];
-  const allocatedOnly = usage.length > 0 && usage.every((u) => u.usage_basis === 'pvc_allocated');
+  const unmeasured = usage.length > 0 && usage.every((u) => u.usage_percent == null);
   const full = usage.filter((u) => Number(u.usage_percent) >= 90).length;
   return (
     <Shell
@@ -1241,7 +1241,7 @@ export function StorageHealthPage() {
         items={[
           ['Pools', s.loaded('pools') ? pools.length : s.pending('pools')],
           ['Volumes', s.loaded('usage') ? usage.length : s.pending('usage')],
-          [allocatedOnly ? 'Fully allocated' : '90% or fuller', s.loaded('usage') ? full : s.pending('usage'), !allocatedOnly && full > 0],
+          ['90% or fuller', s.loaded('usage') ? (unmeasured ? '—' : full) : s.pending('usage'), full > 0],
         ]}
       />
       <Band wide kicker="Pools" title="Storage classes">
@@ -1269,13 +1269,13 @@ export function StorageHealthPage() {
         />
       </Band>
       <Band wide kicker="Volumes" title="Usage by claim">
-        {allocatedOnly && (
+        {unmeasured && (
           <Note>
-            Prometheus isn’t connected, so usage shows space allocated to each claim, not bytes written. Set VEYRON_PROMETHEUS_URL for
-            real filesystem usage.
+            Prometheus isn’t connected or reports no volume statistics, so how full each claim is is unknown. Set VEYRON_PROMETHEUS_URL
+            for filesystem usage.
           </Note>
         )}
-        {allocatedOnly && <SetupSteps name="prometheus" />}
+        {unmeasured && <SetupSteps name="prometheus" />}
         <DataTable
           cols={[
             ['name', 'Claim'],

@@ -107,20 +107,31 @@ fn backup_table(records: &[crate::api::kairon_ops::SnapshotRecord]) -> String {
     out
 }
 
+/// What `backup-list` and `backup-get` show: snapshots (MachineSnapshot and FluxVM
+/// checkpoints) and MachineBackups.
+async fn backup_records(
+    kube: &crate::kube::KubeClient,
+    namespace: &str,
+    vm: Option<&str>,
+) -> Result<Vec<crate::api::kairon_ops::SnapshotRecord>> {
+    let mut records = crate::api::kairon_ops::list_snapshots(kube, namespace, vm)
+        .await
+        .map_err(|e| anyhow!("Failed to list snapshots: {}", e))?;
+    records.extend(crate::api::kairon_ops::list_backup_records(kube, namespace, vm).await?);
+    Ok(records)
+}
+
 pub async fn handle_backup_list(vm: Option<String>, output: String, namespace: &str) -> Result<()> {
     let fmt = parse_fmt(&output)?;
 
-    // Backups are Kairon snapshots (MachineSnapshot and FluxVM checkpoints).
     let kube = crate::kube::KubeClient::new().await?;
-    let records = crate::api::kairon_ops::list_snapshots(&kube, namespace, vm.as_deref())
-        .await
-        .map_err(|e| anyhow!("Failed to list snapshots: {}", e))?;
+    let records = backup_records(&kube, namespace, vm.as_deref()).await?;
 
     if fmt != Fmt::Table {
         return print_structured(fmt, &records);
     }
     if records.is_empty() {
-        println!("{}", color::muted("No backups (snapshots) found"));
+        println!("{}", color::muted("No backups or snapshots found"));
         eprintln!(
             "{}",
             color::info("Create a backup with 'veyron backup-create <vm>'")
@@ -128,6 +139,12 @@ pub async fn handle_backup_list(vm: Option<String>, output: String, namespace: &
         return Ok(());
     }
     print!("{}", backup_table(&records));
+    if records.iter().any(|r| r.kind == "backup") {
+        eprintln!(
+            "{}",
+            color::info("Restore and delete rows of type Backup on the console's Backups page")
+        );
+    }
     Ok(())
 }
 
@@ -146,9 +163,7 @@ pub(crate) fn find_backup<'a>(
 pub async fn handle_backup_get(name: String, output: String, namespace: &str) -> Result<()> {
     let fmt = parse_doc_fmt(&output)?;
     let kube = crate::kube::KubeClient::new().await?;
-    let records = crate::api::kairon_ops::list_snapshots(&kube, namespace, None)
-        .await
-        .map_err(|e| anyhow!("Failed to list snapshots: {}", e))?;
+    let records = backup_records(&kube, namespace, None).await?;
     print_structured(fmt, find_backup(&records, &name)?)
 }
 

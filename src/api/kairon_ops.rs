@@ -49,7 +49,9 @@ const CHECKPOINT_PREFIX: &str = "veyron-ckpt-";
 
 pub const KIND_DISK: &str = "disk";
 pub const KIND_VM_STATE: &str = "vm-state";
-pub const TYPE_DISK: &str = "Disk (CSI)";
+pub const KIND_BACKUP: &str = "backup";
+const TYPE_BACKUP: &str = "Backup";
+const TYPE_DISK: &str = "Disk (CSI)";
 pub const TYPE_CHECKPOINT: &str = "Checkpoint (RAM+disk)";
 /// A checkpoint FluxVM reports with `has_memory: false`.
 pub const TYPE_CHECKPOINT_DISK_ONLY: &str = "Checkpoint (disk only)";
@@ -188,6 +190,36 @@ pub fn disk_record(s: &MachineSnapshot) -> SnapshotRecord {
         size: None,
         created: created.map(|t| t.to_rfc3339()),
         reason,
+    }
+}
+
+/// A MachineBackup as a row of `veyron backup-list`.
+pub fn backup_record(b: &MachineBackup) -> SnapshotRecord {
+    let st = b.status.as_ref();
+    let status = st
+        .and_then(|s| s.phase.clone())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "Pending".to_string());
+    let ready = matches!(status.as_str(), "Ready" | "Succeeded" | "Completed");
+    let created = b.metadata.creation_timestamp.as_ref().map(|t| t.0);
+    SnapshotRecord {
+        name: b.metadata.name.clone().unwrap_or_default(),
+        vm_name: b.spec.machine_name.clone(),
+        namespace: b.metadata.namespace.clone().unwrap_or_default(),
+        status,
+        ready,
+        reason: st
+            .and_then(|s| s.message.clone())
+            .filter(|m| !m.trim().is_empty() && !ready),
+        age: age_since(created),
+        kind: KIND_BACKUP,
+        type_label: TYPE_BACKUP,
+        size: st
+            .and_then(|s| s.extra.get("disk")?.get("sizeBytes")?.as_u64())
+            .map(|n| format!("{:.1}Gi", n as f64 / f64::from(1 << 30))),
+        created: created.map(|t| t.to_rfc3339()),
+        consistency: None,
+        require_quiesce: None,
     }
 }
 
@@ -1834,6 +1866,26 @@ pub fn backup_json(b: &MachineBackup) -> serde_json::Value {
     })
 }
 
+/// The namespace's MachineBackups as `backup-list` rows, for `vm` only when given. A cluster
+/// without the CRD has none; any other failure to list is an error.
+pub async fn list_backup_records(
+    c: &KubeClient,
+    scope_ns: &str,
+    vm: Option<&str>,
+) -> Result<Vec<SnapshotRecord>> {
+    let ns = (scope_ns != "all").then_some(scope_ns);
+    let items = match backups(c, ns).list(&ListParams::default()).await {
+        Ok(l) => l.items,
+        Err(kube::Error::Api(e)) if e.code == 404 => Vec::new(),
+        Err(e) => return Err(e).context("listing MachineBackups"),
+    };
+    Ok(items
+        .iter()
+        .filter(|b| vm.is_none_or(|v| b.spec.machine_name == v))
+        .map(backup_record)
+        .collect())
+}
+
 pub async fn list_backups(c: &KubeClient, scope_ns: &str) -> Result<Vec<serde_json::Value>> {
     let ns = (scope_ns != "all").then_some(scope_ns);
     Ok(backups(c, ns)
@@ -1935,6 +1987,21 @@ pub async fn delete_backup(c: &KubeClient, ns: &str, name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_machine_backup_is_a_backup_list_row() {
+        let b: MachineBackup = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "MachineBackup",
+            "metadata": {"name": "nightly-1", "namespace": "prod"},
+            "spec": {"machineName": "web"},
+            "status": {"phase": "Succeeded", "disk": {"sizeBytes": 1610612736u64}}
+        }))
+        .unwrap();
+        let r = backup_record(&b);
+        assert_eq!((r.name.as_str(), r.vm_name.as_str()), ("nightly-1", "web"));
+        assert_eq!((r.kind, r.ready), ("backup", true));
+        assert_eq!(r.size.as_deref(), Some("1.5Gi"));
+    }
     use crate::kairon::{MachineDisk, MachineSpec, MachineVolume, NetworkSpec, PortForward};
 
     #[test]

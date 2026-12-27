@@ -27,6 +27,18 @@ pub fn router(state: SharedState) -> Router {
         .with_state(state)
 }
 
+/// Whether a VM takes room on a node right now. Stopped, halted, pending and failed ones do not.
+fn holds_node_capacity(vm: &crate::kube::types::VirtualMachine) -> bool {
+    let status = vm
+        .status
+        .as_ref()
+        .and_then(|s| s.printable_status.as_deref());
+    !matches!(
+        status,
+        None | Some("Stopped" | "Halted" | "Pending" | "Failed")
+    )
+}
+
 #[cfg(feature = "web")]
 async fn capacity_headroom(State(state): State<SharedState>) -> Json<serde_json::Value> {
     let kube = { state.read().await.kube_client.clone() };
@@ -51,7 +63,9 @@ async fn capacity_headroom(State(state): State<SharedState>) -> Json<serde_json:
 
     let mut vm_cpu = 0f64;
     let mut vm_mem_gi = 0f64;
-    for vm in &vms {
+    let mut holding = 0usize;
+    for vm in vms.iter().filter(|vm| holds_node_capacity(vm)) {
+        holding += 1;
         if let Some(cpu) = vm.spec.template.spec.domain.cpu.as_ref() {
             vm_cpu += cpu.cores.unwrap_or(0) as f64;
         }
@@ -84,7 +98,7 @@ async fn capacity_headroom(State(state): State<SharedState>) -> Json<serde_json:
     let mem = headroom(total_mem_gi, vm_mem_gi, "GiB");
 
     // How many more "average" VMs fit, gated by the tighter of CPU/memory.
-    let n = vms.len().max(1) as f64;
+    let n = holding.max(1) as f64;
     let avg_cpu = (vm_cpu / n).max(0.1);
     let avg_mem = (vm_mem_gi / n).max(0.1);
     let fit_cpu = (cpu.headroom / avg_cpu).floor().max(0.0);
@@ -96,7 +110,7 @@ async fn capacity_headroom(State(state): State<SharedState>) -> Json<serde_json:
         "cpu": cpu,
         "memory": mem,
         "additional_avg_vms": fit_cpu.min(fit_mem) as u64,
-        "basis": "allocatable node capacity vs summed VM requests (point-in-time; trend/days-to-full requires metrics history via /metrics/timeline)"
+        "basis": "allocatable node capacity vs summed requests of VMs that are on a node; stopped, pending and failed VMs hold nothing (point-in-time; trend/days-to-full requires metrics history via /metrics/timeline)"
     }))
 }
 
@@ -125,5 +139,30 @@ fn parse_cpu(s: &str) -> Option<f64> {
         milli.parse::<f64>().ok().map(|m| m / 1000.0)
     } else {
         s.parse::<f64>().ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_vms_on_a_node_hold_capacity() {
+        let vm = |phase: &str| {
+            let m: crate::kairon::Machine = serde_json::from_value(serde_json::json!({
+                "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+                "metadata": {"name": "a", "namespace": "d"},
+                "spec": {"image": {}, "resources": {"cpu": "1", "memory": "1Gi"}},
+                "status": {"phase": phase}
+            }))
+            .unwrap();
+            crate::kairon::compat::machine_as_vm(&m).unwrap()
+        };
+        for phase in ["Running", "Paused", "Stopping"] {
+            assert!(holds_node_capacity(&vm(phase)), "{phase}");
+        }
+        for phase in ["Stopped", "Halted", "Pending", "Failed"] {
+            assert!(!holds_node_capacity(&vm(phase)), "{phase}");
+        }
     }
 }

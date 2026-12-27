@@ -1394,9 +1394,11 @@ export function Login({ onSubmit, error }) {
     if (error) setShown(error);
   }, [error]);
 
+  // Also after a refused sign-in: the field is disabled while submitting, so it can only take
+  // focus once that has ended.
   useEffect(() => {
-    if (step === 'pass') passRef.current?.focus();
-  }, [step]);
+    if (step === 'pass' && !submitting) passRef.current?.focus();
+  }, [step, submitting]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -1420,7 +1422,6 @@ export function Login({ onSubmit, error }) {
     } catch (err) {
       setShown(loginErrorMessage(err));
       setPassword('');
-      passRef.current?.focus();
     } finally {
       setSubmitting(false);
     }
