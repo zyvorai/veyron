@@ -189,6 +189,47 @@ pub fn machine_as_vmi(m: &Machine) -> Option<VirtualMachineInstance> {
     .ok()
 }
 
+/// The root disk a Machine makes from `spec.image`. It has no claim, so the `VirtualMachine`
+/// projection has no volume for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageRootDisk {
+    /// `containerDisk` | `dataSource` (catalog image) | `blank` (install target) | `image` (URL or node path).
+    pub source_type: &'static str,
+    /// The OCI reference, catalog name, URL or path; `None` for a blank disk.
+    pub reference: Option<String>,
+    /// `spec.image.diskSize`, when set.
+    pub size: Option<String>,
+}
+
+/// `None` when the Machine boots from a volume, or its image makes no disk (a container sandbox).
+pub fn image_root_disk(m: &Machine) -> Option<ImageRootDisk> {
+    if !m.spec.volumes.is_empty() {
+        return None;
+    }
+    let image = &m.spec.image;
+    let set = |v: &Option<String>| v.clone().filter(|s| !s.is_empty());
+    let source = image.source.as_ref();
+    let (source_type, reference) = if let Some(oci) = source.and_then(|s| set(&s.oci)) {
+        ("containerDisk", Some(oci))
+    } else if let Some(name) = set(&image.image_ref).or_else(|| set(&image.catalog_name)) {
+        ("dataSource", Some(name))
+    } else if let Some(other) = source
+        .and_then(|s| set(&s.http_url))
+        .or_else(|| set(&image.path))
+    {
+        ("image", Some(other))
+    } else if image.blank {
+        ("blank", None)
+    } else {
+        return None;
+    };
+    Some(ImageRootDisk {
+        source_type,
+        reference,
+        size: set(&image.disk_size),
+    })
+}
+
 /// `(namespace, claim name) -> Machine name` for every PVC a Machine references.
 pub fn claim_owners(machines: &[Machine]) -> std::collections::HashMap<(String, String), String> {
     let mut out = std::collections::HashMap::new();
@@ -206,6 +247,36 @@ mod tests {
 
     fn machine(json: serde_json::Value) -> Machine {
         serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn a_root_disk_made_from_the_image_is_described() {
+        let with = |spec: serde_json::Value| {
+            image_root_disk(&machine(json!({
+                "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+                "metadata": {"name": "web", "namespace": "prod"}, "spec": spec
+            })))
+        };
+        let d = with(json!({"image": {"source": {"oci": "reg/ubuntu:24"}, "diskSize": "20Gi"}}))
+            .unwrap();
+        assert_eq!(d.source_type, "containerDisk");
+        assert_eq!(d.reference.as_deref(), Some("reg/ubuntu:24"));
+        assert_eq!(d.size.as_deref(), Some("20Gi"));
+        assert_eq!(
+            with(json!({"image": {"blank": true}})).unwrap().source_type,
+            "blank"
+        );
+        assert_eq!(
+            with(json!({"image": {"path": "/img/a.qcow2"}}))
+                .unwrap()
+                .source_type,
+            "image"
+        );
+        assert!(with(json!({"image": {}})).is_none());
+        assert!(
+            with(json!({"image": {"imageRef": "u"}, "volumes": [{"name": "r", "claimName": "c"}]}))
+                .is_none()
+        );
     }
 
     #[test]

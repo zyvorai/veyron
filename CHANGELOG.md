@@ -10,6 +10,12 @@ Releases before 0.8.1 are not listed here; earlier entries are in this file's gi
 
 ### Fixed
 
+- Outside a pod (on a node or a workstation) the CLI no longer writes this host's own resolver, such as `127.0.0.53`, as the cluster DNS in VM egress rules and guest `resolv.conf`. It asks the cluster for the `kube-dns` (or OpenShift `dns-default`) Service, and uses `10.43.0.10` when it may not read it. A loopback nameserver is ignored everywhere.
+- Two migrate requests for one VM in the same second no longer fail with AlreadyExists: the API server picks the `MachineMigration` name suffix.
+- `backup-delete` and `backup-restore` handle MachineBackups. A backup is restored in place into its own halted VM, so `--target` another VM and `--start` are refused for it.
+- `volume-add` (and hot-attach in the API) refuses a claim that another Machine in the namespace already uses.
+- `disk-usage`, `disk-health`, `gitops-export` and `gitops-diff` include the root disk made from `spec.image`. Manifests exported earlier show it as drift until exported again.
+- `/platform/versions` and the `current` field of `upgrade-check` say `not found` or `unknown` for a Kairon component instead of `null`.
 - A kubeconfig named with `--kubeconfig` or `kubeconfig =` in the config file that is missing, unreadable or not a kubeconfig is now an error. Before, Veyron silently used `$KUBECONFIG` or `~/.kube/config` and exited 0, so a command, including a delete, could act on another cluster. `api-serve` does not start, and `doctor` and `preflight` report it as failed. `clusters-discover` and the context list now read the named file too. A path such as `~/...` in the config file is not expanded, so it is now an error where it was silently ignored. With nothing named, the lookup is unchanged.
 - A config file that cannot be loaded is now an error. Before, a file that did not parse was ignored (silently at the default paths, with a warning for `--config`), and a `--config` or `VEYRON_CONFIG` path that did not exist gave the defaults, so a `kubeconfig =` set there was skipped and another cluster could be used. This covers a named file that is missing, and `/etc/veyron/config.toml` or the user config when present but unreadable or invalid. A default config file that does not exist is still fine. `doctor` and `preflight` report the error; `doctor` contacts no cluster unless `--kubeconfig` or `$KUBECONFIG` says which one. `config-init`, `config-show --path`, completions and the command list still run.
 

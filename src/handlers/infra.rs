@@ -935,6 +935,31 @@ pub(crate) fn disk_rows(
     rows
 }
 
+/// The root disk made from `spec.image` (it has no claim), then the disks of the Machine's volumes.
+fn machine_disk_rows(
+    m: &crate::kairon::Machine,
+    pvcs: &std::collections::HashMap<String, PvcInfo>,
+) -> Vec<DiskRow> {
+    let mut rows = Vec::new();
+    if let Some(root) = crate::kairon::compat::image_root_disk(m) {
+        rows.push(DiskRow {
+            vm: m.name().to_string(),
+            disk: "root".to_string(),
+            source: "image",
+            pvc: None,
+            size: root.size,
+            capacity: None,
+            phase: None,
+            usage_percent: None,
+        });
+    }
+    let volumes = crate::kairon::compat::machine_as_vm(m)
+        .and_then(|vm| vm.spec.template.spec.volumes)
+        .unwrap_or_default();
+    rows.extend(disk_rows(m.name(), &volumes, pvcs));
+    rows
+}
+
 async fn pvc_infos(
     client: &crate::kube::KubeClient,
     namespace: &str,
@@ -974,19 +999,15 @@ pub async fn handle_disk_health(
     let client = KubeClient::new()
         .await
         .map_err(|e| anyhow!("Failed to connect to Kubernetes: {}", e))?;
-    let vm_obj = client
-        .get_vm(namespace, &vm)
+    let machine = client
+        .list_machines_strict(namespace)
         .await
-        .map_err(|e| anyhow!("Failed to get machine '{}': {}", vm, e))?;
+        .map_err(|e| anyhow!("Failed to get machine '{}': {}", vm, e))?
+        .into_iter()
+        .find(|m| m.name() == vm)
+        .ok_or_else(|| anyhow!("Failed to get machine '{vm}': not found in '{namespace}'"))?;
     let pvcs = pvc_infos(&client, namespace).await?;
-    let volumes = vm_obj
-        .spec
-        .template
-        .spec
-        .volumes
-        .clone()
-        .unwrap_or_default();
-    let rows = disk_rows(&vm, &volumes, &pvcs);
+    let rows = machine_disk_rows(&machine, &pvcs);
 
     if is_structured(&output) {
         return print_structured(
@@ -1009,7 +1030,7 @@ pub async fn handle_disk_health(
     println!();
 
     if rows.is_empty() {
-        println!("{}", color::muted("No data disks found for this machine"));
+        println!("{}", color::muted("No disks found for this machine"));
         return Ok(());
     }
 
@@ -1148,30 +1169,21 @@ pub async fn handle_disk_usage(
         .await
         .map_err(|e| anyhow!("Failed to connect to Kubernetes: {}", e))?;
 
-    let vms = if let Some(ref vm_name) = vm {
-        match client.get_vm(namespace, vm_name).await {
-            Ok(v) => vec![v],
-            Err(e) => return Err(anyhow!("Failed to get machine '{}': {}", vm_name, e)),
+    let mut machines = client
+        .list_machines_strict(namespace)
+        .await
+        .map_err(|e| anyhow!("Failed to list machines: {}", e))?;
+    if let Some(ref vm_name) = vm {
+        machines.retain(|m| m.name() == vm_name);
+        if machines.is_empty() {
+            anyhow::bail!("Failed to get machine '{vm_name}': not found in '{namespace}'");
         }
-    } else {
-        client
-            .list_vms(namespace)
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to list machines: {}", e))?
-    };
+    }
     let pvcs = pvc_infos(&client, namespace).await?;
 
     let mut rows: Vec<DiskRow> = Vec::new();
-    for vm_obj in &vms {
-        let name = vm_obj.metadata.name.clone().unwrap_or_default();
-        let volumes = vm_obj
-            .spec
-            .template
-            .spec
-            .volumes
-            .clone()
-            .unwrap_or_default();
-        rows.extend(disk_rows(&name, &volumes, &pvcs));
+    for m in &machines {
+        rows.extend(machine_disk_rows(m, &pvcs));
     }
     sort_disk_rows(&mut rows, &sort_by);
 
@@ -1776,6 +1788,23 @@ mod tests {
         assert_eq!(rows[2].size.as_deref(), Some("1Gi"));
         let json = serde_json::to_value(&rows[0]).unwrap();
         assert!(json["usage_percent"].is_null());
+    }
+
+    #[test]
+    fn disk_usage_lists_the_root_disk_made_from_the_image() {
+        let m: crate::kairon::Machine = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "web", "namespace": "prod"},
+            "spec": {"image": {"imageRef": "ubuntu", "diskSize": "40Gi"},
+                     "disks": [{"name": "data", "claimName": "web-data"}]}
+        }))
+        .unwrap();
+        let rows = machine_disk_rows(&m, &Default::default());
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| (r.disk.as_str(), r.size.as_deref()))
+            .collect();
+        assert_eq!(got, [("root", Some("40Gi")), ("data", None)]);
     }
 
     #[test]

@@ -454,13 +454,18 @@ pub struct PlatformEndpoints {
 /// Cluster DNS Service address of a stock k3s; the last resort when nothing better is known.
 pub const K3S_CLUSTER_DNS: &str = "10.43.0.10";
 
-/// First IPv4 `nameserver` of a resolv.conf text. In a pod with the default `ClusterFirst` DNS policy
+/// First IPv4 `nameserver` of a resolv.conf text that another machine could reach: a loopback stub
+/// (systemd-resolved's 127.0.0.53) or `0.0.0.0` only means something to the host that wrote it. In a pod with the default `ClusterFirst` DNS policy
 /// this is the cluster DNS Service (kube-dns / CoreDNS) on any distribution.
 pub fn resolv_conf_nameserver(text: &str) -> Option<String> {
     text.lines().find_map(|l| {
         let mut it = l.split_whitespace();
         match (it.next(), it.next()) {
-            (Some("nameserver"), Some(ip)) if ip.parse::<Ipv4Addr>().is_ok() => {
+            (Some("nameserver"), Some(ip))
+                if ip
+                    .parse::<Ipv4Addr>()
+                    .is_ok_and(|a| !a.is_loopback() && !a.is_unspecified()) =>
+            {
                 Some(ip.to_string())
             }
             _ => None,
@@ -468,7 +473,7 @@ pub fn resolv_conf_nameserver(text: &str) -> Option<String> {
     })
 }
 
-/// Cluster DNS address: `VEYRON_CLUSTER_DNS` when set, else this pod's own resolver, else the k3s address.
+/// Cluster DNS address: `VEYRON_CLUSTER_DNS` when set, else the resolv.conf text, else the k3s address.
 pub fn cluster_dns(env_value: Option<String>, resolv_conf: Option<&str>) -> String {
     env_value
         .map(|v| v.trim().to_string())
@@ -477,15 +482,56 @@ pub fn cluster_dns(env_value: Option<String>, resolv_conf: Option<&str>) -> Stri
         .unwrap_or_else(|| K3S_CLUSTER_DNS.to_string())
 }
 
+/// Cluster DNS read from the cluster's DNS Service by [`discover_cluster_dns`].
+static DISCOVERED_CLUSTER_DNS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Only a pod's resolv.conf names the cluster DNS. On a node or a laptop it names that host's own
+/// resolver, which must not end up in an egress rule or a guest.
+fn in_pod() -> bool {
+    std::env::var_os("KUBERNETES_SERVICE_HOST").is_some()
+}
+
 fn read_resolv_conf() -> Option<String> {
     if cfg!(test) {
         None
-    } else {
+    } else if in_pod() {
         std::fs::read_to_string("/etc/resolv.conf").ok()
+    } else {
+        DISCOVERED_CLUSTER_DNS
+            .get()
+            .map(|ip| format!("nameserver {ip}\n"))
     }
 }
 
-/// `cluster_dns` for this process: the environment and `/etc/resolv.conf` (not read under `cargo test`).
+/// Outside a pod, ask the cluster for its DNS Service address (CoreDNS / kube-dns, or OpenShift's
+/// `dns-default`) so later calls to [`cluster_dns_for_process`] use it. Best effort: a caller that
+/// may not read the Service keeps the k3s address, and `VEYRON_CLUSTER_DNS` always wins.
+pub async fn discover_cluster_dns(client: &kube::Client) {
+    if in_pod() || DISCOVERED_CLUSTER_DNS.get().is_some() {
+        return;
+    }
+    for (ns, name) in [
+        ("kube-system", "kube-dns"),
+        ("openshift-dns", "dns-default"),
+    ] {
+        let api: kube::Api<k8s_openapi::api::core::v1::Service> =
+            kube::Api::namespaced(client.clone(), ns);
+        let ip = api
+            .get_opt(name)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| s.spec?.cluster_ip)
+            .filter(|ip| ip.parse::<Ipv4Addr>().is_ok());
+        if let Some(ip) = ip {
+            let _ = DISCOVERED_CLUSTER_DNS.set(ip);
+            return;
+        }
+    }
+}
+
+/// `cluster_dns` for this process: the environment, then `/etc/resolv.conf` in a pod or the
+/// discovered DNS Service outside one (neither is read under `cargo test`).
 pub fn cluster_dns_for_process() -> String {
     cluster_dns(
         std::env::var("VEYRON_CLUSTER_DNS").ok(),
@@ -1332,6 +1378,21 @@ mod tests {
             None
         );
         assert_eq!(resolv_conf_nameserver(""), None);
+    }
+
+    #[test]
+    fn a_node_stub_resolver_is_never_the_cluster_dns() {
+        assert_eq!(resolv_conf_nameserver("nameserver 127.0.0.53\n"), None);
+        assert_eq!(resolv_conf_nameserver("nameserver 0.0.0.0\n"), None);
+        assert_eq!(
+            cluster_dns(None, Some("nameserver 127.0.0.53\n")),
+            "10.43.0.10"
+        );
+        // NodeLocal DNSCache hands pods a link-local address, which is real.
+        assert_eq!(
+            resolv_conf_nameserver("nameserver 169.254.20.10\n").as_deref(),
+            Some("169.254.20.10")
+        );
     }
 
     #[test]

@@ -613,14 +613,20 @@ pub(crate) fn parse_gpu_spec(spec: &str) -> Result<(String, u32)> {
 
 /// Guests download the agent from the Veyron API. Inside the API pod the node address comes from the
 /// environment; from the CLI, ask the cluster so the guest's URL list includes the NodePort it can
-/// reach. Best effort: any failure leaves the list as it was.
+/// reach, and the cluster DNS address the guest's resolv.conf needs. Best effort: any failure leaves
+/// them as they were.
 pub(crate) async fn learn_api_endpoint() {
-    if std::env::var("VEYRON_API_NODE_HOST").is_ok_and(|v| !v.is_empty()) {
-        return;
-    }
     let Ok(client) = crate::kube::KubeClient::new().await else {
         return;
     };
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        crate::kairon::egress::discover_cluster_dns(&client.client()),
+    )
+    .await;
+    if std::env::var("VEYRON_API_NODE_HOST").is_ok_and(|v| !v.is_empty()) {
+        return;
+    }
     let found = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         client.discover_api_node_endpoint(),
@@ -1916,6 +1922,8 @@ pub async fn handle_export(
 pub async fn handle_wizard(name: Option<String>, namespace: &str) -> Result<()> {
     use crate::kube;
     use dialoguer::{Input, Select};
+
+    learn_api_endpoint().await;
 
     println!(
         "{}",
