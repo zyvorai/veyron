@@ -340,14 +340,11 @@ impl InteractiveApp {
             View::Pods => ui::pods_table::render(f, content_area, &self.state),
             View::Events => ui::events_table::render(f, content_area, &self.state),
             View::VmiTable => ui::vmi_table::render(f, content_area, &self.state),
-            // Preview views - hardcoded sample data
             View::ClusterHealth => {
-                ui::cluster_health::render(f, content_area);
-                Self::render_preview_badge(f, content_area);
+                ui::cluster_health::render(f, content_area, &self.state);
             }
             View::Topology => {
-                ui::topology::render(f, content_area);
-                Self::render_preview_badge(f, content_area);
+                ui::topology::render(f, content_area, &self.state);
             }
             View::MigrationWizard => {
                 ui::migration_wizard::render(f, content_area, &self.state);
@@ -1258,9 +1255,10 @@ impl InteractiveApp {
 
     /// Create VM from input dialog
     async fn create_vm_from_input(&mut self, input: &InputDialog) -> Result<()> {
+        // A field left empty means the greyed default it shows. The name has none.
         let name = input.get_value(0).unwrap_or("");
-        let template_name = input.get_value(1).unwrap_or("ubuntu-22.04");
-        let profile_name = input.get_value(2).unwrap_or("dev");
+        let template_name = typed_or_default(input, 1);
+        let profile_name = typed_or_default(input, 2);
 
         if !Self::is_valid_vm_name(name) {
             self.notifications.error(
@@ -1293,6 +1291,13 @@ impl InteractiveApp {
             crate::kairon::egress::ANN_TEMPLATE.to_string(),
             template_name.to_string(),
         );
+
+        // The size shown greyed is a hint; only a typed one replaces the template's.
+        if let Some(size) = input.get_value(3).filter(|v| !v.trim().is_empty())
+            && let Some(disk) = config.disks.first_mut()
+        {
+            disk.size = size.trim().to_string();
+        }
 
         // Apply profile overrides (drop lock before await)
         {
@@ -1369,34 +1374,6 @@ impl InteractiveApp {
         }
 
         Ok(())
-    }
-
-    /// Render a "PREVIEW" badge in the top-right corner for views with sample data
-    fn render_preview_badge(f: &mut ratatui::Frame, area: ratatui::layout::Rect) {
-        use ratatui::{
-            layout::Rect,
-            style::{Color, Modifier, Style},
-            widgets::{Clear, Paragraph},
-        };
-
-        let badge_width = 11u16;
-        if area.width < badge_width + 4 {
-            return;
-        }
-        let badge_area = Rect {
-            x: area.x + area.width - badge_width - 2,
-            y: area.y,
-            width: badge_width,
-            height: 1,
-        };
-        f.render_widget(Clear, badge_area);
-        let badge = Paragraph::new(" PREVIEW ").style(
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Rgb(255, 200, 0))
-                .add_modifier(Modifier::BOLD),
-        );
-        f.render_widget(badge, badge_area);
     }
 
     /// Delete a snapshot
@@ -1611,5 +1588,28 @@ impl InteractiveApp {
         }
 
         Ok(())
+    }
+}
+/// What was typed into field `index`, or else the default the field shows.
+fn typed_or_default(input: &InputDialog, index: usize) -> &str {
+    match input.get_value(index).map(str::trim) {
+        Some(v) if !v.is_empty() => v,
+        _ => input
+            .fields
+            .get(index)
+            .map_or("", |f| f.placeholder.as_str()),
+    }
+}
+
+#[cfg(test)]
+mod create_dialog_tests {
+    use super::*;
+
+    #[test]
+    fn an_untouched_field_takes_its_greyed_default() {
+        let mut d = InputDialog::new("x").add_field(InputField::new("Template:", "ubuntu-22.04"));
+        assert_eq!(typed_or_default(&d, 0), "ubuntu-22.04");
+        d.add_char('f');
+        assert_eq!(typed_or_default(&d, 0), "f");
     }
 }
