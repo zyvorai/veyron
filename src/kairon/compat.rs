@@ -8,7 +8,7 @@
 //! list_vms_for_scope` returns this projection when Kairon is the backend, so they all see
 //! real data. The projection is read-only: never write it back to the cluster.
 
-use super::Machine;
+use super::{Machine, NetworkSpec};
 use crate::kube::types::{VirtualMachine, VirtualMachineInstance};
 use serde_json::json;
 
@@ -40,6 +40,14 @@ pub fn machine_as_vm(m: &Machine) -> Option<VirtualMachine> {
     if let Some(ts) = &m.metadata.creation_timestamp {
         metadata["creationTimestamp"] = json!(ts.0.to_rfc3339());
     }
+    let mut domain = json!({
+        "cpu": {"cores": vcpus},
+        "resources": {"requests": requests},
+    });
+    let mut spec = serde_json::Map::new();
+    project_storage(m, &mut domain, &mut spec);
+    project_network(m, &mut domain, &mut spec);
+    spec.insert("domain".into(), domain);
     serde_json::from_value(json!({
         "apiVersion": "kubevirt.io/v1",
         "kind": "VirtualMachine",
@@ -47,10 +55,7 @@ pub fn machine_as_vm(m: &Machine) -> Option<VirtualMachine> {
         "spec": {
             "running": running,
             "runStrategy": if running { "Always" } else { "Halted" },
-            "template": {"spec": {"domain": {
-                "cpu": {"cores": vcpus},
-                "resources": {"requests": requests},
-            }}},
+            "template": {"spec": spec},
         },
         "status": {
             "ready": m.is_running(),
@@ -59,6 +64,97 @@ pub fn machine_as_vm(m: &Machine) -> Option<VirtualMachine> {
         },
     }))
     .ok()
+}
+
+/// The Machine's PVCs as KubeVirt volumes: `volumes[0]` is the boot disk, later `volumes` are
+/// virtiofs shares and `disks` are data disks. A root disk made from `spec.image` has no claim,
+/// so it has no volume here.
+fn project_storage(
+    m: &Machine,
+    domain: &mut serde_json::Value,
+    spec: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    let mut volumes = Vec::new();
+    let mut disks = Vec::new();
+    let mut shares = Vec::new();
+    let claim = |name: &str, claim: &str| json!({"name": name, "persistentVolumeClaim": {"claimName": claim}});
+    for (i, v) in m.spec.volumes.iter().enumerate() {
+        if v.claim_name.is_empty() {
+            continue;
+        }
+        volumes.push(claim(&v.name, &v.claim_name));
+        if i == 0 {
+            disks.push(json!({"name": v.name, "disk": {"bus": "virtio"}, "bootOrder": 1}));
+        } else {
+            shares.push(json!({"name": v.name, "virtiofs": {}}));
+        }
+    }
+    for d in m.spec.disks.iter().filter(|d| !d.claim_name.is_empty()) {
+        volumes.push(claim(&d.name, &d.claim_name));
+        disks.push(json!({"name": d.name, "disk": {"bus": "scsi"}}));
+    }
+    if !volumes.is_empty() {
+        spec.insert("volumes".into(), volumes.into());
+    }
+    if !disks.is_empty() {
+        domain["devices"]["disks"] = disks.into();
+    }
+    if !shares.is_empty() {
+        domain["filesystems"] = shares.into();
+    }
+}
+
+/// The Machine's NICs. A user-mode NIC is NAT (`masquerade`); a bridged one names its bridge
+/// as the network. Container sandboxes only have a NIC when they use the node's network.
+fn project_network(
+    m: &Machine,
+    domain: &mut serde_json::Value,
+    spec: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    let mut interfaces = Vec::new();
+    let mut networks = Vec::new();
+    let oci = m.spec.sandbox.as_ref().and_then(|s| s.oci.as_ref());
+    let offline = oci.is_some_and(|o| o.offline == Some(true));
+    let container = oci.is_some_and(|o| o.runtime.as_deref() == Some("container"));
+    let host = oci.is_some_and(|o| o.host_network == Some(true));
+    if host && !offline {
+        interfaces.push(json!({"name": "host"}));
+        networks.push(json!({"name": "host"}));
+    } else if !offline && !container {
+        let none = NetworkSpec::default();
+        let net = m.spec.network.as_ref().unwrap_or(&none);
+        let bridge = net.bridge.as_deref().filter(|b| !b.is_empty());
+        let mut nic = json!({"name": "default"});
+        if let Some(mac) = &net.mac {
+            nic["macAddress"] = json!(mac);
+        }
+        match net.mode.as_deref() {
+            Some("tap" | "macvtap") => {
+                nic["bridge"] = json!({});
+                networks.push(match bridge {
+                    Some(b) => json!({"name": "default", "multus": {"networkName": b}}),
+                    None => json!({"name": "default"}),
+                });
+            }
+            _ => {
+                nic["masquerade"] = json!({});
+                networks.push(json!({"name": "default", "pod": {}}));
+            }
+        }
+        interfaces.push(nic);
+        for extra in &net.extra_interfaces {
+            let mut nic = json!({"name": extra.name, "bridge": {}});
+            if let Some(mac) = &extra.mac {
+                nic["macAddress"] = json!(mac);
+            }
+            interfaces.push(nic);
+            networks.push(json!({"name": extra.name, "multus": {"networkName": extra.bridge}}));
+        }
+    }
+    if !interfaces.is_empty() {
+        domain["devices"]["interfaces"] = interfaces.into();
+        spec.insert("networks".into(), networks.into());
+    }
 }
 
 /// Project a Machine onto a `VirtualMachineInstance`: node, phase and guest addresses. Only
@@ -177,6 +273,68 @@ mod tests {
             "spec": {"image": {}, "resources": {"cpu": "2", "memory": "2Gi"}}
         }));
         assert!(machine_as_vmi(&unplaced).is_none());
+    }
+
+    #[test]
+    fn projection_keeps_claims_and_nics() {
+        let m = machine(json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "web", "namespace": "prod"},
+            "spec": {"image": {}, "resources": {"cpu": "1", "memory": "1Gi"},
+                "volumes": [{"name": "root", "claimName": "web-root"},
+                            {"name": "share", "claimName": "web-share"}],
+                "disks": [{"name": "d1", "claimName": "web-data"}],
+                "network": {"mode": "tap", "bridge": "br0", "mac": "02:00:00:00:00:01",
+                    "extraInterfaces": [{"name": "stor", "bridge": "br1"}]}}
+        }));
+        let spec = machine_as_vm(&m).unwrap().spec.template.spec;
+        let claims: Vec<String> = spec
+            .volumes
+            .unwrap()
+            .into_iter()
+            .map(|v| v.persistent_volume_claim.unwrap().claim_name)
+            .collect();
+        assert_eq!(claims, ["web-root", "web-share", "web-data"]);
+        let devices = spec.domain.devices.unwrap();
+        let disks: Vec<String> = devices.disks.unwrap().into_iter().map(|d| d.name).collect();
+        assert_eq!(disks, ["root", "d1"]);
+        assert_eq!(spec.domain.filesystems.unwrap()[0].name, "share");
+        let nics = devices.interfaces.unwrap();
+        assert_eq!(nics.len(), 2);
+        assert_eq!(nics[0].mac_address.as_deref(), Some("02:00:00:00:00:01"));
+        let nets = spec.networks.unwrap();
+        assert_eq!(nets[1].multus.as_ref().unwrap().network_name, "br1");
+    }
+
+    #[test]
+    fn user_mode_nic_is_nat_and_an_offline_sandbox_has_none() {
+        let m = machine(json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "web", "namespace": "prod"},
+            "spec": {"image": {}, "resources": {"cpu": "1", "memory": "1Gi"}}
+        }));
+        let spec = machine_as_vm(&m).unwrap().spec.template.spec;
+        assert!(spec.volumes.is_none());
+        assert!(
+            spec.domain.devices.unwrap().interfaces.unwrap()[0]
+                .masquerade
+                .is_some()
+        );
+        assert!(spec.networks.unwrap()[0].pod.is_some());
+        let m = machine(json!({
+            "apiVersion": "kairon.zyvor.dev/v1beta1", "kind": "Machine",
+            "metadata": {"name": "job", "namespace": "prod"},
+            "spec": {"image": {}, "sandbox": {"oci": {"image": "alpine", "offline": true}}}
+        }));
+        assert!(
+            machine_as_vm(&m)
+                .unwrap()
+                .spec
+                .template
+                .spec
+                .networks
+                .is_none()
+        );
     }
 
     #[test]
