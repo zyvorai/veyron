@@ -162,7 +162,7 @@ impl OpenApiSpec {
                 }),
             },
             servers: vec![ServerInfo {
-                url: "http://localhost:8080".to_string(),
+                url: "http://localhost:5151".to_string(),
                 description: "Local development server".to_string(),
             }],
             paths: HashMap::new(),

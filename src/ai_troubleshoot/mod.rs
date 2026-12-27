@@ -172,7 +172,9 @@ impl TroubleshootSession {
                         prerequisites: vec!["Storage class supports expansion".to_string()],
                         rollback_plan: "Snapshot before expansion".to_string(),
                         automated: true,
-                        commands: vec!["veyron disk-expand --vm <name> --size +10Gi".to_string()],
+                        commands: vec![
+                            "veyron disk-expand <name> <disk> <new-size> --dry-run".to_string(),
+                        ],
                     });
                 }
                 _ => {

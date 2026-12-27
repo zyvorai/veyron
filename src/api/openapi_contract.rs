@@ -551,7 +551,7 @@ pub fn generate_openapi_document() -> Value {
     body. Machine, snapshot, node, network-attachment and health schemas are derived from the Rust \
     types the handlers use; the events and RDP operations were listed by hand in src/api/openapi.rs."
         },
-        "servers": [{"url": "http://localhost:8080", "description": "Local development server"}],
+        "servers": [{"url": "http://localhost:5151", "description": "Local development server"}],
         "security": [{"bearerAuth": []}, {"apiKey": []}],
         "tags": tags,
         "paths": doc.paths,

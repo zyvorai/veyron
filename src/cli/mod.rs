@@ -459,7 +459,7 @@ pub enum Commands {
         all_namespaces: bool,
 
         /// Output format (table, yaml, json)
-        #[arg(short, long, default_value = "table")]
+        #[arg(short, long, default_value = "table", value_parser = ["table", "yaml", "json"])]
         output: String,
     },
 
@@ -1871,7 +1871,7 @@ pub enum Commands {
     ///
     /// Examples:
     ///   veyron cost-summary --period 90d
-    ///   veyron cost-summary -n dev --group-by namespace -o json
+    ///   veyron cost-summary --namespace dev --group-by namespace -o json
     CostSummary {
         /// Namespace filter (default: all namespaces)
         #[arg(short, long)]
@@ -2503,7 +2503,7 @@ pub enum Commands {
         yes: bool,
     },
 
-    /// List console accounts (the ones the console's Users page manages; pass -n <namespace Veyron runs in>)
+    /// List console accounts (the ones the console's Users page manages; pass --namespace <namespace Veyron runs in>)
     UsersList {
         /// Show only active users
         #[arg(long)]
@@ -2598,7 +2598,7 @@ pub enum Commands {
         permissions: String,
     },
 
-    /// List Kubernetes ResourceQuotas (all namespaces unless -n is given)
+    /// List Kubernetes ResourceQuotas (all namespaces unless --namespace is given)
     QuotasList {
         /// Filter by namespace
         #[arg(short, long)]
@@ -3128,7 +3128,7 @@ pub enum Commands {
     /// Guided restore into a new Machine: preview, confirm with the hash, follow, abort
     #[command(flatten)]
     RestoreGuide(restore_guide::RestoreGuideCommands),
-    /// Who has a second factor (TOTP) and the MFA policy; applies to console sign-in (pass -n <namespace Veyron runs in>)
+    /// Who has a second factor (TOTP) and the MFA policy; applies to console sign-in (pass --namespace <namespace Veyron runs in>)
     MfaStatus,
     /// Remove a user's second factor (lost authenticator). Dry run unless --apply --confirm <user>
     MfaReset {
@@ -3277,7 +3277,7 @@ EXAMPLE:
     },
 
     // ========== GITOPS ==========
-    /// Export the VMs of the selected namespace (`-n all` for every namespace) as VeyronVM manifests, one file per VM
+    /// Export the VMs of the selected namespace (`--namespace all` for every namespace) as VeyronVM manifests, one file per VM
     #[command(
         name = "gitops-export",
         override_usage = "veyron gitops-export [-d DIRECTORY]"
@@ -3528,7 +3528,7 @@ EXAMPLE:
     },
 
     // ========== GITOPS (EXTENDED) ==========
-    /// Compare exported VeyronVM manifests with the live VMs, field by field (selected namespace, or `-n all`)
+    /// Compare exported VeyronVM manifests with the live VMs, field by field (selected namespace, or `--namespace all`)
     #[command(name = "gitops-diff")]
     GitopsDiff {
         /// Directory containing manifests
