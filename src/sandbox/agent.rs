@@ -139,6 +139,10 @@ pub async fn undo(client: &kube::Client, sb: &Sandbox, name: Option<&str>) -> Re
             .ok_or_else(|| anyhow::anyhow!("sandbox {} has no checkpoints yet", sb.id))?,
     };
     kairon_ops::restore_snapshot(&kc(client), &sb.namespace, &target, None, true).await?;
+    // The restore itself worked, so a clock that cannot be set is logged, not returned.
+    if let Err(e) = super::kairon::sync_clock(client, sb).await {
+        log::warn!("sandbox {}: clock not set after restore: {e:#}", sb.id);
+    }
     Ok(target)
 }
 

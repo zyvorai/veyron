@@ -587,6 +587,31 @@ pub async fn exec(
     })
 }
 
+/// The command that sets a restored guest's clock to `unix_secs`.
+fn set_clock_command(unix_secs: i64) -> String {
+    format!("date -u -s @{unix_secs}")
+}
+
+/// A checkpoint restore brings back the guest's clock as it was when the checkpoint was
+/// taken, and a sandbox without internet cannot correct it itself. Set it from ours.
+pub async fn sync_clock(client: &kube::Client, sb: &Sandbox) -> Result<()> {
+    let mut tries = 1;
+    loop {
+        let set = set_clock_command(chrono::Utc::now().timestamp());
+        let failed = match exec(client, sb, &set, 10).await {
+            Ok(r) if r.exit_code == 0 => return Ok(()),
+            Ok(r) => anyhow::anyhow!("date exited {}: {}", r.exit_code, r.stderr.trim()),
+            Err(e) => e,
+        };
+        // The agent can take a moment to answer again after a restore.
+        if tries == 3 {
+            return Err(failed);
+        }
+        tries += 1;
+        tokio::time::sleep(PROBE_GAP).await;
+    }
+}
+
 pub async fn write_file(
     client: &kube::Client,
     sb: &Sandbox,
@@ -662,6 +687,11 @@ mod tests {
         assert_eq!(to_sandbox(&booted(Some("rt-1"))).status, "ready");
         // A new runtime has to answer again.
         assert_eq!(to_sandbox(&booted(Some("rt-0"))).status, "starting");
+    }
+
+    #[test]
+    fn the_restored_clock_is_set_in_utc_from_epoch_seconds() {
+        assert_eq!(set_clock_command(1_798_459_000), "date -u -s @1798459000");
     }
 
     #[test]

@@ -114,9 +114,10 @@ assistant can use their tools too (GitHub, Grafana, a ticketing system...).
 
 ## Agent sandboxes
 
-> **Tried live once, on one node.** A QEMU sandbox ran commands, moved files, blocked egress and was deleted.
-> Undo (checkpoint restore) failed on that overloaded host, and the other backends have not worked. Releases up
-> to v0.8.1 default to Firecracker and do not start on a default install.
+> **Tried live on one node only.** A QEMU sandbox ran commands, moved files, blocked egress, undid a command and
+> was deleted. Undo failed once when that host was overloaded and worked at lower load. A command took about 45 s
+> from request to result, because a checkpoint is saved first. The other backends have not worked. Releases up to
+> v0.8.1 default to Firecracker and do not start on a default install.
 
 Short-lived Ubuntu VMs where agents run code, with a command and file API.
 
@@ -129,6 +130,7 @@ Short-lived Ubuntu VMs where agents run code, with a command and file API.
 - A sandbox reads `starting` until its guest agent answers a command, and only then `ready`. It can take several
   minutes: cloud-init installs the agent after the machine boots. A create that waits gives up waiting after
   `VEYRON_SANDBOX_WAIT_SECS` and returns it still `starting`.
+- Undo restores a checkpoint, which also brings back the guest's old clock, so Veyron then sets it to its own time.
 - Env: `VEYRON_SANDBOX_NAMESPACE`, `VEYRON_SANDBOX_MAX_PER_OWNER` (3), `VEYRON_SANDBOX_MAX_TTL_MINUTES` (1440),
   `VEYRON_SANDBOX_TEMPLATE` (`ubuntu-24.04`), `VEYRON_SANDBOX_MEMORY` (`1Gi`), `VEYRON_SANDBOX_WAIT_SECS` (240),
   `VEYRON_SANDBOX_KAIRON_BACKEND` (`qemu`; also `cloud-hypervisor`, `firecracker`, `flux-vm`).
