@@ -5,7 +5,8 @@
 //! `VEYRON_SANDBOX_KAIRON_PARENT` (a Machine name in the sandbox namespace) is set,
 //! which starts in well under a second. Exec goes through the kairon-node relay.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -58,6 +59,74 @@ fn api(client: &kube::Client) -> Api<Machine> {
     Api::namespaced(client.clone(), &namespace())
 }
 
+/// The runtime id whose guest agent has answered. Kairon reports a machine `Running` as
+/// soon as it boots, minutes before cloud-init has installed the agent exec and files
+/// use. The value is the runtime id, so a machine that gets a new runtime is asked again.
+const ANN_AGENT_RUNTIME: &str = "veyron.io/sandbox-agent-runtime";
+
+/// Seconds the guest gets to run the readiness command.
+const PROBE_SECS: u64 = 5;
+/// How long after an unanswered probe before the same sandbox is asked again.
+const PROBE_GAP: Duration = Duration::from_secs(3);
+
+/// Sandboxes with a probe in flight, so lists and the create loop do not pile them up.
+static PROBING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+/// The runtime id of a booted machine whose agent has not answered yet.
+fn unconfirmed_runtime(m: &Machine) -> Option<&str> {
+    let id = m.runtime_id().filter(|_| m.phase() == "Running")?;
+    let confirmed = m
+        .metadata
+        .annotations
+        .as_ref()
+        .and_then(|a| a.get(ANN_AGENT_RUNTIME));
+    (confirmed.map(String::as_str) != Some(id)).then_some(id)
+}
+
+async fn probe_agent(client: &kube::Client, m: &Machine) -> Result<()> {
+    let target = RelayTarget::for_machine(client, m).await?;
+    let r = if uses_vsock_agent(m) {
+        target.agent_exec("true", PROBE_SECS).await?
+    } else {
+        target.exec(&ExecRequest::shell("true", PROBE_SECS)).await?
+    };
+    if r.exit_code != 0 {
+        bail!("readiness command exited {}", r.exit_code);
+    }
+    Ok(())
+}
+
+/// Ask an unconfirmed sandbox's agent in the background and record the answer on the
+/// Machine, so a list is never held up by a guest that is still booting.
+fn confirm_agent(client: &kube::Client, m: &Machine) {
+    let Some(id) = unconfirmed_runtime(m).map(str::to_string) else {
+        return;
+    };
+    let name = m.name().to_string();
+    if !PROBING.lock().is_ok_and(|mut p| p.insert(name.clone())) {
+        return;
+    }
+    let (client, m) = (client.clone(), m.clone());
+    tokio::spawn(async move {
+        let patch = serde_json::json!({"metadata": {"annotations": {ANN_AGENT_RUNTIME: id}}});
+        let done = match probe_agent(&client, &m).await {
+            Ok(()) => api(&client)
+                .patch(&name, &PatchParams::default(), &Patch::Merge(&patch))
+                .await
+                .map(drop)
+                .map_err(anyhow::Error::from),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = done {
+            log::debug!("sandbox {name}: guest agent not ready: {e:#}");
+            tokio::time::sleep(PROBE_GAP).await;
+        }
+        if let Ok(mut p) = PROBING.lock() {
+            p.remove(&name);
+        }
+    });
+}
+
 fn to_sandbox(m: &Machine) -> Sandbox {
     let ann = |k: &str| {
         m.metadata
@@ -69,7 +138,7 @@ fn to_sandbox(m: &Machine) -> Sandbox {
     };
     let idle_suspended = !ann("kairon.zyvor.dev/idle-suspended").is_empty();
     let status = match m.phase() {
-        "Running" if m.runtime_id().is_some() => "ready",
+        "Running" if m.runtime_id().is_some() && unconfirmed_runtime(m).is_none() => "ready",
         // Kairon reports a create it cannot make as `Error` (and keeps retrying).
         "Failed" | "Error" | "Blocked" => "failed",
         _ if idle_suspended || m.power_state() == crate::kairon::POWER_PAUSED => "paused",
@@ -82,6 +151,8 @@ fn to_sandbox(m: &Machine) -> Sandbox {
         status: status.into(),
         message: if status == "ready" {
             String::new()
+        } else if status == "starting" && unconfirmed_runtime(m).is_some() {
+            "Booted; waiting for the guest agent to answer".into()
         } else {
             m.message().unwrap_or_default().to_string()
         },
@@ -110,7 +181,14 @@ fn to_sandbox(m: &Machine) -> Sandbox {
 pub async fn list(client: &kube::Client) -> Result<Vec<Sandbox>> {
     let lp = ListParams::default().labels(&format!("{LABEL_SANDBOX}=true"));
     match api(client).list(&lp).await {
-        Ok(l) => Ok(l.items.iter().map(to_sandbox).collect()),
+        Ok(l) => Ok(l
+            .items
+            .iter()
+            .map(|m| {
+                confirm_agent(client, m);
+                to_sandbox(m)
+            })
+            .collect()),
         Err(kube::Error::Api(ae)) if ae.code == 404 => Ok(Vec::new()),
         Err(e) => Err(e.into()),
     }
@@ -278,7 +356,44 @@ async fn claim_from_pool(
         )
         .await
         .with_context(|| format!("label claimed Machine {machine_name} as a sandbox"))?;
-    Ok(to_sandbox(&api(client).get(&machine_name).await?))
+    wait_until_ready(
+        client,
+        &machine_name,
+        deadline.saturating_duration_since(Instant::now()),
+    )
+    .await
+}
+
+/// Follow a new sandbox until it can run commands, has plainly failed, or `wait` is over.
+async fn wait_until_ready(client: &kube::Client, name: &str, wait: Duration) -> Result<Sandbox> {
+    let deadline = Instant::now() + wait;
+    let mut failed_since = None;
+    loop {
+        let m = api(client).get(name).await?;
+        confirm_agent(client, &m);
+        let sb = to_sandbox(&m);
+        let failed_for = if sb.status == "failed" {
+            failed_since.get_or_insert_with(Instant::now).elapsed()
+        } else {
+            failed_since = None;
+            Duration::ZERO
+        };
+        let timed_out = Instant::now() >= deadline;
+        if give_up(&sb.status, failed_for) || (timed_out && sb.status == "failed") {
+            bail!(
+                "sandbox {name} failed to start: {}",
+                if sb.message.is_empty() {
+                    "unknown"
+                } else {
+                    &sb.message
+                }
+            );
+        }
+        if !matches!(sb.status.as_str(), "starting" | "failed") || timed_out {
+            return Ok(sb);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 pub async fn claim(
@@ -413,32 +528,7 @@ pub async fn claim(
         .await
         .with_context(|| format!("create sandbox Machine {name}"))?;
 
-    let deadline = Instant::now() + wait;
-    let mut failed_since = None;
-    loop {
-        let sb = to_sandbox(&api(client).get(&name).await?);
-        let failed_for = if sb.status == "failed" {
-            failed_since.get_or_insert_with(Instant::now).elapsed()
-        } else {
-            failed_since = None;
-            Duration::ZERO
-        };
-        let timed_out = Instant::now() >= deadline;
-        if give_up(&sb.status, failed_for) || (timed_out && sb.status == "failed") {
-            bail!(
-                "sandbox {name} failed to start: {}",
-                if sb.message.is_empty() {
-                    "unknown"
-                } else {
-                    &sb.message
-                }
-            );
-        }
-        if !matches!(sb.status.as_str(), "starting" | "failed") || timed_out {
-            return Ok(sb);
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
+    wait_until_ready(client, &name, wait).await
 }
 
 pub async fn destroy(client: &kube::Client, sb: &Sandbox) -> Result<()> {
@@ -549,6 +639,29 @@ mod tests {
         assert!(!give_up(&sb.status, Duration::ZERO));
         assert!(give_up(&sb.status, FAILED_GRACE));
         assert!(!give_up("starting", FAILED_GRACE));
+    }
+
+    #[test]
+    fn a_booted_machine_is_starting_until_its_agent_has_answered() {
+        let booted = |confirmed: Option<&str>| -> Machine {
+            let mut m: Machine = serde_json::from_value(serde_json::json!({
+                "apiVersion": "kairon.zyvor.dev/v1",
+                "kind": "Machine",
+                "metadata": {"name": "sbx-a", "namespace": "veyron-sandboxes"},
+                "spec": {},
+                "status": {"phase": "Running", "runtimeID": "rt-1"},
+            }))
+            .unwrap();
+            m.metadata.annotations = confirmed
+                .map(|id| BTreeMap::from([(ANN_AGENT_RUNTIME.to_string(), id.to_string())]));
+            m
+        };
+        let sb = to_sandbox(&booted(None));
+        assert_eq!(sb.status, "starting");
+        assert!(sb.message.contains("guest agent"));
+        assert_eq!(to_sandbox(&booted(Some("rt-1"))).status, "ready");
+        // A new runtime has to answer again.
+        assert_eq!(to_sandbox(&booted(Some("rt-0"))).status, "starting");
     }
 
     #[test]
