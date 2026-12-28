@@ -11,7 +11,7 @@ Start with **Operations → Health** in the console. It names most problems and 
 
 | Issue | What to expect |
 |---|---|
-| **Agent sandboxes do not start on a default install** | On the default Firecracker backend there is no guest kernel on the node and the default template does not boot that way; a fix is in progress. The Sandboxes page shows why one failed ([details and possible workarounds](ai.md#agent-sandboxes)) |
+| **Agent sandboxes do not start (v0.8.1 and earlier)** | Those releases default to Firecracker, which refuses the default network. Set `VEYRON_SANDBOX_KAIRON_BACKEND=qemu`; a QEMU sandbox has not been verified live ([details](ai.md#agent-sandboxes)) |
 | **Power actions take tens of seconds** | Start, stop, restart and pause are not instant. Wait for the status to change. One cause is fixed on Kairon `main` ([#439](https://github.com/zyvorai/zyvor-kairon/pull/439)), not re-tested on a host |
 | **A slow create can be cancelled** | Fixed on `main` in FluxVM ([#1082](https://github.com/zyvorai/zyvor-fluxvm/pull/1082)) and Kairon ([#440](https://github.com/zyvorai/zyvor-kairon/pull/440)); not re-tested on a host |
 | **Memory use is under-reported after a checkpoint restore** | Open |

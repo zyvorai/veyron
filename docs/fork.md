@@ -53,7 +53,7 @@ when the test VM is forkable, fork → list → delete; otherwise it records the
 
 ## Agent Lab (sandboxes)
 
-> Agent sandboxes [do not start on a default install](troubleshooting.md#known-issues) today.
+> Agent sandboxes are [not yet verified live](troubleshooting.md#known-issues).
 
 The same primitive powers agent sandboxes ([ai.md](ai.md#agent-sandboxes)):
 
