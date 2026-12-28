@@ -21,7 +21,7 @@ certification.
 
 | Issue | State |
 |---|---|
-| Agent sandboxes fail on a default install up to v0.8.1 (Firecracker refuses the default network) | Default changed to QEMU on main; not yet verified on a host |
+| Agent sandboxes fail on a default install up to v0.8.1 (Firecracker refuses the default network) | Default changed to QEMU on main; a sandbox ran on one node, undo failed there |
 | A slow create is cancelled | Fixed on main in FluxVM ([#1082](https://github.com/zyvorai/zyvor-fluxvm/pull/1082)) and Kairon ([#440](https://github.com/zyvorai/zyvor-kairon/pull/440)); not yet re-tested on a host |
 | Power actions can take tens of seconds | One cause fixed on Kairon main ([#439](https://github.com/zyvorai/zyvor-kairon/pull/439)); not yet re-tested on a host |
 | Memory use is under-reported after a checkpoint restore | Open |

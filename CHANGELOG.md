@@ -8,7 +8,8 @@ Releases before 0.8.1 are not listed here; earlier entries are in this file's gi
 
 ## Unreleased
 
-- **Agent sandboxes default to QEMU.** The Firecracker default was refused at create (it cannot use the default user-mode network). QEMU and Cloud Hypervisor sandboxes now keep the template cloud-init that installs the guest agent. Not yet verified on a host.
+- **Agent sandboxes default to QEMU.** The Firecracker default was refused at create (it cannot use the default user-mode network). QEMU and Cloud Hypervisor sandboxes now keep the template cloud-init that installs the guest agent. A QEMU sandbox has run on one node; undo failed there.
+- **A sandbox is `ready` only once it can run commands.** It reads `starting` until the guest agent answers, which can be minutes after the machine boots.
 
 ## [Unreleased]
 

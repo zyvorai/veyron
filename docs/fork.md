@@ -53,7 +53,7 @@ when the test VM is forkable, fork → list → delete; otherwise it records the
 
 ## Agent Lab (sandboxes)
 
-> Agent sandboxes are [not yet verified live](troubleshooting.md#known-issues).
+> Agent sandboxes have been [tried on one node only](troubleshooting.md#known-issues); live fork has not.
 
 The same primitive powers agent sandboxes ([ai.md](ai.md#agent-sandboxes)):
 

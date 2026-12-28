@@ -48,7 +48,7 @@ An operator that asks first: it reads your cluster with your permissions, invest
 
 - **Use it from any agent.** Point Claude, Cursor or your own agent at `https://<node-ip>:30151/mcp` with an API key. Tools are filtered by role, and tools from your other MCP servers can be added too. [Setup](ai.md#mcp-server)
 - **Nothing changes by itself.** Change tools draft proposals with the exact API calls, the role required and whether they can be undone. Approval runs them through the normal API and audit trail. [Safety model](ai.md#safety-model)
-- **Sandboxes and models in your cluster.** Agents run code in disposable VMs with no network by default, and one click serves llama.cpp or vLLM so nothing leaves your network. [Sandboxes](ai.md#agent-sandboxes) · [Models](ai.md#running-a-model-in-the-cluster) · Sandboxes are not yet verified live ([known issues](maturity.md#known-issues))
+- **Sandboxes and models in your cluster.** Agents run code in disposable VMs with no network by default, and one click serves llama.cpp or vLLM so nothing leaves your network. [Sandboxes](ai.md#agent-sandboxes) · [Models](ai.md#running-a-model-in-the-cluster) · Sandboxes have been tried live on one node only ([known issues](maturity.md#known-issues))
 
 ## Part of the Zyvor stack
 

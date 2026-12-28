@@ -572,7 +572,7 @@ export function SandboxesPage({ user, showToast }) {
     setCreating(true);
     try {
       const sb = await api.createSandbox({ ttl_minutes: Number(ttl) || 30, internet, ...(template ? { template } : {}) });
-      showToast(`Sandbox ${sb.id} ready`);
+      showToast(sb.status === 'ready' ? `Sandbox ${sb.id} ready` : `Sandbox ${sb.id} created; still starting`);
       setSel(sb.id);
       s.reload();
     } catch (e) {

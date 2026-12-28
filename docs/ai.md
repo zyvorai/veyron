@@ -18,7 +18,7 @@ your own agents) and to the background investigator.
 | MCP server | `POST /mcp` | No (your agent brings the model) |
 | Console assistant | Cmd+K → Ask, assistant panel | Yes |
 | Proposals (approve / reject) | **AI → Proposals** | No |
-| Agent sandboxes ([not yet run live](#agent-sandboxes)) | **AI → Sandboxes**, `/api/v1/sandboxes` | No |
+| Agent sandboxes ([tried on one node](#agent-sandboxes)) | **AI → Sandboxes**, `/api/v1/sandboxes` | No |
 | VM from a sentence | New VM sheet → "Describe it" | Optional (rules work without) |
 | Search | Cmd+K → Find | Optional |
 | Incident investigations | **AI → Investigations** | Optional (evidence is gathered without) |
@@ -114,8 +114,9 @@ assistant can use their tools too (GitHub, Grafana, a ticketing system...).
 
 ## Agent sandboxes
 
-> **Not yet run live.** Sandboxes did not start on a default install with the earlier Firecracker default. The
-> default is now QEMU; the behaviour below is what the code intends, not something that has been run live.
+> **Tried live once, on one node.** A QEMU sandbox ran commands, moved files, blocked egress and was deleted.
+> Undo (checkpoint restore) failed on that overloaded host, and the other backends have not worked. Releases up
+> to v0.8.1 default to Firecracker and do not start on a default install.
 
 Short-lived Ubuntu VMs where agents run code, with a command and file API.
 
@@ -125,6 +126,9 @@ Short-lived Ubuntu VMs where agents run code, with a command and file API.
   unless you list the `veyron-sandboxes` namespace or pass `include_sandboxes=true`.
 - Owners see only their own sandboxes; admins see all. TTL 5–1440 minutes (default 30); the leader
   tick deletes expired sandboxes.
+- A sandbox reads `starting` until its guest agent answers a command, and only then `ready`. It can take several
+  minutes: cloud-init installs the agent after the machine boots. A create that waits gives up waiting after
+  `VEYRON_SANDBOX_WAIT_SECS` and returns it still `starting`.
 - Env: `VEYRON_SANDBOX_NAMESPACE`, `VEYRON_SANDBOX_MAX_PER_OWNER` (3), `VEYRON_SANDBOX_MAX_TTL_MINUTES` (1440),
   `VEYRON_SANDBOX_TEMPLATE` (`ubuntu-24.04`), `VEYRON_SANDBOX_MEMORY` (`1Gi`), `VEYRON_SANDBOX_WAIT_SECS` (240),
   `VEYRON_SANDBOX_KAIRON_BACKEND` (`qemu`; also `cloud-hypervisor`, `firecracker`, `flux-vm`).
@@ -132,7 +136,7 @@ Short-lived Ubuntu VMs where agents run code, with a command and file API.
   the `VEYRON_SANDBOX_KAIRON_POOL` MachinePool ([fork.md](fork.md#agent-lab-sandboxes)).
 - A Firecracker create needs a guest kernel on the node (`firecracker_kernel` in FluxVM) and a whole-disk root
   filesystem: the default `containerdisks` templates are partitioned cloud images and do not boot that way. Use a fork
-  parent, a FluxVM template, or backend `qemu` (none of these was tested live).
+  parent, a FluxVM template, or backend `qemu` (only `qemu` has run live).
 - A sandbox that Kairon cannot start reads `failed` with Kairon's `message`; the create gives up after 20 s of errors.
 
 ## Forking a VM
