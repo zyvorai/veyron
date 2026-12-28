@@ -152,7 +152,7 @@ the raw output is not published. [Full comparison and limits](docs/why-not-kubev
 The December 2026 live test covered one node (k3s, Ubuntu 26.04, KVM). It is not a production or multi-node
 certification. Live migration, checkpoint restore, multi-node and HA, backups, GPU, SSO and backends other than QEMU
 were not covered. Agent sandboxes fail on a default install of v0.8.1 and earlier; `main` changes the default to
-QEMU, where a sandbox ran commands on one node, but undoing a command failed. [Tested list, known issues and status by area](docs/maturity.md)
+QEMU, where a sandbox ran commands and undid one on one node. [Tested list, known issues and status by area](docs/maturity.md)
 
 ## Licence
 
