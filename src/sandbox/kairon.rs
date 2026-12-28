@@ -1,7 +1,7 @@
 // Copyright 2026 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
-//! Kairon sandboxes: Firecracker Machines, forked from a running parent when
+//! Kairon sandboxes: QEMU Machines, forked from a running parent when
 //! `VEYRON_SANDBOX_KAIRON_PARENT` (a Machine name in the sandbox namespace) is set,
 //! which starts in well under a second. Exec goes through the kairon-node relay.
 
@@ -174,7 +174,8 @@ fn uses_vsock_agent(m: &Machine) -> bool {
 }
 
 /// FluxVM backend for sandbox Machines (`VEYRON_SANDBOX_KAIRON_BACKEND`, default
-/// `firecracker`; `flux-vm` or `qemu` where Firecracker isn't available).
+/// `qemu`, the backend that takes the default user-mode network and has a guest agent;
+/// `cloud-hypervisor`, `firecracker` or `flux-vm` need their own node setup).
 pub(super) fn runtime_backend() -> String {
     std::env::var("VEYRON_SANDBOX_KAIRON_BACKEND")
         .ok()
@@ -184,7 +185,7 @@ pub(super) fn runtime_backend() -> String {
                 "firecracker" | "flux-vm" | "qemu" | "cloud-hypervisor"
             )
         })
-        .unwrap_or_else(|| "firecracker".into())
+        .unwrap_or_else(|| "qemu".into())
 }
 
 /// How long a sandbox may stay failed before its create gives up: Kairon retries, so one
@@ -308,7 +309,17 @@ pub async fn claim(
     cfg.cpu.sockets = 1;
     cfg.cpu.threads = 1;
     cfg.memory.size = std::env::var("VEYRON_SANDBOX_MEMORY").unwrap_or_else(|_| "1Gi".into());
-    cfg.cloud_init = None;
+    let backend = runtime_backend();
+    // FluxVM only offers a guest-agent channel on qemu (virtio-serial) and
+    // cloud-hypervisor (serial socket); firecracker and flux-vm answer 400. Where there is
+    // a channel the template's cloud-init stays: it installs the agent exec and files use.
+    let has_agent_channel = matches!(backend.as_str(), "qemu" | "cloud-hypervisor");
+    match cfg.cloud_init.as_mut() {
+        Some(ci) if has_agent_channel => {
+            ci.user_data = crate::templates::refresh_guestkit_cloud_init(&ci.user_data);
+        }
+        _ => cfg.cloud_init = None,
+    }
     let mut m = crate::kairon::machine_from_config(&cfg)?;
     // Kairon requires spec.image.digest when an OCI source is set (it is the cache key).
     let unpinned_oci = m
@@ -324,10 +335,7 @@ pub async fn claim(
             .with_context(|| format!("pinning sandbox image {oci} to a digest"))?;
         m.spec.image.digest = Some(digest);
     }
-    let backend = runtime_backend();
-    // FluxVM only offers a guest-agent channel on qemu (virtio-serial) and
-    // cloud-hypervisor (serial socket); firecracker and flux-vm answer 400.
-    if !matches!(backend.as_str(), "qemu" | "cloud-hypervisor") {
+    if !has_agent_channel {
         m.spec.guest_agent = None;
     }
     m.spec.runtime = Some(RuntimeSpec {

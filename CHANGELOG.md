@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 Releases before 0.8.1 are not listed here; earlier entries are in this file's git history.
 
+## Unreleased
+
+- **Agent sandboxes default to QEMU.** The Firecracker default was refused at create (it cannot use the default user-mode network). QEMU and Cloud Hypervisor sandboxes now keep the template cloud-init that installs the guest agent. Not yet verified on a host.
+
 ## [Unreleased]
 
 ### Fixed

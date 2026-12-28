@@ -18,7 +18,7 @@ your own agents) and to the background investigator.
 | MCP server | `POST /mcp` | No (your agent brings the model) |
 | Console assistant | Cmd+K → Ask, assistant panel | Yes |
 | Proposals (approve / reject) | **AI → Proposals** | No |
-| Agent sandboxes ([do not start on a default install](#agent-sandboxes)) | **AI → Sandboxes**, `/api/v1/sandboxes` | No |
+| Agent sandboxes ([not yet run live](#agent-sandboxes)) | **AI → Sandboxes**, `/api/v1/sandboxes` | No |
 | VM from a sentence | New VM sheet → "Describe it" | Optional (rules work without) |
 | Search | Cmd+K → Find | Optional |
 | Incident investigations | **AI → Investigations** | Optional (evidence is gathered without) |
@@ -114,8 +114,8 @@ assistant can use their tools too (GitHub, Grafana, a ticketing system...).
 
 ## Agent sandboxes
 
-> **Known issue: sandboxes do not start on a default install.** The default backend and template do not boot
-> together; a fix is in progress. The behaviour below is what the code intends, not something that has been run live.
+> **Not yet run live.** Sandboxes did not start on a default install with the earlier Firecracker default. The
+> default is now QEMU; the behaviour below is what the code intends, not something that has been run live.
 
 Short-lived Ubuntu VMs where agents run code, with a command and file API.
 
@@ -127,8 +127,8 @@ Short-lived Ubuntu VMs where agents run code, with a command and file API.
   tick deletes expired sandboxes.
 - Env: `VEYRON_SANDBOX_NAMESPACE`, `VEYRON_SANDBOX_MAX_PER_OWNER` (3), `VEYRON_SANDBOX_MAX_TTL_MINUTES` (1440),
   `VEYRON_SANDBOX_TEMPLATE` (`ubuntu-24.04`), `VEYRON_SANDBOX_MEMORY` (`1Gi`), `VEYRON_SANDBOX_WAIT_SECS` (240),
-  `VEYRON_SANDBOX_KAIRON_BACKEND` (`firecracker`; also `flux-vm`, `qemu`, `cloud-hypervisor`).
-- Sandboxes are Firecracker machines by default, forked from `VEYRON_SANDBOX_KAIRON_PARENT` when set, or claimed from
+  `VEYRON_SANDBOX_KAIRON_BACKEND` (`qemu`; also `cloud-hypervisor`, `firecracker`, `flux-vm`).
+- Sandboxes are QEMU machines by default, forked from `VEYRON_SANDBOX_KAIRON_PARENT` when set, or claimed from
   the `VEYRON_SANDBOX_KAIRON_POOL` MachinePool ([fork.md](fork.md#agent-lab-sandboxes)).
 - A Firecracker create needs a guest kernel on the node (`firecracker_kernel` in FluxVM) and a whole-disk root
   filesystem: the default `containerdisks` templates are partitioned cloud images and do not boot that way. Use a fork
