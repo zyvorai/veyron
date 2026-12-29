@@ -115,8 +115,9 @@ assistant can use their tools too (GitHub, Grafana, a ticketing system...).
 ## Agent sandboxes
 
 > **Tried live on one node only.** A QEMU sandbox ran commands, moved files, blocked egress, undid a command and
-> was deleted. Undo failed once when that host was overloaded and worked at lower load. A command took about 45 s
-> from request to result, because a checkpoint is saved first. The other backends have not worked. Releases up to
+> was deleted. Undo failed once when that host was overloaded and worked at lower load. A command took 15 to 45 s
+> from request to result, because a checkpoint is saved first. A build of `main` from 2026-12-29 kept the sandbox
+> clock within about 2 s of real time over four commands and after an undo. The other backends have not worked. Releases up to
 > v0.8.1 default to Firecracker and do not start on a default install.
 
 Short-lived Ubuntu VMs where agents run code, with a command and file API.
