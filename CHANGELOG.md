@@ -9,6 +9,7 @@ Releases before 0.8.1 are not listed here; earlier entries are in this file's gi
 ## Unreleased
 
 - **Agent sandboxes default to QEMU.** The Firecracker default was refused at create (it cannot use the default user-mode network). QEMU and Cloud Hypervisor sandboxes now keep the template cloud-init that installs the guest agent. QEMU sandboxes have run on one node.
+- **The sandbox clock no longer falls behind with each command.** The checkpoint taken before a command pauses the guest, and the pauses added up; Veyron now sets the clock after each checkpoint.
 - **Undo no longer leaves the sandbox clock in the past.** A checkpoint restore brought back the guest's old time; Veyron now sets it after the restore.
 - **A sandbox is `ready` only once it can run commands.** It reads `starting` until the guest agent answers, which can be minutes after the machine boots.
 
