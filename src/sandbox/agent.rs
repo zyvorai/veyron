@@ -106,9 +106,10 @@ pub async fn checkpoint_before_exec(client: &kube::Client, sb: &Sandbox) -> Opti
         return None;
     }
     let name = format!("{}{}", ckpt_prefix(&sb.id), Utc::now().timestamp_millis());
-    if let Err(e) =
-        kairon_ops::create_snapshot(&kc(client), &sb.namespace, &sb.vm, Some(&name)).await
-    {
+    let taken = kairon_ops::create_snapshot(&kc(client), &sb.namespace, &sb.vm, Some(&name)).await;
+    // The guest is paused while its memory is saved, even by an attempt that then fails.
+    sync_clock(client, sb, "checkpoint").await;
+    if let Err(e) = taken {
         log::warn!("sandbox {}: pre-exec checkpoint failed: {e:#}", sb.id);
         return None;
     }
@@ -139,11 +140,16 @@ pub async fn undo(client: &kube::Client, sb: &Sandbox, name: Option<&str>) -> Re
             .ok_or_else(|| anyhow::anyhow!("sandbox {} has no checkpoints yet", sb.id))?,
     };
     kairon_ops::restore_snapshot(&kc(client), &sb.namespace, &target, None, true).await?;
-    // The restore itself worked, so a clock that cannot be set is logged, not returned.
-    if let Err(e) = super::kairon::sync_clock(client, sb).await {
-        log::warn!("sandbox {}: clock not set after restore: {e:#}", sb.id);
-    }
+    sync_clock(client, sb, "restore").await;
     Ok(target)
+}
+
+/// The checkpoint or restore has already happened, so a clock that cannot be set is
+/// logged, not returned.
+async fn sync_clock(client: &kube::Client, sb: &Sandbox, after: &str) {
+    if let Err(e) = super::kairon::sync_clock(client, sb).await {
+        log::warn!("sandbox {}: clock not set after {after}: {e:#}", sb.id);
+    }
 }
 
 pub async fn pin(client: &kube::Client, sb: &Sandbox, name: &str) -> Result<()> {

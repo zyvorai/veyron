@@ -592,8 +592,9 @@ fn set_clock_command(unix_secs: i64) -> String {
     format!("date -u -s @{unix_secs}")
 }
 
-/// A checkpoint restore brings back the guest's clock as it was when the checkpoint was
-/// taken, and a sandbox without internet cannot correct it itself. Set it from ours.
+/// Taking a checkpoint pauses the guest and its clock does not catch up; restoring one
+/// brings back the old time. A sandbox without internet cannot correct either, so set the
+/// clock from ours.
 pub async fn sync_clock(client: &kube::Client, sb: &Sandbox) -> Result<()> {
     let mut tries = 1;
     loop {
