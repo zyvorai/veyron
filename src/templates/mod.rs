@@ -500,14 +500,14 @@ fn guestkit_binary_urls_with(node: Option<(String, String)>) -> Vec<String> {
 
 /// Published GuestKit release tag (github.com/zyvorai/zyvor-guestkit/releases). The old
 /// `guestkit-agent-v0.3.14` tag was never published, so every download from it was a 404.
-/// Release v1.3.3 is the first to carry the `guestkitd` asset. Keep `Dockerfile.deploy` in step.
-pub const GUESTKIT_RELEASE_TAG: &str = "v1.3.3";
+/// The tag must be a release that still exists and carries `guestkitd`. Keep `Dockerfile.deploy` in step.
+pub const GUESTKIT_RELEASE_TAG: &str = "v1.4.1";
 /// Static Linux agent binary (`guestkitd`) in the published GuestKit release.
 pub const GUESTKIT_RELEASE_LINUX_BINARY_URL: &str =
-    "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.3.3/guestkitd";
+    "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.4.1/guestkitd";
 /// Windows VM tools ISO in the published GuestKit release.
 pub const GUESTKIT_RELEASE_WINDOWS_ISO_URL: &str =
-    "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.3.3/zyvor-vm-tools.iso";
+    "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.4.1/zyvor-vm-tools.iso";
 
 fn guestkit_resolv_conf_yaml() -> String {
     let dns = crate::kairon::egress::cluster_dns_for_process();
