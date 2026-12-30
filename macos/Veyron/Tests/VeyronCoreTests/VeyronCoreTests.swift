@@ -100,3 +100,96 @@ final class CertificateTrustTests: XCTestCase {
         XCTAssertNil(store.pinned(for: "host.example"))
     }
 }
+
+final class MachineAPITests: XCTestCase {
+    let origin = URL(string: "https://host.example:30151")!
+
+    func testRequestsUseTheServersRoutes() {
+        let list = MachineAPI.listRequest(origin, token: "t")
+        XCTAssertEqual(list.url?.absoluteString, "https://host.example:30151/api/v1/vms?namespace=all")
+        XCTAssertEqual(list.value(forHTTPHeaderField: "X-API-Key"), "t")
+        let stop = MachineAPI.powerRequest(origin, .stop, namespace: "shop", name: "web-01", token: "t")
+        XCTAssertEqual(stop.url?.absoluteString, "https://host.example:30151/api/v1/vms/shop/web-01/stop")
+        XCTAssertEqual(stop.httpMethod, "POST")
+        let odd = MachineAPI.detailRequest(origin, namespace: "a/b", name: "..?x", token: "t")
+        XCTAssertEqual(odd.url?.absoluteString, "https://host.example:30151/api/v1/vms/a%2Fb/%2E%2E%3Fx")
+    }
+
+    func testDecodesAListAndADetail() throws {
+        let info = #"{"name":"web-01","namespace":"shop","status":"Running","cpu":"2","memory":"4Gi","age":"1d","ready":true,"disk":"N/A","ip":"","node":"n1","veyron_managed":false,"power_operation":{"operation":"restart","phase":"stopping"}}"#
+        let list = try MachineAPI.decodeList(Data(#"{"status":200,"success":true,"data":[\#(info)]}"#.utf8))
+        XCTAssertEqual(list.map(\.id), ["shop/web-01"])
+        XCTAssertEqual(list[0].power_operation?.phase, "stopping")
+        let detail = try MachineAPI.decodeDetail(Data(#"{"data":{"info":\#(info),"status":{"conditions":[{"type":"Ready","status":"True"}]}}}"#.utf8))
+        XCTAssertEqual(detail.conditions, [MachineCondition(type: "Ready", status: "True")])
+        XCTAssertThrowsError(try MachineAPI.decodeList(Data("<html>".utf8)))
+    }
+
+    func testErrorsAreReadable() {
+        XCTAssertNoThrow(try MachineAPI.check(status: 200, body: Data()))
+        XCTAssertThrowsError(try MachineAPI.check(status: 401, body: Data())) { XCTAssertEqual($0 as? MachineAPIError, .signedOut) }
+        for body in [#"{"error":{"code":"STOP_FAILED","message":"no"}}"#, #"{"error":"FORBIDDEN","message":"no"}"#] {
+            XCTAssertThrowsError(try MachineAPI.check(status: 403, body: Data(body.utf8))) {
+                XCTAssertEqual($0 as? MachineAPIError, .server(status: 403, message: "no"))
+            }
+        }
+    }
+
+    func testPowerButtonsFollowTheConsolesRules() {
+        var m = Machine(name: "a", namespace: "b", status: "Running", cpu: "1", memory: "1Gi", age: "1d", disk: "", ip: "", node: "")
+        let expected: [(String, Bool, Bool)] = [("Running", false, true), ("Paused", false, true), ("Stopped", true, false),
+                                                ("Pending", false, false), ("Stopping", false, false), ("Failed", true, true)]
+        for (status, start, stop) in expected {
+            m.status = status
+            XCTAssertEqual(PowerAction.start.isAvailable(for: m), start, status)
+            XCTAssertEqual(PowerAction.stop.isAvailable(for: m), stop, status)
+        }
+        m.status = "Stopped"
+        m.power_operation = .init(operation: "restart", phase: "stopping")
+        XCTAssertFalse(PowerAction.start.isAvailable(for: m))
+        XCTAssertTrue(PowerAction.stop.isAvailable(for: m))
+    }
+}
+
+final class DemoFleetTests: XCTestCase {
+    func testSampleAddressesAreDocumentationAddresses() {
+        for m in DemoFleet().machines where !m.ip.isEmpty {
+            XCTAssertTrue(["192.0.2.", "198.51.100.", "203.0.113."].contains { m.ip.hasPrefix($0) }, m.ip)
+        }
+    }
+
+    func testStartAndStopOnlyChangeTheSample() {
+        var fleet = DemoFleet()
+        fleet.apply(.start, id: "lab/pebble-build")
+        XCTAssertEqual(fleet.detail(id: "lab/pebble-build")?.info.status, "Running")
+        fleet.apply(.stop, id: "lab/pebble-build")
+        XCTAssertEqual(fleet.detail(id: "lab/pebble-build")?.info.status, "Stopped")
+        XCTAssertEqual(DemoFleet().machines.first { $0.name == "pebble-build" }?.status, "Stopped")
+    }
+}
+
+final class DownloadStagingTests: XCTestCase {
+    func testAnExistingFileIsReplacedOnlyWhenTheDownloadFinished() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appendingPathComponent("disk.img")
+
+        let fresh = try DownloadStaging(target: target)
+        XCTAssertEqual(fresh.destination, target)
+
+        try Data("old".utf8).write(to: target)
+        let failed = try DownloadStaging(target: target)
+        XCTAssertNotEqual(failed.destination, target)
+        XCTAssertFalse(fm.fileExists(atPath: failed.destination.path))
+        try Data("half".utf8).write(to: failed.destination)
+        failed.discard()
+        XCTAssertEqual(try Data(contentsOf: target), Data("old".utf8))
+
+        let done = try DownloadStaging(target: target)
+        try Data("new".utf8).write(to: done.destination)
+        try done.commit()
+        XCTAssertEqual(try Data(contentsOf: target), Data("new".utf8))
+    }
+}

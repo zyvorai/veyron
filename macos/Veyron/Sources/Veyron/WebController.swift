@@ -1,3 +1,4 @@
+import VeyronCore
 import WebKit
 
 /// The one console web view, so menu commands can reach it.
@@ -6,6 +7,12 @@ final class WebController {
     static let shared = WebController()
     weak var webView: WKWebView?
     private let zoomKey = "pageZoom"
+
+    /// The console's sign-in, read from the web view, and only while it is on this server.
+    func consoleToken(for server: URL) async -> String? {
+        guard let web = webView, let url = web.url, ServerAddress.sameOrigin(url, server) else { return nil }
+        return try? await web.evaluateJavaScript("localStorage.getItem('veyron_auth_token') || ''") as? String
+    }
 
     func reload() { webView?.reloadFromOrigin() }
     func back() { webView?.goBack() }

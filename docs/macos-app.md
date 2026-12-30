@@ -24,6 +24,10 @@ Source: `macos/Veyron` (Swift package, macOS 13+, universal arm64 + x86_64). It 
    a loud warning instead of a silent connection. **Settings** (⌘,) shows the pinned fingerprint and can forget it.
 4. Sign in to the console as usual. The login lives in the app's own web data, not in your browser.
 
+5. **Machines** (⌘1) lists the server's machines natively, with status, detail, Start and Stop. It uses the sign-in
+   made on the **Console** page (⌘2). Without a server, **Explore demo** on the connect screen shows these pages with
+   invented sample data and no network.
+
 Menus: View → Reload (⌘R), Back/Forward (⌘[ ⌘]), Zoom (⌘= ⌘- ⌘0). Server → Open in Browser (⇧⌘O),
 Change Server. The menu bar item shows whether the server's `/api/v1/health` answers (checked every 30 s,
 never prompting for trust).

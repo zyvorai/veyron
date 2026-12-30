@@ -4,6 +4,15 @@ import SwiftUI
 struct VeyronApp: App {
     @StateObject private var model = AppModel()
 
+#if APPSTORE
+    init() {
+#if DEBUG
+        StoreScreenshots.runIfRequested()
+#endif
+        StoreSelfTest.runIfRequested()
+    }
+#endif
+
     var body: some Scene {
         Window("Veyron", id: "main") {
             RootView()
@@ -14,8 +23,15 @@ struct VeyronApp: App {
         .defaultSize(width: 1360, height: 860)
         .commands {
             CommandGroup(replacing: .newItem) {}
+#if APPSTORE
+            // The bundle has no help book, so the standard item only says that help is not available.
+            CommandGroup(replacing: .help) {}
+#endif
             CommandGroup(after: .toolbar) {
-                Button("Reload") { WebController.shared.reload() }.keyboardShortcut("r")
+                Button("Machines") { model.section = .machines }.keyboardShortcut("1").disabled(model.server == nil)
+                Button("Console") { model.section = .console }.keyboardShortcut("2").disabled(model.server == nil)
+                Divider()
+                Button("Reload") { model.reload() }.keyboardShortcut("r")
                 Button("Back") { WebController.shared.back() }.keyboardShortcut("[")
                 Button("Forward") { WebController.shared.forward() }.keyboardShortcut("]")
                 Divider()

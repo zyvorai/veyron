@@ -26,15 +26,44 @@ struct RootView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let server = model.server {
-                ConsoleView(server: server)
-                if let error = model.loadError {
-                    LoadErrorCard(message: error)
-                }
+                ConnectedView(server: server).id(server)
+            } else if model.demo {
+                DemoView { model.demo = false }
             } else {
                 ConnectView()
             }
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+/// A connected server: the native machine pages, or the full web console. The web view stays
+/// alive behind the machine pages because they use its sign-in.
+struct ConnectedView: View {
+    @EnvironmentObject var model: AppModel
+    let server: URL
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Page", selection: $model.section) {
+                ForEach(AppSection.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 240)
+            .padding(8)
+            Divider()
+            ZStack {
+                ConsoleView(server: server, visible: model.section == .console)
+                if model.section == .machines {
+                    MachinesPane(source: LiveMachineSource(server: server) { await WebController.shared.consoleToken(for: server) },
+                                 interval: 10, reload: model.machinesReload) { model.section = .console }
+                }
+                if let error = model.loadError {
+                    LoadErrorCard(message: error)
+                }
+            }
+        }
     }
 }
 
@@ -70,6 +99,12 @@ struct ConnectView: View {
                 .tint(zyvorOrange)
                 .controlSize(.large)
                 .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+            VStack(spacing: 6) {
+                Button("Explore demo") { model.demo = true }
+                    .controlSize(.large)
+                Text("No server needed. Shows sample machines; nothing is real.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Text("A fresh Veyron install uses a self-signed certificate. The first time you connect, you will be asked to confirm its fingerprint.")
                 .font(.footnote).foregroundStyle(.tertiary)
                 .frame(width: 380).multilineTextAlignment(.center)

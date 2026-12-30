@@ -8,6 +8,7 @@ import WebKit
 /// file pickers for image uploads, downloads to disk, JS dialogs, and certificate pinning.
 struct ConsoleView: NSViewRepresentable {
     let server: URL
+    var visible = true
     @EnvironmentObject var model: AppModel
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model, server: server) }
@@ -26,12 +27,14 @@ struct ConsoleView: NSViewRepresentable {
         #if DEBUG
         if #available(macOS 13.3, *) { web.isInspectable = true }
         #endif
+        web.isHidden = !visible
         WebController.shared.webView = web
         context.coordinator.load(in: web)
         return web
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {
+        web.isHidden = !visible
         context.coordinator.server = server
         context.coordinator.loadIfServerChanged(in: web)
     }
@@ -40,7 +43,22 @@ struct ConsoleView: NSViewRepresentable {
         let model: AppModel
         var server: URL
         private var loadedServer: URL?
-        private var downloadTargets: [ObjectIdentifier: URL] = [:]
+        private var downloadTargets: [ObjectIdentifier: DownloadStaging] = [:]
+        /// Asks where a download goes. The self-test replaces it, as it cannot click a save panel.
+        var chooseDestination: (_ suggestedFilename: String, _ answer: @escaping (URL?) -> Void) -> Void = { name, answer in
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            panel.begin { answer($0 == .OK ? panel.url : nil) }
+        }
+        var didSave: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+        var didFail: (Error) -> Void = { error in
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Download failed"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
 
         init(model: AppModel, server: URL) {
             self.model = model
@@ -210,32 +228,36 @@ struct ConsoleView: NSViewRepresentable {
             suggestedFilename: String,
             completionHandler: @escaping (URL?) -> Void
         ) {
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = suggestedFilename
-            panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            panel.begin { [weak self] result in
-                guard result == .OK, let url = panel.url else {
+            chooseDestination(suggestedFilename) { [weak self] url in
+                guard let self, let url else {
                     completionHandler(nil)
                     return
                 }
-                self?.downloadTargets[ObjectIdentifier(download)] = url
-                completionHandler(url)
+                do {
+                    let staging = try DownloadStaging(target: url)
+                    self.downloadTargets[ObjectIdentifier(download)] = staging
+                    completionHandler(staging.destination)
+                } catch {
+                    completionHandler(nil)
+                    self.didFail(error)
+                }
             }
         }
 
         func downloadDidFinish(_ download: WKDownload) {
-            if let url = downloadTargets.removeValue(forKey: ObjectIdentifier(download)) {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
+            guard let staging = downloadTargets.removeValue(forKey: ObjectIdentifier(download)) else { return }
+            do {
+                try staging.commit()
+                didSave(staging.target)
+            } catch {
+                staging.discard()
+                didFail(error)
             }
         }
 
         func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-            downloadTargets.removeValue(forKey: ObjectIdentifier(download))
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Download failed"
-            alert.informativeText = error.localizedDescription
-            alert.runModal()
+            downloadTargets.removeValue(forKey: ObjectIdentifier(download))?.discard()
+            didFail(error)
         }
     }
 }

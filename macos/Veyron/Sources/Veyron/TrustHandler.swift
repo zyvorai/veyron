@@ -94,14 +94,25 @@ final class TrustHandler {
 }
 
 /// Probes `/api/v1/health` with the same trust rules, but never prompts.
-final class HealthProbe: NSObject, URLSessionDelegate {
-    private lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+final class HealthProbe {
+    private lazy var session = URLSession(configuration: .ephemeral, delegate: TrustedSessionDelegate(), delegateQueue: nil)
 
     func check(_ origin: URL) async -> Bool {
         var request = URLRequest(url: ServerAddress.healthURL(origin))
         request.timeoutInterval = 6
         guard let (_, response) = try? await session.data(for: request) else { return false }
         return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+}
+
+/// The same certificate rules for the app's own requests; never prompts. Redirects are not followed,
+/// so the sign-in token cannot leave the server it belongs to.
+final class TrustedSessionDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 
     func urlSession(

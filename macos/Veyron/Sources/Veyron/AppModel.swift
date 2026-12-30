@@ -14,11 +14,23 @@ enum Health: Equatable {
     }
 }
 
+enum AppSection: String, CaseIterable, Identifiable {
+    case machines, console
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published private(set) var server: URL?
     @Published var loadError: String?
     @Published private(set) var health: Health = .unknown
+    /// Sample machines instead of a server. Not remembered between launches.
+    @Published var demo = false
+    @Published var section: AppSection = .console {
+        didSet { defaults.set(section.rawValue, forKey: "section") }
+    }
+    @Published var machinesReload = 0
 
     private let defaults = UserDefaults.standard
     private let probe = HealthProbe()
@@ -31,6 +43,7 @@ final class AppModel: ObservableObject {
     var serverName: String { server.map(ServerAddress.display) ?? "No server" }
 
     init() {
+        section = defaults.string(forKey: "section").flatMap(AppSection.init) ?? .console
         if let saved = defaults.string(forKey: "serverURL") {
             server = ServerAddress.normalize(saved)
         }
@@ -42,6 +55,7 @@ final class AppModel: ObservableObject {
         guard let origin = ServerAddress.normalize(raw) else {
             return "Enter a host such as 192.0.2.10:30151 or veyron.example.com. HTTPS is required except for localhost."
         }
+        demo = false
         server = origin
         loadError = nil
         defaults.set(origin.absoluteString, forKey: "serverURL")
@@ -54,6 +68,10 @@ final class AppModel: ObservableObject {
         loadError = nil
         health = .unknown
         defaults.removeObject(forKey: "serverURL")
+    }
+
+    func reload() {
+        if section == .machines { machinesReload += 1 } else { WebController.shared.reload() }
     }
 
     func startPolling() {
