@@ -1043,6 +1043,25 @@ fn restore_power_refusal(m: &Machine) -> Option<SnapshotRefusal> {
     })
 }
 
+/// A checkpoint holds its Machine's memory, so it can only go back over that Machine. A caller that named another
+/// one expects a copy; restoring anyway would throw away the original's current state.
+fn checkpoint_target_refusal(
+    snapshot: &str,
+    vm: &str,
+    new_name: Option<&str>,
+) -> Option<SnapshotRefusal> {
+    let other = new_name.filter(|n| *n != vm)?;
+    Some(SnapshotRefusal {
+        status: 409,
+        reason: format!(
+            "'{snapshot}' holds the running state of Machine '{vm}', so it cannot be restored as '{other}'; nothing was changed (conflict)."
+        ),
+        fix: format!(
+            "To replace the current state of '{vm}', run: veyron snapshot-restore {snapshot} --in-place"
+        ),
+    })
+}
+
 /// Restores a checkpoint in place (the Machine stops and starts from it) or a disk snapshot
 /// into new claims and a new Machine named `new_name` (default `<vm>-restored-<stamp>`).
 /// `start: false` creates that new Machine stopped; a checkpoint restore ignores it.
@@ -1091,6 +1110,9 @@ pub async fn restore_snapshot_with(
         None => None,
     };
     if let Some(m) = checkpoint_of {
+        if let Some(refusal) = checkpoint_target_refusal(name, m.name(), new_name) {
+            return Err(refusal.into());
+        }
         let facts =
             crate::api::handlers::snapshot_capabilities::machine_facts_for(&c.client(), &m).await;
         if facts.backend.contains("firecracker") {
@@ -1987,6 +2009,16 @@ pub async fn delete_backup(c: &KubeClient, ns: &str, name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checkpoint_is_never_restored_over_a_machine_the_caller_did_not_name() {
+        assert!(checkpoint_target_refusal("s1", "web", None).is_none());
+        assert!(checkpoint_target_refusal("s1", "web", Some("web")).is_none());
+        let r = checkpoint_target_refusal("s1", "web", Some("s1-restored")).unwrap();
+        assert_eq!(r.status, 409);
+        assert!(r.reason.contains("nothing was changed"));
+        assert!(r.fix.contains("--in-place"));
+    }
 
     #[test]
     fn a_machine_backup_is_a_backup_list_row() {

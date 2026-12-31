@@ -95,8 +95,8 @@ If a command seems slow, run `veyron status demo` before you repeat it: the oper
 ```console
 $ veyron snapshot-create demo --name before-upgrade --description "clean state"
 $ veyron snapshot-list demo
-$ veyron snapshot-restore before-upgrade --start                 # restore under the original name
-$ veyron snapshot-restore before-upgrade --target demo-copy      # or into a different VM
+$ veyron snapshot-restore before-upgrade --in-place --start    # over the original machine (asks first)
+$ veyron snapshot-restore before-upgrade --target demo-copy      # or into a new one (disk snapshots only)
 ```
 
 `--in-place` overwrites the existing VM from the snapshot; check the name twice before you use it.
