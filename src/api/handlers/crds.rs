@@ -839,7 +839,8 @@ async fn create_catalog_template(
             format!("unknown embedded template: {embedded}"),
         )
     })?;
-    let default_spec = VeyronVMSpec::from(&config);
+    let mut default_spec = VeyronVMSpec::from(&config);
+    crate::catalog::lock_login_password(&mut default_spec);
     let family = body
         .family
         .clone()

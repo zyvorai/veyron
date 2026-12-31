@@ -40,11 +40,37 @@ fn write_yaml<T: serde::Serialize>(path: &Path, doc: &T) -> Result<()> {
     Ok(())
 }
 
+/// Catalog objects are committed to git and readable cluster-wide, so they must not carry a
+/// login password: every VM made from one would share it. Lock the password instead.
+pub fn lock_login_password(spec: &mut VeyronVMSpec) {
+    let Some(ci) = spec.cloud_init.as_mut() else {
+        return;
+    };
+    if !ci.user_data.starts_with("#cloud-config") {
+        return;
+    }
+    let mut out = String::with_capacity(ci.user_data.len());
+    for line in ci.user_data.lines() {
+        // Top-level keys only: indented lines belong to write_files content.
+        if line.starts_with("password:") || line.starts_with("chpasswd:") {
+            continue;
+        }
+        out.push_str(if line.starts_with("lock_passwd:") {
+            "lock_passwd: true"
+        } else {
+            line
+        });
+        out.push('\n');
+    }
+    ci.user_data = out;
+}
+
 fn build_template_crd(name: &str) -> Result<VMTemplate> {
     let config = TEMPLATES
         .get(name)
         .ok_or_else(|| anyhow::anyhow!("template missing: {name}"))?;
-    let default_spec = VeyronVMSpec::from(&config);
+    let mut default_spec = VeyronVMSpec::from(&config);
+    lock_login_password(&mut default_spec);
     let family = template_family(name);
     let recommended = crate::profiles::ProfileManager::suggest_profile_for_template(name)
         .map(|p| vec![p])
@@ -404,6 +430,21 @@ pub async fn list_cluster_profiles() -> Result<Vec<ClusterProfileSummary>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn catalog_templates_carry_no_login_password() {
+        for name in crate::templates::TEMPLATES.list() {
+            let doc = super::build_template_crd(&name).unwrap();
+            let Some(ci) = doc.spec.default.cloud_init else {
+                continue;
+            };
+            assert!(
+                !ci.user_data.lines().any(|l| l.starts_with("password:")),
+                "{name} exports a password"
+            );
+            assert!(!ci.user_data.contains("lock_passwd: false"), "{name}");
+        }
+    }
+
     use super::*;
     use tempfile::TempDir;
 
