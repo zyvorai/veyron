@@ -31,6 +31,12 @@ spec:
           protocol: TCP
         - port: 6443
           protocol: TCP
+    {{- if .Values.kaironConsole.enabled }}
+    # Kairon's node relay, on every node
+    - ports:
+        - port: {{ .Values.kaironConsole.port }}
+          protocol: TCP
+    {{- end }}
     {{- with .Values.networkPolicy.extraEgress }}
     # Extra egress rules from networkPolicy.extraEgress
     {{- toYaml . | nindent 4 }}

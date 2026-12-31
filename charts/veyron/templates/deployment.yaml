@@ -316,8 +316,13 @@ spec:
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- if or .Values.integrations.existingSecret .Values.oidc.existingSecret .Values.extraEnvFrom }}
+          {{- if or .Values.integrations.existingSecret .Values.oidc.existingSecret .Values.extraEnvFrom .Values.kaironConsole.enabled }}
           envFrom:
+          {{- if .Values.kaironConsole.enabled }}
+            - secretRef:
+                name: veyron-kairon
+                optional: true
+          {{- end }}
           {{- if .Values.integrations.existingSecret }}
             - secretRef:
                 name: {{ .Values.integrations.existingSecret }}

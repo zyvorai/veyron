@@ -167,6 +167,7 @@ on that node (`imagePullPolicy: Never`). To use a registry instead, see [deploy.
   step 1](getting-started.md#1-install-kairon). `veyron doctor` checks the kubeconfig, the cluster and the Machine CRD.
 - **FluxVM.** Veyron never talks to FluxVM directly. Kairon's node agent (`kairon-node`) does, so FluxVM is reached only
   through Kairon.
+- **With the Helm chart, one switch does this:** `--set kaironConsole.enabled=true` (after Kairon is installed with `console.enabled=true`). The rest of this item is what it does, for other installs.
 - **The node relay.** **Kairon runs the relay only if it was installed with `console.enabled=true`** (off by default: without it `kairon-node` logs "VNC console relay disabled", nothing listens on 8090 and the Secret `kairon-console-token` does not exist). Turn it on with `kaironctl upgrade --reuse-values --set console.enabled=true --wait`. The browser console (VNC, serial), guest commands, `veyron logs` and VM-state snapshots go
   through `kairon-node`'s relay on port 8090 of the node a VM runs on. Veyron needs two settings:
 
