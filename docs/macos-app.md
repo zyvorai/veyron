@@ -32,7 +32,7 @@ Links to other sites open in your browser; the window only ever shows the Veyron
 
 ## Coming in the next version
 
-These are not released. The Mac App Store version awaiting review does not include them.
+These are not released. The Mac App Store version awaiting review does not include the items in this list.
 
 - **Restart, pause and resume** on the Machines page, beside start and stop. Stop and restart ask first.
 - **Status filters** (All, Running, Stopped, Problems) and **pinning** machines to the top of the list.
@@ -43,6 +43,10 @@ These are not released. The Mac App Store version awaiting review does not inclu
 - A new app icon.
 
 The menu bar counts and notifications need you to be signed in to the console.
+
+Also coming in the next version, and already part of the Mac App Store version awaiting review: a native **Machines** page
+(⌘1) that lists the server's machines with their status and details, with Start and Stop. It uses the sign-in made on the
+**Console** page (⌘2). **Explore demo** on the connect screen shows it with invented sample data, without a server.
 
 ## Building
 
