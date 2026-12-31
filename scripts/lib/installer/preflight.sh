@@ -124,6 +124,13 @@ pf_ports() {
     [ "${busy}" = 0 ] && pf_ok "Network ports 80, 443, 6443, 8443 and ${NODE_PORT} are free."
 }
 
+# Another Kubernetes (kubeadm, or kubelet packages) owns this server; installing k3s over it would break it.
+pf_cluster() {
+    [ -e "${ROOT}/etc/kubernetes" ] || return 0
+    pf_fail "Kubernetes is already set up on this server (/etc/kubernetes exists), and this installer will not replace it." \
+            "Use a server without Kubernetes, or install on your cluster with the Helm chart (see docs/install.md)."
+}
+
 pf_internet() {
     local h bad_hosts=""
     for h in github.com ghcr.io; do
@@ -139,7 +146,7 @@ pf_internet() {
 
 run_preflight() {
     head_line "Checking this server"
-    pf_root; pf_arch; pf_os; pf_virt; pf_ram; pf_disk; pf_ports; pf_internet
+    pf_root; pf_arch; pf_os; pf_virt; pf_ram; pf_disk; pf_cluster; pf_ports; pf_internet
     if [ "${PF_FAIL}" -gt 0 ]; then
         printf '\n'
         if [ "${FORCE:-0}" = 1 ] && [ "${MODE:-install}" = install ]; then

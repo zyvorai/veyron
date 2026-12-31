@@ -125,7 +125,8 @@ Use the same route you installed with. This page adds no steps of its own.
 - **Veyron, remote script:** run `./scripts/deploy-remote.sh <host> <user>` again. A redeploy keeps the existing
   credentials Secret ([getting-started.md](getting-started.md#default-credentials)).
 - **Veyron, Helm:** `helm upgrade --install veyron ./charts/veyron -n veyron-system ...`, as in
-  [deploy.md](deploy.md#2-helm) and the image example under [Container image](deploy.md#container-image).
+  [deploy.md](deploy.md#2-helm) and the image example under [Container image](deploy.md#container-image). When upgrading,
+  pass the same values files again or add `--reset-then-reuse-values` (Helm 3.14+), or your earlier settings are dropped.
 - **Veyron, binary:** install the new [release binary](deploy.md#release-binaries).
 - **Kairon:** `kaironctl upgrade --check` compares the installed chart with the latest release and changes nothing.
   `kaironctl upgrade` upgrades the Helm release in `kairon-system`; add `--dry-run` first. `kaironctl history` lists

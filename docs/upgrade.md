@@ -56,7 +56,7 @@ same environment file and certificate as before ([install.md](install.md#path-1-
 ## Helm (path 2)
 
 The chart is in the repository, so upgrading means moving the checkout to the new tag, then running `helm upgrade` with
-the image tag pinned. Do not rely on the chart's default tag `latest`. A release can ship without an image
+the image tag pinned. A release can ship without an image
 ([published versions](install.md#published-versions)); check that the tag exists first.
 
 ```bash

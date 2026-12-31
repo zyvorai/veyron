@@ -433,6 +433,22 @@ inst --check
 assert_eq "--check on a bare server exits 1" "${RC}" 1
 assert_eq "--check installed nothing" "$(calls 'apt-get install')" 0
 
+echo "a cluster that is already there is never installed over"
+s_kubeadm() { mkdir -p "${VEYRON_ROOT}/etc/kubernetes"; }
+pf kubeadm "Kubernetes is already set up on this server" s_kubeadm
+for unit in k3s k3s-agent; do
+    new_world "old-${unit}"
+    mkdir -p "${VEYRON_ROOT}/etc/systemd/system"; : >"${VEYRON_ROOT}/etc/systemd/system/${unit}.service"
+    inst --yes
+    assert_eq "${unit} not ready: stops" "${RC}" 1
+    assert_contains "${unit} not ready: says why" "${OUT}" "already has a cluster"
+    assert_eq "${unit} not ready: not reinstalled" "$(calls 'k3s-install v')" 0
+done
+new_world old-kubeadm-forced
+mkdir -p "${VEYRON_ROOT}/etc/kubernetes"
+inst --yes --force
+assert_eq "--force still does not install k3s over kubeadm" "$(calls 'k3s-install v')" 0
+
 echo "resume after a failed download"
 new_world resume
 export FAKE_PULL_FAIL=1

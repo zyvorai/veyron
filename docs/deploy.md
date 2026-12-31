@@ -170,8 +170,8 @@ Veyron runs VMs on Kairon (FluxVM/QEMU runtime). It needs:
 
 ## 2. Helm
 
-> **Image.** The `ghcr.io/zyvorai/veyron` package is public: no pull Secret is needed. The chart's `image.tag` defaults to `latest`,
-> which moves with each release; pin `--set image.tag=0.8.1` for reproducible installs (see
+> **Image.** The `ghcr.io/zyvorai/veyron` package is public: no pull Secret is needed. The chart's `image.tag` defaults to its
+> `appVersion` (see
 > [published versions](install.md#published-versions): 0.8.0 and older lack the 0.8.1 security fix). To use your own registry, set `image.repository` /
 > `image.tag` (and `imagePullSecrets` if it needs a login), or use the remote deploy script, which builds on a node.
 
@@ -294,7 +294,7 @@ ClusterRole for dashboards.
       echoes a client-supplied `Host`.
 - [ ] Turn on SSO ([sso.md](sso.md)) and set `VEYRON_OIDC_AUDIENCE`.
 - [ ] Behind a reverse proxy, remember that the login limiter and rate limiter see the proxy's address.
-- [ ] Pin `image.tag` (for example `0.8.1`) instead of the moving default `latest`, and (only if you mirror the image to a private registry) give the cluster pull credentials ([Container image](#container-image)).
+- [ ] Pin `image.tag` (for example `0.8.1`) or leave the chart default (its `appVersion`), and (only if you mirror the image to a private registry) give the cluster pull credentials ([Container image](#container-image)).
 - [ ] Keep RDP behind a VPN or gateway. Public RDP NodePorts are refused unless
       `VEYRON_ALLOW_PUBLIC_RDP=1`.
 - [ ] Wire Prometheus and Alertmanager ([integrations.md](integrations.md)).

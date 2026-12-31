@@ -125,7 +125,7 @@ Secret; see the Kubernetes documentation). You can also skip the image and use [
 ### Install with Helm
 
 The chart is in the repository (`charts/veyron`) and is also published as `oci://ghcr.io/zyvorai/charts/veyron`
-(version `0.8.1`); the steps below use a checkout. Pin the image tag, because the chart's default `latest` moves. Put the credentials in a values file instead of `--set` flags:
+(version `0.8.1`); the steps below use a checkout. The image tag defaults to the chart's version. Put the credentials in a values file instead of `--set` flags:
 
 ```bash
 git clone https://github.com/zyvorai/veyron.git && cd veyron && git checkout v0.8.1

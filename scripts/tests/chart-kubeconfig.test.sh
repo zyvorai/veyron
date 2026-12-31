@@ -31,7 +31,7 @@ eq "no VEYRON_CLUSTER_DNS (the API detects it)" "$(envval VEYRON_CLUSTER_DNS)" "
 hasnt "no init container" "initContainers:"
 hasnt "no kubeconfig volume" "name: kubeconfig"
 hasnt "no /tmp mount" "mountPath: /tmp"
-has "default image tag is the plain one" 'image: "ghcr.io/zyvorai/veyron:latest"'
+has "default image tag is the chart appVersion" "image: \"ghcr.io/zyvorai/veyron:$(sed -n 's/^appVersion: "\(.*\)"/\1/p' "$(dirname "${BASH_SOURCE[0]}")/../../charts/veyron/Chart.yaml")\""
 kc defaults
 
 echo "cluster DNS"
@@ -46,8 +46,9 @@ has "cloud tag" 'image: "ghcr.io/zyvorai/veyron:0.7.2-cloud"'
 hasnt "plain tag gone" 'veyron:0.7.2"'
 render --set image.variant=cloud --set image.tag=0.7.2-cloud
 has "a -cloud tag is not suffixed twice" 'image: "ghcr.io/zyvorai/veyron:0.7.2-cloud"'
+APP_VERSION="$(sed -n 's/^appVersion: "\(.*\)"/\1/p' "$(dirname "${BASH_SOURCE[0]}")/../../charts/veyron/Chart.yaml")"
 render --set image.variant=cloud
-has "latest becomes latest-cloud" 'veyron:latest-cloud"'
+has "default tag becomes <appVersion>-cloud" "veyron:${APP_VERSION}-cloud\""
 render --set image.variant=full
 if [ "${RC}" != 0 ]; then t_ok "unknown variant refused"; else t_fail "unknown variant rendered"; fi
 render --set image.tag=0.7.2-cloud
@@ -78,7 +79,7 @@ has "joins system roots with yours" "cat /etc/ssl/certs/ca-certificates.crt \"/e
 eq "default key" "$(printf '%s\n' "${OUT}" | grep -A1 -- '- name: CA_KEY$' | sed -n 's/^ *value: //p')" '"ca.crt"'
 has "ConfigMap volume" "name: corp-ca"
 hasnt "no Secret for the CA" "secretName: corp-ca"
-eq "init container image equals the app image" "$(count 'image: "ghcr.io/zyvorai/veyron:latest"')" "2"
+eq "init container image equals the app image" "$(count "image: \"ghcr.io/zyvorai/veyron:${APP_VERSION}\"")" "2"
 eq "no KUBECONFIG without kubeconfig.existingSecret" "$(envval KUBECONFIG)" ""
 kc extraca
 echo "extraCABundle (Secret, custom key, cloud image)"
