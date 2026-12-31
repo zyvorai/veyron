@@ -17,10 +17,10 @@ spec:
       sockets: 1
       threads: 1
     memory:
-      size: '8Gi'
+      size: 8Gi
     disks:
     - name: rootdisk
-      size: '80Gi'
+      size: 80Gi
       bootOrder: 1
       source:
         type: blank
