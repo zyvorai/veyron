@@ -2,7 +2,7 @@
 
 > **Image.** The `ghcr.io/zyvorai/veyron` package is public, so no pull Secret is needed. To use your own registry
 > (`--set image.repository=...`, plus `imagePullSecrets` if it needs a login); see [docs/deploy.md](../../docs/deploy.md#container-image). `image.tag` defaults to
-> `latest`, which moves with each release; pin it (`--set image.tag=0.8.1`) for reproducible installs.
+> the chart's `appVersion`.
 > `0.8.0` and older lack the 0.8.1 security fix ([published versions](../../docs/install.md#published-versions)).
 > There is no default password: a first install generates a random console password and API key unless you set
 > `auth.adminPassword` / `auth.apiKey`. Read the password of the `admin` user with
@@ -34,7 +34,7 @@ helm install veyron ./charts/veyron \
 
 | Value | Default | Notes |
 |---|---|---|
-| `image.repository`, `image.tag`, `image.pullPolicy` | `ghcr.io/zyvorai/veyron`, `latest`, `IfNotPresent` | See the note above. `imagePullSecrets` only for a private mirror |
+| `image.repository`, `image.tag`, `image.pullPolicy` | `ghcr.io/zyvorai/veyron`, `appVersion`, `IfNotPresent` | See the note above. `imagePullSecrets` only for a private mirror |
 | `replicaCount` | `1` | Console tickets, rate limits and the login limiter live in each pod's memory; use session affinity before raising it |
 | `service.type`, `service.port`, `service.nodePort` | `NodePort`, `5151`, `30151` | `VEYRON_API_NODE_PORT` follows `nodePort` |
 | `service.annotations`, `service.externalTrafficPolicy`, `service.loadBalancerSourceRanges` | `{}`, `""`, `[]` | Cloud load balancer settings; the source ranges apply to `type: LoadBalancer` only ([docs/cloud-deployment.md](../../docs/cloud-deployment.md)) |

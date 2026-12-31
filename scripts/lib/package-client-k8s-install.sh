@@ -99,6 +99,10 @@ command -v kubectl &>/dev/null || echo "WARNING: kubectl not found — helm will
 
 HELM_ARGS=(upgrade --install "${RELEASE}" ./chart --namespace "${NAMESPACE}" --create-namespace
     --set "image.repository=${REGISTRY}" --set "image.tag=${TAG}")
+# A re-run is an upgrade: keep what the earlier install was given (Helm 3.14 or newer).
+if helm status "${RELEASE}" --namespace "${NAMESPACE}" >/dev/null 2>&1; then
+    HELM_ARGS+=(--reset-then-reuse-values)
+fi
 HELM_ARGS+=("${EXTRA_SET[@]}")
 $DRY_RUN && HELM_ARGS+=(--dry-run)
 

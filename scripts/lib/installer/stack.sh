@@ -22,8 +22,25 @@ verify_k3s() {
     have k3s && kc get nodes --no-headers 2>/dev/null | grep -q ' Ready'
 }
 _k3s_ready() { kc get nodes --no-headers 2>/dev/null | grep -q ' Ready'; }
+# Any sign of a cluster already on this server. --force does not get past this: the k3s installer would
+# rewrite the service's flags and restart it.
+_existing_cluster() {
+    local f
+    for f in "${ROOT}"/etc/systemd/system/k3s*.service "${ROOT}"/usr/lib/systemd/system/k3s*.service \
+             "${ROOT}"/lib/systemd/system/k3s*.service "${ROOT}/etc/kubernetes"; do
+        if [ -e "${f}" ]; then printf '%s' "${f#"${ROOT}"}"; return 0; fi
+    done
+    return 1
+}
 apply_k3s() {
-    local d; d="$(_tmpdir)"
+    local d found
+    if found="$(_existing_cluster)"; then
+        # It may only be slow to start, for example after an earlier run of this installer.
+        have k3s && poll 60 _k3s_ready && return 0
+        STEP_HINT="This server already has a cluster (${found}) that is not ready, so nothing was installed over it. Get it ready (journalctl -u k3s), or remove it yourself (k3s-uninstall.sh), then run this command again."
+        return 1
+    fi
+    d="$(_tmpdir)"
     STEP_HINT="Check that this server can reach ${K3S_INSTALL_URL}, then run this command again."
     run curl -fsSL "${K3S_INSTALL_URL}" -o "${d}/k3s-install.sh" || return 1
     # No bundled ingress or load balancer: Veyron is reached on its own port, and ports 80/443 stay free for you.
@@ -91,7 +108,12 @@ apply_kairon() {
     run kc label node "${node}" kairon.zyvor.dev/capable=true --overwrite \
         || run kc label nodes --all kairon.zyvor.dev/capable=true --overwrite || return 1
     STEP_HINT="Kairon (version ${ver}) could not be installed from ${KAIRON_CHART}. Details: ${LOG_FILE}"
-    run hc upgrade --install kairon "${KAIRON_CHART}" --version "${ver}" -n "${KAIRON_NS}" --create-namespace \
+    # Repairing an existing release keeps the values it was given (Helm 3.14 or newer).
+    local keep=""
+    if hc status kairon -n "${KAIRON_NS}" >/dev/null 2>&1 && hc upgrade --help 2>/dev/null | grep -q -- --reset-then-reuse-values; then
+        keep="--reset-then-reuse-values"
+    fi
+    run hc upgrade --install kairon "${KAIRON_CHART}" --version "${ver}" -n "${KAIRON_NS}" --create-namespace ${keep:+"${keep}"} \
         --set "node.imageCacheDir=/var/lib/kairon-node/image-cache" \
         --set ui.enabled=true --set ui.auth.wellKnownDefault=false \
         --set console.enabled=true --set "console.vmSocketDir=/var/lib/fluxvm/instances" \

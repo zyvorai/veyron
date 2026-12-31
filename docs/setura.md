@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/zyvorai/veyron/main/scripts/install
 It works on a new server and on one the installer already set up. Besides the normal install it:
 
 1. Leaves an existing Setura alone (a GatewayClass with controller `zyvor.dev/setura-gateway`). If the cluster has none,
-   it installs the Gateway API standard CRDs (only if there are none; v1.7.0) and Setura 0.9.1 in `setura-system`, as a
+   it installs the Gateway API standard CRDs (only if there are none; v1.7.0) and Setura 0.10.0 in `setura-system`, as a
    NodePort Service on **30080** (HTTP) and **30443** (HTTPS). The `setura` program is downloaded from its GitHub release
    and checked against the release checksums.
 2. Creates the ConfigMap `veyron-api-ca` from Veyron's certificate, so Setura can verify it.
@@ -56,7 +56,7 @@ sudo env VEYRON_GATEWAY_HOST=veyron.example.com VEYRON_GATEWAY_TLS_SECRET=web ba
 
 ## With Helm
 
-You need Setura already running (`setura gateway install --image ghcr.io/zyvorai/zyvor-setura-gateway:0.9.1 | kubectl apply -f -`,
+You need Setura already running (`setura gateway install --image ghcr.io/zyvorai/zyvor-setura-gateway:0.10.0 | kubectl apply -f -`,
 see Setura's [install options](https://github.com/zyvorai/zyvor-setura-gateway/blob/main/docs/install-options.md)) and the
 Gateway API CRDs including `BackendTLSPolicy`.
 

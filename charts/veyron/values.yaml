@@ -6,9 +6,9 @@ fullnameOverride: "veyron-api"
 image:
   repository: ghcr.io/zyvorai/veyron
   # NOTE: ghcr.io/zyvorai/veyron is a PUBLIC package (anonymous pull, no imagePullSecrets needed). Use imagePullSecrets (below) only for a
-  # private mirror set via image.repository. "latest" moves with each release; pin image.tag (e.g. "0.8.1") for reproducible installs.
+  # private mirror set via image.repository. Empty means the chart's appVersion, so an install only moves when you upgrade the chart.
   # 0.4.0 was never published as an image; tags 0.3.x are pre-Kairon.
-  tag: "latest"
+  tag: ""
   pullPolicy: IfNotPresent
   # "" = the plain image. "cloud" = the <tag>-cloud image, which adds the kubeconfig exec plugins aws-iam-authenticator,
   # gke-gcloud-auth-plugin and kubelogin for kubeconfigs of EKS / GKE / AKS clusters (a tag already ending in -cloud is
