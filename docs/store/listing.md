@@ -1,8 +1,19 @@
 <!-- Copyright 2026 Zyvor AI Labs · https://zyvor.dev -->
 # Veyron: Mac App Store listing
 
+## Status
+
+Submitted to App Review on 2026-12-31 as **Zyvor Veyron** (version 1.0, build 1); waiting for review.
+
+- Price: Free
+- Territories: all except mainland China
+- Release: automatic on approval
+- App privacy: Data Not Collected (published)
+- Support URL: https://zyvorai.github.io/veyron/
+- Privacy policy URL: https://zyvorai.github.io/veyron/privacy-mac.html
+
 ## Name (30 max)
-Veyron
+Zyvor Veyron
 
 ## Subtitle (30 max)
 Your virtual machines, on Mac
@@ -37,13 +48,6 @@ TRY IT FIRST
 Choose "Explore demo" on the first screen to look around with invented sample machines. The demo contacts no server.
 
 A Veyron server is needed to manage real machines. What you can do depends on the role of your account on that server.
-
-## Support contact
-sales@zyvor.dev
-
-## URLs (to be filled in before submission)
-- Support URL: (not yet chosen)
-- Privacy Policy URL: (publish `privacy.html` and put its address here)
 
 ## Screenshots
 2880 × 1800, in `screenshots/`. All show the app's own screens; the machine pages show the demo's sample data.

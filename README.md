@@ -154,6 +154,16 @@ certification. Live migration, checkpoint restore, multi-node and HA, backups, G
 were not covered. Agent sandboxes fail on a default install of v0.8.1 and earlier; `main` changes the default to
 QEMU, where a sandbox ran commands and undid one on one node. [Tested list, known issues and status by area](docs/maturity.md)
 
+## Mac App Store
+
+The store edition is on the `app-store` branch. It was submitted as **Zyvor Veyron** (free, version 1.0, build 1) on 2026-12-31 and is waiting for review.
+
+Build and sign the upload package (needs the signing identities and provisioning profile):
+
+    scripts/appstore-macos-app.sh package 1.0 <build>
+
+Listing text, review notes and screenshots are in `docs/store/`.
+
 ## Licence
 
 **Free** on up to 3 nodes for your own use, production included.\
