@@ -1,0 +1,25 @@
+{{- if .Values.kaironConsole.enabled }}
+{{- $src := lookup "v1" "Secret" .Values.kaironConsole.tokenNamespace .Values.kaironConsole.tokenSecret }}
+{{- $old := lookup "v1" "Secret" .Release.Namespace "veyron-kairon" }}
+{{- $ours := and $old (eq (dig "metadata" "annotations" "meta.helm.sh/release-name" "" $old) .Release.Name) }}
+{{- $token := "" }}
+{{- if $src }}
+{{- $token = index $src.data "token" }}
+{{- else if $ours }}
+{{- $token = index $old.data "KAIRON_NODE_CONSOLE_TOKEN" }}
+{{- end }}
+{{- if and $token (or (not $old) $ours) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: veyron-kairon
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "veyron.labels" . | nindent 4 }}
+type: Opaque
+data:
+  KAIRON_NODE_CONSOLE_TOKEN: {{ $token | quote }}
+  VEYRON_KAIRON_NODE_URL: {{ printf "https://{node_ip}:%v" .Values.kaironConsole.port | b64enc | quote }}
+  VEYRON_KAIRON_NODE_TLS_INSECURE: {{ "1" | b64enc | quote }}
+{{- end }}
+{{- end }}

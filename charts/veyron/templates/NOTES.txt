@@ -21,3 +21,12 @@ Console: https://<node>:<port>/console
 Through Setura: {{ if or $cg.tlsSecretName (not $cg.createGateway) }}https{{ else }}http{{ end }}://{{ $cg.host }}/console  (add the port if your gateway is not on the default one)
 Check it:  kubectl -n {{ .Release.Namespace }} get gateway,httproute,backendtlspolicy
 {{- end }}
+{{- if .Values.kaironConsole.enabled }}
+{{- if not (lookup "v1" "Secret" .Release.Namespace "veyron-kairon") }}
+{{- if not (lookup "v1" "Secret" .Values.kaironConsole.tokenNamespace .Values.kaironConsole.tokenSecret) }}
+
+WARNING: kaironConsole.enabled, but Kairon's relay key ({{ .Values.kaironConsole.tokenNamespace }}/{{ .Values.kaironConsole.tokenSecret }}) was not found.
+Install Kairon with console.enabled=true, then run this upgrade again.
+{{- end }}
+{{- end }}
+{{- end }}
