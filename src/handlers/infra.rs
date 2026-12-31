@@ -306,11 +306,11 @@ pub async fn handle_snapshot_restore(
 
         println!(
             "{}",
-            color::header(&format!("Restoring VM in-place: {}", vm_name))
+            color::header(&format!("Requesting in-place restore of {}", snapshot))
         );
         println!(
             "{}",
-            color::warning("This will overwrite the current VM state")
+            color::warning("An in-place restore overwrites the VM's current state")
         );
         println!();
 
@@ -330,10 +330,10 @@ pub async fn handle_snapshot_restore(
 
         println!(
             "{}",
-            color::header(&format!("Restoring snapshot to new VM: {}", target_vm))
+            color::header(&format!("Requesting restore of {}", snapshot))
         );
         println!("  Snapshot:  {}", color::value(&snapshot));
-        println!("  Target VM: {}", color::value(target_vm));
+        println!("  Requested: a new VM, {}", color::value(target_vm));
         if start {
             println!("  Start:     {}", color::success("Yes"));
         }
