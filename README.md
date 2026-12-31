@@ -21,6 +21,8 @@ run each VM on KVM, with no `virt-launcher` pod and no libvirt.
 <a id="option-1-the-binary"></a>
 
 > **Mac App Store:** *Zyvor Veyron* has been submitted to Apple and is awaiting review, so it is not available there yet. The store edition has its own [privacy policy](https://zyvorai.github.io/veyron/privacy-mac.html).
+>
+> **Coming in the next version** (not in the version awaiting review): restart, pause and resume on the app's Machines page, status filters and pinning, copy IP address or SSH command, recent events per machine, the running count and problem machines in the menu bar, optional problem notifications, and a new icon. [Details](docs/macos-app.md#coming-in-the-next-version).
 
 ## Quickstart
 

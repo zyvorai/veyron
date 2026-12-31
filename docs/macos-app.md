@@ -30,6 +30,20 @@ never prompting for trust).
 
 Links to other sites open in your browser; the window only ever shows the Veyron console.
 
+## Coming in the next version
+
+These are not released. The Mac App Store version awaiting review does not include them.
+
+- **Restart, pause and resume** on the Machines page, beside start and stop. Stop and restart ask first.
+- **Status filters** (All, Running, Stopped, Problems) and **pinning** machines to the top of the list.
+- **Copy** a machine's IP address or an `ssh` command for it.
+- **Recent events** for the selected machine.
+- **Menu bar:** how many machines are running, and the ones with a problem (up to five).
+- **Problem notifications**, off until you turn them on in Settings.
+- A new app icon.
+
+The menu bar counts and notifications need you to be signed in to the console.
+
 ## Building
 
 ```bash
