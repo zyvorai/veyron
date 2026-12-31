@@ -19,6 +19,17 @@ pub const OPERATOR_DEPLOYMENT: &str = "veyron-operator";
 pub const KAIRON_SECRET: &str = "veyron-kairon";
 pub const CONSOLE_TOKEN_SECRET: &str = "kairon-console-token";
 pub const KAIRON_NAMESPACE: &str = "kairon-system";
+const POD_NAMESPACE_FILE: &str = "/var/run/secrets/kubernetes.io/serviceaccount/namespace";
+
+/// The namespace Veyron itself runs in: where its own Secret and pod live. `configured` (`VEYRON_NAMESPACE`) is
+/// the namespace machines go to, which the Helm chart sets to `default`, so it is only the fallback outside a pod.
+fn own_namespace(mounted: Option<&str>, configured: &str) -> String {
+    mounted
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(configured)
+        .to_string()
+}
 pub const CACHE_DIR: &str = "/var/lib/kairon-node/image-cache";
 pub const WARN_CERT_DAYS: i64 = 30;
 const CRASH_RESTARTS: i32 = 5;
@@ -520,6 +531,7 @@ mod http {
     struct Ctx {
         client: kube::Client,
         ns: String,
+        own_ns: String,
     }
 
     async fn ctx(state: &SharedState) -> Ctx {
@@ -527,6 +539,10 @@ mod http {
         Ctx {
             client: s.kube_client.client(),
             ns: s.namespace.clone(),
+            own_ns: own_namespace(
+                std::fs::read_to_string(POD_NAMESPACE_FILE).ok().as_deref(),
+                &s.namespace,
+            ),
         }
     }
 
@@ -683,7 +699,7 @@ mod http {
             s.node_agent = Some((st.number_ready, st.desired_number_scheduled));
         }
 
-        s.kairon_secret_present = secret_text(c, &c.ns, KAIRON_SECRET).await.is_some();
+        s.kairon_secret_present = secret_text(c, &c.own_ns, KAIRON_SECRET).await.is_some();
         s.console_token_present = secret_text(c, KAIRON_NAMESPACE, CONSOLE_TOKEN_SECRET)
             .await
             .is_some();
@@ -864,7 +880,7 @@ mod http {
     }
 
     async fn link_console(c: &Ctx) -> Result<String, String> {
-        let secrets: Api<Secret> = Api::namespaced(c.client.clone(), &c.ns);
+        let secrets: Api<Secret> = Api::namespaced(c.client.clone(), &c.own_ns);
         if secrets
             .get_opt(KAIRON_SECRET)
             .await
@@ -898,7 +914,7 @@ mod http {
         let me = std::env::var("HOSTNAME").map_err(|_| {
             "Veyron cannot tell which program it is, so it cannot restart itself.".to_string()
         })?;
-        let pods: Api<Pod> = Api::namespaced(c.client.clone(), &c.ns);
+        let pods: Api<Pod> = Api::namespaced(c.client.clone(), &c.own_ns);
         let pod = pods
             .get_opt(&me)
             .await
@@ -973,6 +989,16 @@ pub use http::router;
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "web")]
+    #[test]
+    fn own_namespace_is_the_pods_not_the_machines() {
+        assert_eq!(
+            super::own_namespace(Some("veyron-system\n"), "default"),
+            "veyron-system"
+        );
+        assert_eq!(super::own_namespace(None, "default"), "default");
+        assert_eq!(super::own_namespace(Some("  "), "default"), "default");
+    }
+
     #[test]
     fn the_console_link_names_the_https_relay_not_just_the_token() {
         let d = super::http::console_link_data("tok".into());
