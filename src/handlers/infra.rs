@@ -289,7 +289,9 @@ pub async fn handle_snapshot_restore(
         let target_vm = target.as_deref().unwrap_or(&default_target);
         if super::dry_run_notice(
             dry_run,
-            &format!("would restore snapshot '{snapshot}' into new VM '{target_vm}'"),
+            &format!(
+                "would restore snapshot '{snapshot}' into new VM '{target_vm}' (refused if the snapshot holds running state: that needs --in-place)"
+            ),
         ) {
             return Ok(());
         }
@@ -312,7 +314,12 @@ pub async fn handle_snapshot_restore(
         );
         println!();
 
-        match manager.restore_in_place(vm_name, &snapshot, start).await {
+        // A named target is passed on, so a checkpoint of another VM is refused instead of ignoring the name.
+        let outcome = match target.as_deref() {
+            Some(t) => manager.restore_to_new_vm(&snapshot, t, start).await,
+            None => manager.restore_in_place(vm_name, &snapshot, start).await,
+        };
+        match outcome {
             Ok(restore) => report_restore(&restore)?,
             Err(e) => return Err(e.context("Failed to restore")),
         }

@@ -1222,7 +1222,7 @@ pub enum Commands {
 
     /// Restore VM from snapshot
     #[command(
-        after_help = "--in-place overwrites the existing VM: it asks first, and when stdin is not a terminal --yes is required. Restoring to a new VM does not ask.\n\nExamples:\n  veyron snapshot-restore snap1 --target demo-copy\n  veyron snapshot-restore snap1 --in-place --yes      # no prompt (scripts)\n  veyron snapshot-restore snap1 --in-place --dry-run  # preview only"
+        after_help = "--in-place overwrites the existing VM: it asks first, and when stdin is not a terminal --yes is required. Restoring to a new VM does not ask. A snapshot that holds running state (memory) cannot make a new VM: it needs --in-place.\n\nExamples:\n  veyron snapshot-restore snap1 --target demo-copy\n  veyron snapshot-restore snap1 --in-place --yes      # no prompt (scripts)\n  veyron snapshot-restore snap1 --in-place --dry-run  # preview only"
     )]
     SnapshotRestore {
         /// Snapshot name
