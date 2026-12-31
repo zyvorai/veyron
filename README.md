@@ -20,6 +20,8 @@ run each VM on KVM, with no `virt-launcher` pod and no libvirt.
 
 <a id="option-1-the-binary"></a>
 
+> **Mac App Store:** *Zyvor Veyron* has been submitted to Apple and is awaiting review, so it is not available there yet. The store edition has its own [privacy policy](https://zyvorai.github.io/veyron/privacy-mac.html).
+
 ## Quickstart
 
 You need a Kubernetes cluster with [Kairon](docs/getting-started.md#1-install-kairon), [FluxVM](https://github.com/zyvorai/zyvor-fluxvm#quickstart) on each VM host, and `/dev/kvm` on those hosts.
