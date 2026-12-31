@@ -34,6 +34,7 @@ final class AppModel: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private let probe = HealthProbe()
+    let fleet = FleetMonitor()
     private var timer: Timer?
 
     var version: String {
@@ -68,6 +69,7 @@ final class AppModel: ObservableObject {
         loadError = nil
         health = .unknown
         defaults.removeObject(forKey: "serverURL")
+        Task { await fleet.refresh(server: nil) }
     }
 
     func reload() {
@@ -88,6 +90,7 @@ final class AppModel: ObservableObject {
             return
         }
         health = await probe.check(server) ? .online : .offline
+        if health == .online { await fleet.refresh(server: server) }
     }
 
     func openInBrowser() {

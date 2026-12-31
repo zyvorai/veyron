@@ -9,6 +9,7 @@ import VeyronCore
 protocol MachineSource {
     func list() async throws -> [Machine]
     func detail(of machine: Machine) async throws -> MachineDetail
+    func events(of machine: Machine) async throws -> [MachineEvent]
     /// Returns what to tell the person afterwards.
     func power(_ action: PowerAction, _ machine: Machine) async throws -> String
 }
@@ -43,6 +44,12 @@ final class LiveMachineSource: MachineSource {
         })
     }
 
+    func events(of machine: Machine) async throws -> [MachineEvent] {
+        try MachineAPI.decodeEvents(await send {
+            MachineAPI.eventsRequest(server, namespace: machine.namespace, name: machine.name, token: $0)
+        })
+    }
+
     func power(_ action: PowerAction, _ machine: Machine) async throws -> String {
         try MachineAPI.decodeMessage(await send {
             MachineAPI.powerRequest(server, action, namespace: machine.namespace, name: machine.name, token: $0)
@@ -64,6 +71,8 @@ final class DemoMachineSource: MachineSource {
         return detail
     }
 
+    func events(of machine: Machine) async throws -> [MachineEvent] { fleet.events(id: machine.id) }
+
     func power(_ action: PowerAction, _ machine: Machine) async throws -> String {
         fleet.apply(action, id: machine.id)
         return "Demo: nothing was sent. Only this sample changed."
@@ -80,12 +89,20 @@ final class MachineStore: ObservableObject {
     @Published private(set) var notice: String?
     @Published private(set) var loaded = false
     @Published private(set) var working = false
+    @Published private(set) var events: [MachineEvent] = []
+    /// Pinned machine ids, kept on this Mac.
+    @Published private(set) var pinned = Set(UserDefaults.standard.stringArray(forKey: "pinnedMachines") ?? [])
 
     private let source: MachineSource
 
     init(source: MachineSource) { self.source = source }
 
     var selected: Machine? { machines.first { $0.id == selection } }
+
+    func togglePin(_ id: Machine.ID) {
+        if pinned.contains(id) { pinned.remove(id) } else { pinned.insert(id) }
+        UserDefaults.standard.set(pinned.sorted(), forKey: "pinnedMachines")
+    }
 
     func refresh() async {
         do {
@@ -110,12 +127,16 @@ final class MachineStore: ObservableObject {
             // The list row still shows; only the conditions are missing.
             if detail?.info.id != machine.id { detail = nil }
         }
+        // Events are extra: a server or role that refuses them still shows the machine.
+        let latest = (try? await source.events(of: machine)) ?? []
+        if machine.id == selection { events = latest }
     }
 
     func select(_ id: Machine.ID?) {
         guard id != selection else { return }
         selection = id
         detail = nil
+        events = []
         notice = nil
         Task { await loadDetail() }
     }

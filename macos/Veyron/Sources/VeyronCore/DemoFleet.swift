@@ -41,14 +41,26 @@ public struct DemoFleet {
         return MachineDetail(info: m, conditions: conditions)
     }
 
+    public func events(id: String) -> [MachineEvent] {
+        guard let m = machines.first(where: { $0.id == id }) else { return [] }
+        if let message = m.message {
+            return [MachineEvent(type: "Warning", reason: "DownloadFailed", message: message, timestamp: "2026-01-15T09:12:00Z")]
+        }
+        return [MachineEvent(type: "Normal", reason: "Sample", message: "Sample event for \(m.name).", timestamp: "2026-01-15T08:00:00Z")]
+    }
+
     /// Changes the sample machine on screen; nothing is sent anywhere.
     public mutating func apply(_ action: PowerAction, id: String) {
         guard let i = machines.firstIndex(where: { $0.id == id }), action.isAvailable(for: machines[i]) else { return }
         var m = machines[i]
-        m.status = action == .start ? "Running" : "Stopped"
-        m.ready = action == .start
+        switch action {
+        case .start, .restart, .unpause: m.status = "Running"
+        case .stop: m.status = "Stopped"
+        case .pause: m.status = "Paused"
+        }
+        m.ready = m.status == "Running"
         m.message = nil
-        if action == .start {
+        if action != .stop {
             if m.node.isEmpty { m.node = "demo-node-a" }
             if m.ip.isEmpty { m.ip = "192.0.2.\(100 + i)" }
         } else {

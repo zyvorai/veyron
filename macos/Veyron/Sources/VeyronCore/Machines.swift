@@ -96,16 +96,19 @@ public enum MachinePhase: Equatable {
     }
 }
 
-public enum PowerAction: String {
-    case start, stop
+public enum PowerAction: String, CaseIterable {
+    case start, stop, restart, pause, unpause
+
+    public var title: String { self == .unpause ? "Resume" : rawValue.capitalized }
 
     public func isAvailable(for machine: Machine) -> Bool {
         // A restart or resize still under way: only a Stop may interrupt it.
         if let op = machine.power_operation, op.phase == "stopping" { return self == .stop }
         switch MachinePhase(status: machine.status) {
-        case .running, .paused: return self == .stop
+        case .running: return self == .stop || self == .restart || self == .pause
+        case .paused: return self == .stop || self == .unpause
         case .halted: return self == .start
-        case .error, .unknown: return true
+        case .error, .unknown: return self == .start || self == .stop
         case .busy, .deleting: return false
         }
     }
@@ -140,6 +143,10 @@ public enum MachineAPI {
         r.httpMethod = "POST"
         r.timeoutInterval = 120
         return r
+    }
+
+    public static func eventsRequest(_ origin: URL, namespace: String, name: String, token: String) -> URLRequest {
+        request(origin, path: machinePath(namespace, name) + "/events", token: token)
     }
 
     private static func machinePath(_ namespace: String, _ name: String) -> String {
@@ -191,6 +198,10 @@ public enum MachineAPI {
     public static func decodeDetail(_ body: Data) throws -> MachineDetail {
         let d = try decode(Detail.self, body)
         return MachineDetail(info: d.info, conditions: d.status?.conditions ?? [])
+    }
+
+    public static func decodeEvents(_ body: Data) throws -> [MachineEvent] {
+        try decode([MachineEvent].self, body)
     }
 
     public static func decodeMessage(_ body: Data) throws -> String {

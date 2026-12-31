@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import VeyronCore
 
 /// The Zyvor "Z" mark, drawn natively so it stays sharp at any size.
@@ -147,6 +148,8 @@ struct SettingsView: View {
     @State private var address = ""
     @State private var problem: String?
     @State private var pinnedFingerprint: String?
+    @AppStorage(FleetMonitor.notifyKey) private var notify = false
+    @State private var notifyRefused = false
 
     var body: some View {
         Form {
@@ -177,12 +180,27 @@ struct SettingsView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
+            Section("Notifications") {
+                Toggle("Tell me when a machine has a problem", isOn: $notify)
+                    .onChange(of: notify) { on in
+                        guard on else { return }
+                        Task {
+                            let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+                            notifyRefused = !allowed
+                            if !allowed { notify = false }
+                        }
+                    }
+                if notifyRefused {
+                    Text("macOS did not allow notifications. Allow Veyron in System Settings > Notifications.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
             Section {
                 LabeledContent("Version", value: model.version)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 400)
+        .frame(width: 480, height: 500)
         .onAppear(perform: refresh)
         .onChange(of: model.server) { _ in refresh() }
     }
@@ -210,6 +228,11 @@ struct MenuBarContent: View {
             case .unknown: Text(model.server == nil ? "Not connected" : "Checking \(model.serverName)")
             }
         }
+        FleetMenu(fleet: model.fleet) {
+            model.section = .machines
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
         Divider()
         Button("Open Veyron") {
             openWindow(id: "main")
@@ -219,5 +242,21 @@ struct MenuBarContent: View {
         Button("Check Now") { Task { await model.refreshHealth() } }.disabled(model.server == nil)
         Divider()
         Button("Quit Veyron") { NSApp.terminate(nil) }.keyboardShortcut("q")
+    }
+}
+
+/// Machine counts and the ones in trouble, in the menu bar menu.
+struct FleetMenu: View {
+    @ObservedObject var fleet: FleetMonitor
+    let open: () -> Void
+
+    var body: some View {
+        if let machines = fleet.machines {
+            Divider()
+            Text("\(machines.filter { MachineFilter.running.includes($0) }.count) of \(machines.count) machines running")
+            ForEach(machines.filter(Fleet.hasProblem).prefix(5)) { machine in
+                Button("\(machine.name): \(machine.status)", action: open)
+            }
+        }
     }
 }

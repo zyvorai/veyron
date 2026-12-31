@@ -31,13 +31,10 @@ struct MachinesView: View {
     @ObservedObject var store: MachineStore
     var showConsole: (() -> Void)?
     @State private var filter = ""
-    @State private var confirmStop: Machine?
+    @State private var status = MachineFilter.all
+    @State private var confirm: (action: PowerAction, machine: Machine)?
 
-    private var shown: [Machine] {
-        let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return store.machines }
-        return store.machines.filter { "\($0.name) \($0.namespace) \($0.status) \($0.ip)".lowercased().contains(q) }
-    }
+    private var shown: [Machine] { Fleet.shown(store.machines, filter: status, search: filter, pinned: store.pinned) }
 
     var body: some View {
         Group {
@@ -61,12 +58,13 @@ struct MachinesView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .alert("Stop \(confirmStop?.name ?? "machine")?", isPresented: Binding(
-            get: { confirmStop != nil }, set: { if !$0 { confirmStop = nil } }), presenting: confirmStop) { machine in
-            Button("Stop", role: .destructive) { Task { await store.power(.stop, on: machine) } }
+        .alert("\(confirm?.action.title ?? "") \(confirm?.machine.name ?? "machine")?", isPresented: Binding(
+            get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { wanted in
+            Button(wanted.action.title, role: .destructive) { Task { await store.power(wanted.action, on: wanted.machine) } }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("The machine is powered off. Its disk is kept.")
+        } message: { wanted in
+            Text(wanted.action == .restart ? "The machine is powered off and on again. Anything unsaved in it is lost."
+                                           : "The machine is powered off. Its disk is kept.")
         }
     }
 
@@ -93,12 +91,18 @@ struct MachinesView: View {
                 }
                 TextField("Filter by name, status or address", text: $filter)
                     .textFieldStyle(.roundedBorder)
+                Picker("Show", selection: $status) {
+                    ForEach(MachineFilter.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
             .padding(16)
             Divider()
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(shown) { machine in row(machine) }
+                    if shown.isEmpty { Text("No machine matches.").foregroundStyle(.secondary).padding(.top, 24) }
                 }
                 .padding(8)
             }
@@ -118,6 +122,7 @@ struct MachinesView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if store.pinned.contains(machine.id) { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(zyvorOrange) }
                 Text(machine.status).font(.caption).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
@@ -126,6 +131,11 @@ struct MachinesView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .contextMenu {
+            Button(store.pinned.contains(machine.id) ? "Unpin" : "Pin to Top") { store.togglePin(machine.id) }
+            if !machine.ip.isEmpty { Button("Copy IP Address") { copy(machine.ip) } }
+            if let ssh = Fleet.sshCommand(machine) { Button("Copy SSH Command") { copy(ssh) } }
+        }
     }
 
     @ViewBuilder private var detail: some View {
@@ -141,10 +151,23 @@ struct MachinesView: View {
                         }
                         StatusBadge(status: m.status)
                         Spacer()
-                        Button { Task { await store.power(.start, on: m) } } label: { Label("Start", systemImage: "play.fill") }
-                            .disabled(store.working || !PowerAction.start.isAvailable(for: m))
-                        Button { confirmStop = m } label: { Label("Stop", systemImage: "stop.fill") }
-                            .disabled(store.working || !PowerAction.stop.isAvailable(for: m))
+                        Button { store.togglePin(m.id) } label: {
+                            Image(systemName: store.pinned.contains(m.id) ? "pin.fill" : "pin")
+                        }
+                        .help(store.pinned.contains(m.id) ? "Unpin" : "Pin to the top of the list")
+                        .accessibilityLabel(store.pinned.contains(m.id) ? "Unpin" : "Pin")
+                    }
+                    .controlSize(.large)
+                    HStack(spacing: 8) {
+                        powerButton(.start, "play.fill", m)
+                        powerButton(.stop, "stop.fill", m)
+                        powerButton(.restart, "arrow.clockwise", m)
+                        if PowerAction.unpause.isAvailable(for: m) { powerButton(.unpause, "playpause.fill", m) }
+                        else { powerButton(.pause, "pause.fill", m) }
+                        Spacer()
+                        if let ssh = Fleet.sshCommand(m) {
+                            Button { copy(ssh) } label: { Label("Copy SSH", systemImage: "terminal") }
+                        }
                     }
                     .controlSize(.large)
                     if let text = store.failure ?? store.notice {
@@ -161,6 +184,7 @@ struct MachinesView: View {
                                                    ("Engine", m.backend ?? ""), ("Age", m.age),
                                                    ("Lease ends", m.lease_expires_at ?? "")])
                     if let conditions = full?.conditions, !conditions.isEmpty { conditionCard(conditions) }
+                    if !store.events.isEmpty { eventCard(store.events) }
                 }
                 .padding(28)
                 .frame(maxWidth: 820, alignment: .leading)
@@ -168,6 +192,39 @@ struct MachinesView: View {
             }
         } else {
             Text("Select a machine").foregroundStyle(.secondary)
+        }
+    }
+
+    private func powerButton(_ action: PowerAction, _ symbol: String, _ machine: Machine) -> some View {
+        Button {
+            // Stopping and restarting interrupt whatever runs in the machine, so they ask first.
+            if action == .stop || action == .restart { confirm = (action, machine) }
+            else { Task { await store.power(action, on: machine) } }
+        } label: { Label(action.title, systemImage: symbol) }
+            .disabled(store.working || !action.isAvailable(for: machine))
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func eventCard(_ events: [MachineEvent]) -> some View {
+        box("Recent events") {
+            ForEach(Array(events.prefix(12).enumerated()), id: \.offset) { _, e in
+                HStack(alignment: .top) {
+                    Image(systemName: e.isWarning ? "exclamationmark.triangle.fill" : "circle.fill")
+                        .font(e.isWarning ? .body : .system(size: 6))
+                        .foregroundStyle(e.isWarning ? Color.yellow : Color.secondary)
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(e.reason).fontWeight(.medium)
+                        Text(e.message).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    Spacer()
+                    Text(e.timestamp.replacingOccurrences(of: "T", with: " ").prefix(16)).font(.caption).foregroundStyle(.tertiary)
+                }
+            }
         }
     }
 

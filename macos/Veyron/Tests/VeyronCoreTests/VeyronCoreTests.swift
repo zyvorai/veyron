@@ -193,3 +193,59 @@ final class DownloadStagingTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target), Data("new".utf8))
     }
 }
+
+final class FleetTests: XCTestCase {
+    private let machines = DemoFleet().machines
+
+    func testRestartPauseAndResumeFollowTheStatus() {
+        var m = machines[0]
+        XCTAssertTrue(PowerAction.restart.isAvailable(for: m))
+        XCTAssertTrue(PowerAction.pause.isAvailable(for: m))
+        XCTAssertFalse(PowerAction.unpause.isAvailable(for: m))
+        m.status = "Paused"
+        XCTAssertTrue(PowerAction.unpause.isAvailable(for: m))
+        XCTAssertFalse(PowerAction.restart.isAvailable(for: m))
+        m.status = "Failed"
+        XCTAssertEqual(PowerAction.allCases.filter { $0.isAvailable(for: m) }, [.start, .stop])
+    }
+
+    func testDemoFollowsThePowerActions() {
+        var fleet = DemoFleet()
+        let id = fleet.machines[0].id
+        fleet.apply(.pause, id: id)
+        XCTAssertEqual(fleet.machines[0].status, "Paused")
+        fleet.apply(.unpause, id: id)
+        XCTAssertEqual(fleet.machines[0].status, "Running")
+    }
+
+    func testPinnedComeFirstAndFiltersApply() {
+        let shown = Fleet.shown(machines, filter: .all, search: "", pinned: ["lab/pebble-build"])
+        XCTAssertEqual(shown.first?.name, "pebble-build")
+        XCTAssertEqual(shown.count, machines.count)
+        XCTAssertEqual(Fleet.shown(machines, filter: .problems, search: "", pinned: []).map(\.name), ["tundra-import"])
+        XCTAssertEqual(Fleet.shown(machines, filter: .stopped, search: "", pinned: []).map(\.name), ["pebble-build"])
+    }
+
+    func testOnlyNewProblemsAreAnnounced() {
+        XCTAssertTrue(Fleet.newProblems(before: nil, now: machines).isEmpty)
+        XCTAssertTrue(Fleet.newProblems(before: machines, now: machines).isEmpty)
+        var broken = machines
+        broken[0].status = "Failed"
+        XCTAssertEqual(Fleet.newProblems(before: machines, now: broken).map(\.name), ["orchard-web-01"])
+    }
+
+    func testSSHCommandOnlyForAnAddress() {
+        var m = machines[0]
+        XCTAssertEqual(Fleet.sshCommand(m), "ssh 192.0.2.21")
+        m.ip = "1.2.3.4; rm -rf ~"
+        XCTAssertNil(Fleet.sshCommand(m))
+        m.ip = ""
+        XCTAssertNil(Fleet.sshCommand(m))
+    }
+
+    func testEventsDecode() throws {
+        let body = #"{"data":[{"type":"Warning","reason":"BackOff","message":"m","namespace":"a","involved_object":"Machine/x","timestamp":"2026-01-01T00:00:00Z"}]}"#
+        let events = try MachineAPI.decodeEvents(Data(body.utf8))
+        XCTAssertEqual(events.first?.isWarning, true)
+    }
+}
