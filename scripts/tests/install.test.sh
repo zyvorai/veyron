@@ -94,7 +94,7 @@ case "${url}" in
   */standard-install.yaml) : ;;
   */setura_*.tar.gz) d="$(mktemp -d)"; cp "${FAKE_LATE}-setura" "${d}/setura"; tar -czf "${out}" -C "${d}" setura
       echo "$( (sha256sum "${out}" 2>/dev/null || shasum -a 256 "${out}") | awk '{print $1}')  ${url##*/}" >"${FAKE_STATE}/setura.sum" ;;
-  */checksums.txt) if [ -n "${FAKE_BAD_SUM:-}" ]; then echo "0000  setura_0.9.1_linux_amd64.tar.gz" >"${out}"; else cp "${FAKE_STATE}/setura.sum" "${out}"; fi ;;
+  */checksums.txt) if [ -n "${FAKE_BAD_SUM:-}" ]; then echo "0000  setura_0.10.0_linux_amd64.tar.gz" >"${out}"; else cp "${FAKE_STATE}/setura.sum" "${out}"; fi ;;
   *helm-*.sha256sum) f="${out%.sha256sum}"; echo "$( (sha256sum "${f}" 2>/dev/null || shasum -a 256 "${f}") | awk '{print $1}')  helm.tar.gz" >"${out}" ;;
   *) : ;;
 esac
@@ -548,7 +548,7 @@ inst --yes
 assert_eq "gateway install exits 0" "${RC}" 0
 C="$(cat "${FAKE_STATE}/calls.log")"
 assert_contains "Gateway API definitions installed" "${C}" "apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml"
-assert_contains "Setura installed as NodePort with fixed ports" "${C}" "setura gateway install --image ghcr.io/zyvorai/zyvor-setura-gateway:0.9.1 --namespace setura-system --service-type NodePort --node-port HTTP=30080,HTTPS=30443"
+assert_contains "Setura installed as NodePort with fixed ports" "${C}" "setura gateway install --image ghcr.io/zyvorai/zyvor-setura-gateway:0.10.0 --namespace setura-system --service-type NodePort --node-port HTTP=30080,HTTPS=30443"
 assert_file "Setura CLI installed" "${VEYRON_ROOT}/usr/local/bin/setura"
 assert_absent "log never holds Setura's admin token" "$(cat "${LOG}")" "SETURA-ADMIN-TOKEN-VALUE"
 assert_contains "chart template renders the gateway objects" "${C}" "--show-only templates/console-gateway.yaml"
