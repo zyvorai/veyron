@@ -85,7 +85,10 @@ impl App {
     }
 
     /// Run the TUI application event loop
-    pub async fn run<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> Result<()> {
+    pub async fn run<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> Result<()>
+    where
+        B::Error: Send + Sync + 'static,
+    {
         // Initial data load
         if let Err(e) = self.refresh_data().await {
             self.error_message = Some(format!("Failed to load initial data: {}", e));

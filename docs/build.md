@@ -6,7 +6,7 @@ Build the binary, and work on the code.
 
 ## Build
 
-Building needs Rust 1.85 or newer, Node 22 for the embedded console, and a checkout of
+Building needs Rust 1.88 or newer, Node 22 for the embedded console, and a checkout of
 [GuestKit](https://github.com/zyvorai/zyvor-guestkit) at `./guestkit` (a path dependency in `Cargo.toml`), at the commit pinned as
 `GUESTKIT_REF` in `.github/workflows/ci.yml`. The pin moves, so do not copy a hash from a document: read it from the
 workflow.

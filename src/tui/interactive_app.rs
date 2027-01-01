@@ -218,7 +218,10 @@ impl InteractiveApp {
     pub async fn run<B: ratatui::backend::Backend>(
         &mut self,
         terminal: &mut Terminal<B>,
-    ) -> Result<()> {
+    ) -> Result<()>
+    where
+        B::Error: Send + Sync + 'static,
+    {
         // Initial data load
         self.refresh_data().await?;
 
