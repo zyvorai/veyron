@@ -73,7 +73,7 @@ describe('VM full page', () => {
     expect(html).toContain('href="#/vms"');
     expect(actionRow(html)).toContain('Console');
   });
-  it('hides YAML and Ops from readonly, also when the link names one', () => {
+  it('hides Logs, YAML and Ops from readonly, also when the link names one', () => {
     const html = page({ role: 'readonly', route: { ns: 'default', name: 'web', tab: 'Ops' } });
     expect(tabs(html)).toEqual(['Info', 'Events', 'Guest', 'Network', 'Protection']);
     expect(html).toMatch(/aria-selected="true"[^>]*>Info</);

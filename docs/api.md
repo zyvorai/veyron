@@ -166,7 +166,7 @@ proposal that needs the step's role to approve. See [ai.md](ai.md).
 | Image catalog (Kairon) | `GET/POST /machine-images`, `DELETE /machine-images/:name`, `PUT /image-store/:name` (raw body upload), `GET /image-store`, `DELETE /image-store/:name` |
 | Imports | `GET/POST /imports`, `GET/DELETE /imports/:ns/:name`, `POST /imports/:ns/:name/retry`, `POST /imports/validate`, `POST /imports/batch`, `POST /imports/csv-to-json` — boot a migrated disk (h2kvm) on Kairon from a URL + SHA-256; see [migrate.md](migrate.md) |
 | Import mappings | `GET/POST /import-mappings`, `GET/PUT/DELETE /import-mappings/:name` — named source-network/datastore to Kairon network/pool profiles, applied with `"mapping": "name"` on an import |
-| Guest logs | `GET /vms/:ns/:name/logs?tail=` |
+| Console log | `GET /vms/:ns/:name/logs?tail=` (plain text serial console output, `write` role) |
 | Fleet | `/nodes`, `/gpus`, `/pods`, `/workloads`, `/capacity/headroom`, `/platform/capabilities` |
 | Diagnosis | `GET /why/:ns/:kind/:name` ([why-stuck.md](why-stuck.md)), `GET /blast-radius/:ns/:kind/:name` ([blast-radius.md](blast-radius.md)), `GET /workloads/:ns/:kind/:name/command`, `GET /apps/:ns/:name/command` ([show-command.md](show-command.md)) |
 | Operations | `/alerts`, `/events`, `/incidents/timeline`, `/logs`, `/metrics`, `/costs`, `/costs/budgets`, `/recommendations`, `/slo/*`, `/self-healing/*` |

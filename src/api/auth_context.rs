@@ -86,6 +86,11 @@ pub fn min_role_for_route(method: &Method, path: &str) -> ApiRole {
         if path.ends_with("/manifest") || path.ends_with("/yaml") {
             return ApiRole::Write;
         }
+        // The console log is what the guest printed while booting and running: like the serial
+        // console and app logs, Write.
+        if path.ends_with("/logs") {
+            return ApiRole::Write;
+        }
         if path.ends_with("/diagnostics/memory-dump") || path.ends_with("/memory-dump") {
             return ApiRole::Admin;
         }
@@ -494,6 +499,16 @@ pub fn query_token_allowed(path: &str, is_ws_upgrade: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vm_console_log_needs_write() {
+        for p in [
+            "/api/v1/vms/default/web/logs",
+            "/api/v1/veyron/vms/default/web/logs",
+        ] {
+            assert_eq!(min_role_for_route(&Method::GET, p), ApiRole::Write, "{p}");
+        }
+    }
 
     #[test]
     fn app_logs_and_update_need_write() {

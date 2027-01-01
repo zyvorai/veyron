@@ -1268,6 +1268,8 @@ export const api = {
   },
   getGuestFile: async (ns, name, path) =>
     unwrap(await request(`${vmPath(ns, name)}/files/get`, { method: 'POST', body: JSON.stringify({ path }) })),
+  /** The machine's captured serial console output, as plain text. */
+  vmLogs: async (ns, name, tail = 500) => request(`${vmPath(ns, name)}/logs?tail=${tail}`, { rawText: true }),
   startDiagnostics: async (ns, name, body = {}) =>
     unwrap(await request(`${vmPath(ns, name)}/diagnostics`, { method: 'POST', body: JSON.stringify(body) })),
   getDiagnostics: async (ns, name, token) =>

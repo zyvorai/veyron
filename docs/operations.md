@@ -14,8 +14,12 @@ the GitOps preview. Everything else here is described from the code and its auto
 
 ## Open a machine and its console
 
-**Compute → Machines → Open** goes to the machine's own page, with the tabs **Info**, **Events**, **Guest**,
+**Compute → Machines → Open** goes to the machine's own page, with the tabs **Info**, **Events**, **Logs**, **Guest**,
 **Network**, **Protection**, **YAML** and **Ops**. A machine that is failed or pending opens on **Events**.
+
+**Logs** shows what the guest printed on its serial console, where a boot that never finishes or a failed
+cloud-init says why. Pick how many lines to read, filter them, refresh or download. It needs a `write` or `admin`
+account and the [node relay](deploy.md#kairon-settings).
 
 **Overview → Consoles** (or the console action on a machine) opens VNC in the browser. VNC and serial need a `write` or
 `admin` account and the [node relay](deploy.md#kairon-settings). Veyron sets no guest password: see

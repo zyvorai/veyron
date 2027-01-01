@@ -1,7 +1,7 @@
 import { PAGE_ORDER } from './resources.js';
 
 /** The tabs of a VM's own page, in order. The URL carries them lower-cased. */
-export const VM_TABS = ['Info', 'Events', 'Guest', 'Network', 'Protection', 'YAML', 'Ops'];
+export const VM_TABS = ['Info', 'Events', 'Logs', 'Guest', 'Network', 'Protection', 'YAML', 'Ops'];
 
 /** `#/vm/<namespace>/<name>[/<tab>]` to `{ns, name, tab}`, or null when the hash is not one. */
 export function parseVmRoute(hash) {

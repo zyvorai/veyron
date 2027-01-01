@@ -139,7 +139,7 @@ them back.
 | get, describe, events, logs, top, wait, explain, doctor, preflight, status, version, completion, config, new, open, ui, objectgraph, trigger, changeplan, rehearsal, incident, diagnose, audit, runtime, mcp, container, fleet | not applicable or covered by the read pages | |
 
 ## API routes
-520 method and path pairs: 285 have UI, 122 are safe to add and not built, 18 wait for an owner decision, 95 do not apply. Paths are under `/api/v1` unless they are probes or protocol endpoints.
+520 method and path pairs: 286 have UI, 121 are safe to add and not built, 18 wait for an owner decision, 95 do not apply. Paths are under `/api/v1` unless they are probes or protocol endpoints.
 
 ### api
 | Route | Status | Why |
@@ -803,7 +803,6 @@ Has UI: GET `/vms`, POST `/vms`, DELETE `/vms/:ns/:name`, GET `/vms/:ns/:name`, 
 | GET `/vms/:ns/:name/frozen` | safe to add, not built | host process freeze (Admin), not a filesystem freeze: a forgotten one stops the whole VM, so it needs a time limit first |
 | POST `/vms/:ns/:name/guest/exec` | owner decision | runs commands or writes files inside a guest from a browser session |
 | GET `/vms/:ns/:name/lifecycle` | safe to add, not built | read-only; not shown |
-| GET `/vms/:ns/:name/logs` | safe to add, not built | read-only; not shown |
 | GET `/vms/:ns/:name/manifest` | safe to add, not built | manifest download; GitOps export covers it |
 | POST `/vms/:ns/:name/migrations/:mig/recovery` | owner decision | attests which node holds the guest; a wrong answer can run it twice |
 | GET `/vms/:ns/:name/network/capture` | owner decision | packet capture reads guest traffic |
