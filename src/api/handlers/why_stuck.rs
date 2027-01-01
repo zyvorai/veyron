@@ -1,4 +1,4 @@
-// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 
 //! * `GET /why/:ns/:kind/:name` (ReadOnly): why a Pod, Deployment, StatefulSet or DaemonSet is stuck

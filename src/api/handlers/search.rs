@@ -1,4 +1,4 @@
-// Copyright (c) 2026 ZyvorAI Labs Private Limited. All rights reserved.
+// Copyright (c) 2027 ZyvorAI Labs Private Limited. All rights reserved.
 
 //! `GET /api/v1/search?q=&limit=&namespace=` — cross-resource search
 //! (VMs, pods, nodes, PVCs, snapshots, templates, images). Read-only; see `copilot::search` for the query syntax.

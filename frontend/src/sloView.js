@@ -1,4 +1,4 @@
-/* Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+/* Copyright 2027 Zyvor AI Labs · https://zyvor.dev
  * SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0 */
 // Row text for the SLOs page. The API measures one moment, and sends null for anything it cannot know.
 

@@ -1,4 +1,4 @@
-// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 //! Role checks through the real router, with accounts created by the real handlers.
 //! The Kubernetes API is a local mock that only keeps Secrets and ConfigMaps; every other read is 404.

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # STEP_HINT is read by common.sh
-# Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+# Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 # SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 #
 # stack.sh — k3s, Helm, FluxVM, Kairon and Veyron, and the links between them. verify_X / apply_X pairs for the step

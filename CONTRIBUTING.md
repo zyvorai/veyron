@@ -411,7 +411,7 @@ Contributions are accepted under the [Zyvor Production Licence v2.0](LICENSE). B
 New source files start with the SPDX header used across the tree:
 
 ```rust
-// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 ```
 

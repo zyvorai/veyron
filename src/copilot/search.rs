@@ -1,4 +1,4 @@
-// Copyright (c) 2026 ZyvorAI Labs Private Limited. All rights reserved.
+// Copyright (c) 2027 ZyvorAI Labs Private Limited. All rights reserved.
 
 //! Cross-resource search (VMs, pods, nodes, PVCs, snapshots, templates, images) shared by `GET /api/v1/search`
 //! and the agent's `search_resources` tool.

@@ -1,4 +1,4 @@
-// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 //! The blast radius route against a fake API server that refuses some reads: a refused read is
 //! reported as such, the route changes nothing and reads no Secrets.
