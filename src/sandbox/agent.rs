@@ -174,7 +174,7 @@ pub async fn pin(client: &kube::Client, sb: &Sandbox, name: &str) -> Result<()> 
 // ── Branch / pick ──────────────────────────────────────────────────
 
 /// Fork `sb` into `count` children that keep its running processes. Children
-/// inherit the owner, expiry and internet flag.
+/// inherit the owner, expiry, internet flag and egress allowlist.
 pub async fn fork(client: &kube::Client, sb: &Sandbox, count: u32) -> Result<Vec<Sandbox>> {
     let api = machines(client);
     if sb.status != "ready" {
@@ -196,6 +196,9 @@ pub async fn fork(client: &kube::Client, sb: &Sandbox, count: u32) -> Result<Vec
         .iter()
         .map(|m| m.name().to_string())
         .collect();
+    // Read before creating anything: if it cannot be read, nothing is forked.
+    let policies = policy_api(client);
+    let allowlist = policies.get_opt(&policy_name(&sb.id)).await?;
     let mut made = Vec::new();
     let mut n = 1u32;
     while (made.len() as u32) < count {
@@ -226,7 +229,29 @@ pub async fn fork(client: &kube::Client, sb: &Sandbox, count: u32) -> Result<Vec
         labels.insert(LABEL_STATE.to_string(), STATE_CLAIMED.to_string());
         labels.insert(LABEL_MANAGED_BY.to_string(), "veyron".to_string());
         labels.insert(LABEL_FORKED_FROM.to_string(), sb.vm.clone());
-        let created = api.create(&PostParams::default(), &child).await?;
+        // The allowlist goes in first, so the child never exists without it.
+        if let Some(parent_policy) = &allowlist {
+            let obj: kube::api::DynamicObject =
+                serde_json::from_value(child_policy_object(&name, &parent_policy.data))?;
+            if policies.get_opt(&policy_name(&name)).await?.is_some() {
+                // Left over from an earlier sandbox of the same name.
+                policies
+                    .delete(&policy_name(&name), &DeleteParams::default())
+                    .await?;
+            }
+            policies.create(&PostParams::default(), &obj).await?;
+        }
+        let created = match api.create(&PostParams::default(), &child).await {
+            Ok(created) => created,
+            Err(e) => {
+                if allowlist.is_some() {
+                    let _ = policies
+                        .delete(&policy_name(&name), &DeleteParams::default())
+                        .await;
+                }
+                return Err(e.into());
+            }
+        };
         let mut view = sb.clone();
         view.id = created.name().to_string();
         view.vm = created.name().to_string();
@@ -352,6 +377,22 @@ fn policy_object(sb: &Sandbox, p: &EgressPolicy) -> serde_json::Value {
                 "allowIcmp": p.allow_icmp,
             },
         },
+    })
+}
+
+/// The parent's policy, re-bound to a forked child.
+fn child_policy_object(child: &str, parent: &serde_json::Value) -> serde_json::Value {
+    let mut spec = parent.get("spec").cloned().unwrap_or_else(|| json!({}));
+    spec["machineName"] = json!(child);
+    json!({
+        "apiVersion": "kairon.zyvor.dev/v1beta1",
+        "kind": "MachineNetworkPolicy",
+        "metadata": {
+            "name": policy_name(child),
+            "namespace": namespace(),
+            "labels": {LABEL_MANAGED_BY: "veyron", LABEL_SBX: child},
+        },
+        "spec": spec,
     })
 }
 
@@ -608,6 +649,18 @@ mod tests {
         assert_eq!(o["spec"]["policy"]["defaultAllow"], false);
         assert_eq!(o["spec"]["policy"]["allowFqdns"], json!(["pypi.org"]));
         assert_eq!(o["metadata"]["name"], "sbx-1-egress");
+    }
+
+    #[test]
+    fn forked_child_keeps_the_parent_allowlist() {
+        let parent = json!({"spec": {
+            "machineName": "sbx-1",
+            "policy": {"defaultAllow": false, "allowFqdns": ["pypi.org"]},
+        }});
+        let o = child_policy_object("sbx-1-b1", &parent);
+        assert_eq!(o["metadata"]["name"], "sbx-1-b1-egress");
+        assert_eq!(o["spec"]["machineName"], "sbx-1-b1");
+        assert_eq!(o["spec"]["policy"], parent["spec"]["policy"]);
     }
 
     #[test]
