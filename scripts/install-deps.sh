@@ -46,7 +46,7 @@ install_node() {
 install_node
 
 install_rust() {
-  local need=1.85 have url
+  local need=1.88 have url
   export PATH="$HOME/.cargo/bin:$PATH"
   have="$(command -v rustc >/dev/null && rustc --version 2>/dev/null | awk '{print $2}' || true)"
   if [ -n "$have" ] && at_least "$have" "$need" && command -v cargo >/dev/null; then say "Rust $have present"; return; fi

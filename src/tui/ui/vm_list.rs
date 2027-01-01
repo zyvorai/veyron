@@ -278,7 +278,7 @@ fn render_vm_table(f: &mut Frame, state: &mut AppState, area: Rect) {
                 .border_style(Style::default().fg(colors::BORDER))
                 .title(title),
         )
-        .highlight_style(Style::default()) // We already style selected row inline
+        .row_highlight_style(Style::default()) // We already style selected row inline
         .column_spacing(1);
 
     // Use TableState for auto-scroll to selected row
