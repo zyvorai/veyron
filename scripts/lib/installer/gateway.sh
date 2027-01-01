@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # STEP_HINT is read by common.sh
-# Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+# Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 # SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 #
 # gateway.sh — optional: serve the console through Setura (Zyvor's Gateway API gateway) at VEYRON_GATEWAY_HOST.

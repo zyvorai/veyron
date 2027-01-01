@@ -1,4 +1,4 @@
-// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 //! The status page end to end through the real router: an admin builds, previews and publishes it,
 //! the public reads it without a key, and what the public gets is only what was published.

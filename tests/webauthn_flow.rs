@@ -1,4 +1,4 @@
-// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 //! WebAuthn passkeys through the real router and handlers, against a SOFTWARE fake authenticator
 //! (not a real device: not verified on hardware). The Kubernetes API is a local mock.

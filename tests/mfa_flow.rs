@@ -1,4 +1,4 @@
-// Copyright 2026 Zyvor AI Labs · https://zyvor.dev
+// Copyright 2027 Zyvor AI Labs · https://zyvor.dev
 // SPDX-License-Identifier: LicenseRef-Zyvor-Production-2.0
 //! Second-factor sign-in through the real router and real handlers. The Kubernetes API is a
 //! local mock that keeps only Secrets. TOTP is exercised with real codes; WebAuthn is in tests/webauthn_flow.rs.

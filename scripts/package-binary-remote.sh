@@ -294,7 +294,7 @@ CLIENT ON THIS MACHINE
 Checklist: PREREQUISITES.txt  |  Flags: CLUSTER_SETUP.txt
 Remove: ./uninstall.sh --yes [--remove-dir]
 
-Packaged by Zyvor — zyvor.dev · Zyvor · © 2026
+Packaged by Zyvor — zyvor.dev · Zyvor · © 2027
 QEOF
 
 cat > "\${OUT_DIR}/\${ARTIFACT}/README.txt" <<README_EOF

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 ZyvorAI Labs Private Limited. All rights reserved.
+// Copyright (c) 2027 ZyvorAI Labs Private Limited. All rights reserved.
 
 //! Plan → confirm → execute for agent-proposed VM/node operations.
 //!
