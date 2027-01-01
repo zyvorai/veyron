@@ -14,6 +14,7 @@ import { VmResize } from './VmResize.jsx';
 import { OpsGroup } from './OpsGroup.jsx';
 import { VmProtection } from './Protection.jsx';
 import { VmYaml } from './VmYaml.jsx';
+import { VmLogs } from './VmLogs.jsx';
 import { ForwardAccess, forwardPort } from './ForwardAccess.jsx';
 import {
   gatewayActive, gatewayAvailable, gatewayExposeBody, gatewayLabel, gatewayProblem,
@@ -545,7 +546,7 @@ export function Facts({ rows }) {
   );
 }
 
-export const vmTabNames = (role) => VM_TABS.filter((t) => canMutate(role) || (t !== 'YAML' && t !== 'Ops'));
+export const vmTabNames = (role) => VM_TABS.filter((t) => canMutate(role) || (t !== 'Logs' && t !== 'YAML' && t !== 'Ops'));
 
 /** The backend prints a missing phase as "None"; say "starting" instead ("phase None → Running"). */
 export const friendlyEventMessage = (m) => (m == null ? m : String(m).replace(/\bNone\b(?=\s*(?:→|->))/g, 'starting'));
@@ -561,6 +562,7 @@ export function eventText(e) {
 export function VmTab({ tab, res, row, role, live, onOpsDone }) {
   const done = (l) => onOpsDone?.(l);
   if (tab === 'Ops') return <VmOps row={row} onDone={done} />;
+  if (tab === 'Logs') return <VmLogs key={row.id} row={row} />;
   if (tab === 'Guest') return <VmGuest row={row} />;
   if (tab === 'YAML') return <VmYaml row={row} role={role} onDone={done} />;
   if (tab === 'Network') return <VmNetworkAccess row={row} />;
@@ -697,7 +699,7 @@ export function Inspector({ res, row, hide, onAct, onOpsDone, onAskAi, role = 'a
           </div>
           {/* In the sticky header, so it is on screen however short the window is. */}
           {isVm && (
-            <a className="insp-full" href={vmHash(row.ns || 'default', row.name)} title={`Events, guest, network, protection${canMutate(role) ? ', YAML and operations' : ''}`}>
+            <a className="insp-full" href={vmHash(row.ns || 'default', row.name)} title={`Events,${canMutate(role) ? ' console log,' : ''} guest, network, protection${canMutate(role) ? ', YAML and operations' : ''}`}>
               Open full page <ChevronRight size={14} />
             </a>
           )}
