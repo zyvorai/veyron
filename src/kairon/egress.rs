@@ -672,6 +672,27 @@ fn web_rules(ranges: &[String], note: &str) -> Vec<EgressRule> {
     r
 }
 
+/// NTP, so a guest can keep its clock. UDP 123 is added to the ranges that are already
+/// listed, never as `0.0.0.0/0`: a rule there is folded into every network, and a network
+/// can carry only [`MAX_PORTS`] ports. A range that holds one of `keep_out` (the Veyron
+/// endpoints, which already carry a port of their own) is left without it for that reason.
+fn ntp_rules(ranges: &[String], keep_out: &[EgressRule]) -> Vec<EgressRule> {
+    let holds = |range: &str| {
+        let Ok((net, len)) = parse_cidr(range) else {
+            return true;
+        };
+        keep_out.iter().any(|r| {
+            parse_cidr(&r.cidr)
+                .is_ok_and(|(a, l)| l > 0 && covers((len, net), (l, a)))
+        })
+    };
+    ranges
+        .iter()
+        .filter(|c| !holds(c))
+        .map(|c| EgressRule::new(c, EgressProto::Udp, Some(123), "NTP"))
+        .collect()
+}
+
 /// All presets, resolved for this cluster. `template` picks the OS package sources.
 pub fn presets(ep: &PlatformEndpoints, template: Option<&str>) -> Vec<Preset> {
     let platform = ep.rules();
@@ -684,17 +705,26 @@ pub fn presets(ep: &PlatformEndpoints, template: Option<&str>) -> Vec<Preset> {
         if is_ubuntu(template) {
             let ranges: Vec<String> = CANONICAL.iter().map(|s| s.to_string()).collect();
             (
-                web_rules(&ranges, "Canonical archive"),
-                "Veyron plus archive.ubuntu.com and security.ubuntu.com. Country mirrors \
+                {
+                    let mut r = web_rules(&ranges, "Canonical archive");
+                    r.extend(ntp_rules(&ranges, &platform));
+                    r
+                },
+                "Veyron plus archive.ubuntu.com, security.ubuntu.com and ntp.ubuntu.com. Country mirrors \
                  (xx.archive.ubuntu.com) live elsewhere: use Web access or Learn mode for those."
                     .into(),
                 vec!["Veyron API", "Canonical archive", "DNS"],
             )
         } else {
             (
-                web_rules(&public_ranges(), "public web"),
-                "Veyron plus the public internet on web ports, because this OS's mirrors sit \
-                 on CDNs that have no stable address list."
+                {
+                    let public = public_ranges();
+                    let mut r = web_rules(&public, "public web");
+                    r.extend(ntp_rules(&public, &platform));
+                    r
+                },
+                "Veyron plus the public internet on web ports and NTP, because this OS's \
+                 mirrors sit on CDNs that have no stable address list."
                     .into(),
                 vec!["Veyron API", "public web", "DNS"],
             )
@@ -734,12 +764,17 @@ pub fn presets(ep: &PlatformEndpoints, template: Option<&str>) -> Vec<Preset> {
         Preset {
             id: "web",
             title: "Web access",
-            description: "Veyron plus any public address on 80 and 443, and DNS. Private \
+            description: "Veyron plus any public address on 80 and 443, DNS and NTP. Private \
                           networks stay unreachable."
                 .into(),
             risk: "medium",
             mode: EgressMode::Allowlist,
-            rules: join(web_rules(&public_ranges(), "public web")),
+            rules: join({
+                let public = public_ranges();
+                let mut r = web_rules(&public, "public web");
+                r.extend(ntp_rules(&public, &platform));
+                r
+            }),
             needs: vec!["Veyron API", "public web", "DNS"],
         },
         Preset {
@@ -1630,6 +1665,30 @@ mod tests {
         assert!(explain(&deb, "151.101.0.1".parse().unwrap(), EgressProto::Tcp, 443).allowed);
         assert!(!explain(&deb, "10.5.5.5".parse().unwrap(), EgressProto::Tcp, 443).allowed);
         assert!(!explain(&deb, "151.101.0.1".parse().unwrap(), EgressProto::Tcp, 22).allowed);
+    }
+
+    #[test]
+    fn package_and_web_presets_allow_ntp_and_still_compile() {
+        let mut ep = ep();
+        // A public node address sits inside one of the public ranges, which is the case
+        // that has no port to spare.
+        ep.node_ip = Some("80.79.5.173".into());
+        let ntp = |template: &str, id: &str, ip: &str| {
+            let p = preset(id, &ep, Some(template)).unwrap().policy();
+            validate(&p).unwrap();
+            explain(&p, ip.parse().unwrap(), EgressProto::Udp, 123).allowed
+        };
+        // ntp.ubuntu.com
+        assert!(ntp("ubuntu-24.04", "platform-packages", "91.189.91.157"));
+        assert!(ntp("ubuntu-24.04", "platform-packages", "185.125.190.56"));
+        assert!(!ntp("ubuntu-24.04", "platform-packages", "8.8.8.8"));
+        assert!(ntp("debian-13", "platform-packages", "162.159.200.1"));
+        assert!(ntp("debian-13", "web", "162.159.200.1"));
+        assert!(!ntp("debian-13", "web", "192.168.1.1"));
+        assert!(!ntp("debian-13", "platform", "162.159.200.1"));
+        // The node's own rule is untouched.
+        let p = preset("web", &ep, None).unwrap().policy();
+        assert!(explain(&p, "80.79.5.173".parse().unwrap(), EgressProto::Tcp, 30151).allowed);
     }
 
     #[test]

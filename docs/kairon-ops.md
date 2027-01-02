@@ -87,7 +87,7 @@ traffic to the node IP is not rewritten; guests use the NodePort.
 
 | Route | |
 |---|---|
-| `GET /egress/presets[?template=]` | Isolated · Platform only · Platform + package mirrors (Ubuntu: Canonical archive ranges; others: public web ports, since their mirrors sit on CDNs) · Web access (public addresses on 80/443 + DNS, private ranges stay closed) · Private networks · Learn mode (audit) · Open. Each has `risk`, `mode`, resolved `rules`, `needs`. |
+| `GET /egress/presets[?template=]` | Isolated · Platform only · Platform + package mirrors (Ubuntu: Canonical archive and NTP ranges; others: public web ports and NTP, since their mirrors sit on CDNs) · Web access (public addresses on 80/443 + DNS + NTP, private ranges stay closed) · Private networks · Learn mode (audit) · Open. Each has `risk`, `mode`, resolved `rules`, `needs`. |
 | `GET /vms/:ns/:name/egress` | Policy, what the node enforces (`programmed`), observed refused flows, `problems[]` with ready-made `fix` (blocked guest agent, drift, not enforced, open), pending timed `grant`. |
 | `PUT /vms/:ns/:name/egress` (Admin) | `{preset?, mode?, rules?, expires_in?}`. A preset plus `rules` adds to it; `rules` alone replaces. `expires_in` (`30m`, `2h`, `1d`) records a ConfigMap `veyron.io/type=egress-grant` and the scheduler tick restores the previous policy. |
 | `DELETE /vms/:ns/:name/egress` (Admin), `DELETE …/egress/grant` (Admin) | Follow the node default again; end a timed change now. |
