@@ -8,6 +8,12 @@ Releases before 0.8.1 are not listed here; earlier entries are in this file's gi
 
 ## Unreleased
 
+## [0.9.0] - 2027-01-02
+
+**Upgrade notes (breaking):** catalog templates no longer ship a login password; add an SSH key or a password of your own. `GET /vms/:ns/:name/logs` now needs the `write` role.
+
+**Security:** catalog templates no longer carry a published password, a forked sandbox keeps its parent's egress allowlist, and dependencies with advisories were updated.
+
 - **A forked sandbox keeps the egress allowlist.** The parent's allowlist is now applied to each child before the child is created, and a fork fails if the allowlist cannot be read.
 - **Console log in the web console.** A machine's page has a **Logs** tab with what the guest printed on its serial console: pick how many lines, filter, refresh, download. `GET /vms/:ns/:name/logs` now needs the `write` role, as the serial console does; a `readonly` key gets 403.
 - **GuestKit release downloads work again.** The pinned v1.3.3 release no longer exists, so the `Dockerfile.deploy` default download, the guest agent's GitHub fallback and the Windows VM tools ISO link returned 404. They now use v1.4.1.
@@ -203,5 +209,6 @@ Releases before 0.8.1 are not listed here; earlier entries are in this file's gi
   Pods run as the image's non-root user with every capability dropped; a custom image needs an explicit tag or digest. The API ClusterRole gains
   `create`/`patch`/`delete` on deployments. See `docs/apps.md`.
 
-[Unreleased]: https://github.com/zyvorai/veyron/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/zyvorai/veyron/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/zyvorai/veyron/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/zyvorai/veyron/releases/tag/v0.8.1
