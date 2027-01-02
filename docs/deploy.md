@@ -115,6 +115,10 @@ Useful environment variables:
 | `VEYRON_SKIP_CILIUM_EGRESS_BOOTSTRAP=1` | Don't apply the Cilium egress policies |
 | `DEPLOY_SSH_TIMEOUT`, `DEPLOY_SSH_PORT` | SSH settings |
 
+New Linux guests install the agent only when its SHA-256 matches the agent this Veyron serves or the pinned
+GuestKit release. If you point `VEYRON_GUESTKIT_BINARY_URL` at your own build, set `VEYRON_GUESTKIT_BINARY_SHA256` to
+its checksum; without one the URL is fetched only with a certificate the guest can verify.
+
 The API serves HTTPS on `hostPort` 5151 and NodePort 30151 with a self-signed certificate that is created once and kept
 in the Secret `veyron-tls` ([certificate](install.md#the-https-certificate)), plus the HTTP-to-HTTPS redirect on `hostPort` 5150 and NodePort 30150. Then
 check it:

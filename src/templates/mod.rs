@@ -505,6 +505,9 @@ pub const GUESTKIT_RELEASE_TAG: &str = "v1.4.1";
 /// Static Linux agent binary (`guestkitd`) in the published GuestKit release.
 pub const GUESTKIT_RELEASE_LINUX_BINARY_URL: &str =
     "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.4.1/guestkitd";
+/// SHA-256 of [`GUESTKIT_RELEASE_LINUX_BINARY_URL`]. Change it together with the tag.
+pub const GUESTKIT_RELEASE_LINUX_BINARY_SHA256: &str =
+    "02dcb12c91137228f0815c1757cb8456ede8d5ea153532dc4b87189ed21e9f93";
 /// Windows VM tools ISO in the published GuestKit release.
 pub const GUESTKIT_RELEASE_WINDOWS_ISO_URL: &str =
     "https://github.com/zyvorai/zyvor-guestkit/releases/download/v1.4.1/zyvor-vm-tools.iso";
@@ -523,34 +526,89 @@ resolv_conf:
     )
 }
 
-fn guestkit_install_script() -> String {
-    let urls = guestkit_binary_urls();
-    let url_lines = urls
-        .iter()
-        .map(|u| u.to_string())
-        .collect::<Vec<_>>()
-        .join("\n");
+/// A SHA-256 as `sha256sum` prints it, or `None` for anything else.
+fn sha256_hex(s: &str) -> Option<String> {
+    let s = s.trim().to_ascii_lowercase();
+    (s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).then_some(s)
+}
+
+/// The checksum of the agent this process serves to guests, when it has one.
+fn bundled_guestkit_sha256() -> Option<String> {
+    use sha2::{Digest, Sha256};
+    static SUM: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SUM.get_or_init(|| {
+        let bytes = std::fs::read(crate::kube::guestkit_client::guestkit_binary_path()).ok()?;
+        Some(
+            Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+        )
+    })
+    .clone()
+}
+
+/// The guest-side installer. The Veyron endpoint usually has a self-signed certificate that a
+/// new guest cannot check, so what is downloaded is checked instead: nothing is installed
+/// unless its SHA-256 is one of `sums`. `tls_only` is an operator's own URL with no checksum
+/// configured; it is fetched with certificate verification on.
+fn guestkit_install_script_with(urls: &[String], sums: &[String], tls_only: &str) -> String {
+    let url_lines = urls.join("\n");
+    let sums = sums.join(" ");
     format!(
         r#"#!/bin/sh
 set -eu
 URLS="
 {url_lines}
 "
+SUMS="{sums}"
+TLS_ONLY="{tls_only}"
+DEST=/usr/local/bin/guestkit
 mkdir -p /usr/local/bin
 for attempt in $(seq 1 30); do
   for url in $URLS; do
     [ -z "$url" ] && continue
-    if curl -fkSL -o /usr/local/bin/guestkit "$url" 2>/dev/null && [ -s /usr/local/bin/guestkit ]; then
-      chmod 0755 /usr/local/bin/guestkit
-      exit 0
+    if [ "$url" = "$TLS_ONLY" ]; then
+      if curl -fsSL -o "$DEST.part" "$url" && [ -s "$DEST.part" ]; then
+        chmod 0755 "$DEST.part"
+        mv "$DEST.part" "$DEST"
+        exit 0
+      fi
+      continue
     fi
+    curl -fkSL -o "$DEST.part" "$url" 2>/dev/null || continue
+    got=$(sha256sum "$DEST.part" | cut -d' ' -f1)
+    for want in $SUMS; do
+      if [ "$got" = "$want" ]; then
+        chmod 0755 "$DEST.part"
+        mv "$DEST.part" "$DEST"
+        exit 0
+      fi
+    done
+    echo "GuestKit from $url has unexpected SHA-256 $got; not installing it" >&2
   done
   sleep 10
 done
+rm -f "$DEST.part"
 echo "GuestKit binary download failed after 30 attempts" >&2
 exit 1
 "#
     )
+}
+
+fn guestkit_install_script() -> String {
+    let configured = std::env::var("VEYRON_GUESTKIT_BINARY_SHA256")
+        .ok()
+        .and_then(|s| sha256_hex(&s));
+    let tls_only = match (&configured, std::env::var("VEYRON_GUESTKIT_BINARY_URL")) {
+        (None, Ok(url)) => url,
+        _ => String::new(),
+    };
+    let mut sums: Vec<String> = configured.into_iter().collect();
+    sums.extend(bundled_guestkit_sha256());
+    sums.push(GUESTKIT_RELEASE_LINUX_BINARY_SHA256.into());
+    sums.dedup();
+    guestkit_install_script_with(&guestkit_binary_urls(), &sums, &tls_only)
 }
 
 fn guestkit_write_files_block() -> String {
@@ -948,6 +1006,67 @@ mod tests {
 
         let ubuntu_templates = families.get("Ubuntu").unwrap();
         assert_eq!(ubuntu_templates.len(), 4);
+    }
+
+    /// Runs the installer with a fake `curl` that "downloads" `body`, and reports whether it
+    /// installed it and which flags curl was given.
+    #[cfg(unix)]
+    fn run_installer(body: &str, sum_of: &str, tls_only: bool) -> (bool, String) {
+        use sha2::{Digest, Sha256};
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("guestkit");
+        let flags = dir.path().join("flags");
+        let url = "https://veyron.test/guestkit".to_string();
+        let sum: String = Sha256::digest(sum_of.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let script = guestkit_install_script_with(
+            std::slice::from_ref(&url),
+            &[sum],
+            if tls_only { &url } else { "" },
+        )
+        .replace(
+            "DEST=/usr/local/bin/guestkit",
+            &format!("DEST={}", dest.display()),
+        )
+        .replace("mkdir -p /usr/local/bin\n", "")
+        .replace("seq 1 30", "seq 1 1")
+        .replace("sleep 10", "sleep 0");
+        let fake = format!(
+            "curl() {{ echo \"$1\" >> {}; printf '%s' '{body}' > \"$3\"; }}\n",
+            flags.display()
+        );
+        let path = dir.path().join("install.sh");
+        std::fs::write(&path, fake + &script).unwrap();
+        let ok = std::process::Command::new("sh")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success();
+        assert_eq!(ok, dest.exists());
+        (ok, std::fs::read_to_string(flags).unwrap())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guestkit_is_installed_only_when_its_checksum_matches() {
+        assert!(run_installer("agent", "agent", false).0);
+        assert!(!run_installer("tampered", "agent", false).0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guestkit_from_an_unchecksummed_operator_url_keeps_tls_verification() {
+        let (ok, flags) = run_installer("agent", "something else", true);
+        assert!(ok);
+        assert_eq!(flags.trim(), "-fsSL");
+    }
+
+    #[test]
+    fn a_checksum_must_look_like_one() {
+        assert!(sha256_hex(GUESTKIT_RELEASE_LINUX_BINARY_SHA256).is_some());
+        assert!(sha256_hex("\"; reboot; \"").is_none());
     }
 
     #[test]
