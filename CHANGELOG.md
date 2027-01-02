@@ -8,6 +8,18 @@ Releases before 0.8.1 are not listed here; earlier entries are in this file's gi
 
 ## Unreleased
 
+## [0.9.1] - 2027-01-02
+
+**Security:** the first-boot script downloaded the guest agent without verifying TLS and ran it as root. Upgrade, and check VMs created with earlier releases.
+
+### Security
+
+- The guest agent is installed only when its SHA-256 matches the expected binary. A `VEYRON_GUESTKIT_BINARY_URL` set without `VEYRON_GUESTKIT_BINARY_SHA256` is fetched with TLS verification on.
+
+### Fixed
+
+- VMs created with the package-mirrors or web egress presets can reach NTP.
+
 ## [0.9.0] - 2027-01-02
 
 **Upgrade notes (breaking):** catalog templates no longer ship a login password; add an SSH key or a password of your own. `GET /vms/:ns/:name/logs` now needs the `write` role.
